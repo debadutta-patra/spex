@@ -1,5 +1,59 @@
 //! Async 64-bit NMRPipe CLI orchestrator, `.com` AST patcher, and atomic file swapper.
+//!
+//! - [`env`]: toolchain discovery under `$NMRBASE`, ELF/Mach-O 64-bit checks.
+//! - [`script_ast`]: line-preserving `.com` parser, `PS` patching, 1D trial chains.
+//! - [`executor`]: `tokio::process` runner with log streaming and group cancel.
+//! - [`atomic_io`]: staging, exit check, atomic rename, [`FileUpdatedEvent`].
+//! - [`runner`]: runs a `.com` script end to end through those pieces.
 
-pub fn crate_ready() -> bool {
-    true
+pub mod atomic_io;
+pub mod env;
+pub mod executor;
+pub mod runner;
+pub mod script_ast;
+
+pub use atomic_io::FileUpdatedEvent;
+pub use env::{BinaryClass, Toolchain};
+pub use executor::{CancelHandle, LogLine};
+pub use runner::{ComRunner, ScriptJob};
+pub use script_ast::{ComScript, ProcStep, TrialChain};
+
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, thiserror::Error)]
+pub enum RunnerError {
+    #[error("I/O error on {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("{path} is not a 64-bit executable ({class:?})")]
+    Not64Bit { path: PathBuf, class: BinaryClass },
+    #[error("NMRPipe toolchain: {0}")]
+    Toolchain(String),
+    #[error("refusing to run {0}: not an allowed 64-bit NMRPipe tool")]
+    ForbiddenTool(String),
+    #[error("script: {0}")]
+    Script(String),
+    #[error("spawn: {0}")]
+    Spawn(String),
+    #[error("staging: {0}")]
+    Staging(String),
+    #[error("process exited with {code:?}: {stderr_tail}")]
+    ProcessFailed {
+        code: Option<i32>,
+        stderr_tail: String,
+    },
+    #[error("cancelled")]
+    Cancelled,
+}
+
+impl RunnerError {
+    pub(crate) fn io(path: impl AsRef<Path>, source: std::io::Error) -> Self {
+        RunnerError::Io {
+            path: path.as_ref().to_path_buf(),
+            source,
+        }
+    }
 }

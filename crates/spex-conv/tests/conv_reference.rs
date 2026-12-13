@@ -1,0 +1,268 @@
+//! `fid.com` generation checked against scripts written by NMRPipe 12.6's own
+//! `conv.tcl` (`bruker|varian -notk -auto -nosleep -topspin|-nouseH2O
+//! -noscale`) for the parameter files stored in `tests/data/*_ref`.
+//!
+//! Tests that run NMRPipe need `SPEX_NMRPIPE=1` (and `NMRBASE`, default
+//! `/softwares/nmrpipe`).
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use spex_conv::parsers::bruker::BrukerDataset;
+use spex_conv::{emit_fid_com, spec_from_path};
+use spex_core::FdataHeader;
+
+fn data(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/data")
+        .join(name)
+}
+
+fn golden() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/golden")
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let p = std::env::temp_dir().join(format!("spex-conv-{tag}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        TempDir(p)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Copies parameter files of a reference dir into a temp dir, without its
+/// `fid.com`.
+fn stage_ref(name: &str) -> TempDir {
+    let t = TempDir::new(name);
+    for e in std::fs::read_dir(data(name)).unwrap() {
+        let e = e.unwrap();
+        if e.file_name() != "fid.com" {
+            std::fs::copy(e.path(), t.0.join(e.file_name())).unwrap();
+        }
+    }
+    t
+}
+
+fn varian_fid(path: &Path, records: i32, np: i32) {
+    let mut b = Vec::new();
+    for v in [records, 1, np, 4, np * 4, np * 4 + 28] {
+        b.extend(v.to_be_bytes());
+    }
+    b.extend(0i16.to_be_bytes());
+    b.extend(0x0Di16.to_be_bytes());
+    b.extend(1i32.to_be_bytes());
+    for _ in 0..records {
+        b.extend([0u8; 28]);
+        b.extend(vec![0u8; np as usize * 4]);
+    }
+    std::fs::write(path, b).unwrap();
+}
+
+fn reference(name: &str) -> String {
+    std::fs::read_to_string(data(name).join("fid.com")).unwrap()
+}
+
+#[test]
+fn bruker_2d_matches_conv_tcl() {
+    let t = stage_ref("bruker_2d_ref");
+    std::fs::copy(golden().join("bruker_2d/ser"), t.0.join("ser")).unwrap();
+    let spec = spec_from_path(&t.0).unwrap();
+    assert!(spec.notes.is_empty(), "{:?}", spec.notes);
+    assert_eq!(emit_fid_com(&spec), reference("bruker_2d_ref"));
+}
+
+#[test]
+fn bruker_2d_big_endian_float64_matches_conv_tcl() {
+    let t = stage_ref("bruker_2d_be_f64_ref");
+    std::fs::write(t.0.join("ser"), vec![0u8; 256 * 8 * 32]).unwrap();
+    let spec = spec_from_path(&t.0).unwrap();
+    assert_eq!(emit_fid_com(&spec), reference("bruker_2d_be_f64_ref"));
+}
+
+#[test]
+fn bruker_1d_matches_conv_tcl() {
+    let t = stage_ref("bruker_1d_ref");
+    std::fs::write(t.0.join("fid"), vec![0u8; 1024]).unwrap();
+    let spec = spec_from_path(&t.0).unwrap();
+    assert_eq!(emit_fid_com(&spec), reference("bruker_1d_ref"));
+}
+
+#[test]
+fn varian_1d_2d_3d_match_conv_tcl() {
+    for (name, records) in [
+        ("varian_1d_ref", 1),
+        ("varian_2d_ref", 128),
+        ("varian_3d_ref", 2048),
+    ] {
+        let t = stage_ref(name);
+        varian_fid(&t.0.join("fid"), records, 1024);
+        let spec = spec_from_path(&t.0).unwrap();
+        assert!(spec.notes.is_empty(), "{name}: {:?}", spec.notes);
+        assert_eq!(emit_fid_com(&spec), reference(name), "{name}");
+    }
+}
+
+#[test]
+fn varian_aq_order_flag() {
+    let t = stage_ref("varian_3d_ref");
+    varian_fid(&t.0.join("fid"), 2048, 1024);
+    let pp = std::fs::read_to_string(t.0.join("procpar")).unwrap();
+    std::fs::write(
+        t.0.join("procpar"),
+        pp.replace("\"phase2,phase\"", "\"phase,phase2\""),
+    )
+    .unwrap();
+    let script = emit_fid_com(&spec_from_path(&t.0).unwrap());
+    // Line observed from conv.tcl for array='phase,phase2'.
+    assert!(script.contains("\n -noaswap -aqORD 1 \\\n"), "{script}");
+}
+
+#[test]
+fn golden_bruker_2d_fixture() {
+    let ds = BrukerDataset::open(&golden().join("bruker_2d")).unwrap();
+    assert_eq!(ds.dims.len(), 2);
+    assert_eq!(ds.dims[0].td, 256);
+    assert_eq!(ds.dims[1].td, 32);
+    assert_eq!(ds.bytorda, 0);
+    assert_eq!(ds.grpdly.as_deref(), Some("67.9841766357422"));
+    let spec = ds.to_spec().unwrap();
+    assert!(spec.notes.is_empty(), "{:?}", spec.notes);
+    // No BF1 in the fixture: BF1 = SFO1 - O1·1e-6.
+    let expected = "#!/bin/csh
+
+bruk2pipe -verb -in ./ser \\
+  -bad 0.0 -ext -aswap -AMX -decim 2000 -dspfvs 20 -grpdly 67.9841766357422  \\
+  -xN               256  -yN                32  \\
+  -xT               128  -yT                16  \\
+  -xMODE            DQD  -yMODE  Echo-AntiEcho  \\
+  -xSW        11160.714  -ySW         2432.794  \\
+  -xOBS         800.134  -yOBS          81.086  \\
+  -xCAR           4.700  -yCAR         118.005  \\
+  -xLAB              HN  -yLAB             15N  \\
+  -ndim               2  -aq2D         Complex  \\
+  -out ./test.fid -ov
+
+";
+    assert_eq!(emit_fid_com(&spec), expected);
+}
+
+#[test]
+fn bruker_nus_schedule_is_parsed() {
+    let t = stage_ref("bruker_2d_ref");
+    std::fs::copy(golden().join("bruker_2d/ser"), t.0.join("ser")).unwrap();
+    std::fs::write(t.0.join("nuslist"), "0\n3\n5\n9\n12\n").unwrap();
+    let spec = spec_from_path(&t.0).unwrap();
+    let nus = spec.nus.as_ref().unwrap();
+    assert_eq!(nus.sample_count(), 5);
+    assert_eq!(nus.extent(0), 13);
+    assert_eq!(spec.dims[1].n, 10);
+    assert!(emit_fid_com(&spec).starts_with("#!/bin/csh\n\n# NUS: 5 sampled"));
+}
+
+// ---------------------------------------------------------------------------
+// NMRPipe-gated: run generated scripts through the local 64-bit bruk2pipe.
+
+fn nmrpipe_enabled() -> bool {
+    std::env::var("SPEX_NMRPIPE").as_deref() == Ok("1")
+}
+
+fn run_fid_com(dir: &Path, script: &str) {
+    let base = std::env::var("NMRBASE").unwrap_or_else(|_| "/softwares/nmrpipe".into());
+    std::fs::write(dir.join("fid.com"), script).unwrap();
+    let status = Command::new("/bin/csh")
+        .args([
+            "-f",
+            "-c",
+            &format!("source {base}/com/nmrInit.linux239_64.com; csh -f ./fid.com"),
+        ])
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "fid.com failed in {}", dir.display());
+}
+
+fn read_pipe(path: &Path) -> (FdataHeader, Vec<f32>) {
+    let bytes = std::fs::read(path).unwrap();
+    let h = FdataHeader::parse(&bytes).unwrap();
+    let order = h.byte_order();
+    let data = bytes[2048..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| order.read_f32(*c))
+        .collect();
+    (h, data)
+}
+
+#[test]
+fn nmrpipe_converts_golden_bruker_2d() {
+    if !nmrpipe_enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let t = TempDir::new("golden-bruk");
+    for f in ["acqus", "acqu2s", "ser"] {
+        std::fs::copy(golden().join("bruker_2d").join(f), t.0.join(f)).unwrap();
+    }
+    let spec = spec_from_path(&t.0).unwrap();
+    run_fid_com(&t.0, &emit_fid_com(&spec));
+    let (h, data) = read_pipe(&t.0.join("test.fid"));
+    assert_eq!(h.dim_count(), 2);
+    assert_eq!(h.x_size(), 128, "complex X points");
+    assert_eq!(h.specnum(), 32, "Y rows (real+imag)");
+    assert_eq!(data.len(), 128 * 2 * 32);
+}
+
+/// Verifies the byte-swap flag by converting known integers, for both
+/// `BYTORDA` values. No digital filter, so samples pass through unchanged.
+#[test]
+fn nmrpipe_bruker_byte_order_roundtrip() {
+    if !nmrpipe_enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    for big in [false, true] {
+        let t = TempDir::new("bruk-order");
+        std::fs::write(
+            t.0.join("acqus"),
+            format!(
+                "##$TD= 256\n##$SW_h= 8000\n##$SFO1= 600.13\n##$O1= 2820.6\n##$BF1= 600.13\n\
+                 ##$NUC1= <1H>\n##$BYTORDA= {}\n##$DTYPA= 0\n##$DECIM= 1\n##$DSPFVS= 0\n##END=\n",
+                u8::from(big)
+            ),
+        )
+        .unwrap();
+        let samples: Vec<u8> = (1..=256i32)
+            .flat_map(|v| {
+                if big {
+                    v.to_be_bytes()
+                } else {
+                    v.to_le_bytes()
+                }
+            })
+            .collect();
+        std::fs::write(t.0.join("fid"), samples).unwrap();
+        let spec = spec_from_path(&t.0).unwrap();
+        let script = emit_fid_com(&spec);
+        assert!(!script.contains("-AMX"), "analog data has no filter flags");
+        run_fid_com(&t.0, &script);
+        let (h, data) = read_pipe(&t.0.join("test.fid"));
+        assert_eq!(h.dim_count(), 1);
+        let real: Vec<f32> = data[..128].to_vec();
+        let expected: Vec<f32> = (0..128).map(|k| (2 * k + 1) as f32).collect();
+        assert_eq!(real, expected, "big_endian={big}");
+    }
+}
