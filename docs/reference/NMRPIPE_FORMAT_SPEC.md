@@ -38,16 +38,16 @@ Derived from NMRPipe's `fdatap.h` (checked against `$NMRBASE/nmruser/fdatap.h` o
 | `FDDIMORDER4` | `27` | Dimension code stored in physical A |
 | `FDTRANSPOSED` | `221` | `1` if the data has been transposed (`TP`), else `0` |
 | `FDSIZE` | `99` | Number of points (real or complex) along physical X, whatever dimension is stored there |
-| `FDSPECNUM` | `219` | Number of 1D vectors along physical Y. For complex Y, real and imaginary rows are counted together (confirmed by `showhdr`'s predicted file size) |
-| `FDF3SIZE` | `15` | Size of **physical Z** (not of dimension code 3). Like `FDSPECNUM`, a complex Z counts its imaginary planes too |
-| `FDF4SIZE` | `32` | Size of **physical A** (not of dimension code 4). A complex A counts its imaginary cubes too |
+| `FDSPECNUM` | `219` | NMRPipe's count of 1D vectors along physical Y. **Depends on X's quadrature** (§4 sizing rule): stored rows (real and imaginary counted together) when X is complex or Y is real; **complex Y points** (half the stored rows) when X is real and Y complex |
+| `FDF3SIZE` | `15` | Size of **physical Z** (not of dimension code 3) in stored planes: a complex Z counts its imaginary planes too, whatever X's quadrature |
+| `FDF4SIZE` | `32` | Size of **physical A** (not of dimension code 4) in stored cubes: a complex A counts its imaginary cubes too, whatever X's quadrature |
 | `FDSLICECOUNT0` | `443` | Stream vector count, low part: total = `FDSLICECOUNT0 + MAX_NMR_SIZE * FDSLICECOUNT1` |
 | `FDSLICECOUNT1` | `446` | Stream vector count, high part (large data) |
 | `FDQUADFLAG` | `106` | Global quadrature flag (`1.0` = Real, `0.0` = Complex) |
 | `FD2DPHASE` | `256` | 2D acquisition mode (`0`=Magnitude, `1`=TPPI, `2`=States, `3`=Image, `4`=Array) |
 | `FDMAX` | `247` | Cached maximum of the real data |
 | `FDMIN` | `248` | Cached minimum of the real data |
-| `FDSCALEFLAG` | `250` | Non-zero if `FDMIN`/`FDMAX` are valid |
+| `FDSCALEFLAG` | `250` | Non-zero if `FDMIN`/`FDMAX` are valid. `bruk2pipe` sets it but writes the "unset" sentinel `FDMIN = 1e17`, `FDMAX = -1e17`: treat `FDMIN > FDMAX`, non-finite values or magnitudes ≥ `1e16` as no range |
 | `FDNOISE` | `153` | Estimated spectral noise level (if populated) |
 
 ### Per-Dimension Calibration & Size Indices
@@ -69,7 +69,7 @@ NMRPipe stores per-axis parameters by **dimension code**, not by physical axis. 
 | `NDP1` | First-order phase (deg) | `110` | `246` | `61` | `63` |
 | `NDLABEL` | 8-byte ASCII label (2 floats) | `16`–`17` | `18`–`19` | `20`–`21` | `22`–`23` |
 
-*(Note: sizes are **not** stored per dimension code. The stored size of physical X is `FDSIZE` (`99`), of Y `FDSPECNUM` (`219`), of Z `FDF3SIZE` (`15`) and of A `FDF4SIZE` (`32`), whichever dimensions are stored there. The Y, Z and A sizes count imaginary vectors/planes, so the complex point count on such an axis is half the stored value.)*
+*(Note: sizes are **not** stored per dimension code. The size of physical X is `FDSIZE` (`99`), of Y `FDSPECNUM` (`219`), of Z `FDF3SIZE` (`15`) and of A `FDF4SIZE` (`32`), whichever dimensions are stored there. `FDSIZE` counts points (complex points when X is complex). `FDF3SIZE` and `FDF4SIZE` count stored planes/cubes, so a complex Z or A has half that many complex points. `FDSPECNUM` counts stored rows, except when X is real and Y complex, where it counts complex Y points: see the sizing rule in §4.)*
 
 *(Note: `NDLABEL` stores 8 raw ASCII characters across two consecutive 32-bit slots—do NOT byte-swap ASCII label bytes when reading big-endian files.)*
 
@@ -97,7 +97,17 @@ For an axis with $N$ points (`NDSIZE`), sweep width $\text{SW}$ (`NDSW`, Hz), or
    - Row $y$ starts at byte offset `2048 + y * N_x * 4`.
 2. **Complex / Hypercomplex 2D Data:**
    - **X-axis complex (`NDQUADFLAG_X == 0`):** Each 1D X-vector is stored as **separated** blocks: $N_x$ real floats followed immediately by $N_x$ imaginary floats (`2 * N_x` floats per vector).
-   - **Y/Z/A-axis complex (`NDQUADFLAG_Y == 0`):** Vectors are **interleaved** (even Y-rows are real, odd Y-rows are imaginary). `FDSPECNUM` stores the total number of 1D vectors (real + imag combined).
+   - **Y/Z/A-axis complex (`NDQUADFLAG_Y == 0`):** Vectors are **interleaved** (even Y-rows are real, odd Y-rows are imaginary). How many rows `FDSPECNUM` describes follows the sizing rule below.
+   - **Sizing rule (verified against NMRPipe 12.6, `crates/spex-core/tests/data/nmrpipe/layout/`):** `FDSPECNUM` counts NMRPipe's Y vectors. When X is complex, or Y is real, one vector is one stored row: stored rows = `FDSPECNUM`. When **X is real and Y complex**, one vector is a real row plus its imaginary row: stored rows = `2 * FDSPECNUM`, and `FDSPECNUM` is the complex Y point count. `FDF3SIZE`/`FDF4SIZE` always count stored planes/cubes. So the data holds `FDSIZE * (X complex ? 2 : 1) * storedRows * FDF3SIZE * FDF4SIZE` floats.
+
+     | X | Y | `FDSPECNUM` | Stored Y rows |
+     | :--- | :--- | :--- | :--- |
+     | complex | complex | stored rows (2 per complex point) | `FDSPECNUM` |
+     | complex | real | points | `FDSPECNUM` |
+     | real | real | points | `FDSPECNUM` |
+     | **real** | **complex** | **complex points** | `2 * FDSPECNUM` |
+
+     Consequences: `FT -di` along X halves `FDSPECNUM` of complex-Y data; `TP` of real-X/complex-Y data gives complex X and doubles it back. `EXT -y1/-yn` counts the same units, so on real-X/complex-Y data `EXT -y1 k -yn k` cuts complex point `k` (two stored rows, `FDSPECNUM = 1`), while on complex-X data it cuts stored row `k`: one complex row of a FID is `EXT -y1 2k-1 -yn 2k`. `FT -di` of a single stored row of complex-Y data writes `FDSPECNUM = 0.5`, a complex Y with no imaginary row; `spex-core` rejects it. `FDSLICECOUNT0`, when NMRPipe sets it, counts the same vectors times the Z and A sizes.
 3. **Multi-File 3D/4D Templates:**
    - 3D plane files use 1-based printf masks such as `ft/test%03d.ft3` (`test001.ft3` .. `testNNN.ft3`), where each file contains a complete 512-float header + one 2D XY plane.
    - 4D cube files use two-index masks such as `ft/test%02d%03d.ft4`. The **first** field (`%02d`) indexes physical **A** and the second (`%03d`) indexes physical **Z**, both 1-based.

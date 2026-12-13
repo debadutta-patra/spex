@@ -16,7 +16,7 @@ pub mod wire;
 pub use axis::AxisCalibration;
 pub use error::CoreError;
 pub use fdata::{
-    ByteOrder, FDATA_BYTES, FDATA_FLOATS, FDFLTORDER_MAGIC, FdataHeader, PhysicalAxis,
+    ByteOrder, FDATA_BYTES, FDATA_FLOATS, FDFLTORDER_MAGIC, FdataHeader, PhysicalAxis, SizeReading,
 };
 pub use gdb::{GdbTable, GdbValue};
 pub use reader::{

@@ -10,8 +10,9 @@
 //!
 //! - A stored X vector is `FDSIZE` floats, or `2 * FDSIZE` when X is
 //!   complex: all real parts, then all imaginary parts (separated).
-//! - A stored plane is `FDSPECNUM` X vectors. A complex Y axis interleaves
-//!   them: even vectors are real, odd vectors imaginary.
+//! - A stored plane is `FDSPECNUM` X vectors, or `2 * FDSPECNUM` when X is
+//!   real and Y complex (NMRPipe then counts complex Y points). A complex Y
+//!   axis interleaves them: even vectors are real, odd vectors imaginary.
 //! - Planes are ordered Z inner, A outer. A complex Z or A axis interleaves
 //!   real and imaginary planes the same way.
 //!
@@ -26,7 +27,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::CoreError;
-use crate::fdata::{ByteOrder, FDATA_BYTES, FdataHeader, PhysicalAxis, dim_indices};
+use crate::fdata::{ByteOrder, FDATA_BYTES, FdataHeader, PhysicalAxis, SizeReading, dim_indices};
 
 /// Size and quadrature of one physical axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,8 +57,77 @@ pub struct DataLayout {
 }
 
 impl DataLayout {
-    /// Derives the layout from a header (sizes and `NDQUADFLAG`s).
+    /// Derives the layout from a header (sizes and `NDQUADFLAG`s) by
+    /// NMRPipe's sizing rule (`NMRPIPE_FORMAT_SPEC.md` §4).
     pub fn from_header(h: &FdataHeader) -> Result<Self, CoreError> {
+        Self::from_header_as(h, SizeReading::Nmrpipe)
+    }
+
+    /// The layout of a single file holding `file_bytes` bytes (header
+    /// included). The header is read by NMRPipe's rule; if the data does not
+    /// fit that, the [`SizeReading::StoredRows`] reading is tried. With
+    /// `one_plane_of_set`, a 3D/4D file holding a single stored plane also
+    /// fits. Returns the layout and the number of stored planes in the file,
+    /// or an error naming every candidate layout.
+    pub fn fit_single_file(
+        h: &FdataHeader,
+        file_bytes: usize,
+        one_plane_of_set: bool,
+    ) -> Result<(Self, usize), CoreError> {
+        let data = file_bytes.saturating_sub(FDATA_BYTES);
+        let mut tried: Vec<String> = Vec::new();
+        for reading in [SizeReading::Nmrpipe, SizeReading::StoredRows] {
+            if reading == SizeReading::StoredRows && !h.specnum_counts_y_points() {
+                break; // both readings agree
+            }
+            let name = match reading {
+                SizeReading::Nmrpipe => "NMRPipe's sizing",
+                SizeReading::StoredRows => "FDSPECNUM as stored rows",
+            };
+            let layout = match Self::from_header_as(h, reading) {
+                Ok(l) => l,
+                Err(e) => {
+                    tried.push(format!("{name}: {e}"));
+                    continue;
+                }
+            };
+            let pb = layout.plane_bytes();
+            let planes = data / pb;
+            let full = planes == layout.plane_count();
+            let one = one_plane_of_set && planes == 1 && layout.dims >= 3;
+            if file_bytes >= FDATA_BYTES && data.is_multiple_of(pb) && (full || one) {
+                return Ok((layout, planes));
+            }
+            tried.push(format!(
+                "{name}: {} = {} bytes",
+                layout.describe(),
+                layout.single_file_bytes()
+            ));
+        }
+        Err(CoreError::InvalidHeader(format!(
+            "the file has {file_bytes} bytes, which fits no layout the header allows ({})",
+            tried.join("; ")
+        )))
+    }
+
+    /// A short description, e.g. `X 64 real x Y 16 complex (32 stored)`.
+    pub fn describe(&self) -> String {
+        let names = ["X", "Y", "Z", "A"];
+        let mut parts = Vec::new();
+        for (k, a) in self.axes.iter().take(self.dims).enumerate() {
+            let quad = if a.complex { "complex" } else { "real" };
+            let stored = if a.complex && k > 0 {
+                format!(" ({} stored)", a.stored())
+            } else {
+                String::new()
+            };
+            parts.push(format!("{} {} {quad}{stored}", names[k], a.points));
+        }
+        parts.join(" x ")
+    }
+
+    /// Derives the layout from a header, reading its Y size as `reading`.
+    pub fn from_header_as(h: &FdataHeader, reading: SizeReading) -> Result<Self, CoreError> {
         let dims = h.dim_count();
         let mut axes = [AxisLayout {
             points: 1,
@@ -69,7 +139,7 @@ impl DataLayout {
                 .expect("dim_code validated the code")
                 .quad_flag;
             let complex = h.get(quad) == 0.0;
-            let stored = h.stored_size(axis);
+            let stored = h.stored_size_as(axis, reading);
             if stored == 0 {
                 return Err(CoreError::InvalidHeader(format!(
                     "physical {axis:?} axis has zero points"
@@ -78,7 +148,8 @@ impl DataLayout {
             let points = if complex && axis != PhysicalAxis::X {
                 if !stored.is_multiple_of(2) {
                     return Err(CoreError::InvalidHeader(format!(
-                        "complex {axis:?} axis has an odd vector count {stored}"
+                        "complex {axis:?} axis has an odd stored vector count {stored} \
+                         (a real vector without its imaginary partner)"
                     )));
                 }
                 stored / 2
@@ -547,14 +618,7 @@ impl MemorySpectrum {
     /// A single file: the header followed by every stored plane.
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, CoreError> {
         let header = FdataHeader::parse(&bytes)?;
-        let layout = DataLayout::from_header(&header)?;
-        if bytes.len() != layout.single_file_bytes() {
-            return Err(CoreError::InvalidHeader(format!(
-                "the header describes {} bytes, got {}",
-                layout.single_file_bytes(),
-                bytes.len()
-            )));
-        }
+        let (layout, _) = DataLayout::fit_single_file(&header, bytes.len(), false)?;
         Ok(Self {
             header,
             layout,
@@ -811,6 +875,44 @@ mod tests {
         let mut bytes = synthetic(ByteOrder::Little, [false; 4], [2, 2, 2, 2]);
         bytes.pop();
         assert!(MemorySpectrum::from_bytes(bytes).is_err());
+    }
+
+    #[test]
+    fn real_x_complex_y_follows_nmrpipes_sizing() {
+        use crate::fdata::FDSPECNUM;
+        // Real X, complex Y: FDSPECNUM holds complex Y points.
+        let bytes = synthetic(ByteOrder::Little, [false, true, false, false], [4, 3, 1, 1]);
+        let h = FdataHeader::parse(&bytes).unwrap();
+        assert_eq!(h.get(FDSPECNUM), 3.0);
+        let s = MemorySpectrum::from_bytes(bytes.clone()).unwrap();
+        assert_eq!((s.layout().points(1), s.layout().axes[1].stored()), (3, 6));
+        // Y point 2: real row 4, imaginary row 5.
+        let y = s.read_slice_1d(1, [1, 0, 0, 0], true).unwrap();
+        assert_eq!((y.real[2], y.imag.unwrap()[2]), (41.0, 51.0));
+
+        // A file written with FDSPECNUM as stored rows still fits that reading.
+        let mut old = bytes.clone();
+        old[FDSPECNUM * 4..FDSPECNUM * 4 + 4].copy_from_slice(&6f32.to_le_bytes());
+        let mut padded = old.clone();
+        padded.extend(std::iter::repeat_n(0u8, 6 * 4 * 4));
+        let s = MemorySpectrum::from_bytes(old).unwrap();
+        assert_eq!(s.layout().points(1), 3);
+        // ...and a file that fits neither names both layouts.
+        padded.truncate(padded.len() - 4);
+        let err = MemorySpectrum::from_bytes(padded).unwrap_err().to_string();
+        assert!(
+            err.contains("NMRPipe's sizing: X 4 real x Y 6 complex (12 stored)"),
+            "{err}"
+        );
+        assert!(
+            err.contains("FDSPECNUM as stored rows: X 4 real x Y 3 complex (6 stored)"),
+            "{err}"
+        );
+
+        // One complex row (FDSPECNUM 1) is two stored rows.
+        let one = synthetic(ByteOrder::Big, [false, true, false, false], [5, 1, 1, 1]);
+        let s = MemorySpectrum::from_bytes(one).unwrap();
+        assert_eq!((s.layout().points(1), s.header().specnum()), (1, 1));
     }
 
     #[test]

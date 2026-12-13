@@ -233,6 +233,192 @@ fn four_d_stream_and_02d03d_files_agree() {
     assert_eq!(a_s.imag.unwrap()[1], word(3 * 6 + 2, 0));
 }
 
+/// `layout/`: every X/Y quadrature, before and after `TP`, `EXT` rows, and
+/// 3D/4D data with real X, as (file, points X..A, complex X..A).
+const LAYOUT_CASES: &[(&str, [usize; 4], [bool; 4])] = &[
+    ("layout/fid.fid", [16, 8, 1, 1], [true, true, false, false]),
+    ("layout/cc.ft2", [16, 8, 1, 1], [true, true, false, false]),
+    ("layout/rc.ft2", [16, 8, 1, 1], [false, true, false, false]),
+    ("layout/cr.ft2", [16, 8, 1, 1], [true, false, false, false]),
+    ("layout/rr.ft2", [16, 8, 1, 1], [false, false, false, false]),
+    (
+        "layout/cc_tp.ft2",
+        [8, 16, 1, 1],
+        [true, true, false, false],
+    ),
+    (
+        "layout/rc_tp.ft2",
+        [8, 16, 1, 1],
+        [true, false, false, false],
+    ),
+    (
+        "layout/cr_tp.ft2",
+        [8, 16, 1, 1],
+        [false, true, false, false],
+    ),
+    (
+        "layout/rr_tp.ft2",
+        [8, 16, 1, 1],
+        [false, false, false, false],
+    ),
+    (
+        "layout/rc_row1.ft2",
+        [16, 1, 1, 1],
+        [false, true, false, false],
+    ),
+    (
+        "layout/rc_row3.ft2",
+        [16, 1, 1, 1],
+        [false, true, false, false],
+    ),
+    (
+        "layout/rc_rows2_5.ft2",
+        [16, 4, 1, 1],
+        [false, true, false, false],
+    ),
+    (
+        "layout/fid_row3_di.ft2",
+        [16, 1, 1, 1],
+        [false, true, false, false],
+    ),
+    ("layout/rcc.ft3", [8, 2, 2, 1], [false, true, true, false]),
+    (
+        "layout/rcc/t%03d.ft3",
+        [8, 2, 2, 1],
+        [false, true, true, false],
+    ),
+    ("layout/rrc.ft3", [8, 8, 8, 1], [false, false, true, false]),
+    (
+        "cube/zcplx/t%03d.ft3",
+        [8, 8, 8, 1],
+        [false, false, true, false],
+    ),
+    ("layout/rccc.ft4", [4, 2, 3, 2], [false, true, true, true]),
+];
+
+#[test]
+fn every_quadrature_reads_with_nmrpipes_sizing() {
+    for &(file, points, complex) in LAYOUT_CASES {
+        let s = open(file);
+        let lay = s.layout();
+        let got: Vec<_> = (0..4).map(|k| lay.points(k)).collect();
+        let quad: Vec<_> = lay.axes.iter().map(|a| a.complex).collect();
+        assert_eq!(
+            (got.as_slice(), quad.as_slice()),
+            (&points[..], &complex[..]),
+            "{file}"
+        );
+        for (k, axis) in PhysicalAxis::ALL.into_iter().enumerate().take(lay.dims) {
+            assert_eq!(s.axis(axis).unwrap().size, points[k], "{file} axis {k}");
+        }
+    }
+    // FT -di of a single stored FID vector: NMRPipe writes FDSPECNUM 0.5,
+    // a complex Y axis with one stored row. Rejected, naming the layouts.
+    let err = Spectrum::open(data_dir().join("layout/fid_vec5_di.ft2"))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("odd stored vector count 1"), "{err}");
+    assert!(err.contains("FDSPECNUM as stored rows"), "{err}");
+}
+
+/// Stored row `r` of stored plane 0 of a single file (or a set's first file).
+fn raw_row(path: &Path, r: usize, width: usize) -> Vec<f32> {
+    let raw = std::fs::read(path).unwrap();
+    let at = FDATA_BYTES + r * width * 4;
+    let (words, _) = raw[at..at + width * 4].as_chunks::<4>();
+    words.iter().map(|b| f32::from_le_bytes(*b)).collect()
+}
+
+/// Complex Y point `k` of plane 0 through `SpectrumReader`: the real row (X
+/// slice) and the imaginary row (assembled from Y slices).
+fn complex_row(s: &Spectrum, k: usize) -> (Vec<f32>, Vec<f32>) {
+    let re = s.read_slice_1d(0, [0, k, 0, 0], true).unwrap();
+    assert!(re.imag.is_none(), "X is real");
+    let im = (0..s.layout().points(0))
+        .map(|x| {
+            s.read_slice_1d(1, [x, 0, 0, 0], true)
+                .unwrap()
+                .imag
+                .unwrap()[k]
+        })
+        .collect();
+    (re.real, im)
+}
+
+#[test]
+fn real_x_complex_y_rows_match_plain_layout_arithmetic() {
+    let mut checked = 0;
+    for &(file, points, complex) in LAYOUT_CASES {
+        if complex[0] || !complex[1] {
+            continue;
+        }
+        let s = open(file);
+        let first = s.plane_file(0);
+        for k in 0..points[1] {
+            let (re, im) = complex_row(&s, k);
+            assert_eq!(re, raw_row(&first, 2 * k, points[0]), "{file} real row {k}");
+            assert_eq!(
+                im,
+                raw_row(&first, 2 * k + 1, points[0]),
+                "{file} imag row {k}"
+            );
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 9);
+
+    // EXT counts complex Y points when X is real: row 3 is point 2.
+    let rc = open("layout/rc.ft2");
+    let row = |f: &str, k| complex_row(&open(f), k);
+    assert_eq!(row("layout/rc_row3.ft2", 0), complex_row(&rc, 2));
+    assert_eq!(row("layout/rc_row1.ft2", 0), complex_row(&rc, 0));
+    for k in 0..4 {
+        assert_eq!(row("layout/rc_rows2_5.ft2", k), complex_row(&rc, k + 1));
+    }
+    // A complex FID row (stored rows 5-6) through FT -di equals point 2 of
+    // the full FT -di plane: the path single-row trial jobs take.
+    let (re, im) = row("layout/fid_row3_di.ft2", 0);
+    let (want_re, want_im) = complex_row(&rc, 2);
+    assert_close(&re, &want_re, "fid_row3_di real");
+    assert_close(&im, &want_im, "fid_row3_di imag");
+
+    // TP of real-X/complex-Y swaps into complex-X/real-Y and back.
+    let (cr, cr_tp) = (open("layout/cr.ft2"), open("layout/cr_tp.ft2"));
+    for k in [0, 5, 15] {
+        let (re, im) = complex_row(&cr_tp, k);
+        let col = cr.read_slice_1d(1, [k, 0, 0, 0], false).unwrap().real;
+        assert_eq!(re, col, "cr_tp real row {k}");
+        let col_im: Vec<f32> = (0..8)
+            .map(|y| {
+                cr.read_slice_1d(0, [0, y, 0, 0], true)
+                    .unwrap()
+                    .imag
+                    .unwrap()[k]
+            })
+            .collect();
+        assert_eq!(im, col_im, "cr_tp imag row {k}");
+    }
+}
+
+#[test]
+fn real_x_streams_and_sets_agree() {
+    let (stream, multi) = (open("layout/rcc.ft3"), open("layout/rcc/t%03d.ft3"));
+    assert_eq!(cube_values(&stream), cube_values(&multi));
+    let zc = open("cube/zcplx/t%03d.ft3");
+    assert_eq!(cube_values(&open("layout/rrc.ft3")), cube_values(&zc));
+    // The 4D FT -di stream holds every stored vector of the FID's X FT.
+    let d4 = open("layout/rccc.ft4");
+    let fid = open("d4/stream.fid");
+    let lay = d4.layout();
+    for (y, z, a) in [(0, 0, 0), (1, 2, 1), (0, 1, 1)] {
+        let src = fid.read_slice_1d(0, [0, y, z, a], true).unwrap();
+        let (re, _) = nmr_ft(&src.real, src.imag.as_ref().unwrap()).unwrap();
+        let got = d4.read_slice_1d(0, [0, y, z, a], true).unwrap();
+        assert_eq!(got.real.len(), lay.points(0));
+        assert_close(&got.real, &re, "4D FT -di");
+    }
+}
+
 #[test]
 fn live_nmrpipe_regenerates_the_references() {
     if std::env::var("SPEX_NMRPIPE").as_deref() != Ok("1") {

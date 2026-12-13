@@ -70,20 +70,7 @@ impl Spectrum {
         // is mapped could still fault; NMRPipe itself writes new files.
         let mmap = unsafe { Mmap::map(&file)? };
         let header = FdataHeader::parse(&mmap)?;
-        let layout = DataLayout::from_header(&header)?;
-        let data = mmap.len() - FDATA_BYTES;
-        let pb = layout.plane_bytes();
-        let planes = data / pb;
-        let full = planes == layout.plane_count();
-        let one_plane_of_set = planes == 1 && layout.dims >= 3;
-        if !data.is_multiple_of(pb) || !(full || one_plane_of_set) {
-            return Err(CoreError::InvalidHeader(format!(
-                "the header describes {} bytes ({} planes of {pb} bytes), file has {}",
-                layout.single_file_bytes(),
-                layout.plane_count(),
-                mmap.len()
-            )));
-        }
+        let (layout, planes) = DataLayout::fit_single_file(&header, mmap.len(), true)?;
         Ok(Self {
             path,
             header,
@@ -152,19 +139,23 @@ impl Spectrum {
         }
     }
 
-    /// Calibration of a physical axis.
+    /// Calibration of a physical axis. Its size is the layout's point count,
+    /// which differs from the header's own reading only for a file that fits
+    /// [`crate::fdata::SizeReading::StoredRows`] alone.
     pub fn axis(&self, axis: PhysicalAxis) -> Result<AxisCalibration, CoreError> {
-        self.header.axis(axis)
+        let mut cal = self.header.axis(axis)?;
+        cal.size = self.layout.points(axis.index());
+        Ok(cal)
     }
 
     /// Calibration of physical X.
     pub fn x_axis(&self) -> Result<AxisCalibration, CoreError> {
-        self.header.axis(PhysicalAxis::X)
+        self.axis(PhysicalAxis::X)
     }
 
     /// Calibration of physical Y.
     pub fn y_axis(&self) -> Result<AxisCalibration, CoreError> {
-        self.header.axis(PhysicalAxis::Y)
+        self.axis(PhysicalAxis::Y)
     }
 
     /// Reads the plane of a real 2D file. Kept from Phase 0 for its callers:
