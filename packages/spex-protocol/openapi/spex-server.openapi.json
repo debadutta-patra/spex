@@ -1,0 +1,349 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "spex API",
+    "description": "HTTP API of the spex 64-bit NMRPipe GUI. Spectral data endpoints return raw little-endian f32 bytes (application/octet-stream); everything else is JSON.",
+    "license": {
+      "name": "MIT OR Apache-2.0",
+      "identifier": "MIT OR Apache-2.0"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Report that the server is up, and its version.",
+        "operationId": "health",
+        "responses": {
+          "200": {
+            "description": "Server is up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/spectra/open": {
+      "post": {
+        "tags": [
+          "spectra"
+        ],
+        "summary": "Open an NMRPipe file inside the server's workspace roots.",
+        "operationId": "open_spectrum",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenSpectrumRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Spectrum opened",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpectrumMetadata"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "File not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a readable NMRPipe file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/spectra/{id}": {
+      "get": {
+        "tags": [
+          "spectra"
+        ],
+        "summary": "Metadata of an open spectrum.",
+        "operationId": "get_spectrum",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Spectrum id from `POST /spectra/open`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spectrum metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpectrumMetadata"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/spectra/{id}/plane": {
+      "get": {
+        "tags": [
+          "spectra"
+        ],
+        "summary": "The 2D plane of a real 2D spectrum as raw little-endian `f32` bytes,\nrow-major (Y-outer, X-inner).",
+        "operationId": "get_plane",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Spectrum id from `POST /spectra/open`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Plane values",
+            "headers": {
+              "X-Dim-X": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Points per row"
+              },
+              "X-Dim-Y": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Number of rows"
+              },
+              "X-Dtype": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Always `float32-le`"
+              },
+              "X-Noise-Mad": {
+                "schema": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "description": "Scaled MAD noise estimate"
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a real 2D spectrum",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AxisMetadata": {
+        "type": "object",
+        "description": "Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3).",
+        "required": [
+          "label",
+          "size",
+          "swHz",
+          "origHz",
+          "obsMhz"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Nucleus label, e.g. `HN`."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Points along the axis.",
+            "minimum": 0
+          },
+          "swHz": {
+            "type": "number",
+            "format": "double",
+            "description": "Sweep width (Hz)."
+          },
+          "origHz": {
+            "type": "number",
+            "format": "double",
+            "description": "Frequency of the last point (Hz)."
+          },
+          "obsMhz": {
+            "type": "number",
+            "format": "double",
+            "description": "Observe frequency (MHz)."
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "description": "JSON error body.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "description": "Liveness check returned by `GET /api/v1/health`.",
+        "required": [
+          "status",
+          "version"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Always `\"ok\"` when the server is answering."
+          },
+          "version": {
+            "type": "string",
+            "description": "`spex-server` crate version."
+          }
+        }
+      },
+      "OpenSpectrumRequest": {
+        "type": "object",
+        "description": "Request body of `POST /api/v1/spectra/open`.",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "File path, relative to the server's first workspace root or absolute\ninside one of its roots."
+          }
+        }
+      },
+      "SpectrumMetadata": {
+        "type": "object",
+        "description": "An open spectrum.",
+        "required": [
+          "id",
+          "path",
+          "dims",
+          "axes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Session-scoped id used by the other spectrum routes."
+          },
+          "path": {
+            "type": "string",
+            "description": "Path as the client should display it."
+          },
+          "dims": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of dimensions.",
+            "minimum": 0
+          },
+          "axes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AxisMetadata"
+            },
+            "description": "Physical axes in storage order: X first, then Y."
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "system",
+      "description": "Server status and metadata"
+    },
+    {
+      "name": "spectra",
+      "description": "Open spectra and read their data"
+    }
+  ]
+}

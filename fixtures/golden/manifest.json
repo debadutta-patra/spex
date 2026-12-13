@@ -1,0 +1,285 @@
+{
+  "generator_version": "0.2.0",
+  "fixtures": {
+    "1d_real": {
+      "file": "1d_real.ft1",
+      "sha256": "730b38ebd5af81c61a7788b922c051ee8fe7401fbf165217bafa369bb8bdd605",
+      "dims": 1,
+      "endian": "le",
+      "shape": [
+        512
+      ],
+      "x_ppm_bounds": [
+        15.304409044706981,
+        2.0
+      ],
+      "peak_at_128": 99.81645202636719,
+      "nmrpipe": {
+        "dims": 1,
+        "quad": "Real",
+        "mode_2d": null,
+        "swapped": false,
+        "order": [
+          2
+        ],
+        "file_count": 1,
+        "scale_valid": true,
+        "min": -45.633724212646484,
+        "max": 99.81645202636719,
+        "axes": [
+          {
+            "size": 512,
+            "sw_hz": 8000.0,
+            "obs_mhz": 600.13,
+            "orig_hz": 1200.26,
+            "label": "1H",
+            "mode": "Real",
+            "domain": "Freq"
+          }
+        ]
+      }
+    },
+    "2d_real": {
+      "file": "2d_real.ft2",
+      "sha256": "3904759f12c69533a7e036672fdee314d2c99291c229f4c0eeae047d16aa6e68",
+      "dims": 2,
+      "endian": "le",
+      "shape": [
+        64,
+        128
+      ],
+      "x_ppm_bounds": [
+        11.952157774361664,
+        6.0
+      ],
+      "y_ppm_bounds": [
+        134.13788850518006,
+        105.0
+      ],
+      "sample_points": {
+        "16_32": 119.654541015625,
+        "32_64": 94.55963897705078,
+        "48_96": -75.3450698852539
+      },
+      "nmrpipe": {
+        "dims": 2,
+        "quad": "Real",
+        "mode_2d": "States",
+        "swapped": false,
+        "order": [
+          2,
+          1
+        ],
+        "file_count": 1,
+        "scale_valid": true,
+        "min": -75.3450698852539,
+        "max": 119.654541015625,
+        "axes": [
+          {
+            "size": 128,
+            "sw_hz": 4800.0,
+            "obs_mhz": 800.13,
+            "orig_hz": 4800.78,
+            "label": "HN",
+            "mode": "Real",
+            "domain": "Freq"
+          },
+          {
+            "size": 64,
+            "sw_hz": 2400.0,
+            "obs_mhz": 81.08,
+            "orig_hz": 8513.4,
+            "label": "N15",
+            "mode": "Real",
+            "domain": "Freq"
+          }
+        ]
+      }
+    },
+    "2d_real_be": {
+      "file": "2d_real_be.ft2",
+      "sha256": "64b4349adbd6fcbb385ce90a399e1abd88f7304068765869c0354ddf6ba72eef",
+      "dims": 2,
+      "endian": "be",
+      "shape": [
+        64,
+        128
+      ],
+      "x_ppm_bounds": [
+        11.952157774361664,
+        6.0
+      ],
+      "y_ppm_bounds": [
+        134.13788850518006,
+        105.0
+      ],
+      "sample_points": {
+        "16_32": 119.654541015625,
+        "32_64": 94.55963897705078,
+        "48_96": -75.3450698852539
+      },
+      "nmrpipe": {
+        "dims": 2,
+        "quad": "Real",
+        "mode_2d": "States",
+        "swapped": true,
+        "order": [
+          2,
+          1
+        ],
+        "file_count": 1,
+        "scale_valid": true,
+        "min": -75.3450698852539,
+        "max": 119.654541015625,
+        "axes": [
+          {
+            "size": 128,
+            "sw_hz": 4800.0,
+            "obs_mhz": 800.13,
+            "orig_hz": 4800.78,
+            "label": "HN",
+            "mode": "Real",
+            "domain": "Freq"
+          },
+          {
+            "size": 64,
+            "sw_hz": 2400.0,
+            "obs_mhz": 81.08,
+            "orig_hz": 8513.4,
+            "label": "N15",
+            "mode": "Real",
+            "domain": "Freq"
+          }
+        ]
+      }
+    },
+    "2d_hypercomplex": {
+      "file": "2d_hypercomplex.fid",
+      "sha256": "24a5367ab8e16cb20b18ccdafebd97d3bad627dc2dcfe1c239d3e0792ddf826d",
+      "dims": 2,
+      "quad_x": "complex",
+      "quad_y": "complex",
+      "nx_complex_pairs": 64,
+      "ny_vectors": 32,
+      "row0_re0": 0.8191520571708679,
+      "row0_im0": 0.5735764503479004,
+      "nmrpipe": {
+        "dims": 2,
+        "quad": "Complex",
+        "mode_2d": "States",
+        "swapped": false,
+        "order": [
+          2,
+          1
+        ],
+        "file_count": 1,
+        "scale_valid": false,
+        "min": null,
+        "max": null,
+        "axes": [
+          {
+            "size": 64,
+            "sw_hz": 8000.0,
+            "obs_mhz": 600.13,
+            "orig_hz": 2800.0,
+            "label": "1H",
+            "mode": "Complex",
+            "domain": "Time"
+          },
+          {
+            "size": 32,
+            "sw_hz": 2000.0,
+            "obs_mhz": 60.81,
+            "orig_hz": 6081.0,
+            "label": "15N",
+            "mode": "Complex",
+            "domain": "Time"
+          }
+        ]
+      }
+    },
+    "cube3d": {
+      "template": "cube3d/test%03d.ft3",
+      "dims": 3,
+      "shape": [
+        8,
+        32,
+        64
+      ],
+      "file_count": 8,
+      "plane_sha256": [
+        "a4700b25048f225dbad40a22de4d9168a0380787e1fd81eda50bbf61e92e0e17",
+        "f72ce84024456d274e8f46f03776acdfeff670fe8caca76430d26718518cc792",
+        "d43842ec8a72994c75fd8a3fc5dda1269a93d206c92c463f436e484436b1a0fd",
+        "c2f930b74662401b45e2772852efcc8df3101c1da4ac18385af4600c2c9a27f5",
+        "e675ecb95a13033d492b6c1cca35906fa8367891a91e1268052715a9bcb3a6e4",
+        "80a6be853b122052ca9750e838b340a822f4f269c20003e70260941d6ee266e7",
+        "186c48b4dbec33e45da6b2ac2de45f4f947951eb8a0b7704cbe4d7acc6f25987",
+        "dac75b64c3b53bb99f2139629d893f13b2f3cb17e11b027a43e4864b53787f97"
+      ],
+      "known_voxels": {
+        "2_10_20": 150.06800842285156,
+        "5_22_44": 109.71778106689453
+      },
+      "nmrpipe": {
+        "dims": 3,
+        "quad": "Real",
+        "mode_2d": "States",
+        "swapped": false,
+        "order": [
+          2,
+          1,
+          3
+        ],
+        "file_count": 8,
+        "scale_valid": true,
+        "min": -0.9974216818809509,
+        "max": 150.06800842285156,
+        "axes": [
+          {
+            "size": 64,
+            "sw_hz": 4000.0,
+            "obs_mhz": 800.13,
+            "orig_hz": 5200.0,
+            "label": "HN",
+            "mode": "Real",
+            "domain": "Freq"
+          },
+          {
+            "size": 32,
+            "sw_hz": 12000.0,
+            "obs_mhz": 201.19,
+            "orig_hz": 2011.9,
+            "label": "C13",
+            "mode": "Real",
+            "domain": "Freq"
+          },
+          {
+            "size": 8,
+            "sw_hz": 2400.0,
+            "obs_mhz": 81.08,
+            "orig_hz": 8513.4,
+            "label": "N15",
+            "mode": "Real",
+            "domain": "Freq"
+          }
+        ]
+      }
+    },
+    "peaks_tab": {
+      "file": "peaks.tab",
+      "sha256": "8ad32f9194a0a8f90a443a9ca96ba74db21fc5460d33fd04153a55f247c91e12",
+      "rows": 3
+    },
+    "nmrproc_com": {
+      "file": "nmrproc.com",
+      "sha256": "0c9c102726a7fc0bf7e0c1644156bd029c94f2c6ac93078de7db9ff6bbc98351"
+    },
+    "bruker_2d": {
+      "dir": "bruker_2d",
+      "td_x": 256,
+      "td_y": 32,
+      "fn_mode": 6
+    }
+  }
+}

@@ -1,0 +1,43 @@
+# Rust / Cargo
+/target
+**/target
+Cargo.lock.bak
+**/*.rs.bk
+
+# Node / pnpm / Vite
+node_modules/
+**/node_modules/
+# Build output (apps/desktop/src-tauri/build.rs recreates the desktop dist/ dir)
+dist/
+**/dist/
+.vite/
+.turbo/
+*.tsbuildinfo
+
+# Tauri / WebView / Playwright
+apps/desktop/src-tauri/gen/
+playwright-report/
+test-results/
+blob-report/
+
+# Generated bindings (re-generated in CI/build, or track selectively)
+# Keep generated protocol bindings tracked if desired; uncomment below to ignore:
+# packages/spex-protocol/src/generated/
+
+# Atomic nmrPipe staging artifacts
+**/*.tmp
+**/*.spex-stage
+
+# Python venvs / caches (fixture generator)
+__pycache__/
+*.pyc
+.venv/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/*.log
+.idea/
+*.swp
+.env
+.env.local

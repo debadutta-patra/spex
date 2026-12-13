@@ -1,0 +1,57 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/spex-core",
+    "crates/spex-conv",
+    "crates/spex-runner",
+    "crates/spex-server",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95.0"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# Internal crates
+spex-core = { path = "crates/spex-core" }
+spex-conv = { path = "crates/spex-conv" }
+spex-runner = { path = "crates/spex-runner" }
+spex-server = { path = "crates/spex-server" }
+
+# Core / Serialization / Errors
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+bytes = "1"
+lru = "0.12"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Binary I/O & Numerical DSP
+memmap2 = "0.9"
+rustfft = "6"
+wasm-bindgen = "0.2"
+
+# Async & Server
+tokio = { version = "1", features = ["full"] }
+axum = { version = "0.8.9", features = ["ws"] }
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+utoipa = { version = "6", features = ["axum_extras", "preserve_order"] }
+utoipa-axum = "0.3"
+
+# Test-only HTTP helpers
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+# Desktop (Tauri v2 + Specta)
+tauri = { version = "2.13", features = [] }
+tauri-build = { version = "2.8", features = [] }
+tauri-plugin-dialog = "2.9"
+tauri-plugin-opener = "2.7"
+notify = "8"
+specta = { version = "=2.0.0-rc.29", features = ["derive", "function"] }
+specta-typescript = "=0.0.16"
+tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }

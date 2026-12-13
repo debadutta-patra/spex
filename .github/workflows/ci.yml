@@ -1,0 +1,99 @@
+name: spex CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust & WASM Gates
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Tauri Linux system dependencies
+        # Same list as docs/specs/P0_BOOTSTRAP.md (Ubuntu 24.04 ships the ayatana indicator).
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Install pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Format Check
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test Workspace
+        run: cargo test --locked --workspace
+      - name: WASM Target Check (spex-core)
+        run: cargo check --locked -p spex-core --target wasm32-unknown-unknown --no-default-features
+
+  fixtures:
+    name: Golden Fixtures Are Reproducible
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Regenerate fixtures with the pinned NumPy
+        run: |
+          python3 -m pip install --quiet -r fixtures/golden/requirements.txt
+          python3 fixtures/golden/generate_fixtures.py
+      - name: Committed fixtures must match a fresh generation
+        run: |
+          git diff --exit-code -- fixtures/golden
+          test -z "$(git status --porcelain -- fixtures/golden)"
+      # NMRPipe cannot be installed on hosted runners; run
+      # `pnpm verify:fixtures` locally against a 64-bit NMRPipe instead.
+
+  frontend:
+    name: TypeScript Gates
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4 # version comes from "packageManager" in package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: pnpm run lint
+      - run: pnpm run test
+
+  e2e:
+    name: Playwright WebGL2 Smoke (SwiftShader)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Build spex-server
+        # Only the server is needed here, so no Tauri/WebKit system packages.
+        run: cargo build --locked -p spex-server
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium (headless shell)
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Run Playwright
+        # CI=true selects the SwiftShader backend (playwright.config.ts).
+        run: pnpm run test:e2e
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

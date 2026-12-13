@@ -1,0 +1,228 @@
+# spex — System & Module Architecture
+
+This document defines the exact internal architecture, interfaces, wire protocols, and rendering pipeline for **spex** (64-bit NMRPipe GUI & Web Platform, Phases 1–3).
+
+---
+
+## 1. High-Level Data Flow
+
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│                     Shared Frontend (TypeScript)                        │
+│  ┌──────────────────────────────┐   ┌────────────────────────────────┐  │
+│  │      packages/spex-ui        │   │      packages/spex-canvas      │  │
+│  │  React + Zustand (Cold)      │──▶│  WebGL2 R32F + 2D HUD Canvas   │  │
+│  │  Imperative EventBus (Hot)   │   │  WASM 1D Phasing + SVG/PDF Exp │  │
+│  └──────────────┬───────────────┘   └────────────────────────────────┘  │
+│                 │                                                       │
+│  ┌──────────────▼────────────────────────────────────────────────────┐  │
+│  │                   packages/spex-protocol                          │  │
+│  │              SpectrumDataProvider + BinaryFrameCodec              │  │
+│  └──────────────┬──────────────────────────────────┬─────────────────┘  │
+└─────────────────┼──────────────────────────────────┼────────────────────┘
+                  │ Tauri IPC (ArrayBuffer)          │ HTTP Binary + WS
+┌─────────────────▼──────────────┐    ┌──────────────▼────────────────────┐
+│  apps/desktop/src-tauri        │    │  crates/spex-server (Axum)        │
+│  tauri::ipc::Response + specta │    │  utoipa-axum + PathSandbox        │
+└─────────────────┬──────────────┘    └──────────────┬────────────────────┘
+                  └───────────────┬──────────────────┘
+                                  ▼
+┌─────────────────────────────────────────────────────────────────────────┐
+│                        Shared Rust Core Crates                          │
+│  ┌──────────────────┐   ┌──────────────────┐   ┌─────────────────────┐  │
+│  │ crates/spex-core │   │ crates/spex-conv │   │ crates/spex-runner  │  │
+│  │ FDATA, mmap,     │   │ Bruker, Varian,  │   │ 64-bit nmrPipe CLI, │  │
+│  │ GDB, DSP, Quant  │   │ Delta -> fid.com │   │ .com AST, Atomic IO │  │
+│  └──────────────────┘   └──────────────────┘   └─────────────────────┘  │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 2. Rust Backend Crates (`crates/`)
+
+### 2.1 `crates/spex-core`
+
+Pure 64-bit library with feature flag `native-io` (enabled by default for `std::fs` and `memmap2`). With `--no-default-features`, it compiles to `wasm32-unknown-unknown` for client-side phasing and parsing in the browser.
+
+#### Submodules
+- **`fdata`**: Parses/writes the 512-float (2,048-byte) `FDATA` header, detects byte order via `FDFLTORDER` (`2.345`), and maps logical axes (`FDDIMORDER`) to physical storage axes.
+- **`axis`**: Exact conversions between `pts`, `Hz`, `ppm`, and `sec`; header origin mutation for interactive chemical-shift calibration.
+- **`storage`** (`#[cfg(feature = "native-io")]`):
+  - Single-file `mmap` reader (`memmap2::Mmap`) for 1D, 2D, and single-file 3D/4D streams.
+  - Multi-file template reader supporting `%03d` (3D) and `%02d%03d` (4D) filemasks with bounded LRU file-handle caching.
+  - Hypercomplex unpacking (separated real/imag along X; interleaved real/imag along Y/Z/A).
+  - Arbitrary axis permutation (`XY`, `XZ`, `YZ`, etc.) and cropped sub-region extraction.
+- **`dsp`**:
+  - In-memory 1D FFT (`rustfft`).
+  - On-the-fly Hilbert transform with optional temporary zero-fill (`-zfht`) to reconstruct imaginary components when phasing spectra where imaginary data was deleted (`-di`).
+  - Real-time 0th/1st-order phasing (`P0`, `P1`, `pivot`) returning both the phased 1D vector and exact NMRPipe `PS -p0 ... -p1 ...` flags.
+  - Robust MAD (Median Absolute Deviation) noise estimator for contour auto-scaling.
+- **`gdb`**: Lossless parser and serializer for NMRPipe `.tab` ASCII tables preserving `REMARK`, `DATA`, `VARS`, `FORMAT`, and typed columns.
+- **`peaks`**: 1D–4D local-extrema peak picker with positive/negative height thresholds, exclusion masks, parabolic sub-pixel centering, and 1D/2D projections (`max`, `sum`, `skyline`, `proj3D`).
+- **`quant`** (Phase 3):
+  - Parsers for `autoFit.tcl` / `nlinLS` / `modelXY` series (`showEvolve.tcl`, `showSim1D.tcl`) and 2D DOSY interferograms (`dosyView.tcl`).
+  - IP/AP doublet pairing and RDC / $J$-splitting calculator (`ipap.tcl`).
+  - COSY amplitude-constrained multiplet evaluator (`ACME`).
+  - Multi-frame 2D ROI statistics and PCA score/loading extractor (`imageView.tcl`).
+
+#### Core Rust Traits & Structs
+
+```rust
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct PlaneRequest {
+    pub x_axis: usize,             // Logical axis index (0..dims)
+    pub y_axis: usize,
+    pub fixed_indices: [usize; 4], // Z/A indices for 3D/4D cubes
+    pub component: QuadComponent,  // Real, Imag, or Magnitude
+    pub region: Option<Region2D>,  // Optional cropped bounding box (pts)
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct StripRequest {
+    pub id: String,
+    pub x_axis: usize,
+    pub y_axis: usize,
+    pub fixed_indices: [usize; 4],
+    pub x_range: [usize; 2],
+    pub y_range: [usize; 2],
+}
+
+pub trait SpectrumReader: Send + Sync {
+    fn header(&self) -> &FdataHeader;
+    fn read_plane_le(&self, req: &PlaneRequest) -> Result<PlaneBuffer, CoreError>;
+    fn read_slice_1d(&self, axis: usize, coords: [usize; 4], complex: bool) -> Result<Slice1D, CoreError>;
+    fn read_strips_batch(&self, reqs: &[StripRequest]) -> Result<PackedStripsBuffer, CoreError>;
+}
+```
+
+---
+
+### 2.2 `crates/spex-conv` (`conv.tcl` Parity)
+
+Native spectrometer directory parsers and deterministic `fid.com` generator:
+- **`parsers/bruker`**: Reads `acqus`, `acqu2s`, `acqu3s`, `acqu4s`, `pulseprogram`, and `nuslist`. Extracts `TD`, `SW_h`, `SFO1`, `O1`, `BYTORDA`, `DTYPA`, `FnMODE` (States, States-TPPI, Echo-AntiEcho, Rance-Kay), and digital-filter group delay (`GRPDLY` / `DECIM` / `DSPFVS`).
+- **`parsers/varian`**: Parses `procpar` (`np`, `sw`, `sfrq`, `tof`, `ni`, `ni2`, `phase`, `phase2`, `array`) and detects `fid` binary format.
+- **`parsers/delta`**: Reads JEOL Delta `.jdf` headers.
+- **`model` & `emitter`**: Normalizes all formats into an editable `ConversionSpec` struct and renders deterministic `fid.com` scripts targeting 64-bit `bruk2pipe`, `var2pipe`, or `delta2pipe`.
+
+---
+
+### 2.3 `crates/spex-runner`
+
+Safe 64-bit external process execution and `.com` script manipulation:
+- **`env`**: Validates `NMRBASE`, `NMRBIN`, and `csh`/`tcsh` at startup; inspects ELF/Mach-O headers to confirm 64-bit binaries and reject legacy 32-bit executables. Environment contract:
+  - `NMRBASE` comes from spex's own configuration, never from the caller's shell or `PATH` search (a shell may have no NMRPipe variables, or other `nmrPipe` wrappers earlier on `PATH`).
+  - Tools are called by absolute path under `NMRBIN` (e.g. `$NMRBASE/nmrbin.linux239_64`). An NMRPipe install also ships 32-bit trees such as `nmrbin.linux9`; these are rejected.
+  - `.com` scripts run as `csh -f` after sourcing `$NMRBASE/com/nmrInit.<NMRBINTYPE>.com`, which sets `NMRBIN`, `NMRTXT`, `TCLPATH`, `LD_LIBRARY_PATH` and the `NMR_*` flags.
+  - Integration tests that need NMRPipe run only when `SPEX_NMRPIPE=1`; hosted CI uses the committed golden fixtures.
+- **`script_ast`**: Line-preserving `.com` pipeline parser. Reads and patches `PS -p0 <val> -p1 <val>` flags and constructs single-vector 1D trial `Proc` chains (`SOL`, `SP`, `EM`, `GM`, `ZF`, `LP`, `FT`, `PS`, `POLY`, `CBF`) without altering user comments.
+- **`executor`**: Async `tokio::process::Command` runner with process-group cancellation (`SIGTERM` $\to$ `SIGKILL`) and streaming `stdout`/`stderr` broadcast channels.
+- **`atomic_io`**: Redirects `-out` targets to sibling staging files/directories, verifies exit status `0`, atomically renames, and emits `FileUpdatedEvent { path, mtime_ms, byte_len }`.
+
+---
+
+### 2.4 `crates/spex-server` (Axum HTTP/WebSocket Server)
+
+- **`state`**:
+  - `SpectrumRegistry`: Thread-safe LRU cache of `Arc<DatasetHandle>` keyed by `(canonical_path, mtime_ms, byte_len)`.
+  - `JobRegistry`: Tracks running and recent `nmrPipe` jobs.
+  - `PathSandbox`: Restricts filesystem access to configured workspace roots.
+- **Blocking Isolation**: All `mmap` reads, peak picking, and projections run inside `tokio::task::spawn_blocking`.
+- **Binary Endpoints** (`application/octet-stream` with metadata headers `X-Dim-X`, `X-Dim-Y`, `X-Noise-Mad`, `X-Dtype: float32-le`):
+  - `GET /api/v1/spectra/{id}/plane`
+  - `GET /api/v1/spectra/{id}/slice1d`
+  - `POST /api/v1/spectra/{id}/strips` (returns packed binary frame of N strips)
+  - `POST /api/v1/spectra/{id}/projection`
+- **JSON Endpoints** (documented via `utoipa-axum`):
+  - Spectrum open/close/metadata, `.com` script read/patch/run, conversion directory inspection, GDB `.tab` CRUD, peak picking, chemical shift calibration, and Phase 3 quantitative endpoints.
+- **WebSocket Endpoint**:
+  - `GET /api/v1/ws` streaming `JobEvent` logs/progress and `FileUpdatedEvent` invalidations.
+
+---
+
+## 3. Binary Wire Protocol (`packages/spex-protocol` / `@spex/protocol`)
+
+### 3.1 Single 2D Plane Frame
+- **HTTP:** Raw little-endian `f32` bytes in response body (`width * height * 4` bytes, row-major Y-outer, X-inner). Dimensions and metadata passed in HTTP headers (`X-Dim-X`, `X-Dim-Y`, `X-Noise-Mad`).
+- **Tauri IPC:** `tauri::ipc::Response::new(bytes)` returning an `ArrayBuffer` directly to `invoke()`, preceded by a 16-byte little-endian binary header:
+  - Bytes `0..4`: `u32` width (`x_size`)
+  - Bytes `4..8`: `u32` height (`y_size`)
+  - Bytes `8..12`: `f32` `noise_mad`
+  - Bytes `12..16`: `u32` flags (`bit 0`: complex interleaved)
+  - Bytes `16..`: `f32` payload
+
+### 3.2 Packed Multi-Strip Batch Frame (`scroll.tcl` / `stripPlot.tcl`)
+- Bytes `0..4`: `u32` strip count $K$
+- For each strip $k \in [0, K-1]$:
+  - `u32` `width`, `u32` `height`, `f32` `noise_mad`, `u32` `reserved`
+  - `width * height * 4` bytes of little-endian `f32` data
+
+### 3.3 `SpectrumDataProvider` TypeScript Interface
+
+```typescript
+export interface SpectrumDataProvider {
+  openSpectrum(path: string): Promise<SpectrumMetadata>;
+  fetchPlane(id: string, req: PlaneRequest): Promise<PlaneFrame>;
+  fetchSlice1D(id: string, req: Slice1DRequest): Promise<Slice1DFrame>;
+  fetchStripsBatch(id: string, reqs: StripRequest[]): Promise<StripFrame[]>;
+  runJob(req: JobRequest, onEvent: (ev: JobEvent) => void): Promise<JobHandle>;
+  readGdbTable(path: string): Promise<GdbTable>;
+  writeGdbTable(path: string, table: GdbTable): Promise<void>;
+  inspectConversionDir(dir: string): Promise<ConversionSpec>;
+  subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void;
+}
+```
+
+- **`TauriDataProvider`**: Wraps `tauri-specta` generated commands and decodes `ArrayBuffer` responses via `BinaryFrameCodec`.
+- **`HttpDataProvider`**: Wraps `openapi` generated client + `fetch` binary endpoints + `WebSocket` with configurable `baseUrl` and auth headers for standalone/embedded web use.
+
+### 3.4 Package Entry Points & Codegen
+
+- `@spex/protocol` exports types and the binary codec only, so it never loads a transport. Adapters live in subpaths: `@spex/protocol/http` (`HttpDataProvider`) and `@spex/protocol/tauri` (`TauriDataProvider`, which imports the generated bindings, and with them `@tauri-apps/api`, lazily). `apps/web` may import only the HTTP adapter and `apps/desktop` only the Tauri one; `@spex/ui` imports neither. ESLint enforces all three.
+- The Rust encoder for both framings is `spex_core::wire`. Committed fixtures in `packages/spex-protocol/fixtures/wire/` are checked against it by `cargo test -p spex-core --test wire_golden` and decoded by the TS tests, which assert byte-identical results over HTTP and IPC.
+- Generated files are committed and checked for drift:
+  - `packages/spex-protocol/openapi/spex-server.openapi.json` from `spex-server` (`pnpm openapi:export`; checked by `cargo test -p spex-server`), and `src/generated/openapi.ts` from that spec via `openapi-typescript` (checked by `pnpm --filter @spex/protocol test`).
+  - `src/generated/tauri.ts` from the desktop crate's `specta_builder()`, which is also its invoke handler (`pnpm bindings:export`; checked by `cargo test -p spex-desktop`).
+  - `pnpm codegen` regenerates all three.
+
+---
+
+## 4. WebGL2 Rendering Engine (`packages/spex-canvas` / `@spex/canvas`)
+
+Pure TypeScript, zero React/Zustand/Tauri imports.
+
+1. **`ContextManager`**: Owns a **single WebGL2 context** per canvas. Multi-pane layouts (main 2D + X/Y projections + 24+ 3D strips) render via `gl.viewport()` and `gl.scissor()`.
+2. **`TexturePool`**: Uploads 2D planes as `gl.R32F` (`gl.RED`, `gl.FLOAT`) with `gl.NEAREST` filtering. Performs **manual bilinear interpolation in the fragment shader** so rendering works identically on Linux/Mesa drivers without `OES_texture_float_linear`. Automatically tiles planes exceeding `MAX_TEXTURE_SIZE`.
+3. **`Contour2DShader`**: Evaluates logarithmic contour levels per pixel:
+   $$L(v) = \left\lfloor \frac{\ln(|v| / \text{fhi})}{\ln(\text{mult})} \right\rfloor$$
+   Compares $L(v)$ across screen-space neighbors (`dFdx`/`dFdy` or 2×2 texel taps) to draw crisp, anti-aliased iso-contours. Adjusting `fhi`, `mult`, `plev`, `nlev`, or HSV color ramps updates shader uniforms only—zero CPU recalculation.
+4. **`Pixmap2DShader`**: Continuous raster intensity rendering (`-pix` mode) via 1D HSV/diverging color LUT textures.
+5. **`MultiOverlayCompositor`**: Renders $N$ overlaid spectrum textures with independent palettes, thresholds, and visibility toggles (`view2D.tcl` / `specView.tcl`).
+6. **`Trace1DRenderer`**: Instanced WebGL2 polyline renderer for superimposed X/Y/Z/A slices, live WASM-phased 1D traces, `showEvolve` grids, `showSim1D` component/residual fits, `dosyView` decays, and `plotTab` XY scatter/line plots with error bars.
+7. **`Camera2D`**: Manages inverted NMR chemical-shift matrices, zoom history stack, square aspect-ratio lock, rubber-band zoom box, and linked-camera groups.
+8. **`HudOverlay2D`**: Crisp 2D Canvas overlay for axis ticks, unit labels, crosshairs, peak markers/boxes/labels, IP/AP doublet connectors, and interactive pivot-line drag handles.
+9. **`VectorExporter`**: Pure TypeScript marching-squares iso-contour extractor exporting exact active viewport contours, axes, and annotations to **SVG**, **PDF**, and **PostScript**.
+
+---
+
+## 5. Shared UI Workspaces (`packages/spex-ui` / `@spex/ui`) & App Shells (`apps/`)
+
+### 5.1 State Architecture
+- **Cold Store (Zustand):** `datasetsSlice`, `displaySlice`, `peaksSlice`, `jobsSlice`, `workspaceSlice`.
+- **Hot Interaction Bus (Imperative Emitter):** Cursor tracking, zoom-box dragging, P0/P1/pivot sliders, contour wheel stepping, and frame scrubbing bypass React and drive `@spex/canvas` uniforms + WASM phasing directly at 60 FPS; final values commit to Zustand on pointer release.
+- **`KeymapEngine`**: Supports **Classic `nmrDraw` Mode** (`r` redraw, `f` full view, `z` zoom, `h`/`v` slices, `m` macro editor, `e` exit mode, `P` hard-copy plot, `+`/`-` contour height, 3-button mouse actions) and **Modern Mode**.
+
+### 5.2 Workspaces (Phases 1–3)
+1. **`NmrDrawWorkspace`** (`nmrDraw`): 2D contour/pixmap viewport, 3D/4D Z/A stepping, X/Y/Z/A slice overlays, live WASM P0/P1/pivot phasing + `-zfht` Hilbert toggle, 1D trial `Proc` runner, CodeMirror 6 `.com` macro editor with `PS` sync, 2D Limits/Calibration modal, Peak Picker & `.tab` editor, Vector Export dialog.
+2. **`ConversionWorkspace`** (`conv.tcl`): Bruker/Varian/Delta scanner, editable dimension table, live `fid.com` editor & runner.
+3. **`OverlayWorkspace`** (`view2D.tcl`, `specView.tcl`): Multi-spectrum layer stack, per-layer palette/scale/visibility, linked vs. independent zoom.
+4. **`StripWorkspace`** (`scroll.tcl`, `stripPlot.tcl`): Root `.tab` navigator, multi-strip WebGL2 grid (single or `-pair` backbone walks), XY/XZ/YZ axis permutation, strip sorting & export.
+5. **`PlotTabWorkspace`** (`plotTab.tcl`): GDB `.tab` data grid + multi-column XY scatter/line plotter with error bars and summary stats.
+6. **`SeriesFitWorkspace`** (`showEvolve.tcl`, `showSim1D.tcl`, `dosyView.tcl`): Paginated curve grids for `autoFit`/`nlinLS`/`modelXY` evolution curves, 1D lineshape component/residual overlays, and DOSY decays.
+7. **`CouplingWorkspace`** (`ipap.tcl`, `ACME`): IP/AP doublet linker against reference `.tab` lists with RDC/$J$-splitting export; COSY multiplet overlay & fitting UI.
+8. **`ImageStackWorkspace`** (`imageView.tcl`): Multi-frame 2D stack scrubber, ROI selector, intensity histograms, and PCA/`imClassify` score & loading plots.
+
+### 5.3 App Shells
+- **`apps/desktop` (Tauri v2 — `spex` binary):** Native OS file dialogs, `notify` filesystem watcher for external terminal edits, multi-window detachment (e.g., `scroll.tcl` on a second monitor), and `tauri-specta` build-time binding generation.
+- **`apps/web` (Vite + React):** Standalone web portal using `HttpDataProvider` plus an embeddable library export (`<SpexViewer initialWorkspace="nmrDraw" provider={...} />`) for external web projects.

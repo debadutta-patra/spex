@@ -1,0 +1,76 @@
+# AGENTS.md — spex (64-Bit NMRPipe GUI & Web Platform)
+
+**spex** is a 64-bit, cross-platform replacement for `nmrDraw` and companion `nmrWish` GUI modules (Phases 1–3), sharing a single TypeScript/WebGL2 frontend across a **Tauri v2 desktop app** and a **standalone/embeddable web application** backed by **Rust**.
+
+---
+
+## 1. Non-Negotiable Architectural Invariants
+
+Every agent must enforce these five rules on all PRs and tickets:
+
+1. **Zero 32-Bit Dependencies:** Never invoke `nmrDraw`, `nmrWish`, or any 32-bit `i386` binary. Only verified 64-bit CLI tools (`nmrPipe`, `bruk2pipe`, `var2pipe`, `delta2pipe`, `xyz2pipe`, `pipe2xyz`, `addNMR`, `nlinLS`, `modelXY`) may be executed by `crates/spex-runner`.
+2. **Binary Wire Format for Spectral Data:** All 2D planes, 1D slices, and 3D strips MUST be transferred as raw little-endian IEEE 754 `f32` bytes (`application/octet-stream` over HTTP; `tauri::ipc::Response::new(bytes)` over Tauri IPC). Never serialize spectral float arrays as JSON.
+3. **Canonical NMR Axis Orientation & Math:**
+   For 0-based point index $i \in [0, N-1]$:
+   $$\text{Hz}(i) = \text{FDORIG} + \frac{\text{FDSW}}{N} \cdot (N - 1 - i), \qquad \text{ppm}(i) = \frac{\text{Hz}(i)}{\text{FDOBS}}$$
+   High ppm MUST map to the left (X) and bottom (Y) of the viewport.
+4. **Atomic File Replacement (`mmap` Safety):** Never overwrite an active memory-mapped file in place. `spex-runner` must direct `-out` targets to a sibling staging file/directory, verify exit status `0`, atomically rename, and emit a `FileUpdatedEvent` so `SpectrumRegistry` swaps the `Arc<DatasetHandle>`.
+5. **Hot vs. Cold UI State:** Continuous 60 FPS interactions (pan, zoom, cursor readout, P0/P1/pivot phasing sliders, contour scrolling, frame scrubbing) MUST mutate imperative refs/WebGL uniforms directly and NEVER trigger React tree re-renders per frame.
+
+---
+
+## 2. Monorepo Layout
+
+```text
+spex/
+├── AGENTS.md                           # You are here
+├── CLAUDE.md                           # Imports @AGENTS.md
+├── docs/
+│   ├── architecture/SYSTEM_ARCHITECTURE.md
+│   ├── reference/NMRPIPE_FORMAT_SPEC.md
+│   └── specs/ROADMAP_PHASES_1_TO_3.md
+├── fixtures/golden/                    # Verified .fid, .ft2, %03d.ft3, .tab, nlinLS outputs
+├── crates/
+│   ├── spex-core/                      # FDATA, mmap 1D–4D, axis math, GDB, DSP/Hilbert (WASM-ready)
+│   ├── spex-conv/                      # Bruker/Varian/Delta parsers & fid.com generator
+│   ├── spex-runner/                    # 64-bit nmrPipe subprocess runner & .com patcher
+│   └── spex-server/                    # Axum HTTP/WS server + utoipa-axum OpenAPI
+├── apps/
+│   ├── desktop/src-tauri/              # Tauri v2 wrapper + tauri-specta bindings (`spex` binary)
+│   └── web/                            # Standalone web app + embeddable <SpexViewer /> entrypoint
+└── packages/
+    ├── spex-protocol/                  # @spex/protocol: Generated TS types + SpectrumDataProvider
+    ├── spex-canvas/                    # @spex/canvas: Pure TS + WebGL2 R32F engine, 1D traces, SVG/PDF
+    └── spex-ui/                        # @spex/ui: Shared React + Zustand workspaces (Phases 1–3)
+```
+
+---
+
+## 3. Strict Module Dependency Matrix
+
+Do NOT violate these unidirectional dependency rules:
+
+| Module | Allowed Direct Dependencies | Forbidden Dependencies |
+| :--- | :--- | :--- |
+| `crates/spex-core` | Pure Rust math/IO (`memmap2` behind `native-io`, `rustfft`, `serde`) | `axum`, `tauri`, `tokio::process` |
+| `crates/spex-conv` | `spex-core` | `axum`, `tauri`, `spex-runner` |
+| `crates/spex-runner` | `spex-core`, `tokio` | `axum`, `tauri` |
+| `crates/spex-server` | `spex-core`, `spex-conv`, `spex-runner`, `axum`, `utoipa` | `tauri` |
+| `apps/desktop/src-tauri` | `spex-core`, `spex-conv`, `spex-runner`, `tauri`, `tauri-specta` | `axum`, `spex-server` |
+| `packages/spex-protocol` | Generated TS types, lazy `@tauri-apps/api` (adapter-isolated) | `react`, `@spex/canvas`, `@spex/ui` |
+| `packages/spex-canvas` | `@spex/protocol` (types only), `spex-core` WASM | `react`, `zustand`, `@tauri-apps/api`, `@spex/ui` |
+| `packages/spex-ui` | `@spex/protocol`, `@spex/canvas`, `react`, `zustand` | `@tauri-apps/api`, direct `fetch` calls |
+| `apps/desktop` & `apps/web` | `@spex/ui`, `@spex/protocol` (respective adapter only) | Direct WebGL2 calls or bypassing `SpectrumDataProvider` |
+
+---
+
+## 4. Agent Workflow & Verification Gates
+
+1. **Read Before Coding:** Before implementing any ticket, read `docs/architecture/SYSTEM_ARCHITECTURE.md`, `docs/reference/NMRPIPE_FORMAT_SPEC.md`, and the specific ticket in `docs/specs/ROADMAP_PHASES_1_TO_3.md`.
+2. **Never Guess Binary Offsets:** Always reference `docs/reference/NMRPIPE_FORMAT_SPEC.md` for `FDATA` float indices and GDB `.tab` formats.
+3. **Scope Discipline:** Only modify files within your assigned ticket's target packages unless updating shared contracts in `packages/spex-protocol`.
+4. **Mandatory Local Verification Before Completing Any Ticket:**
+   - **Rust:** `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
+   - **WASM check (when touching `spex-core`):** `cargo check -p spex-core --no-default-features --target wasm32-unknown-unknown`
+   - **TypeScript:** `pnpm typecheck && pnpm lint && pnpm test`
+   - **Visual/E2E (when touching `spex-canvas` or `spex-ui`):** `pnpm test:e2e` (Playwright WebGL2 snapshot & interaction suite).
