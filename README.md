@@ -1,0 +1,102 @@
+# spex
+
+A 64-bit, cross-platform replacement for NMRPipe's `nmrDraw`. One TypeScript/WebGL2 frontend runs as a **web app** (backed by `spex-server`) and as a **Tauri desktop app**. Contributor and agent rules are in [AGENTS.md](AGENTS.md).
+
+## Prerequisites
+
+| Tool | Version | Notes |
+| :--- | :--- | :--- |
+| Rust | pinned by `rust-toolchain.toml` (1.100.1, with the `wasm32-unknown-unknown` target) | `rustup` installs it on first use |
+| Node.js | 22.13 or newer | |
+| pnpm | 10.34.10 | If `pnpm` is not on your `PATH`, use `npx -y pnpm@10.34.10` wherever this file says `pnpm` |
+| `wasm-bindgen-cli` | the version locked in `Cargo.lock` (0.2.130) | `cargo install wasm-bindgen-cli --version 0.2.130 --locked` |
+| Desktop only | Tauri v2 system libraries | On Linux: WebKitGTK 4.1 and friends, see <https://v2.tauri.app/start/prerequisites/> |
+| NMRPipe (optional) | 64-bit build | Needed only to run `.com` scripts and conversions, not to view spectra |
+
+## First-time setup
+
+```bash
+pnpm install
+```
+
+```bash
+pnpm build:wasm
+```
+
+`build:wasm` builds `@spex/dsp-wasm` (live phasing). Run it again after changing `crates/spex-core`.
+
+## Run the web app
+
+The web app needs two processes: `spex-server` (the Rust backend) and the Vite dev server. Start each in its own terminal.
+
+```bash
+pnpm dev:server
+```
+
+```bash
+pnpm dev:web
+```
+
+Then open <http://localhost:5173>. It opens `2d_real.ft2` from `fixtures/golden/`. To open another file, type its path in the file box, or add `?file=` to the URL, for example <http://localhost:5173/?file=cube3d/test%2503d.ft3> for the 3D cube.
+
+- `pnpm dev:server` serves `fixtures/golden/` on `127.0.0.1:8787`. The first run compiles the server, which takes a few minutes. The server only serves the API under `/api/v1`, so opening `localhost:8787` itself shows a 404; check it with <http://localhost:8787/api/v1/health>.
+- Vite proxies `/api` (HTTP and WebSocket) to the server, so the browser only talks to `localhost:5173`.
+
+### Your own data
+
+The server only opens files under its data roots. Run it directly to point it elsewhere:
+
+```bash
+SPEX_DATA_ROOT=/path/to/data cargo run -p spex-server
+```
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `SPEX_DATA_ROOT` | current directory | Folders clients may open files from, separated like `PATH` |
+| `SPEX_ADDR` | `127.0.0.1:8787` | Listen address. If you change it, start Vite with `SPEX_SERVER_URL=http://<addr> pnpm dev:web` |
+| `SPEX_NMRBASE` | unset | NMRPipe installation folder (see below) |
+
+Paths typed in the app are relative to the first data root.
+
+`spex-server` can run `.com` scripts on request. Keep it bound to `127.0.0.1`, and never expose it to untrusted users.
+
+## Run the desktop app
+
+```bash
+pnpm dev:desktop
+```
+
+This starts Vite on port 5174 and opens the Tauri window. It reads files from `fixtures/golden/` (`SPEX_DATA_ROOT`) and opens `2d_real.ft2`. The first run compiles the Tauri shell, which takes several minutes.
+
+To open your own data:
+
+```bash
+SPEX_DATA_ROOT=/path/to/data pnpm --filter @spex/desktop tauri dev
+```
+
+## Connecting NMRPipe (optional)
+
+spex never looks for NMRPipe on `PATH`. Tell it where NMRPipe is installed in one of two ways:
+
+- set `SPEX_NMRBASE=/path/to/nmrpipe` before starting the server or the desktop app; or
+- create a `spex.toml`, next to the server's first data root or in the desktop app's config directory (`~/.config/io.spex.desktop/` on Linux):
+
+  ```toml
+  [nmrpipe]
+  nmrbase = "/path/to/nmrpipe"
+  bintype = "linux239_64"   # optional, this is the default
+  ```
+
+Only 64-bit NMRPipe tools are used. `nmrDraw` and `nmrWish` are never called.
+
+## Checks
+
+```bash
+pnpm verify:all
+```
+
+This runs every gate: Rust format, lint and tests, the WASM build, TypeScript typecheck, lint and tests, and the Playwright suite. [AGENTS.md](AGENTS.md) §4 lists them individually. Notes:
+
+- Run Playwright with `CI=1` so it starts its own servers on ports 8797, 5197 and 5198 instead of reusing ones already running.
+- NMRPipe-backed tests run only with `SPEX_NMRPIPE=1`.
+- Cargo never deletes old build output. `pnpm prune:target` keeps `target/` under 20 GB, and `verify:all` runs it first.
