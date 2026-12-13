@@ -12,8 +12,10 @@ wasm = ["dep:wasm-bindgen"]
 
 [dependencies]
 serde = { workspace = true }
-serde_json = { workspace = true }
 thiserror = { workspace = true }
 rustfft = { workspace = true }
 memmap2 = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

@@ -8,12 +8,9 @@ default-run = "spex-server"
 
 [dependencies]
 spex-core = { workspace = true }
-spex-conv = { workspace = true }
-spex-runner = { workspace = true }
 spex-service = { workspace = true, features = ["openapi"] }
 axum = { workspace = true }
 bytes = { workspace = true }
-lru = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

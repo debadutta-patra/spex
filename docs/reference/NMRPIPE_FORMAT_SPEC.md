@@ -39,6 +39,8 @@ Derived from NMRPipe's `fdatap.h` (checked against `$NMRBASE/nmruser/fdatap.h` o
 | `FDTRANSPOSED` | `221` | `1` if the data has been transposed (`TP`), else `0` |
 | `FDSIZE` | `99` | Number of points (real or complex) along physical X, whatever dimension is stored there |
 | `FDSPECNUM` | `219` | Number of 1D vectors along physical Y. For complex Y, real and imaginary rows are counted together (confirmed by `showhdr`'s predicted file size) |
+| `FDF3SIZE` | `15` | Size of **physical Z** (not of dimension code 3). Like `FDSPECNUM`, a complex Z counts its imaginary planes too |
+| `FDF4SIZE` | `32` | Size of **physical A** (not of dimension code 4). A complex A counts its imaginary cubes too |
 | `FDSLICECOUNT0` | `443` | Stream vector count, low part: total = `FDSLICECOUNT0 + MAX_NMR_SIZE * FDSLICECOUNT1` |
 | `FDSLICECOUNT1` | `446` | Stream vector count, high part (large data) |
 | `FDQUADFLAG` | `106` | Global quadrature flag (`1.0` = Real, `0.0` = Complex) |
@@ -55,7 +57,6 @@ NMRPipe stores per-axis parameters by **dimension code**, not by physical axis. 
 
 | Parameter | Meaning | F2 (code 2) | F1 (code 1) | F3 (code 3) | F4 (code 4) |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `NDSIZE` | Points along axis | see note | see note | `15` | `32` |
 | `NDAPOD` | Valid time-domain points | `95` | `428` | `50` | `53` |
 | `NDSW` | Sweep width (Hz) | `100` | `229` | `11` | `29` |
 | `NDORIG` | Frequency of last point (Hz) | `101` | `249` | `12` | `30` |
@@ -68,7 +69,7 @@ NMRPipe stores per-axis parameters by **dimension code**, not by physical axis. 
 | `NDP1` | First-order phase (deg) | `110` | `246` | `61` | `63` |
 | `NDLABEL` | 8-byte ASCII label (2 floats) | `16`–`17` | `18`–`19` | `20`–`21` | `22`–`23` |
 
-*(Note: there is no `FDF2SIZE` or `FDF1SIZE`. The size of physical X is always `FDSIZE` (`99`) and of physical Y is `FDSPECNUM` (`219`), whichever dimensions are stored there. `FDF3SIZE`/`FDF4SIZE` give the F3/F4 sizes.)*
+*(Note: sizes are **not** stored per dimension code. The stored size of physical X is `FDSIZE` (`99`), of Y `FDSPECNUM` (`219`), of Z `FDF3SIZE` (`15`) and of A `FDF4SIZE` (`32`), whichever dimensions are stored there. The Y, Z and A sizes count imaginary vectors/planes, so the complex point count on such an axis is half the stored value.)*
 
 *(Note: `NDLABEL` stores 8 raw ASCII characters across two consecutive 32-bit slots—do NOT byte-swap ASCII label bytes when reading big-endian files.)*
 
@@ -99,7 +100,19 @@ For an axis with $N$ points (`NDSIZE`), sweep width $\text{SW}$ (`NDSW`, Hz), or
    - **Y/Z/A-axis complex (`NDQUADFLAG_Y == 0`):** Vectors are **interleaved** (even Y-rows are real, odd Y-rows are imaginary). `FDSPECNUM` stores the total number of 1D vectors (real + imag combined).
 3. **Multi-File 3D/4D Templates:**
    - 3D plane files use 1-based printf masks such as `ft/test%03d.ft3` (`test001.ft3` .. `testNNN.ft3`), where each file contains a complete 512-float header + one 2D XY plane.
-   - 4D cube files use two-index masks such as `ft/test%02d%03d.ft4`.
+   - 4D cube files use two-index masks such as `ft/test%02d%03d.ft4`. The **first** field (`%02d`) indexes physical **A** and the second (`%03d`) indexes physical **Z**, both 1-based.
+4. **Single-File Streams (`FDPIPEFLAG` = 1):**
+   - One 512-float header followed by every XY plane back to back.
+   - Planes are ordered **Z inner, A outer**: plane `z + a * N_z` (with `N_z` = `FDF3SIZE`). A complex Z or A axis interleaves real and imaginary planes the same way a complex Y interleaves rows.
+   - Multi-file sets read identically: file `k` (0-based, Z inner, A outer) holds stream plane `k`.
+
+---
+
+## 4a. Processing Conventions (verified against NMRPipe 12.6)
+
+- **`FT`** (complex time data, no `-neg`/`-alt`): $S[k] = \sum_j z[j]\, e^{+2\pi i jk/N}$, then the two halves are swapped so zero frequency lands at point $N/2$ (`spex-core` `dsp::nmr_ft`).
+- **`HT`:** `-ps0-0` matches the analytic-signal convention. `-zf` pads to the next power of two before transforming. `-ps90-180` is **not** implemented.
+- **`PS`:** applies $z \cdot \exp\big(+i\,(p_0 + p_1 \cdot k/N)\big)$ for point $k \in [0, N-1]$, with $p_0, p_1$ in degrees. Command text is printed as `PS -p0 37.5 -p1 -112.0`, values rounded to 4 decimals (`PsFlags`, and `spex-runner`'s `fmt_phase`).
 
 ---
 
