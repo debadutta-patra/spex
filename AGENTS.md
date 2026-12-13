@@ -41,6 +41,7 @@ spex/
 │   └── web/                            # Standalone web app + embeddable <SpexViewer /> entrypoint
 └── packages/
     ├── spex-protocol/                  # @spex/protocol: Generated TS types + SpectrumDataProvider
+    ├── spex-dsp-wasm/                  # @spex/dsp-wasm: spex-core DSP (phasing, HT, noise) as WASM; pkg/ built by `pnpm build:wasm`
     ├── spex-canvas/                    # @spex/canvas: Pure TS + WebGL2 R32F engine, 1D traces, SVG/PDF
     └── spex-ui/                        # @spex/ui: Shared React + Zustand workspaces (Phases 1–3)
 ```
@@ -59,9 +60,10 @@ Do NOT violate these unidirectional dependency rules:
 | `crates/spex-service` | `spex-core`, `spex-conv`, `spex-runner`, `serde`, `tokio` (no `process`); `utoipa`/`specta` only as optional schema derives (`openapi`/`specta` features) | `axum`, `tauri`, `spex-server` |
 | `crates/spex-server` | `spex-service` (feature `openapi`), `spex-core`, `spex-conv`, `spex-runner`, `axum`, `utoipa` | `tauri` |
 | `apps/desktop/src-tauri` | `spex-service` (feature `specta`), `spex-core`, `spex-conv`, `spex-runner`, `tauri`, `tauri-specta` | `axum`, `spex-server` |
-| `packages/spex-protocol` | Generated TS types, lazy `@tauri-apps/api` (adapter-isolated) | `react`, `@spex/canvas`, `@spex/ui` |
-| `packages/spex-canvas` | `@spex/protocol` (types only), `spex-core` WASM | `react`, `zustand`, `@tauri-apps/api`, `@spex/ui` |
-| `packages/spex-ui` | `@spex/protocol`, `@spex/canvas`, `react`, `zustand` | `@tauri-apps/api`, direct `fetch` calls |
+| `packages/spex-protocol` | Generated TS types, lazy `@tauri-apps/api` (adapter-isolated) | `react`, `@spex/canvas`, `@spex/ui`, `@spex/dsp-wasm` |
+| `packages/spex-dsp-wasm` | `spex-core` built with feature `wasm` (`wasm-bindgen`, CLI pinned to `Cargo.lock`) | `react`, `zustand`, `@tauri-apps/api`, `@spex/protocol`, `@spex/canvas`, `@spex/ui` |
+| `packages/spex-canvas` | `@spex/protocol` (types only), `@spex/dsp-wasm` | `react`, `zustand`, `@tauri-apps/api`, `@spex/ui` |
+| `packages/spex-ui` | `@spex/protocol`, `@spex/canvas`, `@spex/dsp-wasm`, `react`, `zustand` | `@tauri-apps/api`, direct `fetch` calls |
 | `apps/desktop` & `apps/web` | `@spex/ui`, `@spex/protocol` (respective adapter only) | Direct WebGL2 calls or bypassing `SpectrumDataProvider` |
 
 Backend logic that both transports need (registries, jobs, metadata, the API types) lives in `spex-service`. `spex-server` and `src-tauri` stay thin adapters: path sandboxing, status codes and headers on one side, IPC framing and native dialogs on the other.
@@ -76,5 +78,5 @@ Backend logic that both transports need (registries, jobs, metadata, the API typ
 4. **Mandatory Local Verification Before Completing Any Ticket:**
    - **Rust:** `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
    - **WASM check (when touching `spex-core`):** `cargo check -p spex-core --no-default-features --target wasm32-unknown-unknown`
-   - **TypeScript:** `pnpm typecheck && pnpm lint && pnpm test`
+   - **TypeScript:** `pnpm build:wasm && pnpm typecheck && pnpm lint && pnpm test` (`build:wasm` needs the `wasm-bindgen-cli` version locked in `Cargo.lock`)
    - **Visual/E2E (when touching `spex-canvas` or `spex-ui`):** `pnpm test:e2e` (Playwright WebGL2 snapshot & interaction suite).

@@ -9,6 +9,8 @@ pub mod gdb;
 pub mod reader;
 #[cfg(feature = "native-io")]
 pub mod storage;
+#[cfg(any(feature = "wasm", test))]
+pub mod wasm;
 pub mod wire;
 
 pub use axis::AxisCalibration;

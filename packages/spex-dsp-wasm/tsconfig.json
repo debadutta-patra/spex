@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["src", "test"],
+  // test/generated-types.check.ts imports pkg/, which exists only after
+  // `pnpm build:wasm`; test/generated-types.test.ts compiles it instead.
+  "exclude": ["test/*.check.ts"]
+}
