@@ -1,13 +1,13 @@
 // The 1D trial `Proc` menu (p Auto-Process 1D): a chain of SOL, SP, EM, GM,
 // ZF, LP, FT, PS, POLY or CBF steps run on the script's input as a job
-// (`runJob` with script text); the chosen row of the result is overlaid on
-// the plane.
+// (`runJob` with script text) on the chosen row, cut with `EXT` first; the
+// one-row result is overlaid on the plane.
 
 import { type CSSProperties, useState } from "react";
 
 import { TRIAL_FUNCTIONS, type TrialFunction, type TrialStep } from "../../state/nmrdraw";
 import { useSpexStore } from "../../state/react";
-import { buildTrialScript, dirname, joinPath, scriptInput, trialChainFromScript } from "./com-script";
+import { buildTrialScript, dirname, joinPath, scriptInput, trialChainFromScript, type TrialInputQuad } from "./com-script";
 import { drawerStyles } from "./PhasingDrawer";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 
@@ -56,13 +56,14 @@ export function TrialPanel({ tools, onClose }: TrialPanelProps) {
     }
   };
 
-  /** Whether the trial input has a complex Y axis (opened only to read its header). */
-  const complexY = async (path: string): Promise<boolean> => {
+  /** The trial input's Y size and X/Y quadrature (opened only to read its header). */
+  const inputShape = async (path: string): Promise<{ rows: number; quad: TrialInputQuad } | null> => {
     const meta = await provider.openSpectrum(path);
     if (!(meta.id in store.getState().spectra)) {
       await provider.closeSpectrum(meta.id).catch(() => {});
     }
-    return meta.dims >= 2 && !!meta.axes[1]?.complex;
+    const [x, y] = meta.axes;
+    return meta.dims >= 2 && x && y ? { rows: y.size, quad: { xComplex: x.complex, yComplex: y.complex } } : null;
   };
 
   const run = async () => {
@@ -78,21 +79,27 @@ export function TrialPanel({ tools, onClose }: TrialPanelProps) {
         throw new Error(`${comPath} reads no -in file`);
       }
       const cwd = dirname(comPath) || ".";
-      const realY = await complexY(joinPath(dirname(comPath), input));
-      const text = buildTrialScript({ input, output: TRIAL_OUTPUT, steps: trial.steps, realY });
+      const shape = await inputShape(joinPath(dirname(comPath), input));
+      const rows = shape?.rows ?? 1;
+      const row = Math.min(trial.row, rows);
+      const text = buildTrialScript({
+        input,
+        output: TRIAL_OUTPUT,
+        steps: trial.steps,
+        ...(shape && { row: { row, ...shape.quad } }),
+      });
       const last = await tools.runJob("Trial", { text, cwd });
       if (last?.kind !== "finished" || last.exitCode !== 0) {
         return;
       }
+      // The output holds only the cut row.
       const meta = await provider.openSpectrum(joinPath(dirname(comPath), TRIAL_OUTPUT));
       try {
-        const rows = meta.axes[1]?.size ?? 1;
-        const row = Math.min(trial.row, rows) - 1;
-        const frame = await provider.fetchSlice1D(meta.id, { axis: 0, coords: [0, row, 0, 0], complex: false });
+        const frame = await provider.fetchSlice1D(meta.id, { axis: 0, coords: [0, 0, 0, 0], complex: false });
         const ax = meta.axes[0];
         const cal = ax && ax.domain === "freq" ? { size: frame.width, swHz: ax.swHz, origHz: ax.origHz, obsMhz: ax.obsMhz } : null;
         tools.controller()?.slices.setTrial(frame.data, cal, 0);
-        tools.log.append(`[trial: row ${row + 1} of ${rows}, ${frame.width} points${cal ? "" : ", time domain"}]`);
+        tools.log.append(`[trial: row ${row} of ${rows}, ${frame.width} points${cal ? "" : ", time domain"}]`);
       } finally {
         await provider.closeSpectrum(meta.id).catch(() => {});
       }

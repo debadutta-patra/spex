@@ -202,35 +202,53 @@ export function splitArgs(args: string): string[] {
 
 const UNSAFE_ARG = /[`$;&|<>()\n\\]/;
 
+/** The quadrature of the trial input's X and Y axes. */
+export interface TrialInputQuad {
+  xComplex: boolean;
+  yComplex: boolean;
+}
+
+/**
+ * `EXT -y1 -yn` bounds that cut 1-based Y row `row` (a complex point when Y
+ * is complex) from the trial input. `EXT` counts `FDSPECNUM` units
+ * (NMRPIPE_FORMAT_SPEC §4 sizing rule): stored rows when X is complex, so one
+ * complex Y point of complex-X data is the stored pair `2k-1..2k`; complex Y
+ * points when X is real; points when Y is real.
+ */
+export function trialRowExt(row: number, { xComplex, yComplex }: TrialInputQuad): [number, number] {
+  const k = Math.trunc(row);
+  if (!(k >= 1)) {
+    throw new Error(`trial row ${row} must be at least 1`);
+  }
+  return xComplex && yComplex ? [2 * k - 1, 2 * k] : [k, k];
+}
+
 export interface TrialScriptOptions {
   /** NMRPipe file the trial reads (relative to the job's cwd). */
   input: string;
   output: string;
   steps: TrialStep[];
-  /**
-   * The input has a complex Y axis: end with `TP | PS -p0 0.0 -p1 0.0 -di | TP`,
-   * which deletes the Y imaginaries and leaves the X result unchanged.
-   */
-  realY?: boolean;
+  /** For an input with a Y axis: the 1-based row to cut before the steps, and the input's quadrature. */
+  row?: { row: number } & TrialInputQuad;
 }
-
-/** Appended for {@link TrialScriptOptions.realY}. */
-export const REAL_Y_TAIL = ["| nmrPipe -fn TP", "| nmrPipe -fn PS -p0 0.0 -p1 0.0 -di", "| nmrPipe -fn TP"];
 
 /**
  * A csh script running `steps` on `input`, as spex-runner
- * `TrialChain::render` does. The chain only acts on X, so every row is
- * processed the same way and the caller reads the row it wants from the
- * result. Two spex-core reader limits shape it: a file with real X and
- * complex Y (what processing X alone leaves) is rejected, hence `realY`;
- * and cutting one row with `EXT -y1 -yn` leaves an odd or zero `FDSPECNUM`.
+ * `TrialChain::render` does. With `row`, it first cuts that one row with
+ * `EXT` ({@link trialRowExt}), so the output holds just that row (one
+ * complex Y point when Y is complex, which spex-core reads as
+ * `FDSPECNUM = 1`).
  * Throws on functions outside the trial set or on shell syntax in arguments.
  */
-export function buildTrialScript({ input, output, steps, realY = false }: TrialScriptOptions): string {
+export function buildTrialScript({ input, output, steps, row }: TrialScriptOptions): string {
   if (!steps.length) {
     throw new Error("The trial chain is empty");
   }
   let s = `#!/bin/csh\n\nnmrPipe -in ${cshQuote(input)} \\\n`;
+  if (row) {
+    const [y1, yn] = trialRowExt(row.row, row);
+    s += `| nmrPipe -fn EXT -y1 ${y1} -yn ${yn} \\\n`;
+  }
   for (const step of steps) {
     if (!isTrialFunction(step.fn)) {
       throw new Error(`function ${step.fn} is not allowed in a 1D trial chain`);
@@ -244,9 +262,6 @@ export function buildTrialScript({ input, output, steps, realY = false }: TrialS
       throw new Error(`${step.fn}: argument ${JSON.stringify(bad)} is not allowed`);
     }
     s += `| nmrPipe -fn ${step.fn}${words.map((w) => ` ${cshQuote(w)}`).join("")} \\\n`;
-  }
-  if (realY) {
-    s += REAL_Y_TAIL.map((line) => `${line} \\\n`).join("");
   }
   s += `   -ov -out ${cshQuote(output)}\n`;
   return s;

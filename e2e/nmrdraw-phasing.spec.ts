@@ -299,17 +299,37 @@ test.describe(".com macro editor", () => {
     expect(problems).toEqual([]);
   });
 
-  test("a 1D trial job overlays its result", async ({ page }) => {
+  test("a 1D trial job cuts its row and overlays the result", async ({ page }) => {
     test.skip(!NMRPIPE, "needs a local 64-bit NMRPipe: set SPEX_NMRPIPE=1 (and SPEX_NMRBASE)");
     const problems = await openWorkspace(page);
     await openEditor(page);
+    const scripts: string[] = [];
+    page.on("request", (req) => {
+      if (req.method() === "POST" && new URL(req.url()).pathname.endsWith("/jobs")) {
+        scripts.push((req.postDataJSON() as { text?: string }).text ?? "");
+      }
+    });
     await page.getByRole("button", { name: "Proc", exact: true }).click();
-    await page.getByRole("button", { name: "Run trial" }).click();
-    await expect(page.getByTestId("spex-job-status")).toHaveAttribute("data-state", "finished", { timeout: 60_000 });
-    await expect(page.getByTestId("spex-job-log")).toContainText("[trial: row 1 of");
-    await expect(page.getByTestId("spex-trial").getByRole("alert")).toHaveCount(0);
-    await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.traces())).toContain("trial");
-    expect((await traceData(page, "trial"))!.length).toBe(128);
+    const traces: Record<string, number[]> = {};
+    // 2d_hypercomplex.fid has complex X and Y: complex row k is stored rows 2k-1..2k.
+    for (const [row, ext] of [
+      [1, "-fn EXT -y1 1 -yn 2 "],
+      [3, "-fn EXT -y1 5 -yn 6 "],
+    ] as const) {
+      await page.getByLabel("Trial row").fill(String(row));
+      await page.getByRole("button", { name: "Run trial" }).click();
+      await expect(page.getByTestId("spex-job-log")).toContainText(`[trial: row ${row} of`, { timeout: 60_000 });
+      await expect(page.getByTestId("spex-job-status")).toHaveAttribute("data-state", "finished");
+      await expect(page.getByTestId("spex-trial").getByRole("alert")).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.traces())).toContain("trial");
+      const data = (await traceData(page, "trial"))!;
+      expect(data.length).toBe(128);
+      traces[`row${row}`] = data;
+      const script = scripts.at(-1)!;
+      expect(script).toContain(`nmrPipe -in 2d_hypercomplex.fid \\\n| nmrPipe ${ext}`);
+      expect(script).not.toMatch(/-fn [XYZA]*TP\b/);
+    }
+    expect(traces.row3).not.toEqual(traces.row1);
     expect(problems).toEqual([]);
   });
 });

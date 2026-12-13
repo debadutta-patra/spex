@@ -14,6 +14,7 @@ import {
   scriptInput,
   splitArgs,
   trialChainFromScript,
+  trialRowExt,
 } from "./com-script";
 
 // spex-runner script_ast's own test script.
@@ -92,11 +93,31 @@ describe("trial chains", () => {
     );
   });
 
-  it("deletes the Y imaginaries at the end for complex-Y input", () => {
-    const text = buildTrialScript({ input: "a.fid", output: "t.ft1", steps: [{ fn: "FT", args: "" }], realY: true });
-    expect(text).toContain(
-      "| nmrPipe -fn FT \\\n| nmrPipe -fn TP \\\n| nmrPipe -fn PS -p0 0.0 -p1 0.0 -di \\\n| nmrPipe -fn TP \\\n   -ov -out t.ft1\n",
+  // EXT bounds checked against NMRPipe 12.6 on fixtures/golden/2d_hypercomplex.fid:
+  // each cut row, processed, equals that row of the full-plane result.
+  it("cuts one complex row of complex-X data as its stored pair", () => {
+    const quad = { xComplex: true, yComplex: true };
+    expect(trialRowExt(1, quad)).toEqual([1, 2]);
+    expect(trialRowExt(3, quad)).toEqual([5, 6]);
+    const text = buildTrialScript({ input: "a.fid", output: "t.ft1", steps: [{ fn: "FT", args: "" }], row: { row: 3, ...quad } });
+    expect(text).toBe(
+      "#!/bin/csh\n\nnmrPipe -in a.fid \\\n| nmrPipe -fn EXT -y1 5 -yn 6 \\\n| nmrPipe -fn FT \\\n   -ov -out t.ft1\n",
     );
+    expect(parseComPipelines(text).flat().map((st) => st.fn)).not.toContain("TP");
+  });
+
+  it("cuts one complex point of real-X/complex-Y data, and one row of real-Y data", () => {
+    expect(trialRowExt(3, { xComplex: false, yComplex: true })).toEqual([3, 3]);
+    expect(trialRowExt(3, { xComplex: true, yComplex: false })).toEqual([3, 3]);
+    expect(trialRowExt(3, { xComplex: false, yComplex: false })).toEqual([3, 3]);
+    const text = buildTrialScript({
+      input: "a.ft1",
+      output: "t.ft1",
+      steps: [{ fn: "POLY", args: "-auto" }],
+      row: { row: 3, xComplex: false, yComplex: true },
+    });
+    expect(text).toContain("nmrPipe -in a.ft1 \\\n| nmrPipe -fn EXT -y1 3 -yn 3 \\\n| nmrPipe -fn POLY -auto \\\n");
+    expect(() => trialRowExt(0, { xComplex: true, yComplex: true })).toThrow(/at least 1/);
   });
 
   it("refuses other functions, shell syntax and I/O flags", () => {
