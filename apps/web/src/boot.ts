@@ -11,3 +11,15 @@ export const DEFAULT_SPECTRUM = "2d_real.ft2";
 export function initialSpectrumPath(search: string): string {
   return new URLSearchParams(search).get("file") || DEFAULT_SPECTRUM;
 }
+
+export type ShellWorkspace = "nmrDraw" | "conversion";
+
+/** `?workspace=conversion` starts in the conversion workspace; nmrDraw otherwise. */
+export function initialWorkspace(search: string): ShellWorkspace {
+  return new URLSearchParams(search).get("workspace") === "conversion" ? "conversion" : "nmrDraw";
+}
+
+/** Spectrometer directory scanned when the conversion workspace opens (`?dir=`). */
+export function initialConversionDir(search: string): string | undefined {
+  return new URLSearchParams(search).get("dir") || undefined;
+}

@@ -23,6 +23,12 @@ import type { SpectrumMetadata } from "@spex/protocol";
 import { createStore, type StoreApi } from "zustand/vanilla";
 
 import type { KeymapMode } from "../keymap/bindings";
+import {
+  bindConversionActions,
+  type ConversionActions,
+  type ConversionState,
+  initialConversionState,
+} from "../workspaces/conversion/slice";
 
 /** Which plane of the active spectrum is shown (axis indices are physical: 0 = X). */
 export interface PlaneSelection {
@@ -66,6 +72,8 @@ export interface SpexData {
   keymapMode: KeymapMode;
   /** Most recent first, at most {@link MAX_RECENT_FILES}. */
   recentFiles: string[];
+  /** The conversion workspace's slice (`workspaces/conversion/slice.ts`). */
+  conversion: ConversionState;
 }
 
 export const MAX_RECENT_FILES = 10;
@@ -85,6 +93,7 @@ export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
     pixmap: { lut: "hsv", log: true, maxAbs: null },
     keymapMode: "classic",
     recentFiles: [],
+    conversion: initialConversionState(),
     ...overrides,
   };
 }
@@ -206,6 +215,7 @@ export interface SpexActions {
   setPixmap(pixmap: Partial<PixmapSettings>): void;
   setKeymapMode(mode: KeymapMode): void;
   addRecentFile(path: string): void;
+  conversion: ConversionActions;
 }
 
 export type SpexState = SpexData & { actions: SpexActions };
@@ -232,6 +242,9 @@ export function createSpexStore(initial: Partial<SpexData> = {}): SpexStore {
         setPixmap: apply(pixmapSet),
         setKeymapMode: (keymapMode) => set({ keymapMode }),
         addRecentFile: apply(recentFileAdded),
+        conversion: bindConversionActions((reducer) =>
+          set((s) => ({ conversion: { ...s.conversion, ...reducer(s.conversion) } })),
+        ),
       },
     };
   });
