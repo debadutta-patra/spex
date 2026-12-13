@@ -1,0 +1,470 @@
+// PlaneController: the imperative side of the nmrDraw plane view.
+//
+// Owns one ContextManager (a single WebGL2 context), a Plane2DPane, a Camera2D
+// and a HudOverlay2D stacked above the GL canvas. Pan, zoom, the rubber band,
+// the crosshair and the cursor readout run here without React (AGENTS.md
+// invariant 5). Settled values are written to the cold-state store; display
+// settings flow back from the store as uniform updates.
+//
+// Layout: the GL canvas covers exactly the plot rectangle; the HUD canvas
+// covers the whole container (plot plus margins for ticks and labels).
+
+import {
+  Camera2D,
+  classicLut,
+  type ColorLut,
+  ContextManager,
+  type ContourLevels,
+  defaultContourLevels,
+  divergingLut,
+  grayscaleLut,
+  type HudMargins,
+  HudOverlay2D,
+  hsvLut,
+  Plane2DPane,
+  stepContourLevels,
+  type ViewRect,
+} from "@spex/canvas";
+import type { PlaneFrame, SpectrumMetadata } from "@spex/protocol";
+
+import type { PixmapLutName, SpexData, SpexStore } from "../../state/store";
+
+export const PLOT_MARGINS: HudMargins = { left: 64, right: 16, top: 12, bottom: 44 };
+
+/** nmrDraw mouse functions: `z` 2D Zoom, `l` 2D Location, `e` Exit Mode. */
+export type MouseMode = "zoom" | "location" | "none";
+
+export const MOUSE_MODE_HINT: Record<MouseMode, string> = {
+  zoom: "2D Zoom: drag a box",
+  location: "2D Location",
+  none: "No mouse function",
+};
+
+/** Wheel gestures settle (and commit the view) after this many ms without a wheel event. */
+const WHEEL_SETTLE_MS = 200;
+
+export function lutByName(name: PixmapLutName): ColorLut {
+  switch (name) {
+    case "classic":
+      return classicLut();
+    case "diverging":
+      return divergingLut();
+    case "grayscale":
+      return grayscaleLut();
+    default:
+      return hsvLut();
+  }
+}
+
+export interface PlaneControllerOptions {
+  container: HTMLElement;
+  glCanvas: HTMLCanvasElement;
+  hudCanvas: HTMLCanvasElement;
+  store: SpexStore;
+  /** Receives the cursor readout text ("" when the pointer leaves). */
+  readout?: HTMLElement | null;
+  /** Receives the mouse-mode hint. */
+  modeHint?: HTMLElement | null;
+}
+
+type Drag =
+  | { kind: "band"; id: number; x0: number; y0: number; x1: number; y1: number }
+  | { kind: "pan"; id: number; x: number; y: number; moved: boolean };
+
+export class PlaneController {
+  readonly manager: ContextManager;
+  readonly camera = new Camera2D();
+  readonly pane: Plane2DPane;
+  readonly hud: HudOverlay2D;
+  private readonly store: SpexStore;
+  private readonly container: HTMLElement;
+  private readonly glCanvas: HTMLCanvasElement;
+  private readonly readout: HTMLElement | null;
+  private readonly modeHint: HTMLElement | null;
+  private frame: PlaneFrame | null = null;
+  private maxAbs = 0;
+  private drag: Drag | null = null;
+  private mouse: MouseMode = "zoom";
+  private wheelTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly cleanups: (() => void)[] = [];
+  private disposed = false;
+
+  constructor(options: PlaneControllerOptions) {
+    this.store = options.store;
+    this.container = options.container;
+    this.glCanvas = options.glCanvas;
+    this.readout = options.readout ?? null;
+    this.modeHint = options.modeHint ?? null;
+    this.manager = new ContextManager(options.glCanvas);
+    this.pane = new Plane2DPane(this.manager, {
+      id: "main",
+      rect: { x: 0, y: 0, width: 1, height: 1 },
+      camera: this.camera,
+    });
+    this.manager.addPane(this.pane);
+    this.hud = new HudOverlay2D(options.hudCanvas, this.camera, { margins: PLOT_MARGINS });
+
+    this.applySettings(this.store.getState(), null);
+    this.cleanups.push(this.store.subscribe((s, prev) => this.applySettings(s, prev)));
+
+    const c = this.container;
+    this.listen(c, "pointerdown", this.onPointerDown);
+    this.listen(c, "pointermove", this.onPointerMove);
+    this.listen(c, "pointerup", this.onPointerUp);
+    this.listen(c, "pointercancel", this.onPointerUp);
+    this.listen(c, "pointerleave", this.onPointerLeave);
+    this.listen(c, "wheel", this.onWheel, { passive: false });
+    this.listen(c, "auxclick", (e: Event) => e.preventDefault());
+    const observer = new ResizeObserver(() => this.resize());
+    observer.observe(c);
+    this.cleanups.push(() => observer.disconnect());
+    this.resize();
+    this.setMouseMode("zoom");
+  }
+
+  // ---- data ----
+
+  /**
+   * Shows a plane of `meta`. `resetView` returns to the full plane and clears
+   * the zoom history (a new spectrum); otherwise the settled view is kept
+   * (nmrDraw re-reads keep the previous zoom region).
+   */
+  setPlane(meta: SpectrumMetadata, frame: PlaneFrame, { resetView = true }: { resetView?: boolean } = {}): void {
+    if (frame.flags & 1) {
+      throw new Error("Complex-interleaved planes are not supported yet");
+    }
+    if (frame.data.length !== frame.width * frame.height) {
+      throw new Error(`Plane has ${frame.data.length} values, expected ${frame.width * frame.height}`);
+    }
+    const { xAxis, yAxis } = this.store.getState().plane;
+    const ax = meta.axes[xAxis];
+    const ay = meta.axes[yAxis];
+    if (!ax || !ay) {
+      throw new Error(`${meta.path} is ${meta.dims}D; the plane view needs at least two axes`);
+    }
+    this.frame = frame;
+    this.maxAbs = 0;
+    for (const v of frame.data) {
+      const a = Math.abs(v);
+      if (a > this.maxAbs && Number.isFinite(a)) {
+        this.maxAbs = a;
+      }
+    }
+    this.camera.setData(frame.width, frame.height, [ax, ay]);
+    this.pane.setPlane(`spectrum:${meta.id}`, frame, { resetLevels: false });
+    this.hud.setLabels([ax.label, ay.label]);
+    const state = this.store.getState();
+    if (resetView || !state.view) {
+      this.camera.setView(this.camera.dataBounds);
+      this.camera.clearHistory();
+    } else {
+      this.camera.setView(state.view);
+    }
+    if (!state.contour.levels) {
+      state.actions.setContourLevels(defaultContourLevels(frame));
+    } else {
+      this.applyPixmapScale(this.store.getState());
+    }
+  }
+
+  get hasPlane(): boolean {
+    return this.frame !== null;
+  }
+
+  // ---- commands (keymap, toolbar) ----
+
+  /** nmrDraw `+`/`-`: moves the lowest contour by whole levels. One store write, no per-frame work. */
+  stepContour(steps: number): void {
+    const levels = this.store.getState().contour.levels;
+    if (levels) {
+      this.store.getState().actions.setContourLevels(stepContourLevels(levels, steps));
+    }
+  }
+
+  /** nmrDraw `T` Estimate Noise: resets the contour levels from the plane's noise. */
+  estimateNoise(): void {
+    if (this.frame) {
+      this.store.getState().actions.setContourLevels(defaultContourLevels(this.frame));
+    }
+  }
+
+  fullView(): void {
+    this.camera.fullView();
+    this.commitView();
+  }
+
+  back(): boolean {
+    const moved = this.camera.back();
+    if (moved) {
+      this.commitView();
+    }
+    return moved;
+  }
+
+  /** Pans by a fraction of the visible span (positive x shows content further right). */
+  panByFraction(fx: number, fy: number): void {
+    const { width, height } = this.camera.viewportSize;
+    this.camera.panBy(-fx * width, fy * height);
+    this.commitView();
+  }
+
+  setMouseMode(mode: MouseMode): void {
+    this.mouse = mode;
+    this.cancelDrag();
+    this.container.dataset.mouseMode = mode;
+    if (this.modeHint) {
+      this.modeHint.textContent = MOUSE_MODE_HINT[mode];
+    }
+  }
+
+  get mouseMode(): MouseMode {
+    return this.mouse;
+  }
+
+  cancelDrag(): void {
+    if (this.drag) {
+      this.drag = null;
+      this.hud.setRubberBand(null);
+    }
+  }
+
+  /** Uniform-only preview of contour settings (slider drags); commit through the store. */
+  previewContour(patch: Partial<ContourLevels>): void {
+    const levels = this.pane.contour.getLevels();
+    const next = { ...levels, ...patch };
+    this.pane.setContourLevels(next);
+    this.pane.pixmap.setScale({ threshold: next.fhi });
+  }
+
+  previewRamps(ramps: Partial<SpexData["contour"]>): void {
+    this.pane.contour.setStyle({
+      ...(ramps.positiveRamp ? { positiveRamp: ramps.positiveRamp } : {}),
+      ...(ramps.negativeRamp ? { negativeRamp: ramps.negativeRamp } : {}),
+    });
+  }
+
+  requestRender(): void {
+    this.manager.requestRender();
+    this.hud.requestRender();
+  }
+
+  /** Draws now; returns the WebGL errors raised. */
+  renderNow(): number[] {
+    this.manager.render();
+    this.hud.render();
+    return this.manager.takeErrors();
+  }
+
+  /** Test hook: draws now and returns the GL canvas pixels as base64 RGBA. */
+  pixels(): string {
+    this.manager.render();
+    const gl = this.manager.gl;
+    const w = gl.drawingBufferWidth;
+    const h = gl.drawingBufferHeight;
+    const buf = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    let s = "";
+    for (let i = 0; i < buf.length; i += 0x8000) {
+      s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    }
+    return btoa(s);
+  }
+
+  dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+    if (this.wheelTimer !== null) {
+      clearTimeout(this.wheelTimer);
+    }
+    for (const cleanup of this.cleanups.splice(0)) {
+      cleanup();
+    }
+    this.hud.dispose();
+    this.pane.dispose();
+    this.manager.dispose();
+  }
+
+  // ---- store -> engine ----
+
+  private applySettings(s: SpexData, prev: SpexData | null): void {
+    if (!prev || s.drawMode !== prev.drawMode) {
+      this.pane.setMode(s.drawMode);
+      this.container.dataset.drawMode = s.drawMode;
+    }
+    if (!prev || s.aspectLock !== prev.aspectLock) {
+      this.camera.setAspectLock(s.aspectLock);
+    }
+    if (!prev || s.contour.positiveRamp !== prev.contour.positiveRamp || s.contour.negativeRamp !== prev.contour.negativeRamp) {
+      this.pane.contour.setStyle({ positiveRamp: s.contour.positiveRamp, negativeRamp: s.contour.negativeRamp });
+    }
+    if (s.contour.levels && (!prev || s.contour.levels !== prev.contour.levels)) {
+      this.pane.setContourLevels(s.contour.levels);
+    }
+    if (!prev || s.pixmap.lut !== prev.pixmap.lut) {
+      this.pane.pixmap.setLut(lutByName(s.pixmap.lut));
+    }
+    if (!prev || s.pixmap !== prev.pixmap || s.contour.levels !== prev.contour.levels) {
+      this.applyPixmapScale(s);
+    }
+    if (prev && s.view !== prev.view && s.view && !sameView(s.view, this.camera.view)) {
+      this.camera.setView(s.view, { record: true });
+    }
+  }
+
+  /** The pixmap follows nmrDraw: its threshold is the lowest contour height. */
+  private applyPixmapScale(s: SpexData): void {
+    const levels = s.contour.levels;
+    this.pane.pixmap.setScale({
+      threshold: levels ? levels.fhi : 0,
+      maxAbs: s.pixmap.maxAbs ?? this.maxAbs,
+      log: s.pixmap.log,
+    });
+  }
+
+  private commitView(): void {
+    const view = this.camera.view;
+    this.store.getState().actions.commitView(view);
+  }
+
+  // ---- layout ----
+
+  private resize(): void {
+    if (this.disposed) {
+      return;
+    }
+    const plot = this.hud.plotRect();
+    this.pane.setRect({ x: 0, y: 0, width: plot.width, height: plot.height });
+    const dpr = globalThis.devicePixelRatio || 1;
+    this.manager.resize(dpr);
+    this.hud.resize(dpr);
+  }
+
+  // ---- pointer (hot path: no React, no store writes until release) ----
+
+  private listen<K extends keyof HTMLElementEventMap>(
+    target: HTMLElement,
+    type: K,
+    handler: (event: HTMLElementEventMap[K]) => void,
+    options?: AddEventListenerOptions,
+  ): void {
+    target.addEventListener(type, handler, options);
+    this.cleanups.push(() => target.removeEventListener(type, handler, options));
+  }
+
+  private plotPoint(event: MouseEvent): { x: number; y: number } {
+    const r = this.container.getBoundingClientRect();
+    return this.hud.toPlot(event.clientX - r.left, event.clientY - r.top);
+  }
+
+  private inside(p: { x: number; y: number }): boolean {
+    const { width, height } = this.camera.viewportSize;
+    return p.x >= 0 && p.y >= 0 && p.x <= width && p.y <= height;
+  }
+
+  private clampToPlot(p: { x: number; y: number }): { x: number; y: number } {
+    const { width, height } = this.camera.viewportSize;
+    return { x: Math.min(Math.max(p.x, 0), width), y: Math.min(Math.max(p.y, 0), height) };
+  }
+
+  private readonly onPointerDown = (event: PointerEvent) => {
+    const p = this.plotPoint(event);
+    if (!this.frame || !this.inside(p)) {
+      return;
+    }
+    const pan = event.button === 1 || (event.button === 0 && event.shiftKey);
+    if (pan) {
+      event.preventDefault();
+      this.drag = { kind: "pan", id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+    } else if (event.button === 0 && this.mouse === "zoom") {
+      this.drag = { kind: "band", id: event.pointerId, x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+    } else {
+      return;
+    }
+    this.container.setPointerCapture?.(event.pointerId);
+  };
+
+  private readonly onPointerMove = (event: PointerEvent) => {
+    const p = this.plotPoint(event);
+    const drag = this.drag;
+    if (drag?.kind === "band" && drag.id === event.pointerId) {
+      const q = this.clampToPlot(p);
+      drag.x1 = q.x;
+      drag.y1 = q.y;
+      this.hud.setRubberBand(drag);
+    } else if (drag?.kind === "pan" && drag.id === event.pointerId) {
+      this.camera.panBy(event.clientX - drag.x, event.clientY - drag.y);
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      drag.moved = true;
+    }
+    if (this.frame && this.inside(p)) {
+      this.hud.setCursor(p);
+      if (this.readout) {
+        const ppm = this.camera.screenToPpm(p.x, p.y);
+        this.readout.textContent = `${ppm.x.toFixed(3)} ppm, ${ppm.y.toFixed(2)} ppm`;
+      }
+    } else {
+      this.clearCursor();
+    }
+  };
+
+  private readonly onPointerUp = (event: PointerEvent) => {
+    const drag = this.drag;
+    if (!drag || drag.id !== event.pointerId) {
+      return;
+    }
+    this.drag = null;
+    this.container.releasePointerCapture?.(event.pointerId);
+    if (drag.kind === "band") {
+      this.hud.setRubberBand(null);
+      if (event.type === "pointerup" && this.camera.zoomToRect(drag.x0, drag.y0, drag.x1, drag.y1)) {
+        this.commitView();
+      }
+    } else if (drag.moved) {
+      this.commitView();
+    }
+  };
+
+  private readonly onPointerLeave = () => {
+    if (!this.drag) {
+      this.clearCursor();
+    }
+  };
+
+  private clearCursor(): void {
+    this.hud.setCursor(null);
+    if (this.readout && this.readout.textContent) {
+      this.readout.textContent = "";
+    }
+  }
+
+  private readonly onWheel = (event: WheelEvent) => {
+    const p = this.plotPoint(event);
+    if (!this.frame || !this.inside(p)) {
+      return;
+    }
+    event.preventDefault();
+    this.camera.zoomAt(p.x, p.y, Math.exp(-event.deltaY * 0.002));
+    if (this.wheelTimer !== null) {
+      clearTimeout(this.wheelTimer);
+    }
+    this.wheelTimer = setTimeout(() => {
+      this.wheelTimer = null;
+      this.commitView();
+    }, WHEEL_SETTLE_MS);
+  };
+
+  /** The GL canvas (for data attributes). */
+  get canvas(): HTMLCanvasElement {
+    return this.glCanvas;
+  }
+}
+
+function sameView(a: ViewRect, b: ViewRect): boolean {
+  const eps = 1e-9;
+  return (
+    Math.abs(a.x0 - b.x0) < eps && Math.abs(a.x1 - b.x1) < eps && Math.abs(a.y0 - b.y0) < eps && Math.abs(a.y1 - b.y1) < eps
+  );
+}
