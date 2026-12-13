@@ -1,4 +1,4 @@
-//! Axis calibration: points, Hz and ppm (`NMRPIPE_FORMAT_SPEC.md` §3).
+//! Axis calibration: points, Hz, ppm and seconds (`NMRPIPE_FORMAT_SPEC.md` §3).
 //!
 //! Point 0 is the highest frequency, so high ppm comes first.
 
@@ -40,6 +40,36 @@ impl AxisCalibration {
         let n = self.size as f64;
         (n - 1.0) - (ppm * self.obs_mhz - self.orig_hz) * n / self.sw_hz
     }
+
+    /// Inverse of [`Self::point_to_hz`].
+    pub fn hz_to_point(&self, hz: f64) -> f64 {
+        let n = self.size as f64;
+        (n - 1.0) - (hz - self.orig_hz) * n / self.sw_hz
+    }
+
+    /// Time of a time-domain point: `t(i) = i / SW` seconds. Defined for any
+    /// axis; it is meaningful when `frequency_domain` is false.
+    pub fn point_to_sec(&self, i: f64) -> f64 {
+        i / self.sw_hz
+    }
+
+    /// Inverse of [`Self::point_to_sec`].
+    pub fn sec_to_point(&self, sec: f64) -> f64 {
+        sec * self.sw_hz
+    }
+
+    /// Acquisition time covered by the axis: `N / SW` seconds.
+    pub fn acquisition_time_sec(&self) -> f64 {
+        self.size as f64 / self.sw_hz
+    }
+
+    /// Re-references the axis so that point `i` reads `ppm`, by moving the
+    /// origin (`NDORIG`); sweep width and observe frequency are unchanged.
+    /// Write the result back with `FdataHeader::set_axis`.
+    pub fn reference_point_to_ppm(&mut self, i: f64, ppm: f64) {
+        let n = self.size as f64;
+        self.orig_hz = ppm * self.obs_mhz - self.sw_hz / n * (n - 1.0 - i);
+    }
 }
 
 #[cfg(test)]
@@ -64,6 +94,24 @@ mod tests {
         let a = axis();
         assert!((a.point_to_hz(127.0) - 4800.78).abs() < 1e-9);
         assert!(a.point_to_ppm(0.0) > a.point_to_ppm(1.0));
+    }
+
+    #[test]
+    fn seconds_and_hz_round_trip() {
+        let a = axis();
+        assert_eq!(a.point_to_sec(0.0), 0.0);
+        assert!((a.point_to_sec(48.0) - 0.01).abs() < 1e-15);
+        assert!((a.sec_to_point(a.point_to_sec(17.5)) - 17.5).abs() < 1e-12);
+        assert!((a.acquisition_time_sec() - 128.0 / 4800.0).abs() < 1e-15);
+        assert!((a.hz_to_point(a.point_to_hz(3.25)) - 3.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn referencing_moves_only_the_origin() {
+        let mut a = axis();
+        a.reference_point_to_ppm(40.0, 8.25);
+        assert!((a.point_to_ppm(40.0) - 8.25).abs() < 1e-12);
+        assert_eq!((a.sw_hz, a.obs_mhz), (4800.0, 800.13));
     }
 
     #[test]
