@@ -24,6 +24,12 @@ import { createStore, type StoreApi } from "zustand/vanilla";
 
 import type { KeymapMode } from "../keymap/bindings";
 import {
+  bindConversionActions,
+  type ConversionActions,
+  type ConversionState,
+  initialConversionState,
+} from "../workspaces/conversion/slice";
+import {
   comPathSet,
   initialNmrDrawSettings,
   type NmrDrawSettings,
@@ -77,6 +83,8 @@ export interface SpexData {
   recentFiles: string[];
   /** NmrDrawWorkspace: phasing, `.com` script, trial chain (P1-07b). */
   nmrdraw: NmrDrawSettings;
+  /** The conversion workspace's slice (`workspaces/conversion/slice.ts`). */
+  conversion: ConversionState;
 }
 
 export const MAX_RECENT_FILES = 10;
@@ -97,6 +105,7 @@ export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
     keymapMode: "classic",
     recentFiles: [],
     nmrdraw: initialNmrDrawSettings(),
+    conversion: initialConversionState(),
     ...overrides,
   };
 }
@@ -221,6 +230,7 @@ export interface SpexActions {
   setPhase(phase: Partial<PhaseSettings>): void;
   setComPath(path: string | null): void;
   setTrial(trial: Partial<TrialSettings>): void;
+  conversion: ConversionActions;
 }
 
 export type SpexState = SpexData & { actions: SpexActions };
@@ -250,6 +260,9 @@ export function createSpexStore(initial: Partial<SpexData> = {}): SpexStore {
         setPhase: apply(phaseSet),
         setComPath: apply(comPathSet),
         setTrial: apply(trialSet),
+        conversion: bindConversionActions((reducer) =>
+          set((s) => ({ conversion: { ...s.conversion, ...reducer(s.conversion) } })),
+        ),
       },
     };
   });

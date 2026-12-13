@@ -45,3 +45,4 @@ export {
   type PlaneControllerOptions,
   sliceAxes,
 } from "./workspaces/nmrdraw/plane-controller";
+export * from "./workspaces/conversion";

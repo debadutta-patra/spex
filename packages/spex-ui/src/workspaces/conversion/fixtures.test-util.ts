@@ -1,0 +1,23 @@
+// The spec spex-service returns for fixtures/golden/bruker_2d (shared by the tests).
+import type { ConversionSpec } from "@spex/protocol";
+
+export function bruker2dSpec(): ConversionSpec {
+  return {
+    vendor: "bruker",
+    input: "./ser",
+    output: "./test.fid",
+    dims: [
+      { n: 256, t: 128, mode: "DQD", swHz: 11160.7142857143, obsMhz: 800.1337606, carPpm: 4.699998750261833, label: "HN" },
+      { n: 32, t: 16, mode: "Echo-AntiEcho", swHz: 2432.794, obsMhz: 81.0859674, carPpm: 118.00523956071322, label: "15N" },
+    ],
+    aq2d: "Complex",
+    options: {
+      vendor: "bruker",
+      bigEndian: false,
+      digitalFilter: { decim: "2000", dspfvs: "20", grpdly: "67.9841766357422" },
+      float64: false,
+    },
+    nus: null,
+    notes: [],
+  };
+}
