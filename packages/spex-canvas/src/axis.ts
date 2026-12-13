@@ -47,22 +47,51 @@ export interface AxisTick {
   fraction: number;
 }
 
-/** Round tick values (1, 2 or 5 times a power of ten) spanning the axis. */
-export function axisTicks(axis: AxisCalibration, approxCount = 6): AxisTick[] {
-  const first = pointToPpm(-0.5, axis);
-  const last = pointToPpm(axis.size - 0.5, axis);
-  const [lo, hi] = first < last ? [first, last] : [last, first];
-  const span = hi - lo;
-  if (!(span > 0) || !Number.isFinite(span) || approxCount < 1) {
-    return [];
+/** Round tick spacing (1, 2 or 5 times a power of ten) for about `approxCount` steps over `span`. */
+export function niceTickStep(span: number, approxCount: number): number {
+  if (!(span > 0) || !Number.isFinite(span) || !(approxCount >= 1)) {
+    return 0;
   }
   const raw = span / approxCount;
   const magnitude = 10 ** Math.floor(Math.log10(raw));
-  const step = ([1, 2, 5, 10].find((m) => m * magnitude >= raw) ?? 10) * magnitude;
+  return ([1, 2, 5, 10].find((m) => m * magnitude >= raw) ?? 10) * magnitude;
+}
+
+/** Decimal places that print every multiple of `step` exactly. */
+export function tickDecimals(step: number): number {
+  if (!(step > 0) || !Number.isFinite(step)) {
+    return 0;
+  }
+  return Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+}
+
+/**
+ * Round ppm ticks over the point range `[p0, p1]` (fractional point
+ * coordinates; a whole axis is `[-0.5, size - 0.5]`). `fraction` is measured
+ * from `p0`'s edge. Sorted by ascending ppm.
+ */
+export function axisTicksInRange(
+  axis: AxisCalibration,
+  p0: number,
+  p1: number,
+  approxCount = 6,
+): AxisTick[] {
+  const a = pointToPpm(p0, axis);
+  const b = pointToPpm(p1, axis);
+  const [lo, hi] = a < b ? [a, b] : [b, a];
+  const step = niceTickStep(hi - lo, approxCount);
+  if (!(step > 0) || p1 === p0) {
+    return [];
+  }
   const ticks: AxisTick[] = [];
   for (let k = Math.ceil(lo / step); k * step <= hi; k++) {
     const ppm = Number((k * step).toPrecision(12));
-    ticks.push({ ppm, fraction: (ppmToPoint(ppm, axis) + 0.5) / axis.size });
+    ticks.push({ ppm, fraction: (ppmToPoint(ppm, axis) - p0) / (p1 - p0) });
   }
   return ticks;
+}
+
+/** Round tick values (1, 2 or 5 times a power of ten) spanning the whole axis. */
+export function axisTicks(axis: AxisCalibration, approxCount = 6): AxisTick[] {
+  return axisTicksInRange(axis, -0.5, axis.size - 0.5, approxCount);
 }
