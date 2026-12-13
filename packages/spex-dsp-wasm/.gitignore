@@ -1,0 +1,2 @@
+# Built by `pnpm build:wasm` (docs/specs/P1_COMPLETION.md, decision D2).
+/pkg/

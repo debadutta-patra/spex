@@ -41,6 +41,7 @@ export default tseslint.config(
       "**/src/generated/**",
       "apps/desktop/src-tauri/gen/**",
       "fixtures/**",
+      "packages/spex-dsp-wasm/pkg/**",
       "playwright-report/**",
       "test-results/**",
     ],
@@ -76,6 +77,22 @@ export default tseslint.config(
         "react-dom",
         "zustand",
         "@tauri-apps/api",
+        "@spex/canvas",
+        "@spex/ui",
+        "@spex/dsp-wasm",
+      ]),
+    },
+  },
+  {
+    files: ["packages/spex-dsp-wasm/**/*.ts"],
+    rules: {
+      // Pure DSP: no UI, rendering or transport packages.
+      "@typescript-eslint/no-restricted-imports": forbid([
+        "react",
+        "react-dom",
+        "zustand",
+        "@tauri-apps/api",
+        "@spex/protocol",
         "@spex/canvas",
         "@spex/ui",
       ]),
