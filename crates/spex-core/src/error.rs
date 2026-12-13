@@ -10,4 +10,6 @@ pub enum CoreError {
     OutOfBounds(String),
     #[error("unsupported format or mode: {0}")]
     Unsupported(String),
+    #[error("invalid GDB table: {0}")]
+    InvalidTable(String),
 }

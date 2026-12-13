@@ -125,3 +125,261 @@ fn registry_reuses_handles_for_the_same_file() {
     assert!(reg.get("missing").is_none());
     assert!(reg.open(&golden_dir().join("nope.ft2")).is_err());
 }
+
+// ---- Phase 1 (P1-01 / P1-02) ------------------------------------------------
+
+use spex_core::fdata::{FDATA_BYTES, FdataHeader, PhysicalAxis};
+use spex_core::reader::{PlaneRequest, QuadComponent, SpectrumReader, StripRequest};
+use spex_core::{ByteOrder, GdbTable, GdbValue};
+
+#[test]
+fn every_fixture_header_serializes_byte_for_byte() {
+    let mut files = vec![
+        "1d_real.ft1".to_owned(),
+        "2d_real.ft2".to_owned(),
+        "2d_real_be.ft2".to_owned(),
+        "2d_hypercomplex.fid".to_owned(),
+    ];
+    files.extend((1..=8).map(|i| format!("cube3d/test{i:03}.ft3")));
+    for f in files {
+        let bytes = std::fs::read(golden_dir().join(&f)).unwrap();
+        let h = FdataHeader::parse(&bytes).unwrap();
+        assert_eq!(h.to_bytes().as_slice(), &bytes[..FDATA_BYTES], "{f}");
+    }
+    // Converting the big-endian header gives the little-endian twin exactly.
+    let be = std::fs::read(golden_dir().join("2d_real_be.ft2")).unwrap();
+    let le = std::fs::read(golden_dir().join("2d_real.ft2")).unwrap();
+    let h = FdataHeader::parse(&be).unwrap();
+    assert_eq!(
+        h.to_bytes_in(ByteOrder::Little).as_slice(),
+        &le[..FDATA_BYTES]
+    );
+}
+
+fn cube() -> Spectrum {
+    Spectrum::open(golden_dir().join(manifest("cube3d")["template"].as_str().unwrap())).unwrap()
+}
+
+#[test]
+fn cube3d_template_header_axes_and_voxels() {
+    let m = manifest("cube3d");
+    let s = cube();
+    assert!(s.is_multi_file());
+    assert_eq!(s.header().dim_count(), 3);
+    let lay = s.layout();
+    let shape = &m["shape"]; // [nz, ny, nx]
+    assert_eq!(lay.points(0) as u64, shape[2].as_u64().unwrap());
+    assert_eq!(lay.points(1) as u64, shape[1].as_u64().unwrap());
+    assert_eq!(lay.points(2) as u64, shape[0].as_u64().unwrap());
+    assert_eq!(lay.plane_count() as u64, m["file_count"].as_u64().unwrap());
+
+    let axes = m["nmrpipe"]["axes"].as_array().unwrap();
+    for (axis, want) in PhysicalAxis::ALL.into_iter().zip(axes) {
+        let a = s.axis(axis).unwrap();
+        assert_eq!(a.size as u64, want["size"].as_u64().unwrap());
+        assert!(close(a.sw_hz, want["sw_hz"].as_f64().unwrap(), 1e-6));
+        assert!(close(a.orig_hz, want["orig_hz"].as_f64().unwrap(), 1e-6));
+        assert!(close(a.obs_mhz, want["obs_mhz"].as_f64().unwrap(), 1e-6));
+        assert_eq!(a.label, want["label"].as_str().unwrap());
+        // First and last points match the canonical ppm formula.
+        let n = a.size as f64;
+        let ppm0 = (a.orig_hz + a.sw_hz / n * (n - 1.0)) / a.obs_mhz;
+        assert!(close(a.point_to_ppm(0.0), ppm0, 1e-12));
+        assert!(close(a.point_to_ppm(n - 1.0), a.orig_hz / a.obs_mhz, 1e-12));
+    }
+
+    for (k, v) in m["known_voxels"].as_object().unwrap() {
+        let idx: Vec<usize> = k.split('_').map(|p| p.parse().unwrap()).collect();
+        let (z, y, x) = (idx[0], idx[1], idx[2]);
+        let mut req = PlaneRequest::new(0, 1);
+        req.fixed_indices[2] = z;
+        let xy = s.read_plane_le(&req).unwrap();
+        assert_eq!(xy.get(x, y), v.as_f64().unwrap() as f32, "XY {k}");
+        let mut req = PlaneRequest::new(0, 2);
+        req.fixed_indices[1] = y;
+        assert_eq!(
+            s.read_plane_le(&req).unwrap().get(x, z),
+            v.as_f64().unwrap() as f32,
+            "XZ {k}"
+        );
+        let mut req = PlaneRequest::new(1, 2);
+        req.fixed_indices[0] = x;
+        assert_eq!(
+            s.read_plane_le(&req).unwrap().get(y, z),
+            v.as_f64().unwrap() as f32,
+            "YZ {k}"
+        );
+        let sl = s.read_slice_1d(2, [x, y, 0, 0], false).unwrap();
+        assert_eq!(sl.real[z], v.as_f64().unwrap() as f32, "Z slice {k}");
+    }
+}
+
+#[test]
+fn cube3d_planes_match_the_raw_files_and_header_range() {
+    let s = cube();
+    let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+    for z in 0..8 {
+        let raw = std::fs::read(golden_dir().join(format!("cube3d/test{:03}.ft3", z + 1))).unwrap();
+        let (words, _) = raw[FDATA_BYTES..].as_chunks::<4>();
+        let want: Vec<f32> = words.iter().map(|w| f32::from_le_bytes(*w)).collect();
+        let mut req = PlaneRequest::new(0, 1);
+        req.fixed_indices[2] = z;
+        let plane = s.read_plane_le(&req).unwrap();
+        assert_eq!(plane.data, want, "plane {z}");
+        let sum: f64 = plane.data.iter().map(|v| f64::from(*v)).sum();
+        let want_sum: f64 = want.iter().map(|v| f64::from(*v)).sum();
+        assert!((sum - want_sum).abs() <= 1e-5 * want_sum.abs().max(1.0));
+        for v in plane.data {
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    assert_eq!(s.header().data_range(), Some((lo, hi)));
+
+    // Strips batch: two crops in different planes.
+    let strips = s
+        .read_strips_batch(&[
+            StripRequest {
+                id: "p2".into(),
+                x_axis: 0,
+                y_axis: 1,
+                fixed_indices: [0, 0, 2, 0],
+                x_range: [18, 23],
+                y_range: [8, 13],
+            },
+            StripRequest {
+                id: "p5".into(),
+                x_axis: 0,
+                y_axis: 2,
+                fixed_indices: [0, 22, 0, 0],
+                x_range: [40, 48],
+                y_range: [0, 8],
+            },
+        ])
+        .unwrap();
+    assert_eq!(strips.strips[0].width * strips.strips[0].height, 25);
+    let p5 = &strips.strips[1];
+    let v = strips.data[p5.offset + 5 * p5.width + 4];
+    assert_eq!(
+        v,
+        manifest("cube3d")["known_voxels"]["5_22_44"]
+            .as_f64()
+            .unwrap() as f32
+    );
+}
+
+#[test]
+fn a_single_plane_file_of_a_set_reads_only_that_plane() {
+    let s = Spectrum::open(golden_dir().join("cube3d/test003.ft3")).unwrap();
+    assert!(!s.is_multi_file());
+    let mut req = PlaneRequest::new(0, 1);
+    assert!(s.read_plane_le(&req).is_ok());
+    req.fixed_indices[2] = 1;
+    assert!(s.read_plane_le(&req).is_err());
+    assert!(Spectrum::open(golden_dir().join("cube3d/missing%03d.ft3")).is_err());
+    assert!(Spectrum::open(golden_dir().join("2d_real%03d.ft2")).is_err());
+}
+
+#[test]
+fn hypercomplex_fid_unpacks_x_separated_and_y_interleaved() {
+    let m = manifest("2d_hypercomplex");
+    let s = Spectrum::open(golden_dir().join("2d_hypercomplex.fid")).unwrap();
+    let lay = s.layout();
+    let nx = m["nx_complex_pairs"].as_u64().unwrap() as usize;
+    let ny = m["ny_vectors"].as_u64().unwrap() as usize;
+    assert_eq!((lay.points(0), lay.points(1)), (nx, ny / 2));
+    assert!(lay.axes[0].complex && lay.axes[1].complex);
+    let x = s.x_axis().unwrap();
+    assert!(!x.frequency_domain);
+    assert!((x.point_to_sec(1.0) - 1.0 / 8000.0).abs() < 1e-15);
+
+    let row0 = s.read_slice_1d(0, [0; 4], true).unwrap();
+    assert_eq!(row0.real[0], m["row0_re0"].as_f64().unwrap() as f32);
+    assert_eq!(
+        row0.imag.as_ref().unwrap()[0],
+        m["row0_im0"].as_f64().unwrap() as f32
+    );
+
+    // Raw storage: vector v is [nx real, nx imag]; Y-real rows are even.
+    let raw = std::fs::read(golden_dir().join("2d_hypercomplex.fid")).unwrap();
+    let at = |v: usize, i: usize| {
+        let o = FDATA_BYTES + (v * 2 * nx + i) * 4;
+        f32::from_le_bytes(raw[o..o + 4].try_into().unwrap())
+    };
+    for y in [0, 3, ny / 2 - 1] {
+        let row = s.read_slice_1d(0, [0, y, 0, 0], true).unwrap();
+        let im = row.imag.unwrap();
+        for i in [0, 17, nx - 1] {
+            assert_eq!(row.real[i], at(2 * y, i));
+            assert_eq!(im[i], at(2 * y, nx + i));
+        }
+        let col = s.read_slice_1d(1, [5, 0, 0, 0], true).unwrap();
+        assert_eq!(col.real[y], at(2 * y, 5));
+        assert_eq!(col.imag.unwrap()[y], at(2 * y + 1, 5));
+    }
+
+    let mut req = PlaneRequest::new(0, 1);
+    req.component = QuadComponent::Magnitude;
+    let mag = s.read_plane_le(&req).unwrap();
+    assert_eq!((mag.width, mag.height), (nx, ny / 2));
+    assert!((mag.get(0, 0) - at(0, 0).hypot(at(0, nx))).abs() < 1e-7);
+}
+
+#[test]
+fn one_d_slice_reads_the_spectrum() {
+    let m = manifest("1d_real");
+    let s = Spectrum::open(golden_dir().join("1d_real.ft1")).unwrap();
+    let sl = s.read_slice_1d(0, [0; 4], true).unwrap();
+    assert_eq!(sl.real.len(), 512);
+    assert!(sl.imag.is_none());
+    assert_eq!(sl.real[128], m["peak_at_128"].as_f64().unwrap() as f32);
+}
+
+#[test]
+fn registry_opens_templates() {
+    let reg = SpectrumRegistry::new();
+    let (id1, a) = reg.open(&golden_dir().join("cube3d/test%03d.ft3")).unwrap();
+    let (id2, _) = reg
+        .open(&golden_dir().join("../golden/cube3d/test%03d.ft3"))
+        .unwrap();
+    assert_eq!(id1, id2);
+    assert!(a.is_multi_file());
+}
+
+#[test]
+fn peaks_tab_round_trips_byte_for_byte() {
+    let m = manifest("peaks_tab");
+    let text = std::fs::read_to_string(golden_dir().join(m["file"].as_str().unwrap())).unwrap();
+    let t = GdbTable::parse(&text).unwrap();
+    assert_eq!(t.to_string(), text);
+    assert_eq!(t.rows().len() as u64, m["rows"].as_u64().unwrap());
+    assert_eq!(
+        t.vars(),
+        [
+            "INDEX", "X_AXIS", "Y_AXIS", "X_PPM", "Y_PPM", "HEIGHT", "ASS"
+        ]
+    );
+    // Every row re-renders from its typed values to the same text.
+    let rows: Vec<&str> = text.lines().skip(7).collect();
+    for (i, line) in rows.iter().enumerate() {
+        assert_eq!(t.render_row(i).unwrap(), *line);
+    }
+    assert_eq!(t.value(0, "ASS"), Some(&GdbValue::Str("G12".into())));
+    assert_eq!(t.value(2, "INDEX"), Some(&GdbValue::Int(3)));
+    // HEIGHT matches the plane value at the peak (as %+e keeps 7 digits).
+    let plane = Spectrum::open(golden_dir().join("2d_real.ft2"))
+        .unwrap()
+        .read_plane_2d()
+        .unwrap();
+    let samples = manifest("2d_real")["sample_points"].clone();
+    for (row, key) in ["16_32", "32_64", "48_96"].into_iter().enumerate() {
+        let h = t.value(row, "HEIGHT").unwrap().as_f64().unwrap();
+        let want = samples[key].as_f64().unwrap();
+        assert!((h - want).abs() <= 1e-5 * want.abs(), "row {row}");
+        let (_, x) = key.split_once('_').unwrap();
+        let x_pt = t.value(row, "X_AXIS").unwrap().as_f64().unwrap();
+        assert_eq!(x_pt, x.parse::<f64>().unwrap() + 1.0);
+        let y_pt = t.value(row, "Y_AXIS").unwrap().as_f64().unwrap();
+        assert_eq!(plane.get(x_pt as usize - 1, y_pt as usize - 1), want as f32);
+    }
+}

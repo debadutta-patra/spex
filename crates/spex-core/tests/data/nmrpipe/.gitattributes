@@ -1,0 +1,4 @@
+# NMRPipe reference outputs: never convert line endings.
+* binary
+*.csh text eol=lf
+.gitattributes text eol=lf

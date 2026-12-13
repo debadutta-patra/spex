@@ -5,13 +5,22 @@ pub mod axis;
 pub mod dsp;
 pub mod error;
 pub mod fdata;
+pub mod gdb;
+pub mod reader;
 #[cfg(feature = "native-io")]
 pub mod storage;
 pub mod wire;
 
 pub use axis::AxisCalibration;
 pub use error::CoreError;
-pub use fdata::{FDATA_BYTES, FDATA_FLOATS, FDFLTORDER_MAGIC, FdataHeader, PhysicalAxis};
+pub use fdata::{
+    ByteOrder, FDATA_BYTES, FDATA_FLOATS, FDFLTORDER_MAGIC, FdataHeader, PhysicalAxis,
+};
+pub use gdb::{GdbTable, GdbValue};
+pub use reader::{
+    DataLayout, MemorySpectrum, PackedStripsBuffer, PlaneBuffer, PlaneRequest, QuadComponent,
+    Region2D, Slice1D, SpectrumReader, StripRequest,
+};
 
 #[cfg(test)]
 mod tests {

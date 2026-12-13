@@ -1,0 +1,840 @@
+//! Storage-independent 1D–4D data access (`SYSTEM_ARCHITECTURE.md` §2.1).
+//!
+//! The extraction logic here is pure, so it also compiles for
+//! `wasm32-unknown-unknown`. A [`PlaneSource`] hands out the raw bytes of
+//! one stored XY plane at a time; [`SpectrumReader`] is implemented for every
+//! source. [`MemorySpectrum`] holds files in memory; the `native-io` module
+//! `storage` maps them from disk.
+//!
+//! # Storage layout (`NMRPIPE_FORMAT_SPEC.md` §4)
+//!
+//! - A stored X vector is `FDSIZE` floats, or `2 * FDSIZE` when X is
+//!   complex: all real parts, then all imaginary parts (separated).
+//! - A stored plane is `FDSPECNUM` X vectors. A complex Y axis interleaves
+//!   them: even vectors are real, odd vectors imaginary.
+//! - Planes are ordered Z inner, A outer. A complex Z or A axis interleaves
+//!   real and imaginary planes the same way.
+//!
+//! # Coordinates
+//!
+//! Axis numbers are physical storage axes: 0 = X, 1 = Y, 2 = Z, 3 = A.
+//! Point indices count complex points on a complex axis, so they run over
+//! `0..points` whatever the quadrature. Ranges are half-open `[start, end)`.
+//! Only the plane's X axis (or the slice's axis) is ever read with its
+//! imaginary part; every other complex axis contributes its real part.
+
+use serde::{Deserialize, Serialize};
+
+use crate::CoreError;
+use crate::fdata::{ByteOrder, FDATA_BYTES, FdataHeader, PhysicalAxis, dim_indices};
+
+/// Size and quadrature of one physical axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AxisLayout {
+    /// Points along the axis (complex points when `complex`).
+    pub points: usize,
+    /// True when the axis stores real and imaginary parts.
+    pub complex: bool,
+}
+
+impl AxisLayout {
+    /// Stored floats (X) or vectors/planes (Y, Z, A) along the axis.
+    pub fn stored(&self) -> usize {
+        if self.complex {
+            self.points * 2
+        } else {
+            self.points
+        }
+    }
+}
+
+/// Shape and quadrature of a dataset. Axes past `dims` have one real point.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataLayout {
+    pub dims: usize,
+    pub axes: [AxisLayout; 4],
+}
+
+impl DataLayout {
+    /// Derives the layout from a header (sizes and `NDQUADFLAG`s).
+    pub fn from_header(h: &FdataHeader) -> Result<Self, CoreError> {
+        let dims = h.dim_count();
+        let mut axes = [AxisLayout {
+            points: 1,
+            complex: false,
+        }; 4];
+        for axis in PhysicalAxis::ALL.into_iter().take(dims) {
+            let code = h.dim_code(axis)?;
+            let quad = dim_indices(code)
+                .expect("dim_code validated the code")
+                .quad_flag;
+            let complex = h.get(quad) == 0.0;
+            let stored = h.stored_size(axis);
+            if stored == 0 {
+                return Err(CoreError::InvalidHeader(format!(
+                    "physical {axis:?} axis has zero points"
+                )));
+            }
+            let points = if complex && axis != PhysicalAxis::X {
+                if !stored.is_multiple_of(2) {
+                    return Err(CoreError::InvalidHeader(format!(
+                        "complex {axis:?} axis has an odd vector count {stored}"
+                    )));
+                }
+                stored / 2
+            } else {
+                stored
+            };
+            axes[axis.index()] = AxisLayout { points, complex };
+        }
+        let layout = Self { dims, axes };
+        // Reject sizes whose byte count overflows before anyone indexes.
+        layout
+            .plane_bytes()
+            .checked_mul(layout.plane_count())
+            .and_then(|n| n.checked_add(FDATA_BYTES))
+            .ok_or_else(|| CoreError::InvalidHeader("data size overflows".to_owned()))?;
+        Ok(layout)
+    }
+
+    /// Points along physical axis `axis` (0 = X .. 3 = A).
+    pub fn points(&self, axis: usize) -> usize {
+        self.axes[axis].points
+    }
+
+    /// Floats per stored X vector.
+    pub fn x_stride(&self) -> usize {
+        self.axes[0].stored()
+    }
+
+    /// Floats per stored XY plane.
+    pub fn plane_floats(&self) -> usize {
+        self.x_stride().saturating_mul(self.axes[1].stored())
+    }
+
+    /// Bytes per stored XY plane.
+    pub fn plane_bytes(&self) -> usize {
+        self.plane_floats().saturating_mul(4)
+    }
+
+    /// Stored XY planes in the dataset (Z planes times A cubes).
+    pub fn plane_count(&self) -> usize {
+        self.axes[2].stored().saturating_mul(self.axes[3].stored())
+    }
+
+    /// Size of a single file holding the header and every plane.
+    pub fn single_file_bytes(&self) -> usize {
+        FDATA_BYTES + self.plane_bytes() * self.plane_count()
+    }
+
+    /// Stored plane index of stored Z plane `z` in stored A cube `a`.
+    pub fn plane_index(&self, z: usize, a: usize) -> usize {
+        a * self.axes[2].stored() + z
+    }
+
+    /// Stored position of point `pt` on `axis`, real or imaginary part.
+    fn stored_index(&self, axis: usize, pt: usize, imag: bool) -> usize {
+        let a = self.axes[axis];
+        match (a.complex, axis) {
+            (false, _) => pt,
+            (true, 0) => pt + usize::from(imag) * a.points,
+            (true, _) => 2 * pt + usize::from(imag),
+        }
+    }
+}
+
+/// Something that can hand out the raw bytes of stored XY planes.
+pub trait PlaneSource {
+    /// The dataset's header (for a multi-file set, the first file's).
+    fn plane_header(&self) -> &FdataHeader;
+    /// The dataset's layout.
+    fn layout(&self) -> &DataLayout;
+    /// Calls `f` with the bytes of stored plane `index` (Z inner, A outer),
+    /// exactly `layout().plane_bytes()` long, in the header's byte order.
+    fn visit_plane(&self, index: usize, f: &mut dyn FnMut(&[u8])) -> Result<(), CoreError>;
+}
+
+/// Which part of complex data a plane returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuadComponent {
+    /// The real part on every axis.
+    #[default]
+    Real,
+    /// The imaginary part along the plane's X axis (real on the others).
+    Imag,
+    /// `sqrt(re^2 + im^2)` along the plane's X axis.
+    Magnitude,
+}
+
+/// A cropped region of a plane, in points: `x` and `y` are half-open ranges
+/// along the plane's X and Y axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Region2D {
+    pub x: [usize; 2],
+    pub y: [usize; 2],
+}
+
+/// A request for one 2D plane of a 1D–4D dataset.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlaneRequest {
+    /// Physical axis shown horizontally (0 = X .. 3 = A).
+    pub x_axis: usize,
+    /// Physical axis shown vertically.
+    pub y_axis: usize,
+    /// Point index on every other axis; entries of `x_axis`/`y_axis` and of
+    /// axes past the dimension count are ignored.
+    pub fixed_indices: [usize; 4],
+    #[serde(default)]
+    pub component: QuadComponent,
+    #[serde(default)]
+    pub region: Option<Region2D>,
+}
+
+impl PlaneRequest {
+    /// The whole real plane spanned by two axes, other axes at point 0.
+    pub fn new(x_axis: usize, y_axis: usize) -> Self {
+        Self {
+            x_axis,
+            y_axis,
+            fixed_indices: [0; 4],
+            component: QuadComponent::Real,
+            region: None,
+        }
+    }
+}
+
+/// A request for one cropped real strip, for batched strip plots.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StripRequest {
+    pub id: String,
+    pub x_axis: usize,
+    pub y_axis: usize,
+    pub fixed_indices: [usize; 4],
+    /// Half-open point range along `x_axis`.
+    pub x_range: [usize; 2],
+    /// Half-open point range along `y_axis`.
+    pub y_range: [usize; 2],
+}
+
+/// A plane of native `f32` values, row-major (Y outer, X inner). Row 0 is the
+/// first point of the Y axis, i.e. its highest ppm.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlaneBuffer {
+    pub width: usize,
+    pub height: usize,
+    pub data: Vec<f32>,
+}
+
+impl PlaneBuffer {
+    /// Value at column `x`, row `y`.
+    pub fn get(&self, x: usize, y: usize) -> f32 {
+        self.data[y * self.width + x]
+    }
+
+    /// Little-endian wire bytes of `data` (AGENTS.md invariant 2).
+    pub fn to_le_bytes(&self) -> Vec<u8> {
+        crate::wire::encode_f32_le(&self.data)
+    }
+}
+
+/// One 1D vector along an axis.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slice1D {
+    /// Physical axis the vector runs along.
+    pub axis: usize,
+    pub real: Vec<f32>,
+    /// Imaginary parts, when requested and the axis is complex.
+    pub imag: Option<Vec<f32>>,
+}
+
+/// Where one strip sits in a [`PackedStripsBuffer`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StripInfo {
+    pub id: String,
+    pub width: usize,
+    pub height: usize,
+    /// Offset of the strip's first value in `data`, in floats.
+    pub offset: usize,
+}
+
+/// Several strips packed back to back, each row-major.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct PackedStripsBuffer {
+    pub strips: Vec<StripInfo>,
+    pub data: Vec<f32>,
+}
+
+/// Reads planes, slices and strips from a 1D–4D dataset (§2.1 trait).
+pub trait SpectrumReader: Send + Sync {
+    fn header(&self) -> &FdataHeader;
+    fn read_plane_le(&self, req: &PlaneRequest) -> Result<PlaneBuffer, CoreError>;
+    fn read_slice_1d(
+        &self,
+        axis: usize,
+        coords: [usize; 4],
+        complex: bool,
+    ) -> Result<Slice1D, CoreError>;
+    fn read_strips_batch(&self, reqs: &[StripRequest]) -> Result<PackedStripsBuffer, CoreError>;
+}
+
+impl<T: PlaneSource + Send + Sync> SpectrumReader for T {
+    fn header(&self) -> &FdataHeader {
+        self.plane_header()
+    }
+
+    fn read_plane_le(&self, req: &PlaneRequest) -> Result<PlaneBuffer, CoreError> {
+        read_plane(self, req)
+    }
+
+    fn read_slice_1d(
+        &self,
+        axis: usize,
+        coords: [usize; 4],
+        complex: bool,
+    ) -> Result<Slice1D, CoreError> {
+        read_slice(self, axis, coords, complex)
+    }
+
+    fn read_strips_batch(&self, reqs: &[StripRequest]) -> Result<PackedStripsBuffer, CoreError> {
+        read_strips(self, reqs)
+    }
+}
+
+/// Reads one plane; see [`PlaneRequest`].
+pub fn read_plane<S: PlaneSource + ?Sized>(
+    src: &S,
+    req: &PlaneRequest,
+) -> Result<PlaneBuffer, CoreError> {
+    let lay = src.layout();
+    check_axis(lay, req.x_axis)?;
+    check_axis(lay, req.y_axis)?;
+    if req.x_axis == req.y_axis {
+        return Err(CoreError::OutOfBounds(format!(
+            "plane axes must differ, both are {}",
+            req.x_axis
+        )));
+    }
+    let region = req.region.unwrap_or(Region2D {
+        x: [0, lay.points(req.x_axis)],
+        y: [0, lay.points(req.y_axis)],
+    });
+    let q = Some((req.y_axis, region.y));
+    let read = |imag| gather(src, req.x_axis, region.x, q, req.fixed_indices, imag);
+    let data = match req.component {
+        QuadComponent::Real => read(false)?,
+        QuadComponent::Imag => read(true)?,
+        QuadComponent::Magnitude => {
+            let im = read(true)?;
+            let mut re = read(false)?;
+            for (r, i) in re.iter_mut().zip(im) {
+                *r = r.hypot(i);
+            }
+            re
+        }
+    };
+    Ok(PlaneBuffer {
+        width: region.x[1] - region.x[0],
+        height: region.y[1] - region.y[0],
+        data,
+    })
+}
+
+/// Reads the whole vector along `axis` through `coords` (the entry for
+/// `axis` itself is ignored). With `complex`, also returns the imaginary
+/// part if the axis has one.
+pub fn read_slice<S: PlaneSource + ?Sized>(
+    src: &S,
+    axis: usize,
+    coords: [usize; 4],
+    complex: bool,
+) -> Result<Slice1D, CoreError> {
+    let lay = src.layout();
+    check_axis(lay, axis)?;
+    let range = [0, lay.points(axis)];
+    let real = gather(src, axis, range, None, coords, false)?;
+    let imag = if complex && lay.axes[axis].complex {
+        Some(gather(src, axis, range, None, coords, true)?)
+    } else {
+        None
+    };
+    Ok(Slice1D { axis, real, imag })
+}
+
+/// Reads several real strips into one packed buffer.
+pub fn read_strips<S: PlaneSource + ?Sized>(
+    src: &S,
+    reqs: &[StripRequest],
+) -> Result<PackedStripsBuffer, CoreError> {
+    let mut out = PackedStripsBuffer::default();
+    for r in reqs {
+        let plane = read_plane(
+            src,
+            &PlaneRequest {
+                x_axis: r.x_axis,
+                y_axis: r.y_axis,
+                fixed_indices: r.fixed_indices,
+                component: QuadComponent::Real,
+                region: Some(Region2D {
+                    x: r.x_range,
+                    y: r.y_range,
+                }),
+            },
+        )?;
+        out.strips.push(StripInfo {
+            id: r.id.clone(),
+            width: plane.width,
+            height: plane.height,
+            offset: out.data.len(),
+        });
+        out.data.extend_from_slice(&plane.data);
+    }
+    Ok(out)
+}
+
+fn check_axis(lay: &DataLayout, axis: usize) -> Result<(), CoreError> {
+    if axis >= lay.dims {
+        return Err(CoreError::OutOfBounds(format!(
+            "axis {axis} does not exist in a {}D dataset",
+            lay.dims
+        )));
+    }
+    Ok(())
+}
+
+fn check_range(lay: &DataLayout, axis: usize, r: [usize; 2]) -> Result<(), CoreError> {
+    let n = lay.points(axis);
+    if r[0] >= r[1] || r[1] > n {
+        return Err(CoreError::OutOfBounds(format!(
+            "range {}..{} is empty or outside axis {axis} (0..{n})",
+            r[0], r[1]
+        )));
+    }
+    Ok(())
+}
+
+/// Collects values along axis `p` over `p_range` (and axis `q` over its
+/// range, giving rows), every other axis fixed at `fixed`. `imag` reads the
+/// imaginary part along `p`. Each stored plane is visited once per pass.
+fn gather<S: PlaneSource + ?Sized>(
+    src: &S,
+    p: usize,
+    p_range: [usize; 2],
+    q: Option<(usize, [usize; 2])>,
+    fixed: [usize; 4],
+    imag: bool,
+) -> Result<Vec<f32>, CoreError> {
+    let lay = src.layout();
+    let order: ByteOrder = src.plane_header().byte_order();
+    check_range(lay, p, p_range)?;
+    if let Some((q, r)) = q {
+        check_range(lay, q, r)?;
+    }
+    if imag && !lay.axes[p].complex {
+        return Err(CoreError::Unsupported(format!(
+            "axis {p} is real; it has no imaginary part"
+        )));
+    }
+    let q_axis = q.map(|(axis, _)| axis);
+    let mut base = [0usize; 4];
+    for k in 0..4 {
+        if k == p || Some(k) == q_axis {
+            continue;
+        }
+        let pt = if k < lay.dims { fixed[k] } else { 0 };
+        if pt >= lay.points(k) {
+            return Err(CoreError::OutOfBounds(format!(
+                "point {pt} is outside axis {k} (0..{})",
+                lay.points(k)
+            )));
+        }
+        base[k] = lay.stored_index(k, pt, false);
+    }
+
+    let (q_axis, q_range) = q.unwrap_or((usize::MAX, [0, 1]));
+    let width = p_range[1] - p_range[0];
+    let height = q_range[1] - q_range[0];
+    let mut out = vec![0f32; width * height];
+    let (x_stride, z_stored) = (lay.x_stride(), lay.axes[2].stored());
+    let plane_bytes = lay.plane_bytes();
+
+    // Axes 2 and 3 select the stored plane; loop over them outside.
+    let p_outer = p >= 2;
+    let q_outer = q_axis != usize::MAX && q_axis >= 2;
+    let outer_u = if p_outer { p_range } else { [0, 1] };
+    let outer_v = if q_outer { q_range } else { [0, 1] };
+    let mut failure = None;
+    for vo in outer_v[0]..outer_v[1] {
+        for uo in outer_u[0]..outer_u[1] {
+            let mut s = base;
+            if p_outer {
+                s[p] = lay.stored_index(p, uo, imag);
+            }
+            if q_outer {
+                s[q_axis] = lay.stored_index(q_axis, vo, false);
+            }
+            let plane = s[2] + s[3] * z_stored;
+            let us = if p_outer { [uo, uo + 1] } else { p_range };
+            let vs = if q_outer { [vo, vo + 1] } else { q_range };
+            src.visit_plane(plane, &mut |bytes: &[u8]| {
+                if bytes.len() != plane_bytes {
+                    failure = Some(bytes.len());
+                    return;
+                }
+                let mut s = s;
+                for v in vs[0]..vs[1] {
+                    if q_axis != usize::MAX && !q_outer {
+                        s[q_axis] = lay.stored_index(q_axis, v, false);
+                    }
+                    for u in us[0]..us[1] {
+                        if !p_outer {
+                            s[p] = lay.stored_index(p, u, imag);
+                        }
+                        let off = (s[1] * x_stride + s[0]) * 4;
+                        let w: [u8; 4] = bytes[off..off + 4].try_into().expect("4 bytes");
+                        out[(v - q_range[0]) * width + (u - p_range[0])] = order.read_f32(w);
+                    }
+                }
+            })?;
+            if let Some(len) = failure {
+                return Err(CoreError::InvalidHeader(format!(
+                    "plane {plane} has {len} bytes, expected {plane_bytes}"
+                )));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Encodes a complete single-file dataset: the header followed by `data`
+/// in the header's byte order. `data` must hold every stored float.
+pub fn encode_file(header: &FdataHeader, data: &[f32]) -> Result<Vec<u8>, CoreError> {
+    let lay = DataLayout::from_header(header)?;
+    let want = lay.plane_floats() * lay.plane_count();
+    if data.len() != want {
+        return Err(CoreError::OutOfBounds(format!(
+            "the header describes {want} floats, got {}",
+            data.len()
+        )));
+    }
+    let order = header.byte_order();
+    let mut out = Vec::with_capacity(FDATA_BYTES + data.len() * 4);
+    out.extend_from_slice(&header.to_bytes());
+    for v in data {
+        out.extend_from_slice(&order.write_f32(*v));
+    }
+    Ok(out)
+}
+
+/// An NMRPipe dataset held in memory: one single-file stream, or the files
+/// of a multi-file set. Usable without `native-io` (e.g. in WASM).
+pub struct MemorySpectrum {
+    header: FdataHeader,
+    layout: DataLayout,
+    files: Vec<Vec<u8>>,
+}
+
+impl std::fmt::Debug for MemorySpectrum {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemorySpectrum")
+            .field("layout", &self.layout)
+            .field("files", &self.files.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl MemorySpectrum {
+    /// A single file: the header followed by every stored plane.
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, CoreError> {
+        let header = FdataHeader::parse(&bytes)?;
+        let layout = DataLayout::from_header(&header)?;
+        if bytes.len() != layout.single_file_bytes() {
+            return Err(CoreError::InvalidHeader(format!(
+                "the header describes {} bytes, got {}",
+                layout.single_file_bytes(),
+                bytes.len()
+            )));
+        }
+        Ok(Self {
+            header,
+            layout,
+            files: vec![bytes],
+        })
+    }
+
+    /// The files of a multi-file set (each a header and one plane), in
+    /// stored plane order: Z inner, A outer.
+    pub fn from_plane_files(files: Vec<Vec<u8>>) -> Result<Self, CoreError> {
+        let first = files
+            .first()
+            .ok_or_else(|| CoreError::InvalidHeader("no plane files".to_owned()))?;
+        let header = FdataHeader::parse(first)?;
+        let layout = DataLayout::from_header(&header)?;
+        if files.len() != layout.plane_count() {
+            return Err(CoreError::InvalidHeader(format!(
+                "the header describes {} planes, got {} files",
+                layout.plane_count(),
+                files.len()
+            )));
+        }
+        for (i, f) in files.iter().enumerate() {
+            check_plane_file(&header, &layout, f, i)?;
+        }
+        Ok(Self {
+            header,
+            layout,
+            files,
+        })
+    }
+
+    pub fn header(&self) -> &FdataHeader {
+        &self.header
+    }
+}
+
+/// Checks that `bytes` is one plane file of the set described by `first`.
+pub(crate) fn check_plane_file(
+    first: &FdataHeader,
+    layout: &DataLayout,
+    bytes: &[u8],
+    index: usize,
+) -> Result<(), CoreError> {
+    let h = FdataHeader::parse(bytes)?;
+    let want = FDATA_BYTES + layout.plane_bytes();
+    if bytes.len() != want {
+        return Err(CoreError::InvalidHeader(format!(
+            "plane file {index} has {} bytes, expected {want}",
+            bytes.len()
+        )));
+    }
+    if h.byte_order() != first.byte_order()
+        || h.dim_count() != first.dim_count()
+        || h.x_size() != first.x_size()
+        || h.specnum() != first.specnum()
+    {
+        return Err(CoreError::InvalidHeader(format!(
+            "plane file {index} does not match the first file's byte order or plane size"
+        )));
+    }
+    Ok(())
+}
+
+impl PlaneSource for MemorySpectrum {
+    fn plane_header(&self) -> &FdataHeader {
+        &self.header
+    }
+
+    fn layout(&self) -> &DataLayout {
+        &self.layout
+    }
+
+    fn visit_plane(&self, index: usize, f: &mut dyn FnMut(&[u8])) -> Result<(), CoreError> {
+        if index >= self.layout.plane_count() {
+            return Err(CoreError::OutOfBounds(format!(
+                "plane {index} does not exist"
+            )));
+        }
+        let pb = self.layout.plane_bytes();
+        if self.files.len() == 1 {
+            let at = FDATA_BYTES + index * pb;
+            f(&self.files[0][at..at + pb]);
+        } else {
+            f(&self.files[index][FDATA_BYTES..]);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fdata::FDDIMORDER1;
+
+    /// A 4D dataset whose every stored float encodes its own position:
+    /// `x + 10 y + 100 z + 1000 a` in stored coordinates.
+    fn synthetic(order: ByteOrder, complex: [bool; 4], points: [usize; 4]) -> Vec<u8> {
+        let mut h = FdataHeader::new(4).unwrap().with_byte_order(order);
+        for (k, axis) in PhysicalAxis::ALL.into_iter().enumerate() {
+            let code = h.get(FDDIMORDER1 + k) as u8;
+            let quad = dim_indices(code).unwrap().quad_flag;
+            h.set(quad, if complex[k] { 0.0 } else { 1.0 });
+            let stored = if complex[k] && k > 0 {
+                2 * points[k]
+            } else {
+                points[k]
+            };
+            h.set_stored_size(axis, stored);
+        }
+        let lay = DataLayout::from_header(&h).unwrap();
+        let mut data = Vec::new();
+        for a in 0..lay.axes[3].stored() {
+            for z in 0..lay.axes[2].stored() {
+                for y in 0..lay.axes[1].stored() {
+                    for x in 0..lay.x_stride() {
+                        data.push((x + 10 * y + 100 * z + 1000 * a) as f32);
+                    }
+                }
+            }
+        }
+        encode_file(&h, &data).unwrap()
+    }
+
+    #[test]
+    fn layout_counts_points_and_storage() {
+        let s = MemorySpectrum::from_bytes(synthetic(
+            ByteOrder::Little,
+            [true, true, false, true],
+            [4, 3, 2, 2],
+        ))
+        .unwrap();
+        let lay = s.layout();
+        assert_eq!(
+            [lay.points(0), lay.points(1), lay.points(2), lay.points(3)],
+            [4, 3, 2, 2]
+        );
+        assert_eq!(lay.x_stride(), 8);
+        assert_eq!(lay.plane_floats(), 48);
+        assert_eq!(lay.plane_count(), 8);
+    }
+
+    #[test]
+    fn unpacks_separated_x_and_interleaved_y_z_a() {
+        for order in [ByteOrder::Little, ByteOrder::Big] {
+            let s = MemorySpectrum::from_bytes(synthetic(order, [true; 4], [4, 3, 2, 2])).unwrap();
+            // Slice along X at y=2, z=1, a=1: stored y=4, z=2, a=2.
+            let sl = s.read_slice_1d(0, [0, 2, 1, 1], true).unwrap();
+            assert_eq!(sl.real, vec![2240.0, 2241.0, 2242.0, 2243.0]);
+            assert_eq!(sl.imag.unwrap(), vec![2244.0, 2245.0, 2246.0, 2247.0]);
+            // Along Y: real rows are even, imaginary rows odd.
+            let sl = s.read_slice_1d(1, [3, 0, 0, 0], true).unwrap();
+            assert_eq!(sl.real, vec![3.0, 23.0, 43.0]);
+            assert_eq!(sl.imag.unwrap(), vec![13.0, 33.0, 53.0]);
+            // Along Z and A: planes interleave the same way.
+            let sl = s.read_slice_1d(2, [1, 1, 0, 1], true).unwrap();
+            assert_eq!(sl.real, vec![2021.0, 2221.0]);
+            assert_eq!(sl.imag.unwrap(), vec![2121.0, 2321.0]);
+            let sl = s.read_slice_1d(3, [0, 0, 1, 0], true).unwrap();
+            assert_eq!(sl.real, vec![200.0, 2200.0]);
+            assert_eq!(sl.imag.unwrap(), vec![1200.0, 3200.0]);
+        }
+    }
+
+    #[test]
+    fn extracts_planes_along_any_axis_pair() {
+        let s = MemorySpectrum::from_bytes(synthetic(ByteOrder::Little, [false; 4], [3, 2, 2, 2]))
+            .unwrap();
+        let mut req = PlaneRequest::new(0, 2);
+        req.fixed_indices = [0, 1, 0, 1];
+        let p = s.read_plane_le(&req).unwrap();
+        assert_eq!((p.width, p.height), (3, 2));
+        assert_eq!(p.data, vec![1010.0, 1011.0, 1012.0, 1110.0, 1111.0, 1112.0]);
+        let mut req = PlaneRequest::new(2, 1);
+        req.fixed_indices = [2, 0, 0, 0];
+        let p = s.read_plane_le(&req).unwrap();
+        assert_eq!(p.data, vec![2.0, 102.0, 12.0, 112.0]);
+        let p = s.read_plane_le(&PlaneRequest::new(3, 2)).unwrap();
+        assert_eq!(p.data, vec![0.0, 1000.0, 100.0, 1100.0]);
+    }
+
+    #[test]
+    fn components_regions_and_strips() {
+        let s = MemorySpectrum::from_bytes(synthetic(
+            ByteOrder::Big,
+            [true, false, true, false],
+            [4, 3, 2, 1],
+        ))
+        .unwrap();
+        let mut req = PlaneRequest::new(2, 0);
+        req.component = QuadComponent::Imag;
+        req.region = Some(Region2D {
+            x: [1, 2],
+            y: [1, 3],
+        });
+        let p = s.read_plane_le(&req).unwrap();
+        assert_eq!((p.width, p.height), (1, 2));
+        assert_eq!(p.data, vec![301.0, 302.0]);
+        req.component = QuadComponent::Magnitude;
+        req.x_axis = 0;
+        req.y_axis = 1;
+        req.region = None;
+        let p = s.read_plane_le(&req).unwrap();
+        assert_eq!(p.get(1, 2), (21f32).hypot(25.0));
+
+        let strips = s
+            .read_strips_batch(&[
+                StripRequest {
+                    id: "a".into(),
+                    x_axis: 0,
+                    y_axis: 1,
+                    fixed_indices: [0, 0, 1, 0],
+                    x_range: [1, 3],
+                    y_range: [0, 1],
+                },
+                StripRequest {
+                    id: "b".into(),
+                    x_axis: 1,
+                    y_axis: 2,
+                    fixed_indices: [3, 0, 0, 0],
+                    x_range: [2, 3],
+                    y_range: [0, 2],
+                },
+            ])
+            .unwrap();
+        assert_eq!(strips.data, vec![201.0, 202.0, 23.0, 223.0]);
+        assert_eq!(strips.strips[1].offset, 2);
+        assert_eq!((strips.strips[1].width, strips.strips[1].height), (1, 2));
+    }
+
+    #[test]
+    fn rejects_bad_requests() {
+        let s = MemorySpectrum::from_bytes(synthetic(
+            ByteOrder::Little,
+            [false, true, false, false],
+            [3, 2, 2, 1],
+        ))
+        .unwrap();
+        assert!(s.read_plane_le(&PlaneRequest::new(0, 0)).is_err());
+        assert!(s.read_plane_le(&PlaneRequest::new(0, 4)).is_err());
+        let mut req = PlaneRequest::new(0, 1);
+        req.component = QuadComponent::Imag;
+        assert!(s.read_plane_le(&req).is_err());
+        req.component = QuadComponent::Real;
+        req.fixed_indices = [0, 0, 2, 0];
+        assert!(s.read_plane_le(&req).is_err());
+        req.fixed_indices = [0; 4];
+        req.region = Some(Region2D {
+            x: [2, 2],
+            y: [0, 1],
+        });
+        assert!(s.read_plane_le(&req).is_err());
+        assert!(s.read_slice_1d(0, [0; 4], true).unwrap().imag.is_none());
+        let mut bytes = synthetic(ByteOrder::Little, [false; 4], [2, 2, 2, 2]);
+        bytes.pop();
+        assert!(MemorySpectrum::from_bytes(bytes).is_err());
+    }
+
+    #[test]
+    fn multi_file_sets_read_like_streams() {
+        let stream = synthetic(ByteOrder::Little, [true, true, true, false], [2, 2, 2, 2]);
+        let whole = MemorySpectrum::from_bytes(stream.clone()).unwrap();
+        let lay = whole.layout().clone();
+        let mut files = Vec::new();
+        for i in 0..lay.plane_count() {
+            let mut f = stream[..FDATA_BYTES].to_vec();
+            let at = FDATA_BYTES + i * lay.plane_bytes();
+            f.extend_from_slice(&stream[at..at + lay.plane_bytes()]);
+            files.push(f);
+        }
+        let multi = MemorySpectrum::from_plane_files(files.clone()).unwrap();
+        for (p, q) in [(0, 1), (0, 2), (1, 2), (3, 2), (0, 3)] {
+            let mut req = PlaneRequest::new(p, q);
+            req.fixed_indices = [1, 1, 1, 1];
+            assert_eq!(
+                whole.read_plane_le(&req).unwrap(),
+                multi.read_plane_le(&req).unwrap()
+            );
+        }
+        files.pop();
+        assert!(MemorySpectrum::from_plane_files(files).is_err());
+    }
+}

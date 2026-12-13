@@ -1,6 +1,14 @@
-//! NMRPipe `FDATA` header parsing (`NMRPIPE_FORMAT_SPEC.md` §1–2).
+//! NMRPipe `FDATA` header parsing and writing (`NMRPIPE_FORMAT_SPEC.md` §1–2).
 //!
 //! Pure byte handling, available without `native-io`.
+//!
+//! Sizes of the physical axes, as checked against 64-bit NMRPipe output
+//! (`tests/data/nmrpipe`): X holds `FDSIZE` points (complex points when X is
+//! complex), Y holds `FDSPECNUM` stored vectors, Z `FDF3SIZE` stored planes
+//! and A `FDF4SIZE` stored cubes. Y, Z and A counts include imaginary vectors
+//! when the axis is complex. `FDF3SIZE`/`FDF4SIZE` give the size of physical
+//! Z/A whatever dimension code is stored there (after `ZTP`, Z holding F2
+//! still reports its size in `FDF3SIZE`).
 
 use crate::CoreError;
 use crate::axis::AxisCalibration;
@@ -12,10 +20,20 @@ pub const FDATA_BYTES: usize = FDATA_FLOATS * 4;
 /// Value of `FDFLTORDER` in a correctly decoded header.
 pub const FDFLTORDER_MAGIC: f32 = 2.345;
 
+/// Bit pattern NMRPipe stores in `FDFLTFORMAT` for IEEE floats.
+pub const FDFLTFORMAT_MAGIC_BITS: u32 = 0xeeee_eeee;
+
 // Global indices (0-based float offsets).
+pub const FDMAGIC: usize = 0;
+pub const FDFLTFORMAT: usize = 1;
 pub const FDFLTORDER: usize = 2;
 pub const FDDIMCOUNT: usize = 9;
+pub const FDF3SIZE: usize = 15;
 pub const FDDIMORDER1: usize = 24;
+pub const FDDIMORDER2: usize = 25;
+pub const FDDIMORDER3: usize = 26;
+pub const FDDIMORDER4: usize = 27;
+pub const FDF4SIZE: usize = 32;
 pub const FDPIPEFLAG: usize = 57;
 pub const FDSIZE: usize = 99;
 pub const FDQUADFLAG: usize = 106;
@@ -27,49 +45,84 @@ pub const FDMIN: usize = 248;
 pub const FDSCALEFLAG: usize = 250;
 pub const FD2DPHASE: usize = 256;
 pub const FDFILECOUNT: usize = 442;
+pub const FDSLICECOUNT0: usize = 443;
+pub const FDSLICECOUNT1: usize = 446;
+pub const FDCUBEFLAG: usize = 447;
+
+/// Header float ranges that hold 8-byte ASCII axis labels (`NDLABEL`). They
+/// are raw bytes and are never byte-swapped.
+const LABEL_WORDS: std::ops::Range<usize> = 16..24;
 
 /// Per-dimension parameter indices, addressed by dimension code (1..=4).
-struct DimIndices {
-    sw: usize,
-    orig: usize,
-    obs: usize,
-    ft_flag: usize,
-    quad_flag: usize,
-    label: usize,
+#[derive(Debug, Clone, Copy)]
+pub struct DimIndices {
+    pub sw: usize,
+    pub orig: usize,
+    pub obs: usize,
+    pub car: usize,
+    pub center: usize,
+    pub apod: usize,
+    pub ft_flag: usize,
+    pub quad_flag: usize,
+    pub p0: usize,
+    pub p1: usize,
+    pub label: usize,
 }
 
-const fn dim_indices(code: u8) -> Option<DimIndices> {
+/// Header indices of the per-dimension parameters of dimension `code`
+/// (2 = F2, 1 = F1, 3 = F3, 4 = F4), from the spec's §2 table.
+pub const fn dim_indices(code: u8) -> Option<DimIndices> {
     match code {
         2 => Some(DimIndices {
             sw: 100,
             orig: 101,
             obs: 119,
+            car: 66,
+            center: 79,
+            apod: 95,
             ft_flag: 220,
             quad_flag: 56,
+            p0: 109,
+            p1: 110,
             label: 16,
         }),
         1 => Some(DimIndices {
             sw: 229,
             orig: 249,
             obs: 218,
+            car: 67,
+            center: 80,
+            apod: 428,
             ft_flag: 222,
             quad_flag: 55,
+            p0: 245,
+            p1: 246,
             label: 18,
         }),
         3 => Some(DimIndices {
             sw: 11,
             orig: 12,
             obs: 10,
+            car: 68,
+            center: 81,
+            apod: 50,
             ft_flag: 13,
             quad_flag: 51,
+            p0: 60,
+            p1: 61,
             label: 20,
         }),
         4 => Some(DimIndices {
             sw: 29,
             orig: 30,
             obs: 28,
+            car: 69,
+            center: 82,
+            apod: 53,
             ft_flag: 31,
             quad_flag: 54,
+            p0: 62,
+            p1: 63,
             label: 22,
         }),
         _ => None,
@@ -92,13 +145,39 @@ impl ByteOrder {
             ByteOrder::Big => f32::from_be_bytes(bytes),
         }
     }
+
+    /// Encodes one float in this byte order.
+    #[inline]
+    pub fn write_f32(self, v: f32) -> [u8; 4] {
+        match self {
+            ByteOrder::Little => v.to_le_bytes(),
+            ByteOrder::Big => v.to_be_bytes(),
+        }
+    }
 }
 
 /// Physical storage axis of a file (`FDDIMORDER1..4`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PhysicalAxis {
     X,
     Y,
+    Z,
+    A,
+}
+
+impl PhysicalAxis {
+    /// All four axes in storage order.
+    pub const ALL: [PhysicalAxis; 4] = [Self::X, Self::Y, Self::Z, Self::A];
+
+    /// 0-based position: X = 0, Y = 1, Z = 2, A = 3.
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Inverse of [`Self::index`].
+    pub fn from_index(index: usize) -> Option<Self> {
+        Self::ALL.get(index).copied()
+    }
 }
 
 /// A decoded 512-float `FDATA` header.
@@ -174,12 +253,9 @@ impl FdataHeader {
         self.get(FDDIMCOUNT) as usize
     }
 
-    /// Dimension code stored on a physical axis (`FDDIMORDER1/2`): 2 = F2, 1 = F1.
+    /// Dimension code stored on a physical axis (`FDDIMORDER1..4`): 2 = F2, 1 = F1, ...
     pub fn dim_code(&self, axis: PhysicalAxis) -> Result<u8, CoreError> {
-        let index = match axis {
-            PhysicalAxis::X => FDDIMORDER1,
-            PhysicalAxis::Y => FDDIMORDER1 + 1,
-        };
+        let index = FDDIMORDER1 + axis.index();
         let code = self.get(index);
         if dim_indices(code as u8).is_none() || code.fract() != 0.0 {
             return Err(CoreError::InvalidHeader(format!(
@@ -201,6 +277,41 @@ impl FdataHeader {
         self.get(FDSPECNUM) as usize
     }
 
+    /// Stored size of a physical axis: complex points for X, stored vectors
+    /// (real and imaginary counted separately when complex) for Y, Z and A.
+    /// Axes beyond the dimension count have size 1.
+    pub fn stored_size(&self, axis: PhysicalAxis) -> usize {
+        if axis.index() >= self.dim_count() {
+            return 1;
+        }
+        let raw = match axis {
+            PhysicalAxis::X => self.get(FDSIZE),
+            PhysicalAxis::Y => self.get(FDSPECNUM),
+            PhysicalAxis::Z => self.get(FDF3SIZE),
+            PhysicalAxis::A => self.get(FDF4SIZE),
+        };
+        if raw.is_finite() && raw >= 0.0 {
+            raw as usize
+        } else {
+            0
+        }
+    }
+
+    /// `FDPIPEFLAG` is set: a 3D/4D file holding the whole stream.
+    pub fn is_stream(&self) -> bool {
+        self.get(FDPIPEFLAG) != 0.0
+    }
+
+    /// `FDCUBEFLAG` is set: 3D/4D data stored as one contiguous cube.
+    pub fn is_cube(&self) -> bool {
+        self.get(FDCUBEFLAG) != 0.0
+    }
+
+    /// `FDFILECOUNT`.
+    pub fn file_count(&self) -> usize {
+        self.get(FDFILECOUNT).max(0.0) as usize
+    }
+
     /// Cached data range (`FDMIN`, `FDMAX`), if `FDSCALEFLAG` marks it valid.
     pub fn data_range(&self) -> Option<(f32, f32)> {
         (self.get(FDSCALEFLAG) != 0.0).then(|| (self.get(FDMIN), self.get(FDMAX)))
@@ -209,17 +320,21 @@ impl FdataHeader {
     /// Calibration of a physical axis, looked up by the dimension code stored
     /// on it (the spec's lookup rule), so transposed data calibrates correctly.
     pub fn axis(&self, axis: PhysicalAxis) -> Result<AxisCalibration, CoreError> {
-        if axis == PhysicalAxis::Y && self.dim_count() < 2 {
-            return Err(CoreError::OutOfBounds("a 1D file has no Y axis".to_owned()));
+        if axis.index() >= self.dim_count() {
+            return Err(CoreError::OutOfBounds(format!(
+                "a {}D file has no {axis:?} axis",
+                self.dim_count()
+            )));
         }
         let dim_code = self.dim_code(axis)?;
         let idx = dim_indices(dim_code).expect("dim_code validated the code");
         let complex = self.get(idx.quad_flag) == 0.0;
+        let stored = self.stored_size(axis);
         let size = match axis {
-            PhysicalAxis::X => self.x_size(),
-            // Complex Y interleaves real and imaginary rows.
-            PhysicalAxis::Y if complex => self.specnum() / 2,
-            PhysicalAxis::Y => self.specnum(),
+            PhysicalAxis::X => stored,
+            // Complex Y/Z/A interleave real and imaginary vectors.
+            _ if complex => stored / 2,
+            _ => stored,
         };
         if size == 0 {
             return Err(CoreError::InvalidHeader(format!(
@@ -249,6 +364,137 @@ impl FdataHeader {
         let bytes = &self.raw[index * 4..index * 4 + 8];
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
         String::from_utf8_lossy(&bytes[..end]).trim().to_owned()
+    }
+
+    // ---- Writing ----------------------------------------------------------
+
+    /// A blank little-endian header for `dims` (1..=4) dimensions: magic
+    /// values set, dimension order `2 1 3 4`, every axis real, time domain
+    /// and size 1 (callers fill in sizes and calibration).
+    pub fn new(dims: usize) -> Result<Self, CoreError> {
+        if !(1..=4).contains(&dims) {
+            return Err(CoreError::InvalidHeader(format!(
+                "FDDIMCOUNT must be 1..=4, got {dims}"
+            )));
+        }
+        let mut h = Self {
+            values: [0.0; FDATA_FLOATS],
+            raw: [0; FDATA_BYTES],
+            order: ByteOrder::Little,
+        };
+        h.set(FDFLTFORMAT, f32::from_bits(FDFLTFORMAT_MAGIC_BITS));
+        h.set(FDFLTORDER, FDFLTORDER_MAGIC);
+        h.set(FDDIMCOUNT, dims as f32);
+        for (k, code) in [2.0, 1.0, 3.0, 4.0].into_iter().enumerate() {
+            h.set(FDDIMORDER1 + k, code);
+        }
+        for code in 1..=4 {
+            let idx = dim_indices(code).expect("valid code");
+            h.set(idx.quad_flag, 1.0);
+        }
+        h.set(FDQUADFLAG, 1.0);
+        h.set(FDSIZE, 1.0);
+        h.set(FDSPECNUM, 1.0);
+        if dims >= 3 {
+            h.set(FDF3SIZE, 1.0);
+        }
+        if dims >= 4 {
+            h.set(FDF4SIZE, 1.0);
+        }
+        Ok(h)
+    }
+
+    /// All 512 decoded header values.
+    pub fn values(&self) -> &[f32; FDATA_FLOATS] {
+        &self.values
+    }
+
+    /// Sets the value at a 0-based float index. Panics if `index >= 512`.
+    /// Writing into a label slot replaces those raw bytes too.
+    pub fn set(&mut self, index: usize, value: f32) {
+        self.values[index] = value;
+        self.raw[index * 4..index * 4 + 4].copy_from_slice(&self.order.write_f32(value));
+    }
+
+    /// Label of a physical axis (`NDLABEL` of the dimension stored there).
+    pub fn label(&self, axis: PhysicalAxis) -> Result<String, CoreError> {
+        let idx = dim_indices(self.dim_code(axis)?).expect("validated");
+        Ok(self.label_at(idx.label))
+    }
+
+    /// Sets the 8-byte ASCII label of a physical axis (raw bytes, NUL-padded).
+    pub fn set_label(&mut self, axis: PhysicalAxis, label: &str) -> Result<(), CoreError> {
+        if !label.is_ascii() || label.len() > 8 {
+            return Err(CoreError::InvalidHeader(format!(
+                "labels are at most 8 ASCII bytes, got {label:?}"
+            )));
+        }
+        let idx = dim_indices(self.dim_code(axis)?).expect("validated");
+        let at = idx.label * 4;
+        self.raw[at..at + 8].fill(0);
+        self.raw[at..at + label.len()].copy_from_slice(label.as_bytes());
+        for i in idx.label..idx.label + 2 {
+            self.values[i] = self.order.read_f32(word(&self.raw, i));
+        }
+        Ok(())
+    }
+
+    /// Writes the calibration of a physical axis (SW, ORIG, OBS, label,
+    /// quadrature and domain flags) into the parameters of the dimension
+    /// stored there. The size is not written: see [`Self::set_stored_size`].
+    pub fn set_axis(&mut self, axis: PhysicalAxis, cal: &AxisCalibration) -> Result<(), CoreError> {
+        let idx = dim_indices(self.dim_code(axis)?).expect("validated");
+        self.set(idx.sw, cal.sw_hz as f32);
+        self.set(idx.orig, cal.orig_hz as f32);
+        self.set(idx.obs, cal.obs_mhz as f32);
+        self.set(idx.quad_flag, if cal.complex { 0.0 } else { 1.0 });
+        self.set(idx.ft_flag, if cal.frequency_domain { 1.0 } else { 0.0 });
+        self.set_label(axis, &cal.label)
+    }
+
+    /// Sets the stored size of a physical axis (see [`Self::stored_size`]).
+    pub fn set_stored_size(&mut self, axis: PhysicalAxis, size: usize) {
+        let index = match axis {
+            PhysicalAxis::X => FDSIZE,
+            PhysicalAxis::Y => FDSPECNUM,
+            PhysicalAxis::Z => FDF3SIZE,
+            PhysicalAxis::A => FDF4SIZE,
+        };
+        self.set(index, size as f32);
+    }
+
+    /// The 2,048 header bytes in this header's byte order. A parsed header
+    /// that was not modified serializes to exactly the bytes it was read from.
+    pub fn to_bytes(&self) -> [u8; FDATA_BYTES] {
+        self.raw
+    }
+
+    /// The header bytes in `order`. Every float is re-encoded except the
+    /// `NDLABEL` slots, whose ASCII bytes are copied unchanged.
+    pub fn to_bytes_in(&self, order: ByteOrder) -> [u8; FDATA_BYTES] {
+        if order == self.order {
+            return self.raw;
+        }
+        let mut out = [0u8; FDATA_BYTES];
+        for (i, v) in self.values.iter().enumerate() {
+            let bytes = if LABEL_WORDS.contains(&i) {
+                word(&self.raw, i)
+            } else {
+                order.write_f32(*v)
+            };
+            out[i * 4..i * 4 + 4].copy_from_slice(&bytes);
+        }
+        out
+    }
+
+    /// This header converted to `order` (see [`Self::to_bytes_in`]).
+    pub fn with_byte_order(&self, order: ByteOrder) -> Self {
+        let raw = self.to_bytes_in(order);
+        let mut values = [0f32; FDATA_FLOATS];
+        for (i, v) in values.iter_mut().enumerate() {
+            *v = order.read_f32(word(&raw, i));
+        }
+        Self { values, raw, order }
     }
 }
 
@@ -332,6 +578,59 @@ mod tests {
         let y = h.axis(PhysicalAxis::Y).unwrap();
         assert!(y.complex);
         assert_eq!(y.size, 128);
+    }
+
+    #[test]
+    fn unmodified_headers_serialize_to_their_input_bytes() {
+        for order in [ByteOrder::Little, ByteOrder::Big] {
+            let bytes = transposed_2d(order);
+            let h = FdataHeader::parse(&bytes).unwrap();
+            assert_eq!(h.to_bytes().as_slice(), bytes.as_slice());
+        }
+    }
+
+    #[test]
+    fn byte_order_conversion_keeps_labels_and_values() {
+        let be = FdataHeader::parse(&transposed_2d(ByteOrder::Big)).unwrap();
+        let le = be.with_byte_order(ByteOrder::Little);
+        assert_eq!(
+            le.to_bytes().as_slice(),
+            transposed_2d(ByteOrder::Little).as_slice()
+        );
+        assert_eq!(le.axis(PhysicalAxis::X).unwrap().label, "N15");
+        let back = FdataHeader::parse(&le.to_bytes_in(ByteOrder::Big)).unwrap();
+        assert_eq!(back.to_bytes(), be.to_bytes());
+    }
+
+    #[test]
+    fn writer_builds_a_parseable_4d_header() {
+        let mut h = FdataHeader::new(4).unwrap();
+        let sizes = [16, 8, 6, 4];
+        for (axis, n) in PhysicalAxis::ALL.into_iter().zip(sizes) {
+            h.set_stored_size(axis, n);
+        }
+        let z = AxisCalibration {
+            dim_code: 3,
+            size: 3,
+            sw_hz: 2400.0,
+            orig_hz: 8513.4,
+            obs_mhz: 81.08,
+            label: "N15".into(),
+            complex: true,
+            frequency_domain: false,
+        };
+        h.set_axis(PhysicalAxis::Z, &z).unwrap();
+        let back = FdataHeader::parse(&h.to_bytes()).unwrap();
+        let got = back.axis(PhysicalAxis::Z).unwrap();
+        assert_eq!(got.size, 3);
+        assert!(got.complex && !got.frequency_domain);
+        assert_eq!(got.label, "N15");
+        assert!((got.orig_hz - 8513.4).abs() < 1e-3);
+        assert_eq!(back.axis(PhysicalAxis::A).unwrap().size, 4);
+        assert_eq!(back.stored_size(PhysicalAxis::Y), 8);
+        assert_eq!(back.get(FDFLTFORMAT).to_bits(), FDFLTFORMAT_MAGIC_BITS);
+        assert!(h.set_label(PhysicalAxis::X, "TOO-LONG-LABEL").is_err());
+        assert!(FdataHeader::new(5).is_err());
     }
 
     #[test]
