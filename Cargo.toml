@@ -58,3 +58,11 @@ notify = "8"
 specta = { version = "=2.0.0-rc.29", features = ["derive", "function"] }
 specta-typescript = "=0.0.16"
 tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
+
+# Keep target/ small: full debug info made each Tauri test binary ~300 MB.
+# Our crates keep file:line backtraces; dependencies carry no debug info.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

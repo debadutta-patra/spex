@@ -8,7 +8,9 @@ default-run = "spex-desktop"
 
 [lib]
 name = "spex_desktop_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop only: "staticlib"/"cdylib" are for Tauri mobile, and linking them
+# wrote ~1 GB of extra output per build.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { workspace = true }
