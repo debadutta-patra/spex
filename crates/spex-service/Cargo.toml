@@ -1,0 +1,21 @@
+[package]
+name = "spex-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Transport-neutral spex backend logic shared by spex-server (HTTP) and spex-desktop (Tauri IPC)."
+
+[features]
+default = []
+# Derive `utoipa::ToSchema` on the API types (spex-server's OpenAPI document).
+openapi = ["dep:utoipa"]
+# Derive `specta::Type` on the API types (spex-desktop's tauri-specta bindings).
+specta = ["dep:specta"]
+
+[dependencies]
+spex-core = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+utoipa = { workspace = true, optional = true }
+specta = { workspace = true, optional = true }

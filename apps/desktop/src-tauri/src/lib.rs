@@ -2,54 +2,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use specta_typescript::Typescript;
-use spex_core::storage::SpectrumRegistry;
 use spex_core::wire::{PlaneFrameHeader, encode_plane_frame};
-use spex_core::{AxisCalibration, CoreError};
+use spex_service::{HealthResponse, ServiceError, SpectrumMetadata, SpectrumService};
 use tauri::State;
 use tauri_specta::{Builder, collect_commands};
 
 /// Where the generated command bindings live, relative to the repository root.
 pub const BINDINGS_EXPORT_PATH: &str = "packages/spex-protocol/src/generated/tauri.ts";
-
-/// Same shape as `spex-server`'s `HealthResponse`, so `@spex/protocol` sees one
-/// health type from both backends.
-#[derive(Debug, Clone, serde::Serialize, specta::Type)]
-pub struct HealthResponse {
-    pub status: String,
-    pub version: String,
-}
-
-/// Calibration of one physical axis. Same shape as `spex-server`'s `AxisMetadata`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct AxisMetadata {
-    pub label: String,
-    pub size: u32,
-    pub sw_hz: f64,
-    pub orig_hz: f64,
-    pub obs_mhz: f64,
-}
-
-/// An open spectrum. Same shape as `spex-server`'s `SpectrumMetadata`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct SpectrumMetadata {
-    pub id: String,
-    pub path: String,
-    pub dims: u32,
-    /// Physical axes in storage order: X first, then Y.
-    pub axes: Vec<AxisMetadata>,
-}
-
-fn axis_metadata(a: AxisCalibration) -> AxisMetadata {
-    AxisMetadata {
-        label: a.label,
-        size: a.size as u32,
-        sw_hz: a.sw_hz,
-        orig_hz: a.orig_hz,
-        obs_mhz: a.obs_mhz,
-    }
-}
 
 /// Directory that relative paths are resolved against: `SPEX_DATA_ROOT` if
 /// set, else the current directory.
@@ -63,34 +22,20 @@ fn data_root() -> PathBuf {
 
 /// Opens `path` (relative paths resolve against `base`) and describes it.
 pub fn open_spectrum(
-    registry: &SpectrumRegistry,
+    service: &SpectrumService,
     base: &Path,
     path: &str,
-) -> Result<SpectrumMetadata, CoreError> {
-    let (id, s) = registry.open(&base.join(path))?;
-    let dims = s.header().dim_count();
-    let mut axes = vec![axis_metadata(s.x_axis()?)];
-    if dims >= 2 {
-        axes.push(axis_metadata(s.y_axis()?));
-    }
-    Ok(SpectrumMetadata {
-        id,
-        path: s.path().display().to_string(),
-        dims: dims as u32,
-        axes,
-    })
+) -> Result<SpectrumMetadata, ServiceError> {
+    service.open(&base.join(path))
 }
 
 /// Reads the plane of an open spectrum as a §3.1 IPC frame.
-pub fn plane_frame(registry: &SpectrumRegistry, id: &str) -> Result<Vec<u8>, String> {
-    let spectrum = registry
-        .get(id)
-        .ok_or_else(|| format!("unknown spectrum id: {id}"))?;
-    let plane = spectrum.read_plane_2d().map_err(|e| e.to_string())?;
+pub fn plane_frame(service: &SpectrumService, id: &str) -> Result<Vec<u8>, String> {
+    let plane = service.plane(id).map_err(|e| e.to_string())?;
     let header = PlaneFrameHeader {
         width: plane.width as u32,
         height: plane.height as u32,
-        noise_mad: spex_core::dsp::noise_mad(&plane.data),
+        noise_mad: plane.noise_mad,
         flags: 0,
     };
     encode_plane_frame(&header, &plane.data).map_err(|e| e.to_string())
@@ -98,22 +43,19 @@ pub fn plane_frame(registry: &SpectrumRegistry, id: &str) -> Result<Vec<u8>, Str
 
 #[tauri::command]
 fn spex_health() -> HealthResponse {
-    HealthResponse {
-        status: "ok".to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-    }
+    HealthResponse::ok(env!("CARGO_PKG_VERSION"))
 }
 
 /// Opens an NMRPipe file. Relative paths resolve against `SPEX_DATA_ROOT`,
 /// or the current directory when it is unset.
 #[tauri::command]
 async fn spex_open_spectrum(
-    registry: State<'_, Arc<SpectrumRegistry>>,
+    service: State<'_, Arc<SpectrumService>>,
     path: String,
 ) -> Result<SpectrumMetadata, String> {
-    let registry = Arc::clone(&registry);
+    let service = Arc::clone(&service);
     tauri::async_runtime::spawn_blocking(move || {
-        open_spectrum(&registry, &data_root(), &path).map_err(|e| e.to_string())
+        open_spectrum(&service, &data_root(), &path).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -123,11 +65,11 @@ async fn spex_open_spectrum(
 /// header from `SYSTEM_ARCHITECTURE.md` §3.1, then little-endian `f32` values.
 #[tauri::command]
 async fn spex_get_plane(
-    registry: State<'_, Arc<SpectrumRegistry>>,
+    service: State<'_, Arc<SpectrumService>>,
     id: String,
 ) -> Result<tauri::ipc::Response, String> {
-    let registry = Arc::clone(&registry);
-    let bytes = tauri::async_runtime::spawn_blocking(move || plane_frame(&registry, &id))
+    let service = Arc::clone(&service);
+    let bytes = tauri::async_runtime::spawn_blocking(move || plane_frame(&service, &id))
         .await
         .map_err(|e| e.to_string())??;
     Ok(tauri::ipc::Response::new(bytes))
@@ -165,7 +107,7 @@ pub fn run() {
     let builder = specta_builder();
 
     tauri::Builder::default()
-        .manage(Arc::new(SpectrumRegistry::new()))
+        .manage(Arc::new(SpectrumService::new()))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(builder.invoke_handler())
@@ -183,8 +125,8 @@ mod tests {
 
     #[test]
     fn opens_and_frames_the_golden_plane() {
-        let registry = SpectrumRegistry::new();
-        let meta = open_spectrum(&registry, &golden(), "2d_real.ft2").unwrap();
+        let service = SpectrumService::new();
+        let meta = open_spectrum(&service, &golden(), "2d_real.ft2").unwrap();
         assert_eq!(meta.dims, 2);
         assert_eq!(
             (meta.axes[0].label.as_str(), meta.axes[0].size),
@@ -195,7 +137,7 @@ mod tests {
             ("N15", 64)
         );
 
-        let frame = plane_frame(&registry, &meta.id).unwrap();
+        let frame = plane_frame(&service, &meta.id).unwrap();
         assert_eq!(&frame[0..4], &128u32.to_le_bytes());
         assert_eq!(&frame[4..8], &64u32.to_le_bytes());
         let expected = spex_core::storage::Spectrum::open(golden().join("2d_real.ft2"))
@@ -210,8 +152,8 @@ mod tests {
 
     #[test]
     fn reports_unknown_ids_and_unreadable_files() {
-        let registry = SpectrumRegistry::new();
-        assert!(plane_frame(&registry, "s99").is_err());
-        assert!(open_spectrum(&registry, &golden(), "peaks.tab").is_err());
+        let service = SpectrumService::new();
+        assert!(plane_frame(&service, "s99").is_err());
+        assert!(open_spectrum(&service, &golden(), "peaks.tab").is_err());
     }
 }

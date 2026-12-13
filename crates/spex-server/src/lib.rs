@@ -9,10 +9,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::{Json, Router, routing::get};
-use serde::Serialize;
-use spex_core::storage::SpectrumRegistry;
+use spex_service::{HealthResponse, SpectrumService};
 use tower_http::cors::CorsLayer;
-use utoipa::{OpenApi, ToSchema};
+use utoipa::OpenApi;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 pub mod sandbox;
@@ -44,15 +43,6 @@ pub const OPENAPI_EXPORT_PATH: &str = "packages/spex-protocol/openapi/spex-serve
 )]
 struct ApiDoc;
 
-/// Liveness check returned by `GET /api/v1/health`.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct HealthResponse {
-    /// Always `"ok"` when the server is answering.
-    pub status: String,
-    /// `spex-server` crate version.
-    pub version: String,
-}
-
 /// Report that the server is up, and its version.
 #[utoipa::path(
     get,
@@ -61,10 +51,7 @@ pub struct HealthResponse {
     responses((status = 200, description = "Server is up", body = HealthResponse))
 )]
 async fn health() -> Json<HealthResponse> {
-    Json(HealthResponse {
-        status: "ok".to_owned(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-    })
+    Json(HealthResponse::ok(env!("CARGO_PKG_VERSION")))
 }
 
 /// Server configuration.
@@ -78,7 +65,7 @@ pub struct ServerConfig {
 /// Shared handler state.
 #[derive(Clone)]
 pub struct AppState {
-    pub registry: Arc<SpectrumRegistry>,
+    pub service: Arc<SpectrumService>,
     pub sandbox: Arc<PathSandbox>,
 }
 
@@ -116,7 +103,7 @@ pub fn openapi_json() -> String {
 /// Fails if a data root cannot be canonicalized (for example, it does not exist).
 pub fn build_router(config: ServerConfig) -> std::io::Result<Router> {
     let state = AppState {
-        registry: Arc::new(SpectrumRegistry::new()),
+        service: Arc::new(SpectrumService::new()),
         sandbox: Arc::new(PathSandbox::new(config.data_roots)?),
     };
     let (router, spec) = api();

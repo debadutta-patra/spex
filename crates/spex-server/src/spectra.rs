@@ -1,14 +1,13 @@
 //! Spectrum open/metadata (JSON) and plane (binary) routes.
 
-use std::sync::Arc;
-
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use spex_core::CoreError;
 use spex_core::wire::{HEADER_DIM_X, HEADER_DIM_Y, HEADER_NOISE_MAD, encode_f32_le};
-use spex_core::{AxisCalibration, CoreError, storage::Spectrum};
+use spex_service::{OpenSpectrumRequest, ServiceError, SpectrumMetadata};
 use utoipa::ToSchema;
 
 use crate::AppState;
@@ -16,44 +15,6 @@ use crate::sandbox::SandboxError;
 
 /// Response header naming the sample type of a binary body.
 pub const HEADER_DTYPE: &str = "X-Dtype";
-
-/// Request body of `POST /api/v1/spectra/open`.
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct OpenSpectrumRequest {
-    /// File path, relative to the server's first workspace root or absolute
-    /// inside one of its roots.
-    pub path: String,
-}
-
-/// Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3).
-#[derive(Debug, Clone, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct AxisMetadata {
-    /// Nucleus label, e.g. `HN`.
-    pub label: String,
-    /// Points along the axis.
-    pub size: u32,
-    /// Sweep width (Hz).
-    pub sw_hz: f64,
-    /// Frequency of the last point (Hz).
-    pub orig_hz: f64,
-    /// Observe frequency (MHz).
-    pub obs_mhz: f64,
-}
-
-/// An open spectrum.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SpectrumMetadata {
-    /// Session-scoped id used by the other spectrum routes.
-    pub id: String,
-    /// Path as the client should display it.
-    pub path: String,
-    /// Number of dimensions.
-    pub dims: u32,
-    /// Physical axes in storage order: X first, then Y.
-    pub axes: Vec<AxisMetadata>,
-}
 
 /// JSON error body.
 #[derive(Debug, Serialize, ToSchema)]
@@ -99,6 +60,15 @@ impl From<CoreError> for ApiError {
     }
 }
 
+impl From<ServiceError> for ApiError {
+    fn from(e: ServiceError) -> Self {
+        match e {
+            ServiceError::UnknownSpectrum(_) => Self::new(StatusCode::NOT_FOUND, e.to_string()),
+            ServiceError::Core(core) => core.into(),
+        }
+    }
+}
+
 impl From<SandboxError> for ApiError {
     fn from(e: SandboxError) -> Self {
         match e {
@@ -120,35 +90,10 @@ fn join_error(e: tokio::task::JoinError) -> ApiError {
     )
 }
 
-fn axis_metadata(a: AxisCalibration) -> AxisMetadata {
-    AxisMetadata {
-        label: a.label,
-        size: a.size as u32,
-        sw_hz: a.sw_hz,
-        orig_hz: a.orig_hz,
-        obs_mhz: a.obs_mhz,
-    }
-}
-
-fn metadata(state: &AppState, id: String, s: &Spectrum) -> Result<SpectrumMetadata, CoreError> {
-    let dims = s.header().dim_count();
-    let mut axes = vec![axis_metadata(s.x_axis()?)];
-    if dims >= 2 {
-        axes.push(axis_metadata(s.y_axis()?));
-    }
-    Ok(SpectrumMetadata {
-        id,
-        path: state.sandbox.display_path(s.path()),
-        dims: dims as u32,
-        axes,
-    })
-}
-
-fn lookup(state: &AppState, id: &str) -> Result<Arc<Spectrum>, ApiError> {
-    state
-        .registry
-        .get(id)
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, format!("unknown spectrum id: {id}")))
+/// `meta` with its path shown relative to the workspace root that holds it.
+fn for_display(state: &AppState, mut meta: SpectrumMetadata) -> SpectrumMetadata {
+    meta.path = state.sandbox.display_path(std::path::Path::new(&meta.path));
+    meta
 }
 
 /// Open an NMRPipe file inside the server's workspace roots.
@@ -169,14 +114,11 @@ pub async fn open_spectrum(
     Json(req): Json<OpenSpectrumRequest>,
 ) -> Result<Json<SpectrumMetadata>, ApiError> {
     let path = state.sandbox.resolve(&req.path)?;
-    let st = state.clone();
-    let meta = tokio::task::spawn_blocking(move || {
-        let (id, spectrum) = st.registry.open(&path)?;
-        metadata(&st, id, &spectrum)
-    })
-    .await
-    .map_err(join_error)??;
-    Ok(Json(meta))
+    let service = state.service.clone();
+    let meta = tokio::task::spawn_blocking(move || service.open(&path))
+        .await
+        .map_err(join_error)??;
+    Ok(Json(for_display(&state, meta)))
 }
 
 /// Metadata of an open spectrum.
@@ -194,8 +136,8 @@ pub async fn get_spectrum(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<SpectrumMetadata>, ApiError> {
-    let spectrum = lookup(&state, &id)?;
-    Ok(Json(metadata(&state, id, &spectrum)?))
+    let meta = state.service.metadata(&id)?;
+    Ok(Json(for_display(&state, meta)))
 }
 
 /// The 2D plane of a real 2D spectrum as raw little-endian `f32` bytes,
@@ -221,14 +163,10 @@ pub async fn get_plane(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
-    let spectrum = lookup(&state, &id)?;
-    let (plane, noise) = tokio::task::spawn_blocking(move || {
-        let plane = spectrum.read_plane_2d()?;
-        let noise = spex_core::dsp::noise_mad(&plane.data);
-        Ok::<_, CoreError>((plane, noise))
-    })
-    .await
-    .map_err(join_error)??;
+    let service = state.service.clone();
+    let plane = tokio::task::spawn_blocking(move || service.plane(&id))
+        .await
+        .map_err(join_error)??;
 
     let mut response = encode_f32_le(&plane.data).into_response();
     let headers = response.headers_mut();
@@ -240,7 +178,7 @@ pub async fn get_plane(
     headers.insert(HEADER_DIM_Y, HeaderValue::from(plane.height));
     headers.insert(
         HEADER_NOISE_MAD,
-        HeaderValue::from_str(&noise.to_string()).expect("a float formats as ASCII"),
+        HeaderValue::from_str(&plane.noise_mad.to_string()).expect("a float formats as ASCII"),
     );
     headers.insert(HEADER_DTYPE, HeaderValue::from_static("float32-le"));
     Ok(response)

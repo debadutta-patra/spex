@@ -3562,6 +3562,7 @@ dependencies = [
  "spex-conv",
  "spex-core",
  "spex-runner",
+ "spex-service",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -3595,6 +3596,7 @@ dependencies = [
  "spex-conv",
  "spex-core",
  "spex-runner",
+ "spex-service",
  "tokio",
  "tower",
  "tower-http",
@@ -3602,6 +3604,17 @@ dependencies = [
  "tracing-subscriber",
  "utoipa",
  "utoipa-axum",
+]
+
+[[package]]
+name = "spex-service"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "specta",
+ "spex-core",
+ "thiserror 2.0.21",
+ "utoipa",
 ]
 
 [[package]]

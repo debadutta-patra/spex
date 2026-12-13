@@ -56,28 +56,35 @@ export const tauriEvents = {
 };
 
 /* Types */
-/**  Calibration of one physical axis. Same shape as `spex-server`'s `AxisMetadata`. */
+/**  Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
 export type AxisMetadata = {
+	/**  Nucleus label, e.g. `HN`. */
 	label: string,
+	/**  Points along the axis. */
 	size: number,
+	/**  Sweep width (Hz). */
 	swHz: number | null,
+	/**  Frequency of the last point (Hz). */
 	origHz: number | null,
+	/**  Observe frequency (MHz). */
 	obsMhz: number | null,
 };
 
-/**
- *  Same shape as `spex-server`'s `HealthResponse`, so `@spex/protocol` sees one
- *  health type from both backends.
- */
+/**  Liveness report, identical from both backends. */
 export type HealthResponse = {
+	/**  Always `"ok"` when the backend is answering. */
 	status: string,
+	/**  Backend crate version. */
 	version: string,
 };
 
-/**  An open spectrum. Same shape as `spex-server`'s `SpectrumMetadata`. */
+/**  An open spectrum. */
 export type SpectrumMetadata = {
+	/**  Session-scoped id used by the other spectrum routes. */
 	id: string,
+	/**  Path as the client should display it. */
 	path: string,
+	/**  Number of dimensions. */
 	dims: number,
 	/**  Physical axes in storage order: X first, then Y. */
 	axes: AxisMetadata[],

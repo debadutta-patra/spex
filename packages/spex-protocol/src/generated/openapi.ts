@@ -107,14 +107,14 @@ export interface components {
         ErrorResponse: {
             error: string;
         };
-        /** @description Liveness check returned by `GET /api/v1/health`. */
+        /** @description Liveness report, identical from both backends. */
         HealthResponse: {
-            /** @description Always `"ok"` when the server is answering. */
+            /** @description Always `"ok"` when the backend is answering. */
             status: string;
-            /** @description `spex-server` crate version. */
+            /** @description Backend crate version. */
             version: string;
         };
-        /** @description Request body of `POST /api/v1/spectra/open`. */
+        /** @description Request to open a spectrum. */
         OpenSpectrumRequest: {
             /**
              * @description File path, relative to the server's first workspace root or absolute

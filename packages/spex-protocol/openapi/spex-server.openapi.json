@@ -272,7 +272,7 @@
       },
       "HealthResponse": {
         "type": "object",
-        "description": "Liveness check returned by `GET /api/v1/health`.",
+        "description": "Liveness report, identical from both backends.",
         "required": [
           "status",
           "version"
@@ -280,17 +280,17 @@
         "properties": {
           "status": {
             "type": "string",
-            "description": "Always `\"ok\"` when the server is answering."
+            "description": "Always `\"ok\"` when the backend is answering."
           },
           "version": {
             "type": "string",
-            "description": "`spex-server` crate version."
+            "description": "Backend crate version."
           }
         }
       },
       "OpenSpectrumRequest": {
         "type": "object",
-        "description": "Request body of `POST /api/v1/spectra/open`.",
+        "description": "Request to open a spectrum.",
         "required": [
           "path"
         ],

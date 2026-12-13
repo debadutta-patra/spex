@@ -28,12 +28,13 @@ spex/
 ├── docs/
 │   ├── architecture/SYSTEM_ARCHITECTURE.md
 │   ├── reference/NMRPIPE_FORMAT_SPEC.md
-│   └── specs/ROADMAP_PHASES_1_TO_3.md
+│   └── specs/                          # ROADMAP_PHASES_1_TO_3.md + per-phase specs (P0_BOOTSTRAP, P1_COMPLETION, P2_*, P3_*)
 ├── fixtures/golden/                    # Verified .fid, .ft2, %03d.ft3, .tab, nlinLS outputs
 ├── crates/
 │   ├── spex-core/                      # FDATA, mmap 1D–4D, axis math, GDB, DSP/Hilbert (WASM-ready)
 │   ├── spex-conv/                      # Bruker/Varian/Delta parsers & fid.com generator
 │   ├── spex-runner/                    # 64-bit nmrPipe subprocess runner & .com patcher
+│   ├── spex-service/                   # Transport-neutral backend logic + API types (shared by server & desktop)
 │   └── spex-server/                    # Axum HTTP/WS server + utoipa-axum OpenAPI
 ├── apps/
 │   ├── desktop/src-tauri/              # Tauri v2 wrapper + tauri-specta bindings (`spex` binary)
@@ -55,18 +56,21 @@ Do NOT violate these unidirectional dependency rules:
 | `crates/spex-core` | Pure Rust math/IO (`memmap2` behind `native-io`, `rustfft`, `serde`) | `axum`, `tauri`, `tokio::process` |
 | `crates/spex-conv` | `spex-core` | `axum`, `tauri`, `spex-runner` |
 | `crates/spex-runner` | `spex-core`, `tokio` | `axum`, `tauri` |
-| `crates/spex-server` | `spex-core`, `spex-conv`, `spex-runner`, `axum`, `utoipa` | `tauri` |
-| `apps/desktop/src-tauri` | `spex-core`, `spex-conv`, `spex-runner`, `tauri`, `tauri-specta` | `axum`, `spex-server` |
+| `crates/spex-service` | `spex-core`, `spex-conv`, `spex-runner`, `serde`, `tokio` (no `process`); `utoipa`/`specta` only as optional schema derives (`openapi`/`specta` features) | `axum`, `tauri`, `spex-server` |
+| `crates/spex-server` | `spex-service` (feature `openapi`), `spex-core`, `spex-conv`, `spex-runner`, `axum`, `utoipa` | `tauri` |
+| `apps/desktop/src-tauri` | `spex-service` (feature `specta`), `spex-core`, `spex-conv`, `spex-runner`, `tauri`, `tauri-specta` | `axum`, `spex-server` |
 | `packages/spex-protocol` | Generated TS types, lazy `@tauri-apps/api` (adapter-isolated) | `react`, `@spex/canvas`, `@spex/ui` |
 | `packages/spex-canvas` | `@spex/protocol` (types only), `spex-core` WASM | `react`, `zustand`, `@tauri-apps/api`, `@spex/ui` |
 | `packages/spex-ui` | `@spex/protocol`, `@spex/canvas`, `react`, `zustand` | `@tauri-apps/api`, direct `fetch` calls |
 | `apps/desktop` & `apps/web` | `@spex/ui`, `@spex/protocol` (respective adapter only) | Direct WebGL2 calls or bypassing `SpectrumDataProvider` |
 
+Backend logic that both transports need (registries, jobs, metadata, the API types) lives in `spex-service`. `spex-server` and `src-tauri` stay thin adapters: path sandboxing, status codes and headers on one side, IPC framing and native dialogs on the other.
+
 ---
 
 ## 4. Agent Workflow & Verification Gates
 
-1. **Read Before Coding:** Before implementing any ticket, read `docs/architecture/SYSTEM_ARCHITECTURE.md`, `docs/reference/NMRPIPE_FORMAT_SPEC.md`, and the specific ticket in `docs/specs/ROADMAP_PHASES_1_TO_3.md`.
+1. **Read Before Coding:** Before implementing any ticket, read `docs/architecture/SYSTEM_ARCHITECTURE.md`, `docs/reference/NMRPIPE_FORMAT_SPEC.md`, and the specific ticket in `docs/specs/ROADMAP_PHASES_1_TO_3.md` together with its detailed per-phase spec in `docs/specs/` (which wins where they differ).
 2. **Never Guess Binary Offsets:** Always reference `docs/reference/NMRPIPE_FORMAT_SPEC.md` for `FDATA` float indices and GDB `.tab` formats.
 3. **Scope Discipline:** Only modify files within your assigned ticket's target packages unless updating shared contracts in `packages/spex-protocol`.
 4. **Mandatory Local Verification Before Completing Any Ticket:**

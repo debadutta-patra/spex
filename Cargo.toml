@@ -4,6 +4,7 @@ members = [
     "crates/spex-core",
     "crates/spex-conv",
     "crates/spex-runner",
+    "crates/spex-service",
     "crates/spex-server",
     "apps/desktop/src-tauri",
 ]
@@ -19,6 +20,7 @@ license = "MIT OR Apache-2.0"
 spex-core = { path = "crates/spex-core" }
 spex-conv = { path = "crates/spex-conv" }
 spex-runner = { path = "crates/spex-runner" }
+spex-service = { path = "crates/spex-service" }
 spex-server = { path = "crates/spex-server" }
 
 # Core / Serialization / Errors

@@ -10,6 +10,7 @@ default-run = "spex-server"
 spex-core = { workspace = true }
 spex-conv = { workspace = true }
 spex-runner = { workspace = true }
+spex-service = { workspace = true, features = ["openapi"] }
 axum = { workspace = true }
 bytes = { workspace = true }
 lru = { workspace = true }

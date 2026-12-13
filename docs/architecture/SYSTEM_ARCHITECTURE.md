@@ -122,12 +122,19 @@ Safe 64-bit external process execution and `.com` script manipulation:
 
 ---
 
-### 2.4 `crates/spex-server` (Axum HTTP/WebSocket Server)
+### 2.4 `crates/spex-service` (Shared Backend Logic)
+
+Transport-neutral layer under both backends, so `spex-server` and `apps/desktop/src-tauri` cannot drift apart:
+- **`SpectrumService`**: owns the `SpectrumRegistry` (thread-safe table of `Arc` spectrum handles keyed by `(canonical_path, mtime, byte_len)`, so a replaced file gets a new handle) and turns requests into metadata and plane buffers. Calls that read files are blocking; adapters run them on blocking-safe threads.
+- **API types** (`SpectrumMetadata`, `AxisMetadata`, `HealthResponse`, requests): defined once with `serde`. The `openapi` feature adds `utoipa::ToSchema` for the server's OpenAPI document; the `specta` feature adds `specta::Type` for the desktop bindings. Both code generators therefore describe the same Rust types.
+- **`ServiceError`**: transport-neutral errors that each adapter maps to HTTP status codes or IPC error strings.
+- Planned: `JobRegistry` for running and recent `nmrPipe` jobs, `FileUpdatedEvent` handling that swaps registry handles, GDB and `.com` script operations.
+
+### 2.5 `crates/spex-server` (Axum HTTP/WebSocket Server)
 
 - **`state`**:
-  - `SpectrumRegistry`: Thread-safe LRU cache of `Arc<DatasetHandle>` keyed by `(canonical_path, mtime_ms, byte_len)`.
-  - `JobRegistry`: Tracks running and recent `nmrPipe` jobs.
-  - `PathSandbox`: Restricts filesystem access to configured workspace roots.
+  - `SpectrumService` (from `spex-service`), shared across handlers.
+  - `PathSandbox`: Restricts filesystem access to configured workspace roots; relative paths resolve against the first root.
 - **Blocking Isolation**: All `mmap` reads, peak picking, and projections run inside `tokio::task::spawn_blocking`.
 - **Binary Endpoints** (`application/octet-stream` with metadata headers `X-Dim-X`, `X-Dim-Y`, `X-Noise-Mad`, `X-Dtype: float32-le`):
   - `GET /api/v1/spectra/{id}/plane`
