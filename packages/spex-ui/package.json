@@ -10,8 +10,13 @@
     "build": "tsc --noEmit"
   },
   "dependencies": {
-    "@spex/protocol": "workspace:*",
+    "@codemirror/commands": "^6.8.0",
+    "@codemirror/language": "^6.11.0",
+    "@codemirror/state": "^6.5.0",
+    "@codemirror/view": "^6.36.0",
     "@spex/canvas": "workspace:*",
+    "@spex/dsp-wasm": "workspace:*",
+    "@spex/protocol": "workspace:*",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zustand": "^5.0.0"

@@ -1,0 +1,315 @@
+// NmrDrawWorkspace (P1-07b): Z-plane stepping on cube3d, slices and live
+// phasing without React commits, two-way PS sync between the sliders and the
+// `.com` macro editor, Apply (patchComPs), and, with SPEX_NMRPIPE=1, running
+// the script, the fileUpdated reload that keeps the camera, and a 1D trial.
+//
+// The `.com` tests work on a scratch copy of fixtures/golden/nmrproc.com and
+// its input, inside the server's data root, removed afterwards.
+//
+// The run steps need the server to find NMRPipe: run with
+//   SPEX_NMRPIPE=1 SPEX_NMRBASE=/softwares/nmrpipe CI=1 pnpm test:e2e
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import path from "node:path";
+
+import { expect, type Page, test } from "@playwright/test";
+
+import type { SpexStore } from "../packages/spex-ui/src/state/store";
+
+interface NmrDrawDebugHandle {
+  store: SpexStore;
+  pixels(): string;
+  view(): { x0: number; x1: number; y0: number; y1: number };
+  historyDepth(): number;
+  mouseMode(): string;
+  residentPlanes(): string[];
+  traces(): string[];
+  traceData(id: string): number[] | null;
+  comText(): string | null;
+}
+
+/** The dev-build globals (NmrDrawWorkspace debugHandle, DevProfiler); cast locally so
+ * this spec's richer handle type does not clash with other specs' declarations. */
+type W = { spexNmrDraw: NmrDrawDebugHandle; __SPEX_DEV__: { commits: number } };
+
+const NMRPIPE = process.env.SPEX_NMRPIPE === "1";
+const golden = path.join(__dirname, "../fixtures/golden");
+const SCRATCH = "e2e-p107b";
+const scratch = path.join(golden, SCRATCH);
+
+async function openWorkspace(page: Page, file?: string): Promise<string[]> {
+  const problems: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      problems.push(`console: ${msg.text()}`);
+    }
+  });
+  page.on("pageerror", (err) => problems.push(`pageerror: ${err.message}`));
+  await page.goto(file ? `/?file=${encodeURIComponent(file)}` : "/");
+  const canvas = page.getByTestId("spex-plane-canvas");
+  await expect(canvas).toHaveAttribute("data-state", /ready|error/, { timeout: 30_000 });
+  await expect(canvas, (await page.getByRole("status").textContent()) ?? "").toHaveAttribute("data-state", "ready");
+  await expect(canvas).toHaveAttribute("data-gl-errors", "0");
+  await page.waitForFunction(() => !!(window as unknown as Partial<W>).spexNmrDraw && !!(window as unknown as Partial<W>).__SPEX_DEV__);
+  return problems;
+}
+
+const pixels = (page: Page) => page.evaluate(() => (window as unknown as W).spexNmrDraw.pixels());
+const commits = (page: Page) => page.evaluate(() => (window as unknown as W).__SPEX_DEV__.commits);
+const traceData = (page: Page, id: string) => page.evaluate((t) => (window as unknown as W).spexNmrDraw.traceData(t), id);
+const phase = (page: Page) => page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().nmrdraw.phase);
+const comText = (page: Page) => page.evaluate(() => (window as unknown as W).spexNmrDraw.comText());
+const settle = (page: Page) =>
+  page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+
+async function hoverPlot(page: Page, fx: number, fy: number) {
+  const box = (await page.getByTestId("spex-plane-canvas").boundingBox())!;
+  await page.mouse.move(box.x + box.width * fx, box.y + box.height * fy);
+}
+
+/** Drags a range input's thumb from its value to `fraction` of its track, in steps. */
+async function dragSlider(page: Page, label: string, fraction: number, during?: () => Promise<void>) {
+  const slider = page.getByLabel(label, { exact: true });
+  await slider.scrollIntoViewIfNeeded();
+  const box = (await slider.boundingBox())!;
+  const min = Number(await slider.getAttribute("min"));
+  const max = Number(await slider.getAttribute("max"));
+  const start = (Number(await slider.inputValue()) - min) / (max - min);
+  const y = box.y + box.height / 2;
+  const at = (f: number) => box.x + 8 + (box.width - 16) * f;
+  await page.mouse.move(at(start), y);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) {
+    await page.mouse.move(at(start + ((fraction - start) * i) / 8), y);
+  }
+  await during?.();
+  await page.mouse.up();
+}
+
+/** Takes a horizontal slice through the middle of the plot and opens the phasing drawer. */
+async function phaseMiddleRow(page: Page) {
+  await hoverPlot(page, 0.5, 0.5);
+  await page.keyboard.press("h");
+  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/1D Horizontal/);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.traces())).toContain("slice-x");
+  await page.keyboard.press("$");
+  await expect(page.getByTestId("spex-ps-text")).toHaveText("PS -p0 0.0 -p1 0.0");
+}
+
+test.describe("plane stepping", () => {
+  test("steps Z planes of cube3d with keys and the slider, prefetching into a bounded pool", async ({ page }) => {
+    const problems = await openWorkspace(page, "cube3d/test%03d.ft3");
+    const canvas = page.getByTestId("spex-plane-canvas");
+    await expect(canvas).toHaveAttribute("data-plane", "0,0");
+    const nz = await page.evaluate(() => {
+      const s = (window as unknown as W).spexNmrDraw.store.getState();
+      return s.spectra[s.activeId!]!.axes[2]!.size;
+    });
+    expect(nz).toBeGreaterThan(2);
+    await expect(page.getByTestId("spex-z-plane")).toHaveText(`1/${nz}`);
+    // Z+1 and its neighbours were prefetched.
+    await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.residentPlanes().length)).toBe(2);
+    const first = await pixels(page);
+    const commits0 = await commits(page);
+
+    await hoverPlot(page, 0.5, 0.5);
+    await page.keyboard.press("PageDown");
+    await expect(canvas).toHaveAttribute("data-plane", "1,0");
+    await expect(page.getByTestId("spex-z-plane")).toHaveText(`2/${nz}`);
+    expect(await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().plane.z)).toBe(1);
+    await settle(page);
+    expect(await pixels(page)).not.toBe(first);
+    // Stepping is a texture switch and a store write; nothing re-renders.
+    expect(await commits(page)).toBe(commits0);
+
+    await page.keyboard.press("PageUp");
+    await expect(canvas).toHaveAttribute("data-plane", "0,0");
+    await settle(page);
+    expect(await pixels(page)).toBe(first);
+
+    // Scrub through every plane with the slider: the pool never holds more than 8.
+    const slider = page.getByLabel("Z plane");
+    for (let z = 0; z < nz; z++) {
+      await slider.fill(String(z));
+      await expect(canvas).toHaveAttribute("data-plane", `${z},0`);
+      expect((await page.evaluate(() => (window as unknown as W).spexNmrDraw.residentPlanes())).length).toBeLessThanOrEqual(8);
+    }
+    expect(await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().plane.z)).toBe(nz - 1);
+    expect(await commits(page)).toBe(commits0);
+    expect(problems).toEqual([]);
+  });
+});
+
+test.describe("phasing", () => {
+  test("slices phase live from the P0/P1 sliders without React commits", async ({ page }) => {
+    const problems = await openWorkspace(page);
+    await phaseMiddleRow(page);
+    await settle(page);
+    const raw = await traceData(page, "slice-x");
+    expect(raw?.length).toBe(128);
+    const commits0 = await commits(page);
+
+    let mid: number[] | null = null;
+    await dragSlider(page, "P0", 0.8, async () => {
+      mid = await traceData(page, "slice-x");
+      // Live during the drag: the slice changed and the PS text followed, with no commit.
+      expect(await commits(page)).toBe(commits0);
+      await expect(page.getByTestId("spex-ps-text")).not.toHaveText("PS -p0 0.0 -p1 0.0");
+    });
+    expect(mid).not.toEqual(raw);
+    await dragSlider(page, "P1", 0.3);
+    await settle(page);
+    expect(await commits(page)).toBe(commits0);
+
+    // Release committed the settled values; the text matches them.
+    const settled = await phase(page);
+    expect(settled.p0).toBeGreaterThan(50);
+    expect(settled.p1).toBeLessThan(-50);
+    await expect(page.getByTestId("spex-ps-text")).toHaveText(
+      `PS -p0 ${fmt(settled.p0)} -p1 ${fmt(settled.p1)}`,
+    );
+
+    // The pivot slider moves the HUD pivot and re-phases (p0 is then at the pivot).
+    await page.getByLabel("Pivot", { exact: true }).fill("64");
+    const pivoted = await phase(page);
+    expect(pivoted.pivotPpm).not.toBeNull();
+    expect(await commits(page)).toBe(commits0);
+
+    // Dragging the pivot line on the plot (hud.dragPivotTo) moves it too, live, and commits on release.
+    await page.getByTestId("spex-plane-canvas").scrollIntoViewIfNeeded();
+    const plot = (await page.getByTestId("spex-plane-canvas").boundingBox())!;
+    const lineX = plot.x + plot.width * ((64 + 0.5) / 128);
+    const y = plot.y + plot.height * 0.3;
+    await page.mouse.move(lineX, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 6; i++) {
+      await page.mouse.move(lineX - (plot.width * 0.25 * i) / 6, y);
+    }
+    const ps = await page.getByTestId("spex-ps-text").textContent();
+    expect(await commits(page)).toBe(commits0);
+    await page.mouse.up();
+    const dragged = await phase(page);
+    expect(dragged.pivotPpm!).toBeGreaterThan(pivoted.pivotPpm! + 0.5);
+    expect(Number(await page.getByLabel("Pivot", { exact: true }).inputValue())).toBeLessThan(40);
+    // The readouts followed the drag live (no change on release).
+    await expect(page.getByTestId("spex-ps-text")).toHaveText(ps!);
+    expect(await commits(page)).toBe(commits0);
+    expect(problems).toEqual([]);
+  });
+});
+
+/** spex-runner fmt_phase. */
+function fmt(v: number): string {
+  const r = Math.round(v * 1e4) / 1e4;
+  return r === 0 ? "0.0" : Number.isInteger(r) ? `${r}.0` : String(r);
+}
+
+test.describe(".com macro editor", () => {
+  test.describe.configure({ mode: "serial" });
+
+  test.beforeAll(() => {
+    rmSync(scratch, { recursive: true, force: true });
+    mkdirSync(scratch, { recursive: true });
+    for (const f of ["nmrproc.com", "2d_hypercomplex.fid"]) {
+      cpSync(path.join(golden, f), path.join(scratch, f));
+    }
+  });
+
+  test.afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+  async function openEditor(page: Page) {
+    await hoverPlot(page, 0.5, 0.5);
+    await page.keyboard.press("m");
+    const field = page.getByLabel("Script path");
+    await field.fill(`${SCRATCH}/nmrproc.com`);
+    await page.getByRole("button", { name: "Load", exact: true }).click();
+    await expect.poll(() => comText(page)).toContain("nmrPipe -in 2d_hypercomplex.fid");
+  }
+
+  test("sliders and the PS line stay in sync; Apply writes the script", async ({ page }) => {
+    const problems = await openWorkspace(page);
+    await openEditor(page);
+    await phaseMiddleRow(page);
+
+    // Sliders -> text (patchComPs on the unsaved buffer).
+    await dragSlider(page, "P0", 0.75);
+    await dragSlider(page, "P1", 0.4);
+    const ps = (await page.getByTestId("spex-ps-text").textContent())!;
+    expect(ps).toMatch(/^PS -p0 -?\d+(\.\d+)? -p1 -?\d+(\.\d+)?$/);
+    await expect.poll(() => comText(page)).toContain(`-fn ${ps} -di | nmrPipe -fn TP`);
+    // Only the first (direct-dimension) PS stage changed.
+    expect((await comText(page))!.match(/-fn PS -p0 0\.0 -p1 0\.0/g)).toHaveLength(1);
+    await expect(page.getByTestId("spex-com-save")).toHaveText("Save *");
+
+    // Text -> sliders: edit the PS line in the editor.
+    const edited = (await comText(page))!.replace(`-fn ${ps} -di`, "-fn PS -p0 12.5 -p1 -30.0 -di");
+    await page.locator(".cm-content").click();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.insertText(edited);
+    await expect.poll(async () => (await phase(page)).p0).toBeCloseTo(12.5, 4);
+    expect((await phase(page)).p1).toBeCloseTo(-30, 4);
+    await expect(page.getByLabel("P0", { exact: true })).toHaveValue("12.5");
+    await expect(page.getByTestId("spex-ps-text")).toHaveText("PS -p0 12.5 -p1 -30.0");
+
+    // Apply: patchComPs with write, a diff, then Run is offered.
+    await page.getByRole("button", { name: /^Apply to/ }).click();
+    await expect(page.getByTestId("spex-ps-diff")).toContainText("+ ");
+    await expect(page.getByTestId("spex-com-save")).toHaveText("Save");
+    const onDisk = readFileSync(path.join(scratch, "nmrproc.com"), "utf8");
+    expect(onDisk).toContain("-fn PS -p0 12.5 -p1 -30.0 -di | nmrPipe -fn TP");
+    expect(onDisk.split("\n")).toHaveLength(readFileSync(path.join(golden, "nmrproc.com"), "utf8").split("\n").length);
+    await expect(page.getByRole("button", { name: "Run", exact: true }).first()).toBeVisible();
+    expect(problems).toEqual([]);
+  });
+
+  test("runs the script and the fileUpdated reload keeps the camera", async ({ page }) => {
+    test.skip(!NMRPIPE, "needs a local 64-bit NMRPipe: set SPEX_NMRPIPE=1 (and SPEX_NMRBASE)");
+    test.info().annotations.push({ type: "nmrpipe", description: "ran against a local NMRPipe" });
+    const problems = await openWorkspace(page);
+    await openEditor(page);
+
+    const status = page.getByTestId("spex-job-status");
+    await page.getByTestId("spex-com-run").click();
+    await expect(status).toHaveAttribute("data-state", "finished", { timeout: 60_000 });
+    expect(existsSync(path.join(scratch, "2d_processed.ft2"))).toBe(true);
+
+    // Show the output, zoom in, then run again: the view reloads in place.
+    await page.getByLabel("Spectrum path").fill(`${SCRATCH}/2d_processed.ft2`);
+    await page.getByRole("button", { name: "Open", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText("2d_processed.ft2");
+    const canvas = page.getByTestId("spex-plane-canvas");
+    await expect(canvas).toHaveAttribute("data-state", "ready");
+    await hoverPlot(page, 0.5, 0.5);
+    await page.keyboard.press("z");
+    const box = (await canvas.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.7, { steps: 5 });
+    await page.mouse.up();
+    const zoomed = await page.evaluate(() => (window as unknown as W).spexNmrDraw.view());
+    const loads = Number(await canvas.getAttribute("data-loads"));
+
+    await page.getByTestId("spex-com-run").click();
+    await expect(status).toHaveAttribute("data-state", "running");
+    await expect(status).toHaveAttribute("data-state", "finished", { timeout: 60_000 });
+    await expect(canvas).toHaveAttribute("data-loads", String(loads + 1), { timeout: 10_000 });
+    expect(await page.evaluate(() => (window as unknown as W).spexNmrDraw.view())).toEqual(zoomed);
+    await expect(page.getByTestId("spex-job-log")).toContainText("[finished]");
+    expect(problems).toEqual([]);
+  });
+
+  test("a 1D trial job overlays its result", async ({ page }) => {
+    test.skip(!NMRPIPE, "needs a local 64-bit NMRPipe: set SPEX_NMRPIPE=1 (and SPEX_NMRBASE)");
+    const problems = await openWorkspace(page);
+    await openEditor(page);
+    await page.getByRole("button", { name: "Proc", exact: true }).click();
+    await page.getByRole("button", { name: "Run trial" }).click();
+    await expect(page.getByTestId("spex-job-status")).toHaveAttribute("data-state", "finished", { timeout: 60_000 });
+    await expect(page.getByTestId("spex-job-log")).toContainText("[trial: row 1 of");
+    await expect(page.getByTestId("spex-trial").getByRole("alert")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.traces())).toContain("trial");
+    expect((await traceData(page, "trial"))!.length).toBe(128);
+    expect(problems).toEqual([]);
+  });
+});
