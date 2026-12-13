@@ -24,13 +24,19 @@ When X is real and Y is complex, NMRPipe writes **complex Y points** to `FDSPECN
 
 `NMRPIPE_FORMAT_SPEC.md` (§2, `FDSPECNUM` row and the per-dimension note) states the wrong rule; `P1-00` wrote that note from the complex-X cases only. It is unknown whether `FDF3SIZE`/`FDF4SIZE` follow the same rule when X is real and Z/A is complex.
 
+**Resolved by `P1-09`:** the reader and the format spec follow NMRPipe's rule. `FDF3SIZE`/`FDF4SIZE` always count stored planes.
+
 ### F2. `dataRange` reports bruk2pipe's "unset" values
 
 `bruk2pipe` output has `FDSCALEFLAG` set, but `FDMIN = 1e17` and `FDMAX = -1e17`. `FdataHeader::data_range()` trusts the flag, so a freshly converted FID reports `dataRange: {min: 1e17, max: -1e17}`.
 
+**Resolved by `P1-09`:** `dataRange` is `null` for the sentinel values.
+
 ### F3. The trial job processes the whole plane
 
 `P1-07b`'s trial `Proc` menu cannot cut out one row: `EXT` gives a file F1 makes unreadable, and `sethdr` is not an allowed tool. So when Y is complex it runs the chain on every row and appends `TP | PS -p0 0.0 -p1 0.0 -di | TP` (`REAL_Y_TAIL` in `packages/spex-ui/src/workspaces/nmrdraw/com-script.ts`), then reads one row. It works, but it costs time proportional to the plane, and the extra stages show up in the job's script.
+
+**Resolved by `P1-10`:** the trial job now cuts the row with `EXT` (`-y1 2k-1 -yn 2k` on complex-X/complex-Y input, `-y1 k -yn k` otherwise) and `REAL_Y_TAIL` is gone.
 
 ### F4. D5: Bruker 3D `FnMODE=6` mismatch is unverified
 
