@@ -201,16 +201,20 @@ fn parse_pipelines(text: &str) -> Vec<Pipeline> {
     pipelines
 }
 
-/// Formats a phase value: at most two decimals, at least one.
+/// Formats a phase value the way `spex_core::dsp::PsFlags` prints it:
+/// rounded to 4 decimals, then the shortest decimal with at least one
+/// fractional digit (`37.5`, `-112.0`, `0.1235`). `-0` prints as `0.0`.
 pub fn fmt_phase(v: f64) -> String {
-    let s = format!("{:.2}", v);
-    let s = s.trim_end_matches('0');
-    let s = if s.ends_with('.') {
-        format!("{s}0")
+    const DECIMALS: i32 = 4; // spex_core::dsp::PS_DECIMALS
+    let scale = 10f64.powi(DECIMALS);
+    let r = (v * scale).round() / scale;
+    let r = if r == 0.0 { 0.0 } else { r };
+    let s = format!("{r}");
+    if s.contains('.') || s.contains('e') || s.contains("inf") || s.contains("NaN") {
+        s
     } else {
-        s.to_string()
-    };
-    if s == "-0.0" { "0.0".into() } else { s }
+        format!("{s}.0")
+    }
 }
 
 /// Quotes a path for csh when it has special characters.
@@ -593,7 +597,7 @@ nmrPipe -in test.fid \\\n\
     fn set_ps_preserves_everything_else() {
         let mut s = ComScript::parse(SCRIPT);
         assert_eq!(s.set_ps(0, -12.345, 90.0).unwrap(), 1);
-        let expected = SCRIPT.replace("-p0 43.0  -p1 0.0", "-p0 -12.35  -p1 90.0");
+        let expected = SCRIPT.replace("-p0 43.0  -p1 0.0", "-p0 -12.345  -p1 90.0");
         assert_eq!(s.text(), expected);
 
         assert_eq!(s.set_ps(1, 180.0, 0.0).unwrap(), 1);
@@ -652,8 +656,38 @@ nmrPipe -in test.fid \\\n\
     #[test]
     fn phase_formatting() {
         assert_eq!(fmt_phase(0.0), "0.0");
-        assert_eq!(fmt_phase(-0.001), "0.0");
+        assert_eq!(fmt_phase(-0.00001), "0.0");
+        assert_eq!(fmt_phase(-0.001), "-0.001");
         assert_eq!(fmt_phase(12.5), "12.5");
-        assert_eq!(fmt_phase(-179.999), "-180.0");
+        assert_eq!(fmt_phase(-179.999), "-179.999");
+        assert_eq!(fmt_phase(0.123456), "0.1235");
+        assert_eq!(fmt_phase(-112.0), "-112.0");
+    }
+
+    /// `.com` files and the WASM `psFlags` must print the same `PS` text.
+    #[test]
+    fn phase_formatting_matches_spex_core() {
+        let values = [
+            0.0,
+            -0.0,
+            1e-5,
+            -1e-5,
+            0.00005,
+            0.12345,
+            37.5,
+            -112.0,
+            179.99996,
+            -359.123456,
+            12345.67891,
+            1e-3,
+            90.0,
+        ];
+        for &p0 in &values {
+            for &p1 in &values {
+                let want = spex_core::dsp::PsFlags::new(p0, p1).args();
+                let got = format!("-p0 {} -p1 {}", fmt_phase(p0), fmt_phase(p1));
+                assert_eq!(got, want, "p0={p0} p1={p1}");
+            }
+        }
     }
 }
