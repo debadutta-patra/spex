@@ -1,0 +1,256 @@
+//! P1-04 verification gate against a local 64-bit NMRPipe.
+//!
+//! Runs only with `SPEX_NMRPIPE=1`. `NMRBASE` defaults to
+//! `/softwares/nmrpipe`; the bin type is `linux239_64`.
+//!
+//! 1. Golden `nmrproc.com` runs through the staged/atomic runner.
+//! 2. `PS -p0/-p1` is patched in place and the script reruns.
+//! 3. A reader thread keeps reading its mmap of the old output during the
+//!    rerun's rename; it must never fault (SIGBUS would kill this test
+//!    process) and must keep seeing the old bytes.
+//! 4. A single-vector 1D trial chain built from the script runs.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
+
+use spex_core::storage::Spectrum;
+use spex_runner::env::{DEFAULT_BINTYPE, require_64bit};
+use spex_runner::{ComRunner, ComScript, RunnerError, Toolchain, TrialChain};
+
+fn enabled() -> bool {
+    std::env::var("SPEX_NMRPIPE").as_deref() == Ok("1")
+}
+
+fn nmrbase() -> PathBuf {
+    std::env::var_os("NMRBASE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "/softwares/nmrpipe".into())
+}
+
+fn golden(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/golden")
+        .join(name)
+}
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        let p = std::env::temp_dir().join(format!("spex-gate-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        TempDir(p)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn runner() -> ComRunner {
+    ComRunner::new(Toolchain::discover(&nmrbase(), DEFAULT_BINTYPE).expect("64-bit toolchain"))
+}
+
+#[test]
+fn toolchain_rejects_32bit_tree() {
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let tc = Toolchain::discover(&nmrbase(), DEFAULT_BINTYPE).unwrap();
+    assert!(tc.tool("nmrPipe").unwrap().is_absolute());
+    assert!(matches!(
+        tc.tool("nmrDraw"),
+        Err(RunnerError::ForbiddenTool(_))
+    ));
+    assert!(matches!(
+        tc.tool("nmrWish"),
+        Err(RunnerError::ForbiddenTool(_))
+    ));
+    assert!(Toolchain::discover(&nmrbase(), "linux9").is_err());
+    let legacy = nmrbase().join("nmrbin.linux9/nmrPipe");
+    if legacy.exists() {
+        assert!(matches!(
+            require_64bit(&legacy),
+            Err(RunnerError::Not64Bit { .. })
+        ));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn golden_nmrproc_patch_rerun_and_hot_swap() {
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let dir = TempDir::new("proc");
+    std::fs::copy(
+        golden("2d_hypercomplex.fid"),
+        dir.0.join("2d_hypercomplex.fid"),
+    )
+    .unwrap();
+    let original = std::fs::read_to_string(golden("nmrproc.com")).unwrap();
+    std::fs::write(dir.0.join("nmrproc.com"), &original).unwrap();
+
+    let runner = runner();
+    let mut events_rx = runner.subscribe_events();
+
+    // 1. Golden script, staged + atomic.
+    let events = runner
+        .run_script_file(&dir.0.join("nmrproc.com"))
+        .await
+        .expect("golden nmrproc.com");
+    let out = dir.0.join("2d_processed.ft2");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].path, out);
+    assert_eq!(events[0].byte_len, std::fs::metadata(&out).unwrap().len());
+    assert_eq!(events_rx.try_recv().unwrap(), events[0]);
+    let leftovers: Vec<String> = std::fs::read_dir(&dir.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with('.'))
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "staging/temp files left: {leftovers:?}"
+    );
+
+    let first = Arc::new(Spectrum::open(&out).unwrap());
+    let first_plane = first.read_plane_2d().unwrap();
+    assert!(first_plane.data.iter().any(|v| *v != 0.0));
+
+    // 2. Patch PS in both dimensions, preserving all other bytes.
+    let mut script = ComScript::parse(&original);
+    let ps = script.ps_stages();
+    assert_eq!(ps.iter().map(|p| p.dim).collect::<Vec<_>>(), vec![0, 1]);
+    script.set_ps(0, 90.0, -45.0).unwrap();
+    script.set_ps(1, 30.0, 0.0).unwrap();
+    let expected = original
+        .replacen("-fn PS -p0 0.0 -p1 0.0", "-fn PS -p0 90.0 -p1 -45.0", 1)
+        .replacen("-fn PS -p0 0.0 -p1 0.0", "-fn PS -p0 30.0 -p1 0.0", 1);
+    assert_eq!(script.text(), expected);
+    std::fs::write(dir.0.join("nmrproc.com"), script.text()).unwrap();
+
+    // 3. Hot reader over the old mapping while the rerun swaps the file.
+    let stop = Arc::new(AtomicBool::new(false));
+    let reads = Arc::new(AtomicUsize::new(0));
+    let reader = {
+        let (old, stop, reads) = (first.clone(), stop.clone(), reads.clone());
+        let expect = first_plane.data.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                let plane = old.read_plane_2d().expect("old mapping stays readable");
+                assert_eq!(plane.data, expect, "old mapping changed under the reader");
+                reads.fetch_add(1, Ordering::Relaxed);
+            }
+        })
+    };
+    let reads_before = reads.load(Ordering::Relaxed);
+    let job = runner.start_script(&script, &dir.0).unwrap();
+    let staged = job.staged()[0].staging.clone();
+    assert_eq!(staged.parent(), out.parent(), "staging is a sibling");
+    let events = job.finish().await.expect("patched rerun");
+    let reads_during = reads.load(Ordering::Relaxed) - reads_before;
+    // Keep reading a little after the swap as well.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    stop.store(true, Ordering::Relaxed);
+    reader.join().expect("reader thread must not fault");
+    eprintln!(
+        "old-mapping reads: {reads_during} during the rerun, {} in total",
+        reads.load(Ordering::Relaxed)
+    );
+    assert!(reads_during > 0, "reader must overlap the rerun and swap");
+    assert_eq!(events[0].path, out);
+    assert!(!staged.exists());
+
+    let second = Spectrum::open(&out).unwrap();
+    let second_plane = second.read_plane_2d().unwrap();
+    assert_eq!(second_plane.width, first_plane.width);
+    assert_ne!(
+        second_plane.data, first_plane.data,
+        "PS patch had no effect"
+    );
+    // The old handle still sees the original output.
+    assert_eq!(first.read_plane_2d().unwrap().data, first_plane.data);
+}
+
+/// Writes a single-vector 1D file from the first row of the golden 2D FID.
+fn first_row_as_1d(src: &Path, dst: &Path) {
+    let bytes = std::fs::read(src).unwrap();
+    let mut hdr = bytes[..2048].to_vec();
+    let f = |v: f32| v.to_le_bytes();
+    hdr[9 * 4..10 * 4].copy_from_slice(&f(1.0)); // FDDIMCOUNT
+    hdr[219 * 4..220 * 4].copy_from_slice(&f(1.0)); // FDSPECNUM
+    let x = f32::from_le_bytes(bytes[99 * 4..100 * 4].try_into().unwrap()) as usize;
+    let row = &bytes[2048..2048 + 2 * x * 4]; // complex X: reals then imags
+    let mut out = hdr;
+    out.extend_from_slice(row);
+    std::fs::write(dst, out).unwrap();
+}
+
+#[tokio::test]
+async fn trial_chain_1d_runs() {
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let dir = TempDir::new("trial");
+    first_row_as_1d(&golden("2d_hypercomplex.fid"), &dir.0.join("vec.fid"));
+    let script = ComScript::parse(&std::fs::read_to_string(golden("nmrproc.com")).unwrap());
+    let mut chain = TrialChain::from_script(&script, 0);
+    let names: Vec<_> = chain.steps.iter().map(|s| s.fn_name.clone()).collect();
+    assert_eq!(names, ["SP", "ZF", "FT", "PS"]);
+
+    let runner = runner();
+    let mut results = Vec::new();
+    for p0 in [0.0, 90.0] {
+        chain.set_ps(p0, 0.0);
+        let text = chain.render("vec.fid", "vec.ft1");
+        let events = runner
+            .run_script(&ComScript::parse(&text), &dir.0)
+            .await
+            .expect("trial chain");
+        assert_eq!(events[0].path, dir.0.join("vec.ft1"));
+        let bytes = std::fs::read(dir.0.join("vec.ft1")).unwrap();
+        let dims = f32::from_le_bytes(bytes[36..40].try_into().unwrap());
+        assert_eq!(dims, 1.0);
+        results.push(bytes[2048..].to_vec());
+    }
+    assert_ne!(results[0], results[1], "p0 changed the phased vector");
+}
+
+#[tokio::test]
+async fn failing_script_discards_staging_and_keeps_target() {
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let dir = TempDir::new("fail");
+    std::fs::write(dir.0.join("keep.ft2"), b"previous").unwrap();
+    let script = ComScript::parse("nmrPipe -in missing.fid | nmrPipe -fn FT -out keep.ft2 -ov\n");
+    let err = runner().run_script(&script, &dir.0).await.unwrap_err();
+    assert!(matches!(err, RunnerError::ProcessFailed { .. }), "{err}");
+    assert_eq!(std::fs::read(dir.0.join("keep.ft2")).unwrap(), b"previous");
+    let names: Vec<_> = std::fs::read_dir(&dir.0).unwrap().collect();
+    assert_eq!(names.len(), 1, "staging and temp script removed");
+}
+
+#[tokio::test]
+async fn forbidden_scripts_are_refused() {
+    let script = ComScript::parse("nmrDraw -in x.ft2\nnmrPipe -in x -out y\n");
+    let base = nmrbase();
+    let Ok(tc) = Toolchain::discover(&base, DEFAULT_BINTYPE) else {
+        eprintln!("skipped: no NMRPipe at {}", base.display());
+        return;
+    };
+    let err = ComRunner::new(tc)
+        .run_script(&script, &std::env::temp_dir())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RunnerError::ForbiddenTool(ref n) if n == "nmrDraw"));
+}
