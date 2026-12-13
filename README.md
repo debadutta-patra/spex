@@ -98,5 +98,9 @@ pnpm verify:all
 This runs every gate: Rust format, lint and tests, the WASM build, TypeScript typecheck, lint and tests, and the Playwright suite. [AGENTS.md](AGENTS.md) §4 lists them individually. Notes:
 
 - Run Playwright with `CI=1` so it starts its own servers on ports 8797, 5197 and 5198 instead of reusing ones already running.
-- NMRPipe-backed tests run only with `SPEX_NMRPIPE=1`.
+- NMRPipe-backed tests run only with `SPEX_NMRPIPE=1`. Playwright also needs `SPEX_NMRBASE`, and stops at start-up if it is missing:
+
+  ```bash
+  CI=1 SPEX_NMRPIPE=1 SPEX_NMRBASE=/path/to/nmrpipe pnpm test:e2e
+  ```
 - Cargo never deletes old build output. `pnpm prune:target` keeps `target/` under 20 GB, and `verify:all` runs it first.

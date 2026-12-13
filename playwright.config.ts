@@ -9,6 +9,7 @@
 //
 // The tests start their own spex-server and Vite on dedicated ports, so they
 // do not collide with `pnpm dev:server` / `pnpm dev:web`.
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { defineConfig } from "@playwright/test";
@@ -23,6 +24,15 @@ type Backend = keyof typeof WEBGL_FLAGS;
 const backend = (process.env.SPEX_WEBGL ?? (process.env.CI ? "swiftshader" : "gpu")) as Backend;
 if (!(backend in WEBGL_FLAGS)) {
   throw new Error(`SPEX_WEBGL must be one of ${Object.keys(WEBGL_FLAGS).join(", ")}; got ${backend}`);
+}
+
+// NMRPipe-backed steps (SPEX_NMRPIPE=1) need spex-server to know where
+// NMRPipe lives. Fail here, not deep inside a run step.
+const NMRBASE = process.env.SPEX_NMRBASE;
+if (process.env.SPEX_NMRPIPE === "1" && !(NMRBASE && path.isAbsolute(NMRBASE) && existsSync(NMRBASE))) {
+  throw new Error(
+    `SPEX_NMRPIPE=1 needs SPEX_NMRBASE set to an absolute NMRPipe folder (e.g. /softwares/nmrpipe); got ${NMRBASE ?? "nothing"}`,
+  );
 }
 
 const SERVER_PORT = 8797;
@@ -74,6 +84,7 @@ export default defineConfig({
       env: {
         SPEX_ADDR: `127.0.0.1:${SERVER_PORT}`,
         SPEX_DATA_ROOT: path.join(root, "fixtures/golden"),
+        ...(NMRBASE ? { SPEX_NMRBASE: NMRBASE } : {}),
       },
       // The first run compiles spex-server.
       timeout: 600_000,
