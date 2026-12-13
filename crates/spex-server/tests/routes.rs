@@ -1,0 +1,545 @@
+//! Route tests for the P1-05 surface: every endpoint, sandbox escapes and
+//! unknown ids. Writes go to a temporary copy of `fixtures/golden`.
+
+use std::path::{Path, PathBuf};
+
+use axum::Router;
+use axum::body::{Body, Bytes};
+use axum::http::{HeaderMap, Method, Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use spex_core::reader::{PlaneRequest, SpectrumReader};
+use spex_core::storage::Spectrum;
+use spex_core::wire::encode_f32_le;
+use spex_server::{ServerConfig, build_router};
+use tower::ServiceExt;
+
+fn golden() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/golden")
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dest = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &dest);
+        } else {
+            std::fs::copy(e.path(), dest).unwrap();
+        }
+    }
+}
+
+/// A server over a private copy of the golden fixtures.
+struct Fixture {
+    root: PathBuf,
+    app: Router,
+}
+
+impl Fixture {
+    fn new(tag: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("spex-routes-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        copy_dir(&golden(), &root);
+        let app = build_router(ServerConfig {
+            data_roots: vec![root.clone()],
+            nmrpipe: None,
+        })
+        .unwrap();
+        Self { root, app }
+    }
+
+    async fn send(&self, req: Request<Body>) -> (StatusCode, HeaderMap, Bytes) {
+        let response = self.app.clone().oneshot(req).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        (
+            status,
+            headers,
+            response.into_body().collect().await.unwrap().to_bytes(),
+        )
+    }
+
+    async fn json(&self, method: Method, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+        let mut req = Request::builder().method(method).uri(uri);
+        let body = match body {
+            Some(v) => {
+                req = req.header("content-type", "application/json");
+                Body::from(v.to_string())
+            }
+            None => Body::empty(),
+        };
+        let (status, _, bytes) = self.send(req.body(body).unwrap()).await;
+        let value = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into()))
+        };
+        (status, value)
+    }
+
+    async fn get_bin(&self, uri: &str) -> (StatusCode, HeaderMap, Bytes) {
+        self.send(Request::get(uri).body(Body::empty()).unwrap())
+            .await
+    }
+
+    async fn open(&self, path: &str) -> Value {
+        let (status, meta) = self
+            .json(
+                Method::POST,
+                "/api/v1/spectra/open",
+                Some(json!({ "path": path })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{meta}");
+        meta
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn core_plane(path: &Path, x: usize, y: usize, fixed: [usize; 4]) -> Vec<u8> {
+    let s = Spectrum::open(path).unwrap();
+    let mut req = PlaneRequest::new(x, y);
+    req.fixed_indices = fixed;
+    encode_f32_le(&s.read_plane_le(&req).unwrap().data)
+}
+
+#[tokio::test]
+async fn metadata_v2_describes_every_axis() {
+    let f = Fixture::new("meta");
+    let meta = f.open("cube3d/test%03d.ft3").await;
+    assert_eq!(meta["path"], "cube3d/test%03d.ft3");
+    assert_eq!(meta["dims"], 3);
+    assert_eq!(meta["fileTemplate"], "test%03d.ft3");
+    assert_eq!(meta["axes"].as_array().unwrap().len(), 3);
+    for axis in meta["axes"].as_array().unwrap() {
+        for key in [
+            "label", "size", "swHz", "origHz", "obsMhz", "complex", "domain",
+        ] {
+            assert!(!axis[key].is_null(), "{key} missing in {axis}");
+        }
+    }
+    assert!(meta["noiseMad"].is_number());
+
+    let meta = f.open("2d_real.ft2").await;
+    assert_eq!(meta["fileTemplate"], Value::Null);
+    assert_eq!(meta["axes"][0]["domain"], "freq");
+    assert!(meta["dataRange"]["max"].as_f64().unwrap() > 119.0);
+}
+
+/// The protocol-level gate: a multi-file cube through HTTP, plane for plane
+/// identical to spex-core.
+#[tokio::test]
+async fn cube_planes_over_http_match_spex_core() {
+    let f = Fixture::new("cube");
+    let meta = f.open("cube3d/test%03d.ft3").await;
+    let id = meta["id"].as_str().unwrap();
+    let template = f.root.join("cube3d/test%03d.ft3");
+    type Case<'a> = (&'a str, (usize, usize, [usize; 4]));
+    let cases: [Case; 4] = [
+        ("z=0", (0, 1, [0, 0, 0, 0])),
+        ("z=5", (0, 1, [0, 0, 5, 0])),
+        ("xAxis=0&yAxis=2&y=3", (0, 2, [0, 3, 0, 0])),
+        ("xAxis=1&yAxis=2&x=7", (1, 2, [7, 0, 0, 0])),
+    ];
+    for (query, (x, y, fixed)) in cases {
+        let (status, headers, body) = f
+            .get_bin(&format!("/api/v1/spectra/{id}/plane?{query}"))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{query}");
+        assert_eq!(body, core_plane(&template, x, y, fixed), "{query}");
+        let expected = Spectrum::open(&template).unwrap();
+        let w = expected.layout().points(x);
+        assert_eq!(headers["x-dim-x"], w.to_string().as_str());
+    }
+    // A region crops the plane.
+    let (status, headers, body) = f
+        .get_bin(&format!("/api/v1/spectra/{id}/plane?x0=2&x1=6&y0=1&y1=3"))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        (&headers["x-dim-x"], &headers["x-dim-y"]),
+        (&"4".parse().unwrap(), &"2".parse().unwrap())
+    );
+    assert_eq!(body.len(), 4 * 2 * 4);
+}
+
+#[tokio::test]
+async fn plane_requests_outside_the_data_are_bad_requests() {
+    let f = Fixture::new("badplane");
+    let id = f.open("cube3d/test%03d.ft3").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for query in [
+        "z=99",
+        "xAxis=0&yAxis=0",
+        "xAxis=3",
+        "x0=1&x1=2",
+        "x0=5&x1=2&y0=0&y1=1",
+        "component=imag",
+        "component=bogus",
+    ] {
+        let (status, _, _) = f
+            .get_bin(&format!("/api/v1/spectra/{id}/plane?{query}"))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+    }
+    let (status, _, _) = f.get_bin("/api/v1/spectra/nope/plane").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn slices_are_binary_and_flag_complex_data() {
+    let f = Fixture::new("slice");
+    let id = f.open("2d_real.ft2").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, headers, body) = f
+        .get_bin(&format!(
+            "/api/v1/spectra/{id}/slice1d?axis=1&x=32&complex=true"
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["x-dim-x"], "64");
+    assert_eq!(headers["x-dim-y"], "1");
+    assert_eq!(headers["x-frame-flags"], "0", "real data stays real");
+    let s = Spectrum::open(f.root.join("2d_real.ft2")).unwrap();
+    let expected = s.read_slice_1d(1, [32, 0, 0, 0], false).unwrap().real;
+    assert_eq!(body, encode_f32_le(&expected));
+
+    // A complex time-domain axis interleaves real and imaginary values.
+    let id = f.open("2d_hypercomplex.fid").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, headers, body) = f
+        .get_bin(&format!(
+            "/api/v1/spectra/{id}/slice1d?axis=0&y=1&complex=true"
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["x-frame-flags"], "1");
+    let s = Spectrum::open(f.root.join("2d_hypercomplex.fid")).unwrap();
+    let sl = s.read_slice_1d(0, [0, 1, 0, 0], true).unwrap();
+    let n: usize = headers["x-dim-x"].to_str().unwrap().parse().unwrap();
+    assert_eq!(n, sl.real.len());
+    let interleaved: Vec<f32> = sl
+        .real
+        .iter()
+        .zip(sl.imag.as_ref().unwrap())
+        .flat_map(|(r, i)| [*r, *i])
+        .collect();
+    assert_eq!(body, encode_f32_le(&interleaved));
+
+    let (status, _, _) = f
+        .get_bin(&format!("/api/v1/spectra/{id}/slice1d?axis=2"))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, _) = f.get_bin("/api/v1/spectra/nope/slice1d?axis=0").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn strips_come_back_as_one_batch_frame() {
+    let f = Fixture::new("strips");
+    let id = f.open("cube3d/test%03d.ft3").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let body = json!([
+        {"id": "a", "xAxis": 0, "yAxis": 2, "fixedIndices": [0, 2, 0, 0], "xRange": [1, 4], "yRange": [0, 3]},
+        {"id": "b", "xAxis": 0, "yAxis": 1, "fixedIndices": [0, 0, 4, 0], "xRange": [0, 2], "yRange": [5, 6]}
+    ]);
+    let req = Request::post(format!("/api/v1/spectra/{id}/strips"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let (status, headers, bytes) = f.send(req).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "application/octet-stream");
+    assert_eq!(&bytes[0..4], &2u32.to_le_bytes());
+    assert_eq!(&bytes[4..8], &3u32.to_le_bytes());
+    assert_eq!(&bytes[8..12], &3u32.to_le_bytes());
+    let s = Spectrum::open(f.root.join("cube3d/test%03d.ft3")).unwrap();
+    let mut req = PlaneRequest::new(0, 2);
+    req.fixed_indices = [0, 2, 0, 0];
+    req.region = Some(spex_core::Region2D {
+        x: [1, 4],
+        y: [0, 3],
+    });
+    let first = encode_f32_le(&s.read_plane_le(&req).unwrap().data);
+    assert_eq!(&bytes[20..20 + 36], first.as_slice());
+    let second = 20 + 36;
+    assert_eq!(&bytes[second..second + 4], &2u32.to_le_bytes());
+    assert_eq!(bytes.len(), second + 16 + 2 * 4);
+
+    let bad = json!([{"id": "a", "xAxis": 0, "yAxis": 1, "xRange": [0, 999], "yRange": [0, 1]}]);
+    let (status, _) = f
+        .json(
+            Method::POST,
+            &format!("/api/v1/spectra/{id}/strips"),
+            Some(bad.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = f
+        .json(Method::POST, "/api/v1/spectra/nope/strips", Some(bad))
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn close_forgets_the_spectrum() {
+    let f = Fixture::new("close");
+    let id = f.open("2d_real.ft2").await["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, _) = f
+        .json(Method::DELETE, &format!("/api/v1/spectra/{id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = f
+        .json(Method::GET, &format!("/api/v1/spectra/{id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = f
+        .json(Method::DELETE, &format!("/api/v1/spectra/{id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn tab_files_read_and_write_inside_the_sandbox() {
+    let f = Fixture::new("tab");
+    let (status, mut doc) = f
+        .json(Method::GET, "/api/v1/files/tab?path=peaks.tab", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{doc}");
+    assert_eq!(doc["vars"][6], "ASS");
+    assert_eq!(doc["rows"][0][6], "G12");
+    doc["rows"][0][6] = json!("G13");
+    let (status, written) = f
+        .json(
+            Method::PUT,
+            "/api/v1/files/tab?path=new.tab",
+            Some(doc.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{written}");
+    assert_eq!(written, doc);
+    assert!(
+        std::fs::read_to_string(f.root.join("new.tab"))
+            .unwrap()
+            .contains("G13")
+    );
+
+    for path in ["../escape.tab", "/etc/passwd", "../../Cargo.toml"] {
+        let (status, _) = f
+            .json(Method::GET, &format!("/api/v1/files/tab?path={path}"), None)
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+    let (status, _) = f
+        .json(
+            Method::PUT,
+            "/api/v1/files/tab?path=../escape.tab",
+            Some(doc.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = f
+        .json(Method::GET, "/api/v1/files/tab?path=missing.tab", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = f
+        .json(Method::GET, "/api/v1/files/tab?path=2d_real.ft2", None)
+        .await;
+    assert!(
+        status == StatusCode::UNPROCESSABLE_ENTITY || status == StatusCode::INTERNAL_SERVER_ERROR
+    );
+    doc["rows"][0][0] = json!("not an int");
+    let (status, _) = f
+        .json(Method::PUT, "/api/v1/files/tab?path=new.tab", Some(doc))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn com_scripts_read_write_and_patch_ps() {
+    let f = Fixture::new("com");
+    let (status, doc) = f
+        .json(Method::GET, "/api/v1/files/com?path=nmrproc.com", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(doc["psStages"].as_array().unwrap().len(), 2);
+    assert_eq!(doc["psStages"][0], json!({"dim": 0, "p0": 0.0, "p1": 0.0}));
+
+    let (status, out) = f
+        .json(
+            Method::POST,
+            "/api/v1/files/com/patch-ps",
+            Some(json!({"path": "nmrproc.com", "p0": 37.5, "p1": -112.0, "dim": 1})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out["stagesPatched"], 1);
+    assert_eq!(out["diff"][0]["line"], 3);
+    assert!(
+        out["text"]
+            .as_str()
+            .unwrap()
+            .contains("-p0 37.5 -p1 -112.0 -di | nmrPipe -fn TP")
+    );
+    let on_disk = std::fs::read_to_string(f.root.join("nmrproc.com")).unwrap();
+    assert_eq!(
+        on_disk,
+        doc["text"].as_str().unwrap(),
+        "patch without write leaves the file"
+    );
+
+    let (status, written) = f
+        .json(
+            Method::PUT,
+            "/api/v1/files/com?path=copy.com",
+            Some(json!({"text": out["text"]})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(written["psStages"][1]["p0"], 37.5);
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("copy.com")).unwrap(),
+        out["text"].as_str().unwrap()
+    );
+
+    let (status, _) = f
+        .json(
+            Method::POST,
+            "/api/v1/files/com/patch-ps",
+            Some(json!({"path": "nmrproc.com", "p0": 1.0, "p1": 0.0, "dim": 3})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = f
+        .json(
+            Method::POST,
+            "/api/v1/files/com/patch-ps",
+            Some(json!({"path": "../x.com", "p0": 1.0, "p1": 0.0, "dim": 0})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = f
+        .json(Method::GET, "/api/v1/files/com?path=../../x.com", None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = f
+        .json(
+            Method::PUT,
+            "/api/v1/files/com?path=nodir/x.com",
+            Some(json!({"text": ""})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn conversion_inspects_and_emits() {
+    let f = Fixture::new("conv");
+    let (status, spec) = f
+        .json(
+            Method::POST,
+            "/api/v1/conversion/inspect",
+            Some(json!({"dir": "bruker_2d"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{spec}");
+    assert_eq!(spec["vendor"], "bruker");
+    assert_eq!(spec["options"]["vendor"], "bruker");
+    let (status, out) = f
+        .json(Method::POST, "/api/v1/conversion/emit", Some(spec.clone()))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let raw = spex_conv::spec_from_path(&f.root.join("bruker_2d")).unwrap();
+    assert_eq!(out["text"], spex_conv::emit_fid_com(&raw));
+
+    let (status, _) = f
+        .json(
+            Method::POST,
+            "/api/v1/conversion/inspect",
+            Some(json!({"dir": "cube3d"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = f
+        .json(
+            Method::POST,
+            "/api/v1/conversion/inspect",
+            Some(json!({"dir": "../.."})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let mut bad = spec;
+    bad["vendor"] = json!("varian");
+    let (status, _) = f
+        .json(Method::POST, "/api/v1/conversion/emit", Some(bad))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn jobs_report_missing_nmrpipe_and_unknown_ids() {
+    let f = Fixture::new("jobs");
+    let (status, body) = f
+        .json(
+            Method::POST,
+            "/api/v1/jobs",
+            Some(json!({"scriptPath": "nmrproc.com"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("NMRPipe not configured")
+    );
+    let (status, list) = f.json(Method::GET, "/api/v1/jobs", None).await;
+    assert_eq!((status, list), (StatusCode::OK, json!([])));
+    let (status, _) = f.json(Method::DELETE, "/api/v1/jobs/j9", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Spectrum routes keep working without NMRPipe.
+    f.open("2d_real.ft2").await;
+}
+
+#[tokio::test]
+async fn openapi_lists_every_route() {
+    let doc: Value = serde_json::from_str(&spex_server::openapi_json()).unwrap();
+    for (path, method) in [
+        ("/api/v1/spectra/{id}", "delete"),
+        ("/api/v1/spectra/{id}/slice1d", "get"),
+        ("/api/v1/spectra/{id}/strips", "post"),
+        ("/api/v1/files/tab", "get"),
+        ("/api/v1/files/tab", "put"),
+        ("/api/v1/files/com", "get"),
+        ("/api/v1/files/com", "put"),
+        ("/api/v1/files/com/patch-ps", "post"),
+        ("/api/v1/conversion/inspect", "post"),
+        ("/api/v1/conversion/emit", "post"),
+        ("/api/v1/jobs", "post"),
+        ("/api/v1/jobs", "get"),
+        ("/api/v1/jobs/{id}", "delete"),
+        ("/api/v1/ws", "get"),
+    ] {
+        assert!(doc["paths"][path][method].is_object(), "{method} {path}");
+    }
+    assert!(doc["components"]["schemas"]["ServiceEvent"].is_object());
+}

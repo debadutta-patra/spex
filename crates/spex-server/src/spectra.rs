@@ -1,102 +1,36 @@
-//! Spectrum open/metadata (JSON) and plane (binary) routes.
+//! Spectrum routes: open/metadata/close (JSON) and plane, slice and strips
+//! (binary, `SYSTEM_ARCHITECTURE.md` §3).
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde::Serialize;
-use spex_core::CoreError;
-use spex_core::wire::{HEADER_DIM_X, HEADER_DIM_Y, HEADER_NOISE_MAD, encode_f32_le};
-use spex_service::{OpenSpectrumRequest, ServiceError, SpectrumMetadata};
-use utoipa::ToSchema;
+use serde::Deserialize;
+use spex_core::wire::{
+    HEADER_DIM_X, HEADER_DIM_Y, HEADER_FLAGS, HEADER_NOISE_MAD, StripFrameHeader, encode_f32_le,
+    encode_strip_batch,
+};
+use spex_service::{
+    OpenSpectrumRequest, PlaneComponent, PlaneData, PlaneRegion, PlaneRequest, Slice1DRequest,
+    SpectrumMetadata, StripRequest,
+};
+use utoipa::IntoParams;
 
 use crate::AppState;
-use crate::sandbox::SandboxError;
+use crate::error::blocking;
+pub use crate::error::{ApiError, ErrorResponse};
 
 /// Response header naming the sample type of a binary body.
 pub const HEADER_DTYPE: &str = "X-Dtype";
 
-/// JSON error body.
-#[derive(Debug, Serialize, ToSchema)]
-pub struct ErrorResponse {
-    pub error: String,
-}
-
-/// An error with an HTTP status, rendered as [`ErrorResponse`].
-#[derive(Debug)]
-pub struct ApiError {
-    status: StatusCode,
-    message: String,
-}
-
-impl ApiError {
-    fn new(status: StatusCode, message: impl Into<String>) -> Self {
-        Self {
-            status,
-            message: message.into(),
-        }
-    }
-}
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        (
-            self.status,
-            Json(ErrorResponse {
-                error: self.message,
-            }),
-        )
-            .into_response()
-    }
-}
-
-impl From<CoreError> for ApiError {
-    fn from(e: CoreError) -> Self {
-        let status = match e {
-            CoreError::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            _ => StatusCode::UNPROCESSABLE_ENTITY,
-        };
-        Self::new(status, e.to_string())
-    }
-}
-
-impl From<ServiceError> for ApiError {
-    fn from(e: ServiceError) -> Self {
-        match e {
-            ServiceError::UnknownSpectrum(_) => Self::new(StatusCode::NOT_FOUND, e.to_string()),
-            ServiceError::Core(core) => core.into(),
-        }
-    }
-}
-
-impl From<SandboxError> for ApiError {
-    fn from(e: SandboxError) -> Self {
-        match e {
-            SandboxError::NotFound(p) => {
-                Self::new(StatusCode::NOT_FOUND, format!("no such file: {p}"))
-            }
-            SandboxError::Forbidden(p) => Self::new(
-                StatusCode::FORBIDDEN,
-                format!("{p} is outside the server's workspace roots"),
-            ),
-        }
-    }
-}
-
-fn join_error(e: tokio::task::JoinError) -> ApiError {
-    ApiError::new(
-        StatusCode::INTERNAL_SERVER_ERROR,
-        format!("worker failed: {e}"),
-    )
-}
-
 /// `meta` with its path shown relative to the workspace root that holds it.
-fn for_display(state: &AppState, mut meta: SpectrumMetadata) -> SpectrumMetadata {
+pub(crate) fn for_display(state: &AppState, mut meta: SpectrumMetadata) -> SpectrumMetadata {
     meta.path = state.sandbox.display_path(std::path::Path::new(&meta.path));
     meta
 }
 
-/// Open an NMRPipe file inside the server's workspace roots.
+/// Open an NMRPipe file (or a `%03d` 3D/4D template) inside the server's
+/// workspace roots. Opening an open file returns its id.
 #[utoipa::path(
     post,
     path = "/spectra/open",
@@ -113,11 +47,9 @@ pub async fn open_spectrum(
     State(state): State<AppState>,
     Json(req): Json<OpenSpectrumRequest>,
 ) -> Result<Json<SpectrumMetadata>, ApiError> {
-    let path = state.sandbox.resolve(&req.path)?;
+    let path = state.resolve_spectrum(&req.path)?;
     let service = state.service.clone();
-    let meta = tokio::task::spawn_blocking(move || service.open(&path))
-        .await
-        .map_err(join_error)??;
+    let meta = blocking(move || service.spectra().open(&path)).await?;
     Ok(Json(for_display(&state, meta)))
 }
 
@@ -136,50 +68,220 @@ pub async fn get_spectrum(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<SpectrumMetadata>, ApiError> {
-    let meta = state.service.metadata(&id)?;
+    let service = state.service.clone();
+    let meta = blocking(move || service.spectra().metadata(&id)).await?;
     Ok(Json(for_display(&state, meta)))
 }
 
-/// The 2D plane of a real 2D spectrum as raw little-endian `f32` bytes,
-/// row-major (Y-outer, X-inner).
+/// Close an open spectrum.
+#[utoipa::path(
+    delete,
+    path = "/spectra/{id}",
+    tag = "spectra",
+    params(("id" = String, Path, description = "Spectrum id")),
+    responses(
+        (status = 204, description = "Closed"),
+        (status = 404, description = "Unknown id", body = ErrorResponse),
+    )
+)]
+pub async fn close_spectrum(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    state.service.spectra().close(&id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Query of `GET /spectra/{id}/plane`. Axes are physical (0 = X .. 3 = A);
+/// `x`, `y`, `z`, `a` fix the point on every axis that is not shown. The
+/// region needs all of `x0`, `x1`, `y0`, `y1`.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in = Query)]
+pub struct PlaneQuery {
+    /// Horizontal axis (default 0).
+    pub x_axis: Option<u32>,
+    /// Vertical axis (default 1).
+    pub y_axis: Option<u32>,
+    pub x: Option<u32>,
+    pub y: Option<u32>,
+    pub z: Option<u32>,
+    pub a: Option<u32>,
+    /// `real` (default), `imag` or `magnitude`.
+    pub component: Option<PlaneComponent>,
+    pub x0: Option<u32>,
+    pub x1: Option<u32>,
+    pub y0: Option<u32>,
+    pub y1: Option<u32>,
+}
+
+impl PlaneQuery {
+    fn to_request(&self) -> Result<PlaneRequest, ApiError> {
+        let region = match (self.x0, self.x1, self.y0, self.y1) {
+            (None, None, None, None) => None,
+            (Some(x0), Some(x1), Some(y0), Some(y1)) => Some(PlaneRegion {
+                x: [x0, x1],
+                y: [y0, y1],
+            }),
+            _ => {
+                return Err(ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "a region needs all of x0, x1, y0 and y1",
+                ));
+            }
+        };
+        Ok(PlaneRequest {
+            x_axis: self.x_axis.unwrap_or(0),
+            y_axis: self.y_axis.unwrap_or(1),
+            fixed_indices: [self.x, self.y, self.z, self.a].map(|v| v.unwrap_or(0)),
+            component: self.component.unwrap_or_default(),
+            region,
+        })
+    }
+}
+
+/// A binary frame body with its §3.1 HTTP headers.
+fn binary_frame(frame: PlaneData) -> Response {
+    let mut response = encode_f32_le(&frame.data).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    headers.insert(HEADER_DIM_X, HeaderValue::from(frame.width));
+    headers.insert(HEADER_DIM_Y, HeaderValue::from(frame.height));
+    headers.insert(
+        HEADER_NOISE_MAD,
+        HeaderValue::from_str(&frame.noise_mad.to_string()).expect("a float formats as ASCII"),
+    );
+    headers.insert(HEADER_FLAGS, HeaderValue::from(frame.flags));
+    headers.insert(HEADER_DTYPE, HeaderValue::from_static("float32-le"));
+    response
+}
+
+/// One 2D plane as raw little-endian `f32` bytes, row-major (Y-outer,
+/// X-inner). Without a query: the real XY plane at the first Z/A point.
 #[utoipa::path(
     get,
     path = "/spectra/{id}/plane",
     tag = "spectra",
-    params(("id" = String, Path, description = "Spectrum id from `POST /spectra/open`")),
+    params(("id" = String, Path, description = "Spectrum id from `POST /spectra/open`"), PlaneQuery),
     responses(
         (status = 200, description = "Plane values", content_type = "application/octet-stream",
          body = inline(String), headers(
             ("X-Dim-X" = u32, description = "Points per row"),
             ("X-Dim-Y" = u32, description = "Number of rows"),
             ("X-Noise-Mad" = f32, description = "Scaled MAD noise estimate"),
+            ("X-Frame-Flags" = u32, description = "Always 0 for planes"),
             ("X-Dtype" = String, description = "Always `float32-le`"),
         )),
+        (status = 400, description = "Axes, indices or region outside the data", body = ErrorResponse),
         (status = 404, description = "Unknown id", body = ErrorResponse),
-        (status = 422, description = "Not a real 2D spectrum", body = ErrorResponse),
     )
 )]
 pub async fn get_plane(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    Query(query): Query<PlaneQuery>,
+) -> Result<Response, ApiError> {
+    let req = query.to_request()?;
+    let service = state.service.clone();
+    let plane = blocking(move || service.spectra().plane(&id, &req)).await?;
+    Ok(binary_frame(plane))
+}
+
+/// Query of `GET /spectra/{id}/slice1d`.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SliceQuery {
+    /// Physical axis the vector runs along.
+    pub axis: u32,
+    pub x: Option<u32>,
+    pub y: Option<u32>,
+    pub z: Option<u32>,
+    pub a: Option<u32>,
+    /// Also return the imaginary part, interleaved, when the axis is complex.
+    pub complex: Option<bool>,
+}
+
+/// One 1D vector as raw little-endian `f32` bytes (`X-Dim-Y` = 1). A
+/// complex vector sets `X-Frame-Flags` bit 0 and interleaves real and
+/// imaginary values (`2 * X-Dim-X` values).
+#[utoipa::path(
+    get,
+    path = "/spectra/{id}/slice1d",
+    tag = "spectra",
+    params(("id" = String, Path, description = "Spectrum id"), SliceQuery),
+    responses(
+        (status = 200, description = "Slice values", content_type = "application/octet-stream",
+         body = inline(String), headers(
+            ("X-Dim-X" = u32, description = "Points"),
+            ("X-Dim-Y" = u32, description = "Always 1"),
+            ("X-Noise-Mad" = f32, description = "Scaled MAD noise estimate of the real part"),
+            ("X-Frame-Flags" = u32, description = "Bit 0: complex interleaved"),
+            ("X-Dtype" = String, description = "Always `float32-le`"),
+        )),
+        (status = 400, description = "Axis or indices outside the data", body = ErrorResponse),
+        (status = 404, description = "Unknown id", body = ErrorResponse),
+    )
+)]
+pub async fn get_slice1d(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<SliceQuery>,
+) -> Result<Response, ApiError> {
+    let req = Slice1DRequest {
+        axis: query.axis,
+        coords: [query.x, query.y, query.z, query.a].map(|v| v.unwrap_or(0)),
+        complex: query.complex.unwrap_or(false),
+    };
+    let service = state.service.clone();
+    let slice = blocking(move || service.spectra().slice1d(&id, &req)).await?;
+    Ok(binary_frame(slice))
+}
+
+/// Several cropped real strips as one §3.2 batch frame: `u32` count, then
+/// per strip `u32 width, u32 height, f32 noise_mad, u32 reserved` and its
+/// little-endian `f32` values. Strips come back in request order.
+#[utoipa::path(
+    post,
+    path = "/spectra/{id}/strips",
+    tag = "spectra",
+    params(("id" = String, Path, description = "Spectrum id")),
+    request_body = Vec<StripRequest>,
+    responses(
+        (status = 200, description = "Strip batch", content_type = "application/octet-stream",
+         body = inline(String)),
+        (status = 400, description = "A strip lies outside the data", body = ErrorResponse),
+        (status = 404, description = "Unknown id", body = ErrorResponse),
+    )
+)]
+pub async fn post_strips(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(reqs): Json<Vec<StripRequest>>,
 ) -> Result<Response, ApiError> {
     let service = state.service.clone();
-    let plane = tokio::task::spawn_blocking(move || service.plane(&id))
-        .await
-        .map_err(join_error)??;
-
-    let mut response = encode_f32_le(&plane.data).into_response();
-    let headers = response.headers_mut();
-    headers.insert(
+    let strips = blocking(move || service.spectra().strips(&id, &reqs)).await?;
+    let mut response = strip_batch(&strips).into_response();
+    response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
     );
-    headers.insert(HEADER_DIM_X, HeaderValue::from(plane.width));
-    headers.insert(HEADER_DIM_Y, HeaderValue::from(plane.height));
-    headers.insert(
-        HEADER_NOISE_MAD,
-        HeaderValue::from_str(&plane.noise_mad.to_string()).expect("a float formats as ASCII"),
-    );
-    headers.insert(HEADER_DTYPE, HeaderValue::from_static("float32-le"));
     Ok(response)
+}
+
+/// Encodes strips as a §3.2 batch.
+pub fn strip_batch(strips: &[PlaneData]) -> Vec<u8> {
+    encode_strip_batch(strips.iter().map(|s| {
+        (
+            StripFrameHeader {
+                width: s.width as u32,
+                height: s.height as u32,
+                noise_mad: s.noise_mad,
+            },
+            s.data.as_slice(),
+        )
+    }))
+    .expect("the service sizes every strip to its header")
 }

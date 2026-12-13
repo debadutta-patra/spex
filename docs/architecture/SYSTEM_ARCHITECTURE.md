@@ -136,7 +136,7 @@ Transport-neutral layer under both backends, so `spex-server` and `apps/desktop/
   - `SpectrumService` (from `spex-service`), shared across handlers.
   - `PathSandbox`: Restricts filesystem access to configured workspace roots; relative paths resolve against the first root.
 - **Blocking Isolation**: All `mmap` reads, peak picking, and projections run inside `tokio::task::spawn_blocking`.
-- **Binary Endpoints** (`application/octet-stream` with metadata headers `X-Dim-X`, `X-Dim-Y`, `X-Noise-Mad`, `X-Dtype: float32-le`):
+- **Binary Endpoints** (`application/octet-stream` with metadata headers `X-Dim-X`, `X-Dim-Y`, `X-Noise-Mad`, `X-Frame-Flags`, `X-Dtype: float32-le`):
   - `GET /api/v1/spectra/{id}/plane`
   - `GET /api/v1/spectra/{id}/slice1d`
   - `POST /api/v1/spectra/{id}/strips` (returns packed binary frame of N strips)
@@ -151,7 +151,8 @@ Transport-neutral layer under both backends, so `spex-server` and `apps/desktop/
 ## 3. Binary Wire Protocol (`packages/spex-protocol` / `@spex/protocol`)
 
 ### 3.1 Single 2D Plane Frame
-- **HTTP:** Raw little-endian `f32` bytes in response body (`width * height * 4` bytes, row-major Y-outer, X-inner). Dimensions and metadata passed in HTTP headers (`X-Dim-X`, `X-Dim-Y`, `X-Noise-Mad`).
+- **HTTP:** Raw little-endian `f32` bytes in response body (`width * height * 4` bytes, row-major Y-outer, X-inner). Dimensions and metadata passed in HTTP headers (`X-Dim-X`, `X-Dim-Y`, `X-Noise-Mad`, and `X-Frame-Flags` with the same bits as the IPC flags word; absent means 0).
+- **1D slices** use the same framing with `height = 1`; a complex slice sets flag bit 0 and interleaves real and imaginary values (`2 * width` floats).
 - **Tauri IPC:** `tauri::ipc::Response::new(bytes)` returning an `ArrayBuffer` directly to `invoke()`, preceded by a 16-byte little-endian binary header:
   - Bytes `0..4`: `u32` width (`x_size`)
   - Bytes `4..8`: `u32` height (`y_size`)
@@ -164,25 +165,37 @@ Transport-neutral layer under both backends, so `spex-server` and `apps/desktop/
 - For each strip $k \in [0, K-1]$:
   - `u32` `width`, `u32` `height`, `f32` `noise_mad`, `u32` `reserved`
   - `width * height * 4` bytes of little-endian `f32` data
+- Identical over HTTP (whole response body) and IPC (`ipc::Response`). Encoder: `spex_core::wire::encode_strip_batch`; decoder: `decodeStripBatch`; fixture: `fixtures/wire/strips.bin`.
 
 ### 3.3 `SpectrumDataProvider` TypeScript Interface
 
 ```typescript
 export interface SpectrumDataProvider {
-  openSpectrum(path: string): Promise<SpectrumMetadata>;
-  fetchPlane(id: string, req: PlaneRequest): Promise<PlaneFrame>;
+  health(): Promise<HealthResponse>;
+  openSpectrum(path: string): Promise<SpectrumMetadata>;      // reopening returns the same id
+  getSpectrum(id: string): Promise<SpectrumMetadata>;
+  closeSpectrum(id: string): Promise<void>;
+  fetchPlane(id: string, req?: PlaneRequest): Promise<PlaneFrame>; // default: real XY plane at Z=A=0
   fetchSlice1D(id: string, req: Slice1DRequest): Promise<Slice1DFrame>;
   fetchStripsBatch(id: string, reqs: StripRequest[]): Promise<StripFrame[]>;
-  runJob(req: JobRequest, onEvent: (ev: JobEvent) => void): Promise<JobHandle>;
+  runJob(req: JobRequest, onEvent: (ev: JobEvent) => void): Promise<JobHandle>; // handle.cancel(), handle.done
+  listJobs(): Promise<JobInfo[]>;
   readGdbTable(path: string): Promise<GdbTable>;
-  writeGdbTable(path: string, table: GdbTable): Promise<void>;
+  writeGdbTable(path: string, table: GdbTable): Promise<GdbTable>;
+  readComScript(path: string): Promise<ComScript>;
+  writeComScript(path: string, text: string): Promise<ComScript>;
+  patchComPs(req: PatchPsRequest): Promise<PatchPsResponse>;   // text + line diff; write: true saves
   inspectConversionDir(dir: string): Promise<ConversionSpec>;
+  emitFidCom(spec: ConversionSpec): Promise<string>;
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void;
+  pickPath?(options: { directory: boolean }): Promise<string | null>; // desktop only
 }
 ```
 
-- **`TauriDataProvider`**: Wraps `tauri-specta` generated commands and decodes `ArrayBuffer` responses via `BinaryFrameCodec`.
-- **`HttpDataProvider`**: Wraps `openapi` generated client + `fetch` binary endpoints + `WebSocket` with configurable `baseUrl` and auth headers for standalone/embedded web use.
+- Types come from the generated OpenAPI schemas (`spex-service` is the single source for both transports). `SpectrumMetadata` lists every physical axis (`label`, `size`, `swHz`, `origHz`, `obsMhz`, `complex`, `domain: "freq" | "time"`) plus `dims`, `fileTemplate` (for `%03d` series), `dataRange` and `noiseMad` (both computed lazily, so `null` until a plane was read).
+- **Events.** `JobEvent` is `started | log{stream,line} | finished{exitCode} | failed{message} | cancelled`; `FileUpdatedEvent` is `{path, mtimeMs, byteLen, spectrumIds}` and is sent after the open spectra in `spectrumIds` were swapped to the new data (same id, new `Arc<DatasetHandle>`). A job's `fileUpdated` events precede its terminal event. Over HTTP they arrive on `/api/v1/ws` as `{"type":"job", jobId, event}` and `{"type":"fileUpdated", ...}`; over IPC as the tauri-specta events `spexJobEvent` and `spexFileUpdated`. Events may arrive before `runJob`'s start request returns; both adapters buffer them by job id (`JobEventRouter`).
+- **`TauriDataProvider`**: Wraps the `tauri-specta` generated commands and events and decodes `ArrayBuffer` responses with the §3.1/§3.2 codec. specta types Rust `f64` as `number | null`; the adapter narrows metadata and conversion specs back to the OpenAPI types and rejects nulls.
+- **`HttpDataProvider`**: `fetch` for JSON and binary routes plus one shared `WebSocket`, open while anything listens, reconnecting with exponential backoff (500 ms doubling to 10 s by default). Nothing is re-sent after a reconnect: listeners refetch what they show. Configurable `baseUrl` and auth headers for standalone/embedded web use.
 
 ### 3.4 Package Entry Points & Codegen
 

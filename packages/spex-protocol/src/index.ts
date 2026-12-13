@@ -6,29 +6,174 @@
 // and inject it into @spex/ui as a SpectrumDataProvider.
 
 import type { components } from "./generated/openapi";
-import type { PlaneFrame } from "./codec";
+import type { PlaneFrame, StripFrame } from "./codec";
 
 export * from "./codec";
 
+type Schemas = components["schemas"];
+
 /** Backend liveness report. Generated from spex-server's OpenAPI spec; the
- * desktop backend returns the same shape (checked in index.test.ts). */
-export type HealthResponse = components["schemas"]["HealthResponse"];
+ * desktop backend returns the same shape (checked in tauri.test.ts). */
+export type HealthResponse = Schemas["HealthResponse"];
 
 /** Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
-export type AxisMetadata = components["schemas"]["AxisMetadata"];
+export type AxisMetadata = Schemas["AxisMetadata"];
 
-/** An open spectrum; `axes` are physical X then Y. */
-export type SpectrumMetadata = components["schemas"]["SpectrumMetadata"];
+/** An open spectrum; `axes` are physical X, Y, Z, A (`dims` entries). */
+export type SpectrumMetadata = Schemas["SpectrumMetadata"];
+
+/** A plane: axis pair, fixed indices of the other axes, component, region. */
+export type PlaneRequest = Schemas["PlaneRequest"];
+export type PlaneComponent = Schemas["PlaneComponent"];
+/** A 1D vector along `axis` through `coords`. */
+export type Slice1DRequest = Schemas["Slice1DRequest"];
+/** One cropped real strip of a batch. */
+export type StripRequest = Schemas["StripRequest"];
+
+/** A decoded 1D slice: `height` is 1; complex slices set flag bit 0 and
+ * interleave real and imaginary values. */
+export type Slice1DFrame = PlaneFrame;
+
+/** An NMRPipe GDB `.tab` table. */
+export type GdbTable = Schemas["GdbTableDoc"];
+export type GdbCell = Schemas["GdbCell"];
+
+/** A `.com` script and its `PS` stages. */
+export type ComScript = Schemas["ComScriptDoc"];
+export type PatchPsRequest = Schemas["PatchPsRequest"];
+export type PatchPsResponse = Schemas["PatchPsResponse"];
+
+/** Editable `fid.com` conversion parameters (`conv.tcl` parity). */
+export type ConversionSpec = Schemas["ConversionSpec"];
+
+/** `{ scriptPath }` runs a script file in its directory; `{ text, cwd }`
+ * runs script text in `cwd`. */
+export type JobRequest = Schemas["JobRequest"];
+export type JobInfo = Schemas["JobInfo"];
+export type JobEvent = Schemas["JobEvent"];
+export type JobUpdate = Schemas["JobUpdate"];
+/** A file was replaced; spectra in `spectrumIds` now read the new data. */
+export type FileUpdatedEvent = Schemas["FileUpdated"];
+/** One message of the server's `/ws` stream. */
+export type ServiceEvent = Schemas["ServiceEvent"];
+
+/** True for the last event of a job. */
+export function isTerminalJobEvent(event: JobEvent): boolean {
+  return event.kind === "finished" || event.kind === "failed" || event.kind === "cancelled";
+}
+
+/** A started job. */
+export interface JobHandle {
+  readonly job: JobInfo;
+  /** Asks the backend to stop the job; a `cancelled` event follows. */
+  cancel(): Promise<JobInfo>;
+  /** Resolves with the job's last event. */
+  readonly done: Promise<JobEvent>;
+}
 
 /**
- * Everything @spex/ui may ask of a backend. Phase 0 surface; later phases add
- * the methods listed in SYSTEM_ARCHITECTURE.md §3.3.
+ * Everything @spex/ui may ask of a backend (SYSTEM_ARCHITECTURE.md §3.3).
+ * Paths follow the backend's rules: the server confines them to its
+ * workspace roots, the desktop resolves relative paths against its data root.
  */
 export interface SpectrumDataProvider {
   health(): Promise<HealthResponse>;
-  /** Opens an NMRPipe file. Path rules belong to the backend (the server
-   * confines paths to its workspace roots). */
+  /** Opens an NMRPipe file or `%03d` template; reopening returns the same id. */
   openSpectrum(path: string): Promise<SpectrumMetadata>;
-  /** The 2D plane of an open real 2D spectrum. */
-  fetchPlane(id: string): Promise<PlaneFrame>;
+  /** Fresh metadata, e.g. after a file-update event. */
+  getSpectrum(id: string): Promise<SpectrumMetadata>;
+  closeSpectrum(id: string): Promise<void>;
+  /** A plane; without `req`, the real XY plane at the first Z/A point. */
+  fetchPlane(id: string, req?: PlaneRequest): Promise<PlaneFrame>;
+  fetchSlice1D(id: string, req: Slice1DRequest): Promise<Slice1DFrame>;
+  /** Strips in request order. */
+  fetchStripsBatch(id: string, reqs: StripRequest[]): Promise<StripFrame[]>;
+  /** Starts a job; `onEvent` sees every event of this job, `started` first. */
+  runJob(req: JobRequest, onEvent: (ev: JobEvent) => void): Promise<JobHandle>;
+  listJobs(): Promise<JobInfo[]>;
+  readGdbTable(path: string): Promise<GdbTable>;
+  /** Staged write; returns the table as written. */
+  writeGdbTable(path: string, table: GdbTable): Promise<GdbTable>;
+  readComScript(path: string): Promise<ComScript>;
+  /** Staged write. */
+  writeComScript(path: string, text: string): Promise<ComScript>;
+  /** Patches `PS` in the file (or in `req.text`); `req.write` saves it. */
+  patchComPs(req: PatchPsRequest): Promise<PatchPsResponse>;
+  inspectConversionDir(dir: string): Promise<ConversionSpec>;
+  /** The `fid.com` text for a spec. */
+  emitFidCom(spec: ConversionSpec): Promise<string>;
+  /** Calls `onChange` for every replaced file; returns an unsubscribe function. */
+  subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void;
+  /** Native "Open…" dialog (desktop only); null when cancelled. */
+  pickPath?(options: { directory: boolean }): Promise<string | null>;
+}
+
+/**
+ * Delivers a job's events to `onEvent` once its id is known, including
+ * events that arrived before (both transports can deliver `started` before
+ * the start request returns). Shared by both adapters.
+ */
+export class JobEventRouter {
+  private readonly early: JobUpdate[] = [];
+  private readonly routes = new Map<string, { onEvent: (ev: JobEvent) => void; resolve: (ev: JobEvent) => void }>();
+  private pending = 0;
+
+  /** Call before sending a start request; pair with {@link attach} or {@link abandon}. */
+  expect(): void {
+    this.pending++;
+  }
+
+  /** Feed every job update the transport receives. */
+  push(update: JobUpdate): void {
+    const route = this.routes.get(update.jobId);
+    if (route) {
+      this.deliver(update, route);
+    } else if (this.pending > 0) {
+      this.early.push(update);
+    }
+  }
+
+  /** Routes `jobId`'s events (buffered ones first); resolves on the last one. */
+  attach(jobId: string, onEvent: (ev: JobEvent) => void): Promise<JobEvent> {
+    this.pending = Math.max(0, this.pending - 1);
+    return new Promise((resolve) => {
+      const route = { onEvent, resolve };
+      this.routes.set(jobId, route);
+      const mine = this.early.filter((u) => u.jobId === jobId);
+      this.early.splice(0, this.early.length, ...this.early.filter((u) => u.jobId !== jobId));
+      for (const u of mine) {
+        this.deliver(u, route);
+      }
+      if (this.pending === 0) {
+        this.early.length = 0;
+      }
+    });
+  }
+
+  /** The start request failed. */
+  abandon(): void {
+    this.pending = Math.max(0, this.pending - 1);
+    if (this.pending === 0) {
+      this.early.length = 0;
+    }
+  }
+
+  /** True while any job is routed or expected. */
+  get active(): boolean {
+    return this.routes.size > 0 || this.pending > 0;
+  }
+
+  private deliver(
+    update: JobUpdate,
+    route: { onEvent: (ev: JobEvent) => void; resolve: (ev: JobEvent) => void },
+  ): void {
+    if (!this.routes.has(update.jobId)) {
+      return;
+    }
+    route.onEvent(update.event);
+    if (isTerminalJobEvent(update.event)) {
+      this.routes.delete(update.jobId);
+      route.resolve(update.event);
+    }
+  }
 }

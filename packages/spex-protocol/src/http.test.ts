@@ -82,3 +82,196 @@ describe("HttpDataProvider", () => {
     expect((error as Error).message).toContain("no such spectrum");
   });
 });
+
+class FakeSocket {
+  static all: FakeSocket[] = [];
+  onopen: ((ev: unknown) => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  onclose: ((ev: unknown) => void) | null = null;
+  onerror: ((ev: unknown) => void) | null = null;
+  closed = false;
+  constructor(readonly url: string) {
+    FakeSocket.all.push(this);
+  }
+  open() {
+    this.onopen?.({});
+  }
+  send(ev: unknown) {
+    this.onmessage?.({ data: JSON.stringify(ev) });
+  }
+  drop() {
+    this.onclose?.({});
+  }
+  close() {
+    this.closed = true;
+  }
+}
+
+const factory = (url: string) => new FakeSocket(url);
+
+describe("HttpDataProvider requests", () => {
+  it("encodes plane, slice and strip requests", async () => {
+    const calls: [string, RequestInit | undefined][] = [];
+    const fetchMock: typeof fetch = async (url, init) => {
+      calls.push([String(url), init]);
+      if (String(url).includes("/strips")) {
+        const b = new ArrayBuffer(4);
+        return new Response(b, { status: 200 });
+      }
+      return plane([1, 2], { "X-Dim-X": "1", "X-Dim-Y": "1", "X-Frame-Flags": "1" });
+    };
+    const p = new HttpDataProvider({ fetch: fetchMock });
+    await p.fetchPlane("s1", {
+      xAxis: 0,
+      yAxis: 2,
+      fixedIndices: [0, 3, 0, 0],
+      component: "magnitude",
+      region: { x: [1, 5], y: [0, 2] },
+    });
+    expect(calls[0]![0]).toBe(
+      "/api/v1/spectra/s1/plane?xAxis=0&yAxis=2&x=0&y=3&z=0&a=0&component=magnitude&x0=1&x1=5&y0=0&y1=2",
+    );
+    const slice = await p.fetchSlice1D("s1", { axis: 1, coords: [4, 0, 2, 0], complex: true });
+    expect(calls[1]![0]).toBe("/api/v1/spectra/s1/slice1d?axis=1&x=4&y=0&z=2&a=0&complex=true");
+    expect(slice.flags).toBe(1);
+    expect(Array.from(slice.data)).toEqual([1, 2]);
+    await expect(p.fetchStripsBatch("s1", [])).resolves.toEqual([]);
+    expect(calls[2]![1]?.method).toBe("POST");
+  });
+
+  it("maps files, conversion and close onto their routes", async () => {
+    const calls: [string, string | undefined, unknown][] = [];
+    const fetchMock: typeof fetch = async (url, init) => {
+      calls.push([String(url), init?.method, init?.body ? JSON.parse(String(init.body)) : undefined]);
+      if (init?.method === "DELETE" && String(url).includes("spectra")) {
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(String(url).includes("emit") ? { text: "fid" } : {});
+    };
+    const p = new HttpDataProvider({ fetch: fetchMock });
+    await p.closeSpectrum("s 1");
+    await p.readGdbTable("a b.tab");
+    await p.writeGdbTable("t.tab", { remarks: [], data: [], vars: ["A"], formats: ["%d"], rows: [[1]] });
+    await p.readComScript("x.com");
+    await p.writeComScript("x.com", "text");
+    await p.patchComPs({ path: "x.com", p0: 1, p1: 2, dim: 0 });
+    await p.inspectConversionDir("bruker_2d");
+    await expect(p.emitFidCom({} as never)).resolves.toBe("fid");
+    expect(calls.map(([u, m]) => `${m ?? "GET"} ${u}`)).toEqual([
+      "DELETE /api/v1/spectra/s%201",
+      "GET /api/v1/files/tab?path=a+b.tab",
+      "PUT /api/v1/files/tab?path=t.tab",
+      "GET /api/v1/files/com?path=x.com",
+      "PUT /api/v1/files/com?path=x.com",
+      "POST /api/v1/files/com/patch-ps",
+      "POST /api/v1/conversion/inspect",
+      "POST /api/v1/conversion/emit",
+    ]);
+    expect(calls[4]![2]).toEqual({ text: "text" });
+    expect(calls[6]![2]).toEqual({ dir: "bruker_2d" });
+  });
+});
+
+describe("HttpDataProvider events", () => {
+  it("shares one socket, delivers file updates and closes when unused", () => {
+    FakeSocket.all = [];
+    const p = new HttpDataProvider({ baseUrl: "https://host:1/x", webSocket: factory, fetch: async () => new Response() });
+    const a = vi.fn();
+    const b = vi.fn();
+    const stopA = p.subscribeFileChanges(a);
+    const stopB = p.subscribeFileChanges(b);
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(FakeSocket.all[0]!.url).toBe("wss://host:1/x/api/v1/ws");
+    const update = { type: "fileUpdated", path: "a.ft2", mtimeMs: 1, byteLen: 2, spectrumIds: ["s1"] };
+    FakeSocket.all[0]!.open();
+    FakeSocket.all[0]!.send(update);
+    FakeSocket.all[0]!.send({ type: "job", jobId: "j1", event: { kind: "started" } });
+    expect(a).toHaveBeenCalledTimes(1);
+    expect(a.mock.calls[0]![0]).toMatchObject({ path: "a.ft2", spectrumIds: ["s1"] });
+    stopA();
+    expect(FakeSocket.all[0]!.closed).toBe(false);
+    stopB();
+    expect(FakeSocket.all[0]!.closed).toBe(true);
+  });
+
+  it("reconnects with exponential backoff and re-sends nothing", () => {
+    vi.useFakeTimers();
+    try {
+      FakeSocket.all = [];
+      const p = new HttpDataProvider({ webSocket: factory, reconnectDelayMs: 100, maxReconnectDelayMs: 300 });
+      const stop = p.subscribeFileChanges(() => {});
+      FakeSocket.all[0]!.drop();
+      vi.advanceTimersByTime(99);
+      expect(FakeSocket.all).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      expect(FakeSocket.all).toHaveLength(2);
+      FakeSocket.all[1]!.drop();
+      vi.advanceTimersByTime(199);
+      expect(FakeSocket.all).toHaveLength(2);
+      vi.advanceTimersByTime(1);
+      expect(FakeSocket.all).toHaveLength(3);
+      FakeSocket.all[2]!.drop();
+      vi.advanceTimersByTime(300);
+      expect(FakeSocket.all).toHaveLength(4);
+      FakeSocket.all[3]!.open();
+      FakeSocket.all[3]!.drop();
+      vi.advanceTimersByTime(100);
+      expect(FakeSocket.all).toHaveLength(5);
+      stop();
+      FakeSocket.all[4]!.drop();
+      vi.advanceTimersByTime(1000);
+      expect(FakeSocket.all).toHaveLength(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("runs a job, buffering events that arrive before its id", async () => {
+    FakeSocket.all = [];
+    let socket: FakeSocket | undefined;
+    const fetchMock: typeof fetch = async (url, init) => {
+      if (init?.method === "DELETE") {
+        return Response.json({ id: "j7", state: "running" });
+      }
+      // The server emits `started` before the POST returns.
+      socket!.send({ type: "job", jobId: "j7", event: { kind: "started" } });
+      socket!.send({ type: "job", jobId: "j6", event: { kind: "started" } });
+      return Response.json({ id: "j7", state: "running", cwd: ".", outputs: [], startedMs: 0 });
+    };
+    const p = new HttpDataProvider({
+      webSocket: (url) => {
+        socket = new FakeSocket(url);
+        queueMicrotask(() => socket!.open());
+        return socket;
+      },
+      fetch: fetchMock,
+    });
+    const events: unknown[] = [];
+    const handle = await p.runJob({ scriptPath: "nmrproc.com" }, (ev) => events.push(ev));
+    expect(handle.job.id).toBe("j7");
+    socket!.send({ type: "job", jobId: "j7", event: { kind: "log", stream: "stdout", line: "hi" } });
+    socket!.send({ type: "job", jobId: "j7", event: { kind: "finished", exitCode: 0 } });
+    await expect(handle.done).resolves.toEqual({ kind: "finished", exitCode: 0 });
+    expect(events).toEqual([
+      { kind: "started" },
+      { kind: "log", stream: "stdout", line: "hi" },
+      { kind: "finished", exitCode: 0 },
+    ]);
+    expect(socket!.closed).toBe(true);
+    await expect(handle.cancel()).resolves.toMatchObject({ id: "j7" });
+  });
+
+  it("releases the socket when a job fails to start", async () => {
+    FakeSocket.all = [];
+    const p = new HttpDataProvider({
+      webSocket: (url) => {
+        const s = new FakeSocket(url);
+        queueMicrotask(() => s.open());
+        return s;
+      },
+      fetch: async () => Response.json({ error: "NMRPipe not configured: x" }, { status: 503 }),
+    });
+    await expect(p.runJob({ text: "x", cwd: "." }, () => {})).rejects.toThrow(/503.*NMRPipe not configured/);
+    expect(FakeSocket.all[0]!.closed).toBe(true);
+  });
+});

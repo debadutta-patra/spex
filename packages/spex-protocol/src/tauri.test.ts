@@ -1,8 +1,21 @@
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 
-import { decodeTauriPlaneFrame, type HealthResponse, type SpectrumMetadata } from "./index";
-import type { commands, SpectrumMetadata as TauriSpectrumMetadata } from "./generated/tauri";
-import { TauriDataProvider, toSpectrumMetadata, type TauriCommands } from "./tauri";
+import {
+  decodeTauriPlaneFrame,
+  type ConversionSpec,
+  type HealthResponse,
+  type JobInfo,
+  type SpectrumMetadata,
+} from "./index";
+import type { commands, SpectrumMetadata_Serialize as TauriSpectrumMetadata } from "./generated/tauri";
+import {
+  TauriCommandError,
+  TauriDataProvider,
+  toConversionSpec,
+  toSpectrumMetadata,
+  type TauriCommands,
+  type TauriEvents,
+} from "./tauri";
 
 /** Builds a §3.1 frame: u32 width, u32 height, f32 noise, u32 flags, then f32 values. */
 function frame(width: number, height: number, noise: number, flags: number, values: number[]) {
@@ -21,41 +34,179 @@ const META: TauriSpectrumMetadata = {
   path: "/data/2d_real.ft2",
   dims: 2,
   axes: [
-    { label: "HN", size: 128, swHz: 4800, origHz: 4800.78, obsMhz: 800.13 },
-    { label: "N15", size: 64, swHz: 2400, origHz: 8513.4, obsMhz: 81.08 },
+    { label: "HN", size: 128, swHz: 4800, origHz: 4800.78, obsMhz: 800.13, complex: false, domain: "freq" },
+    { label: "N15", size: 64, swHz: 2400, origHz: 8513.4, obsMhz: 81.08, complex: false, domain: "freq" },
   ],
+  fileTemplate: null,
+  dataRange: { min: -1, max: 2 },
+  noiseMad: null,
 };
 
-const stubCommands = (planePayload: unknown, meta = META): TauriCommands => ({
-  spexHealth: async () => ({ status: "ok", version: "0.1.0" }),
-  spexOpenSpectrum: async () => meta,
-  spexGetPlane: async () => planePayload,
-});
+const JOB = { id: "j1", state: "running", cwd: "/d", outputs: ["a.ft2"], startedMs: 1 } as unknown as JobInfo;
+
+/** Fake commands: every command records its arguments. */
+function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: never[]) => unknown>> = {}) {
+  const calls: [string, unknown[]][] = [];
+  const base: Record<string, (...a: never[]) => unknown> = {
+    spexHealth: () => ({ status: "ok", version: "0.1.0" }),
+    spexOpenSpectrum: () => META,
+    spexGetSpectrum: () => META,
+    spexCloseSpectrum: () => null,
+    spexGetPlane: () => frame(2, 2, 0.25, 0, [0, 1, -1, 2.5]),
+    spexGetSlice1d: () => frame(2, 1, 0, 1, [1, 2, 3, 4]),
+    spexGetStrips: () => new Uint32Array([0]).buffer,
+    spexReadTab: () => ({ remarks: [], data: [], vars: [], formats: [], rows: [] }),
+    spexWriteTab: () => ({ remarks: [], data: [], vars: [], formats: [], rows: [] }),
+    spexReadCom: () => ({ text: "x", psStages: [] }),
+    spexWriteCom: () => ({ text: "y", psStages: [] }),
+    spexPatchComPs: () => ({ text: "z", diff: [], stagesPatched: 1 }),
+    spexInspectConversion: () => ({ dims: [{ n: 2, t: 1, mode: "DQD", swHz: 1, obsMhz: 2, carPpm: 3, label: "H" }] }),
+    spexEmitFidCom: () => ({ text: "fid" }),
+    spexRunJob: () => JOB,
+    spexCancelJob: () => ({ ...JOB, state: "cancelled" }),
+    spexListJobs: () => [JOB],
+    spexPickPath: () => "/picked",
+    ...overrides,
+  };
+  const commands = Object.fromEntries(
+    Object.entries(base).map(([k, f]) => [
+      k,
+      async (...args: never[]) => {
+        calls.push([k, args]);
+        return f(...args);
+      },
+    ]),
+  ) as unknown as TauriCommands;
+  return { commands, calls };
+}
+
+/** Fake tauri-specta events with an `emit` for tests. */
+function fakeEvents() {
+  const listeners = new Map<string, Set<(e: { payload: unknown }) => void>>();
+  const source = (name: string) => ({
+    listen: async (cb: (e: { payload: unknown }) => void) => {
+      if (!listeners.has(name)) listeners.set(name, new Set());
+      listeners.get(name)!.add(cb);
+      return () => listeners.get(name)!.delete(cb);
+    },
+  });
+  const events = { spexJobEvent: source("job"), spexFileUpdated: source("file") } as unknown as TauriEvents;
+  const emit = (name: "job" | "file", payload: unknown) => listeners.get(name)?.forEach((cb) => cb({ payload }));
+  const count = (name: "job" | "file") => listeners.get(name)?.size ?? 0;
+  return { events, emit, count };
+}
 
 describe("TauriDataProvider", () => {
   it("returns the backend health report", async () => {
-    const provider = new TauriDataProvider({ commands: stubCommands(null) });
+    const provider = new TauriDataProvider({ commands: fakeCommands().commands });
     await expect(provider.health()).resolves.toEqual({ status: "ok", version: "0.1.0" });
   });
 
   it("opens a spectrum and passes metadata through", async () => {
-    const provider = new TauriDataProvider({ commands: stubCommands(null) });
+    const provider = new TauriDataProvider({ commands: fakeCommands().commands });
     await expect(provider.openSpectrum("2d_real.ft2")).resolves.toEqual(META);
+    await expect(provider.getSpectrum("s1")).resolves.toEqual(META);
   });
 
   it("rejects metadata with null (non-finite) calibration", async () => {
     const bad = { ...META, axes: [{ ...META.axes[0]!, swHz: null }] };
-    const provider = new TauriDataProvider({ commands: stubCommands(null, bad) });
-    await expect(provider.openSpectrum("x")).rejects.toThrow(/non-finite/);
+    const provider = new TauriDataProvider({ commands: fakeCommands({ spexOpenSpectrum: () => bad }).commands });
+    await expect(provider.openSpectrum("x")).rejects.toThrow(/not finite/);
   });
 
-  it("decodes the frame header and payload", async () => {
-    const provider = new TauriDataProvider({
-      commands: stubCommands(frame(2, 2, 0.25, 0, [0, 1, -1, 2.5])),
+  it("turns rejected invokes into errors", async () => {
+    const { commands } = fakeCommands({
+      spexGetSpectrum: () => {
+        throw "unknown spectrum id: s9";
+      },
     });
-    const plane = await provider.fetchPlane("hello");
+    const err = await new TauriDataProvider({ commands }).getSpectrum("s9").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TauriCommandError);
+    expect((err as Error).message).toBe("unknown spectrum id: s9");
+  });
+
+  it("decodes plane and slice frames and passes requests through", async () => {
+    const { commands, calls } = fakeCommands();
+    const provider = new TauriDataProvider({ commands });
+    const plane = await provider.fetchPlane("s1");
     expect(plane).toMatchObject({ width: 2, height: 2, noiseMad: 0.25, flags: 0 });
     expect(Array.from(plane.data)).toEqual([0, 1, -1, 2.5]);
+    const req = { xAxis: 0, yAxis: 2, fixedIndices: [0, 3, 0, 0] };
+    await provider.fetchPlane("s1", req);
+    const slice = await provider.fetchSlice1D("s1", { axis: 0, coords: [0, 0, 0, 0], complex: true });
+    expect(slice.flags).toBe(1);
+    expect(Array.from(slice.data)).toEqual([1, 2, 3, 4]);
+    await expect(provider.fetchStripsBatch("s1", [])).resolves.toEqual([]);
+    expect(calls.slice(0, 2)).toEqual([
+      ["spexGetPlane", ["s1", null]],
+      ["spexGetPlane", ["s1", req]],
+    ]);
+  });
+
+  it("maps files, conversion, jobs and the dialog onto commands", async () => {
+    const { commands, calls } = fakeCommands();
+    const p = new TauriDataProvider({ commands });
+    await p.closeSpectrum("s1");
+    await p.readGdbTable("a.tab");
+    await p.writeGdbTable("a.tab", { remarks: [], data: [], vars: [], formats: [], rows: [] });
+    await p.readComScript("x.com");
+    await p.writeComScript("x.com", "text");
+    await p.patchComPs({ path: "x.com", p0: 1, p1: 2, dim: 0 });
+    const spec = await p.inspectConversionDir("bruker");
+    expect(spec.dims[0]!.carPpm).toBe(3);
+    await expect(p.emitFidCom(spec)).resolves.toBe("fid");
+    await expect(p.listJobs()).resolves.toEqual([JOB]);
+    await expect(p.pickPath({ directory: true })).resolves.toBe("/picked");
+    expect(calls.map(([name]) => name)).toEqual([
+      "spexCloseSpectrum",
+      "spexReadTab",
+      "spexWriteTab",
+      "spexReadCom",
+      "spexWriteCom",
+      "spexPatchComPs",
+      "spexInspectConversion",
+      "spexEmitFidCom",
+      "spexListJobs",
+      "spexPickPath",
+    ]);
+    expect(calls[4]![1]).toEqual(["x.com", "text"]);
+    expect(calls[9]![1]).toEqual([true]);
+  });
+
+  it("runs a job, delivering events emitted before the command returned", async () => {
+    const ev = fakeEvents();
+    const { commands } = fakeCommands({
+      spexRunJob: () => {
+        ev.emit("job", { jobId: "j1", event: { kind: "started" } });
+        return JOB;
+      },
+    });
+    const p = new TauriDataProvider({ commands, events: ev.events });
+    const seen = vi.fn();
+    const handle = await p.runJob({ scriptPath: "nmrproc.com" }, seen);
+    ev.emit("job", { jobId: "other", event: { kind: "started" } });
+    ev.emit("job", { jobId: "j1", event: { kind: "cancelled" } });
+    await expect(handle.done).resolves.toEqual({ kind: "cancelled" });
+    expect(seen.mock.calls.map((c) => c[0])).toEqual([{ kind: "started" }, { kind: "cancelled" }]);
+    await expect(handle.cancel()).resolves.toMatchObject({ state: "cancelled" });
+    await Promise.resolve();
+    expect(ev.count("job")).toBe(0);
+  });
+
+  it("subscribes to file updates until unsubscribed", async () => {
+    const ev = fakeEvents();
+    const p = new TauriDataProvider({ commands: fakeCommands().commands, events: ev.events });
+    const seen = vi.fn();
+    const stop = p.subscribeFileChanges(seen);
+    await new Promise((r) => setTimeout(r, 0));
+    const update = { path: "a.ft2", mtimeMs: 1, byteLen: 2, spectrumIds: ["s1"] };
+    ev.emit("file", update);
+    stop();
+    ev.emit("file", update);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveBeenCalledWith(update);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(ev.count("file")).toBe(0);
   });
 
   it("does not load @tauri-apps/api until a command runs", () => {
@@ -106,5 +257,10 @@ describe("generated types", () => {
     expectTypeOf<keyof TauriSpectrumMetadata["axes"][number]>().toEqualTypeOf<
       keyof SpectrumMetadata["axes"][number]
     >();
+  });
+
+  it("narrow conversion specs to the OpenAPI shape", () => {
+    expectTypeOf(toConversionSpec).returns.toEqualTypeOf<ConversionSpec>();
+    expectTypeOf<ConversionSpec>().toExtend<Parameters<typeof commands.spexEmitFidCom>[0]>();
   });
 });

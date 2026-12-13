@@ -6,8 +6,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import manifest from "../fixtures/wire/plane.json";
+import sliceManifest from "../fixtures/wire/slice.json";
+import stripsManifest from "../fixtures/wire/strips.json";
 import { HttpDataProvider } from "./http";
-import { decodeHttpPlane, decodeTauriPlaneFrame, type PlaneFrame } from "./index";
+import { decodeHttpPlane, decodeStripBatch, decodeTauriPlaneFrame, type PlaneFrame } from "./index";
 import { TauriDataProvider, type TauriCommands } from "./tauri";
 
 function fixture(name: string): ArrayBuffer {
@@ -32,7 +34,7 @@ function expectedBytes(): Uint8Array {
   return out;
 }
 
-const bytesOf = (plane: PlaneFrame) =>
+const bytesOf = (plane: { data: Float32Array }) =>
   new Uint8Array(plane.data.buffer, plane.data.byteOffset, plane.data.byteLength);
 
 function expectMatchesManifest(plane: PlaneFrame) {
@@ -77,16 +79,57 @@ describe("cross-language wire fixtures", () => {
   it("decode identically through both providers", async () => {
     const fetchStub: typeof fetch = async () =>
       new Response(fixture("plane.http.bin"), { status: 200, headers: httpHeaders() });
-    const commands: TauriCommands = {
-      spexHealth: async () => ({ status: "ok", version: "test" }),
-      spexOpenSpectrum: async () => ({ id: "p", path: "p", dims: 2, axes: [] }),
-      spexGetPlane: async () => fixture("plane.tauri.bin"),
-    };
+    const commands = { spexGetPlane: async () => fixture("plane.tauri.bin") } as unknown as TauriCommands;
 
     const viaHttp = await new HttpDataProvider({ fetch: fetchStub }).fetchPlane("p");
     const viaTauri = await new TauriDataProvider({ commands }).fetchPlane("p");
 
     expect(bytesOf(viaTauri)).toEqual(bytesOf(viaHttp));
     expect(bytesOf(viaHttp)).toEqual(expectedBytes());
+  });
+
+  it("decode a complex 1D slice identically through both providers", async () => {
+    const headers = new Headers({
+      "X-Dim-X": String(sliceManifest.width),
+      "X-Dim-Y": "1",
+      "X-Noise-Mad": String(sliceManifest.noise_mad),
+      "X-Frame-Flags": String(sliceManifest.flags),
+    });
+    const fetchStub: typeof fetch = async () => new Response(fixture("slice.http.bin"), { status: 200, headers });
+    const commands = { spexGetSlice1d: async () => fixture("slice.tauri.bin") } as unknown as TauriCommands;
+    const req = { axis: 0, coords: [0, 0, 0, 0], complex: true };
+    const viaHttp = await new HttpDataProvider({ fetch: fetchStub }).fetchSlice1D("s", req);
+    const viaTauri = await new TauriDataProvider({ commands }).fetchSlice1D("s", req);
+
+    for (const slice of [viaHttp, viaTauri]) {
+      expect(slice).toMatchObject({ width: 3, height: 1, noiseMad: 0.5, flags: 1 });
+      expect(Array.from(slice.data)).toEqual(sliceManifest.values.map(Math.fround));
+    }
+    expect(bytesOf(viaTauri)).toEqual(bytesOf(viaHttp));
+  });
+
+  it("decode a strip batch identically through both providers", async () => {
+    const fetchStub: typeof fetch = async () => new Response(fixture("strips.bin"), { status: 200 });
+    const commands = { spexGetStrips: async () => fixture("strips.bin") } as unknown as TauriCommands;
+    const viaHttp = await new HttpDataProvider({ fetch: fetchStub }).fetchStripsBatch("s", []);
+    const viaTauri = await new TauriDataProvider({ commands }).fetchStripsBatch("s", []);
+
+    expect(viaHttp).toHaveLength(stripsManifest.strips.length);
+    stripsManifest.strips.forEach((want, k) => {
+      for (const got of [viaHttp[k]!, viaTauri[k]!]) {
+        expect(got).toMatchObject({ width: want.width, height: want.height, noiseMad: want.noise_mad });
+        expect(Array.from(got.data)).toEqual(want.values.map(Math.fround));
+      }
+      expect(bytesOf(viaTauri[k]!)).toEqual(bytesOf(viaHttp[k]!));
+    });
+  });
+
+  it("reject truncated strip batches", () => {
+    const whole = new Uint8Array(fixture("strips.bin"));
+    expect(() => decodeStripBatch(whole.slice(0, 10).buffer)).toThrow(/truncated/);
+    expect(() => decodeStripBatch(whole.slice(0, whole.length - 4).buffer)).toThrow(/truncated/);
+    const extra = new Uint8Array(whole.length + 4);
+    extra.set(whole);
+    expect(() => decodeStripBatch(extra.buffer)).toThrow(/trailing/);
   });
 });

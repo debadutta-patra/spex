@@ -3,15 +3,94 @@
 // The generated bindings (and with them @tauri-apps/api) load lazily on first
 // use, so importing this module outside a Tauri webview has no side effects.
 
-import { WireFormatError, decodeTauriPlaneFrame, type PlaneFrame } from "./codec";
-import type { commands as generatedCommands, SpectrumMetadata as TauriSpectrumMetadata } from "./generated/tauri";
-import type { HealthResponse, SpectrumDataProvider, SpectrumMetadata } from "./index";
+import { WireFormatError, decodeStripBatch, decodeTauriPlaneFrame, type PlaneFrame, type StripFrame } from "./codec";
+import type {
+  commands as generatedCommands,
+  ConversionSpec_Serialize as TauriConversionSpec,
+  SpexFileUpdated as TauriFileUpdated,
+  SpexJobEvent as TauriJobUpdate,
+  SpectrumMetadata_Serialize as TauriSpectrumMetadata,
+} from "./generated/tauri";
+import {
+  JobEventRouter,
+  type ComScript,
+  type ConversionSpec,
+  type FileUpdatedEvent,
+  type GdbTable,
+  type HealthResponse,
+  type JobEvent,
+  type JobHandle,
+  type JobRequest,
+  type JobInfo,
+  type PatchPsRequest,
+  type PatchPsResponse,
+  type PlaneRequest,
+  type Slice1DFrame,
+  type Slice1DRequest,
+  type SpectrumDataProvider,
+  type SpectrumMetadata,
+  type StripRequest,
+} from "./index";
 
 /** The tauri-specta command surface this adapter uses. */
 export type TauriCommands = Pick<
   typeof generatedCommands,
-  "spexHealth" | "spexOpenSpectrum" | "spexGetPlane"
+  | "spexHealth"
+  | "spexOpenSpectrum"
+  | "spexGetSpectrum"
+  | "spexCloseSpectrum"
+  | "spexGetPlane"
+  | "spexGetSlice1d"
+  | "spexGetStrips"
+  | "spexReadTab"
+  | "spexWriteTab"
+  | "spexReadCom"
+  | "spexWriteCom"
+  | "spexPatchComPs"
+  | "spexInspectConversion"
+  | "spexEmitFidCom"
+  | "spexRunJob"
+  | "spexCancelJob"
+  | "spexListJobs"
+  | "spexPickPath"
 >;
+
+/** A tauri-specta event: `listen` resolves to an unlisten function. */
+export interface TauriEventSource<T> {
+  listen(cb: (event: { payload: T }) => void): Promise<() => void>;
+}
+
+/** The tauri-specta events this adapter uses. */
+export interface TauriEvents {
+  spexJobEvent: TauriEventSource<TauriJobUpdate>;
+  spexFileUpdated: TauriEventSource<TauriFileUpdated>;
+}
+
+/** Error a desktop command returned (invoke rejects with the Rust error string). */
+export class TauriCommandError extends Error {
+  override name = "TauriCommandError";
+}
+
+function withErrors(commands: TauriCommands): TauriCommands {
+  const wrapped = Object.entries(commands).map(([name, fn]) => [
+    name,
+    async (...args: unknown[]) => {
+      try {
+        return await (fn as (...a: unknown[]) => Promise<unknown>)(...args);
+      } catch (e) {
+        throw e instanceof Error ? e : new TauriCommandError(String(e));
+      }
+    },
+  ]);
+  return Object.fromEntries(wrapped) as TauriCommands;
+}
+
+function finite(value: number | null, what: string): number {
+  if (value === null) {
+    throw new WireFormatError(`${what} is not finite`);
+  }
+  return value;
+}
 
 /**
  * specta types Rust `f64` as `number | null` (serde writes NaN and infinity
@@ -21,30 +100,94 @@ export type TauriCommands = Pick<
 export function toSpectrumMetadata(meta: TauriSpectrumMetadata): SpectrumMetadata {
   return {
     ...meta,
-    axes: meta.axes.map(({ swHz, origHz, obsMhz, ...rest }) => {
-      if (swHz === null || origHz === null || obsMhz === null) {
-        throw new WireFormatError(`Axis ${rest.label} has non-finite calibration`);
-      }
-      return { ...rest, swHz, origHz, obsMhz };
+    axes: meta.axes.map(({ swHz, origHz, obsMhz, ...rest }) => ({
+      ...rest,
+      swHz: finite(swHz, `Axis ${rest.label} sweep width`),
+      origHz: finite(origHz, `Axis ${rest.label} origin`),
+      obsMhz: finite(obsMhz, `Axis ${rest.label} observe frequency`),
+    })),
+    dataRange: meta.dataRange && {
+      min: finite(meta.dataRange.min, "dataRange.min"),
+      max: finite(meta.dataRange.max, "dataRange.max"),
+    },
+  };
+}
+
+/** Narrows specta's nullable floats in a conversion spec (see {@link toSpectrumMetadata}). */
+export function toConversionSpec(spec: TauriConversionSpec): ConversionSpec {
+  return {
+    ...spec,
+    dims: spec.dims.map(({ swHz, obsMhz, carPpm, ...rest }) => ({
+      ...rest,
+      swHz: finite(swHz, `Dimension ${rest.label} sweep width`),
+      obsMhz: finite(obsMhz, `Dimension ${rest.label} observe frequency`),
+      carPpm: finite(carPpm, `Dimension ${rest.label} carrier`),
+    })),
+  };
+}
+
+type Tuple<N extends 2 | 4> = N extends 2 ? [number, number] : [number, number, number, number];
+
+/** OpenAPI has fixed-size Rust arrays as `number[]`; specta as tuples. */
+function tuple<N extends 2 | 4>(values: number[], n: N, what: string): Tuple<N> {
+  if (values.length !== n) {
+    throw new RangeError(`${what} needs ${n} entries, got ${values.length}`);
+  }
+  return values as Tuple<N>;
+}
+
+type TauriPlaneRequest = NonNullable<Parameters<TauriCommands["spexGetPlane"]>[1]>;
+type TauriStripRequest = Parameters<TauriCommands["spexGetStrips"]>[1][number];
+
+function toTauriPlaneRequest(req: PlaneRequest): TauriPlaneRequest {
+  return {
+    xAxis: req.xAxis,
+    yAxis: req.yAxis,
+    ...(req.component !== undefined && { component: req.component }),
+    ...(req.fixedIndices && { fixedIndices: tuple(req.fixedIndices, 4, "fixedIndices") }),
+    ...(req.region && {
+      region: { x: tuple(req.region.x, 2, "region.x"), y: tuple(req.region.y, 2, "region.y") },
     }),
+  };
+}
+
+function toTauriStripRequest(req: StripRequest): TauriStripRequest {
+  return {
+    id: req.id,
+    xAxis: req.xAxis,
+    yAxis: req.yAxis,
+    ...(req.fixedIndices && { fixedIndices: tuple(req.fixedIndices, 4, "fixedIndices") }),
+    xRange: tuple(req.xRange, 2, "xRange"),
+    yRange: tuple(req.yRange, 2, "yRange"),
   };
 }
 
 export interface TauriDataProviderOptions {
   /** Injected commands, for tests. Default: the generated tauri-specta bindings. */
   commands?: TauriCommands;
+  /** Injected events, for tests. Default: the generated tauri-specta events. */
+  events?: TauriEvents;
 }
 
 export class TauriDataProvider implements SpectrumDataProvider {
   private commandsPromise: Promise<TauriCommands> | null;
+  private eventsPromise: Promise<TauriEvents> | null;
+  private readonly jobs = new JobEventRouter();
+  private jobListener: Promise<() => void> | null = null;
 
   constructor(options: TauriDataProviderOptions = {}) {
-    this.commandsPromise = options.commands ? Promise.resolve(options.commands) : null;
+    this.commandsPromise = options.commands ? Promise.resolve(withErrors(options.commands)) : null;
+    this.eventsPromise = options.events ? Promise.resolve(options.events) : null;
   }
 
   private commands(): Promise<TauriCommands> {
-    this.commandsPromise ??= import("./generated/tauri").then((m) => m.commands);
+    this.commandsPromise ??= import("./generated/tauri").then((m) => withErrors(m.commands));
     return this.commandsPromise;
+  }
+
+  private events(): Promise<TauriEvents> {
+    this.eventsPromise ??= import("./generated/tauri").then((m) => m.events as unknown as TauriEvents);
+    return this.eventsPromise;
   }
 
   async health(): Promise<HealthResponse> {
@@ -55,7 +198,113 @@ export class TauriDataProvider implements SpectrumDataProvider {
     return toSpectrumMetadata(await (await this.commands()).spexOpenSpectrum(path));
   }
 
-  async fetchPlane(id: string): Promise<PlaneFrame> {
-    return decodeTauriPlaneFrame(await (await this.commands()).spexGetPlane(id));
+  async getSpectrum(id: string): Promise<SpectrumMetadata> {
+    return toSpectrumMetadata(await (await this.commands()).spexGetSpectrum(id));
+  }
+
+  async closeSpectrum(id: string): Promise<void> {
+    await (await this.commands()).spexCloseSpectrum(id);
+  }
+
+  async fetchPlane(id: string, req?: PlaneRequest): Promise<PlaneFrame> {
+    return decodeTauriPlaneFrame(await (await this.commands()).spexGetPlane(id, req ? toTauriPlaneRequest(req) : null));
+  }
+
+  async fetchSlice1D(id: string, req: Slice1DRequest): Promise<Slice1DFrame> {
+    return decodeTauriPlaneFrame(await (await this.commands()).spexGetSlice1d(id, {
+      axis: req.axis,
+      ...(req.complex !== undefined && { complex: req.complex }),
+      ...(req.coords && { coords: tuple(req.coords, 4, "coords") }),
+    }));
+  }
+
+  async fetchStripsBatch(id: string, reqs: StripRequest[]): Promise<StripFrame[]> {
+    return decodeStripBatch(await (await this.commands()).spexGetStrips(id, reqs.map(toTauriStripRequest)));
+  }
+
+  private ensureJobListener(): Promise<() => void> {
+    this.jobListener ??= this.events().then((e) => e.spexJobEvent.listen((ev) => this.jobs.push(ev.payload)));
+    return this.jobListener;
+  }
+
+  private releaseJobListener(): void {
+    if (!this.jobs.active && this.jobListener) {
+      const stop = this.jobListener;
+      this.jobListener = null;
+      void stop.then((unlisten) => unlisten());
+    }
+  }
+
+  async runJob(req: JobRequest, onEvent: (ev: JobEvent) => void): Promise<JobHandle> {
+    this.jobs.expect();
+    let job: JobInfo;
+    try {
+      await this.ensureJobListener();
+      job = await (await this.commands()).spexRunJob(req);
+    } catch (e) {
+      this.jobs.abandon();
+      this.releaseJobListener();
+      throw e;
+    }
+    const done = this.jobs.attach(job.id, onEvent).then((ev) => {
+      this.releaseJobListener();
+      return ev;
+    });
+    return {
+      job,
+      done,
+      cancel: async () => await (await this.commands()).spexCancelJob(job.id),
+    };
+  }
+
+  async listJobs(): Promise<JobInfo[]> {
+    return (await this.commands()).spexListJobs();
+  }
+
+  async readGdbTable(path: string): Promise<GdbTable> {
+    return await (await this.commands()).spexReadTab(path);
+  }
+
+  async writeGdbTable(path: string, table: GdbTable): Promise<GdbTable> {
+    return await (await this.commands()).spexWriteTab(path, table);
+  }
+
+  async readComScript(path: string): Promise<ComScript> {
+    return await (await this.commands()).spexReadCom(path);
+  }
+
+  async writeComScript(path: string, text: string): Promise<ComScript> {
+    return await (await this.commands()).spexWriteCom(path, text);
+  }
+
+  async patchComPs(req: PatchPsRequest): Promise<PatchPsResponse> {
+    return await (await this.commands()).spexPatchComPs(req);
+  }
+
+  async inspectConversionDir(dir: string): Promise<ConversionSpec> {
+    return toConversionSpec(await (await this.commands()).spexInspectConversion(dir));
+  }
+
+  async emitFidCom(spec: ConversionSpec): Promise<string> {
+    return (await (await this.commands()).spexEmitFidCom(spec)).text;
+  }
+
+  subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void {
+    let stopped = false;
+    const unlisten = this.events().then((e) =>
+      e.spexFileUpdated.listen((ev) => {
+        if (!stopped) {
+          onChange(ev.payload);
+        }
+      }),
+    );
+    return () => {
+      stopped = true;
+      void unlisten.then((fn) => fn());
+    };
+  }
+
+  async pickPath(options: { directory: boolean }): Promise<string | null> {
+    return await (await this.commands()).spexPickPath(options.directory);
   }
 }

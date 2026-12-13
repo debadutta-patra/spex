@@ -1,0 +1,357 @@
+//! Spectrometer directory inspection and `fid.com` emission (`spex-conv`).
+//!
+//! `spex_conv::ConversionSpec` is plain data without schema derives, so the
+//! API mirrors it here with camelCase fields and NMRPipe's own mode
+//! keywords, converting both ways without loss.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use spex_conv::model as conv;
+
+use crate::ServiceError;
+
+/// Spectrometer vendor; selects `bruk2pipe`, `var2pipe` or `delta2pipe`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum ConversionVendor {
+    Bruker,
+    Varian,
+    Delta,
+}
+
+/// NMRPipe acquisition mode keyword of one axis (`-xMODE` ...).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ConversionAxisMode {
+    #[serde(rename = "DQD")]
+    Dqd,
+    Complex,
+    Real,
+    #[serde(rename = "TPPI")]
+    Tppi,
+    States,
+    #[serde(rename = "States-TPPI")]
+    StatesTppi,
+    #[serde(rename = "Echo-AntiEcho")]
+    EchoAntiEcho,
+    #[serde(rename = "Rance-Kay")]
+    RanceKay,
+    Sequential,
+}
+
+/// `-aq2D` keyword.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ConversionAq2D {
+    Complex,
+    States,
+    Real,
+    #[serde(rename = "TPPI")]
+    Tppi,
+    Magnitude,
+}
+
+/// Conversion parameters of one axis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionDim {
+    /// `-xN`: total stored points (real + imaginary).
+    pub n: u32,
+    /// `-xT`: valid time-domain points.
+    pub t: u32,
+    pub mode: ConversionAxisMode,
+    pub sw_hz: f64,
+    pub obs_mhz: f64,
+    pub car_ppm: f64,
+    pub label: String,
+}
+
+/// Bruker digital-filter parameters, as their `acqus` text.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DigitalFilter {
+    pub decim: String,
+    pub dspfvs: String,
+    pub grpdly: String,
+}
+
+/// `bruk2pipe` options.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct BrukerOptions {
+    pub big_endian: bool,
+    pub digital_filter: Option<DigitalFilter>,
+    pub float64: bool,
+}
+
+/// `var2pipe` options.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct VarianOptions {
+    pub aq_order: u8,
+}
+
+/// `delta2pipe` options.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct DeltaOptions {
+    pub digital_filter: bool,
+}
+
+/// Vendor-specific options, tagged by `vendor`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "vendor", rename_all = "lowercase")]
+pub enum ConversionOptions {
+    Bruker(BrukerOptions),
+    Varian(VarianOptions),
+    Delta(DeltaOptions),
+}
+
+/// A non-uniform sampling schedule: one row per sampled increment.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct NusSchedule {
+    pub rows: Vec<Vec<u32>>,
+}
+
+/// Everything needed to render a deterministic `fid.com`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionSpec {
+    pub vendor: ConversionVendor,
+    /// Input path as written in the script (relative to the data directory).
+    pub input: String,
+    /// Output path or `%03d` template, relative to the data directory.
+    pub output: String,
+    /// Axes in X, Y, Z, A order.
+    pub dims: Vec<ConversionDim>,
+    pub aq2d: ConversionAq2D,
+    pub options: ConversionOptions,
+    /// NUS schedule; NUS data is converted unexpanded.
+    pub nus: Option<NusSchedule>,
+    /// Notes about defaults or fallbacks the parser applied.
+    pub notes: Vec<String>,
+}
+
+/// Body of `POST /conversion/inspect`.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct InspectConversionRequest {
+    /// Spectrometer directory (or JEOL `.jdf` file).
+    pub dir: String,
+}
+
+/// A rendered `fid.com`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FidComText {
+    pub text: String,
+}
+
+macro_rules! mirror_enum {
+    ($a:ty, $b:ty, [$($v:ident),*]) => {
+        impl From<$a> for $b {
+            fn from(v: $a) -> Self {
+                match v { $(<$a>::$v => <$b>::$v),* }
+            }
+        }
+        impl From<$b> for $a {
+            fn from(v: $b) -> Self {
+                match v { $(<$b>::$v => <$a>::$v),* }
+            }
+        }
+    };
+}
+
+mirror_enum!(conv::Vendor, ConversionVendor, [Bruker, Varian, Delta]);
+mirror_enum!(
+    conv::AxisMode,
+    ConversionAxisMode,
+    [
+        Dqd,
+        Complex,
+        Real,
+        Tppi,
+        States,
+        StatesTppi,
+        EchoAntiEcho,
+        RanceKay,
+        Sequential
+    ]
+);
+mirror_enum!(
+    conv::Aq2D,
+    ConversionAq2D,
+    [Complex, States, Real, Tppi, Magnitude]
+);
+
+impl From<conv::ConversionSpec> for ConversionSpec {
+    fn from(s: conv::ConversionSpec) -> Self {
+        Self {
+            vendor: s.vendor.into(),
+            input: s.input,
+            output: s.output,
+            dims: s
+                .dims
+                .into_iter()
+                .map(|d| ConversionDim {
+                    n: d.n as u32,
+                    t: d.t as u32,
+                    mode: d.mode.into(),
+                    sw_hz: d.sw_hz,
+                    obs_mhz: d.obs_mhz,
+                    car_ppm: d.car_ppm,
+                    label: d.label,
+                })
+                .collect(),
+            aq2d: s.aq2d.into(),
+            options: match s.options {
+                conv::VendorOptions::Bruker(o) => ConversionOptions::Bruker(BrukerOptions {
+                    big_endian: o.big_endian,
+                    digital_filter: o.digital_filter.map(|f| DigitalFilter {
+                        decim: f.decim,
+                        dspfvs: f.dspfvs,
+                        grpdly: f.grpdly,
+                    }),
+                    float64: o.float64,
+                }),
+                conv::VendorOptions::Varian(o) => ConversionOptions::Varian(VarianOptions {
+                    aq_order: o.aq_order,
+                }),
+                conv::VendorOptions::Delta(o) => ConversionOptions::Delta(DeltaOptions {
+                    digital_filter: o.digital_filter,
+                }),
+            },
+            nus: s.nus.map(|n| NusSchedule { rows: n.rows }),
+            notes: s.notes,
+        }
+    }
+}
+
+impl From<ConversionSpec> for conv::ConversionSpec {
+    fn from(s: ConversionSpec) -> Self {
+        Self {
+            vendor: s.vendor.into(),
+            input: s.input,
+            output: s.output,
+            dims: s
+                .dims
+                .into_iter()
+                .map(|d| conv::DimSpec {
+                    n: d.n as usize,
+                    t: d.t as usize,
+                    mode: d.mode.into(),
+                    sw_hz: d.sw_hz,
+                    obs_mhz: d.obs_mhz,
+                    car_ppm: d.car_ppm,
+                    label: d.label,
+                })
+                .collect(),
+            aq2d: s.aq2d.into(),
+            options: match s.options {
+                ConversionOptions::Bruker(o) => conv::VendorOptions::Bruker(conv::BrukerOptions {
+                    big_endian: o.big_endian,
+                    digital_filter: o.digital_filter.map(|f| conv::DigitalFilter {
+                        decim: f.decim,
+                        dspfvs: f.dspfvs,
+                        grpdly: f.grpdly,
+                    }),
+                    float64: o.float64,
+                }),
+                ConversionOptions::Varian(o) => conv::VendorOptions::Varian(conv::VarianOptions {
+                    aq_order: o.aq_order,
+                }),
+                ConversionOptions::Delta(o) => conv::VendorOptions::Delta(conv::DeltaOptions {
+                    digital_filter: o.digital_filter,
+                }),
+            },
+            nus: s.nus.map(|n| conv::NusSchedule { rows: n.rows }),
+            notes: s.notes,
+        }
+    }
+}
+
+/// Parses a spectrometer directory (or `.jdf` file). Blocking.
+pub fn inspect(dir: &Path) -> Result<ConversionSpec, ServiceError> {
+    Ok(spex_conv::spec_from_path(dir)?.into())
+}
+
+/// Renders `fid.com` for an (edited) spec.
+pub fn emit(spec: &ConversionSpec) -> Result<FidComText, ServiceError> {
+    if spec.dims.is_empty() || spec.dims.len() > 4 {
+        return Err(ServiceError::BadRequest(format!(
+            "a conversion has 1 to 4 dimensions, got {}",
+            spec.dims.len()
+        )));
+    }
+    let vendor_matches = matches!(
+        (&spec.vendor, &spec.options),
+        (ConversionVendor::Bruker, ConversionOptions::Bruker(_))
+            | (ConversionVendor::Varian, ConversionOptions::Varian(_))
+            | (ConversionVendor::Delta, ConversionOptions::Delta(_))
+    );
+    if !vendor_matches {
+        return Err(ServiceError::BadRequest(
+            "options.vendor must match vendor".into(),
+        ));
+    }
+    Ok(FidComText {
+        text: spex_conv::emit_fid_com(&spec.clone().into()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    fn golden(name: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/golden")
+            .join(name)
+    }
+
+    #[test]
+    fn inspects_bruker_and_emits_what_spex_conv_emits() {
+        let dir = golden("bruker_2d");
+        let spec = inspect(&dir).unwrap();
+        assert_eq!(spec.vendor, ConversionVendor::Bruker);
+        assert_eq!(spec.dims.len(), 2);
+        let raw = spex_conv::spec_from_path(&dir).unwrap();
+        assert_eq!(conv::ConversionSpec::from(spec.clone()), raw);
+        assert_eq!(emit(&spec).unwrap().text, spex_conv::emit_fid_com(&raw));
+
+        let json = serde_json::to_value(&spec).unwrap();
+        assert_eq!(json["options"]["vendor"], "bruker");
+        assert!(json["dims"][0]["swHz"].is_number());
+
+        let mut edited = spec.clone();
+        edited.dims[0].label = "H1X".into();
+        assert!(emit(&edited).unwrap().text.contains("H1X"));
+        edited.vendor = ConversionVendor::Varian;
+        assert!(emit(&edited).is_err());
+        assert!(inspect(&golden("cube3d")).is_err());
+    }
+}

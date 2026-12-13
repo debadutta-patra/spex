@@ -15,6 +15,7 @@ fn golden() -> PathBuf {
 fn router() -> Router {
     build_router(ServerConfig {
         data_roots: vec![golden()],
+        nmrpipe: None,
     })
     .unwrap()
 }
@@ -84,6 +85,7 @@ async fn serves_the_plane_as_little_endian_f32() {
         .unwrap()
         .read_plane_2d()
         .unwrap();
+    assert_eq!(headers["x-frame-flags"], "0");
     assert_eq!(body, spex_core::wire::encode_f32_le(&expected.data));
 }
 
@@ -112,7 +114,7 @@ async fn plane_errors_are_json() {
     assert_eq!(meta["dims"], 1);
     let uri = format!("/api/v1/spectra/{}/plane", meta["id"].as_str().unwrap());
     let (status, _) = get_json_on(&app, &uri).await;
-    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

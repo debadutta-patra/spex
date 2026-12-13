@@ -1,0 +1,168 @@
+//! File routes: GDB `.tab` tables, `.com` scripts and conversion.
+
+use axum::Json;
+use axum::extract::{Query, State};
+use serde::Deserialize;
+use spex_service::WriteComRequest;
+use spex_service::conversion::{self, ConversionSpec, FidComText, InspectConversionRequest};
+use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
+use utoipa::IntoParams;
+
+use crate::AppState;
+use crate::error::{ApiError, ErrorResponse, blocking};
+
+/// A file path, relative to the first workspace root or absolute inside one.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PathQuery {
+    pub path: String,
+}
+
+/// Read a GDB `.tab` table.
+#[utoipa::path(
+    get,
+    path = "/files/tab",
+    tag = "files",
+    params(PathQuery),
+    responses(
+        (status = 200, description = "The table", body = GdbTableDoc),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "File not found", body = ErrorResponse),
+        (status = 422, description = "Not a GDB table", body = ErrorResponse),
+    )
+)]
+pub async fn read_tab(
+    State(state): State<AppState>,
+    Query(q): Query<PathQuery>,
+) -> Result<Json<GdbTableDoc>, ApiError> {
+    let path = state.sandbox.resolve(&q.path)?;
+    Ok(Json(blocking(move || files::read_tab(&path)).await?))
+}
+
+/// Write a GDB `.tab` table (staged, then renamed). Unchanged rows of an
+/// existing table keep their exact text.
+#[utoipa::path(
+    put,
+    path = "/files/tab",
+    tag = "files",
+    params(PathQuery),
+    request_body = GdbTableDoc,
+    responses(
+        (status = 200, description = "The table as written", body = GdbTableDoc),
+        (status = 400, description = "A cell does not fit its column", body = ErrorResponse),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+    )
+)]
+pub async fn write_tab(
+    State(state): State<AppState>,
+    Query(q): Query<PathQuery>,
+    Json(doc): Json<GdbTableDoc>,
+) -> Result<Json<GdbTableDoc>, ApiError> {
+    let path = state.sandbox.resolve_new(&q.path)?;
+    Ok(Json(blocking(move || files::write_tab(&path, &doc)).await?))
+}
+
+/// Read a `.com` script and its `PS` stages.
+#[utoipa::path(
+    get,
+    path = "/files/com",
+    tag = "files",
+    params(PathQuery),
+    responses(
+        (status = 200, description = "The script", body = ComScriptDoc),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "File not found", body = ErrorResponse),
+    )
+)]
+pub async fn read_com(
+    State(state): State<AppState>,
+    Query(q): Query<PathQuery>,
+) -> Result<Json<ComScriptDoc>, ApiError> {
+    let path = state.sandbox.resolve(&q.path)?;
+    Ok(Json(blocking(move || files::read_com(&path)).await?))
+}
+
+/// Write a `.com` script (staged, then renamed).
+#[utoipa::path(
+    put,
+    path = "/files/com",
+    tag = "files",
+    params(PathQuery),
+    request_body = WriteComRequest,
+    responses(
+        (status = 200, description = "The script as written", body = ComScriptDoc),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+    )
+)]
+pub async fn write_com(
+    State(state): State<AppState>,
+    Query(q): Query<PathQuery>,
+    Json(req): Json<WriteComRequest>,
+) -> Result<Json<ComScriptDoc>, ApiError> {
+    let path = state.sandbox.resolve_new(&q.path)?;
+    Ok(Json(
+        blocking(move || files::write_com(&path, &req.text)).await?,
+    ))
+}
+
+/// Set `PS -p0/-p1` on every stage acting on `dim`, in the file or in the
+/// given `text`; with `write`, also save the result.
+#[utoipa::path(
+    post,
+    path = "/files/com/patch-ps",
+    tag = "files",
+    request_body = PatchPsRequest,
+    responses(
+        (status = 200, description = "Patched text and line diff", body = PatchPsResponse),
+        (status = 400, description = "No PS stage acts on dim", body = ErrorResponse),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "File not found", body = ErrorResponse),
+    )
+)]
+pub async fn patch_ps(
+    State(state): State<AppState>,
+    Json(req): Json<PatchPsRequest>,
+) -> Result<Json<PatchPsResponse>, ApiError> {
+    let path = if req.text.is_some() {
+        state.sandbox.resolve_new(&req.path)?
+    } else {
+        state.sandbox.resolve(&req.path)?
+    };
+    Ok(Json(blocking(move || files::patch_ps(&path, &req)).await?))
+}
+
+/// Parse a Bruker, Varian or JEOL Delta dataset into an editable spec.
+#[utoipa::path(
+    post,
+    path = "/conversion/inspect",
+    tag = "conversion",
+    request_body = InspectConversionRequest,
+    responses(
+        (status = 200, description = "Conversion parameters", body = ConversionSpec),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "Directory or parameter file not found", body = ErrorResponse),
+        (status = 422, description = "Not a convertible dataset", body = ErrorResponse),
+    )
+)]
+pub async fn inspect_conversion(
+    State(state): State<AppState>,
+    Json(req): Json<InspectConversionRequest>,
+) -> Result<Json<ConversionSpec>, ApiError> {
+    let dir = state.sandbox.resolve(&req.dir)?;
+    Ok(Json(blocking(move || conversion::inspect(&dir)).await?))
+}
+
+/// Render `fid.com` for an (edited) spec.
+#[utoipa::path(
+    post,
+    path = "/conversion/emit",
+    tag = "conversion",
+    request_body = ConversionSpec,
+    responses(
+        (status = 200, description = "The script", body = FidComText),
+        (status = 400, description = "Inconsistent spec", body = ErrorResponse),
+    )
+)]
+pub async fn emit_fid_com(Json(spec): Json<ConversionSpec>) -> Result<Json<FidComText>, ApiError> {
+    Ok(Json(conversion::emit(&spec)?))
+}

@@ -1,4 +1,4 @@
-// Binary wire codec (SYSTEM_ARCHITECTURE.md §3.1). The Rust encoder is
+// Binary wire codec (SYSTEM_ARCHITECTURE.md §3.1 frames, §3.2 strip batches). The Rust encoder is
 // `spex_core::wire`; committed cross-language fixtures in fixtures/wire keep
 // the two in step.
 
@@ -6,6 +6,8 @@
 export const HEADER_DIM_X = "X-Dim-X";
 export const HEADER_DIM_Y = "X-Dim-Y";
 export const HEADER_NOISE_MAD = "X-Noise-Mad";
+/** Frame flags ({@link FLAG_COMPLEX_INTERLEAVED}); absent means 0. */
+export const HEADER_FLAGS = "X-Frame-Flags";
 
 /** Length of the Tauri IPC plane-frame header, in bytes. */
 export const PLANE_FRAME_HEADER_BYTES = 16;
@@ -83,13 +85,15 @@ function parseDim(headers: Headers, name: string): number {
   return value;
 }
 
-/** Decodes an HTTP plane response: bare payload, dimensions in headers. */
+/** Decodes an HTTP plane or slice response: bare payload, dimensions,
+ * noise and flags in headers. */
 export function decodeHttpPlane(body: ArrayBuffer, headers: Headers): PlaneFrame {
   const width = parseDim(headers, HEADER_DIM_X);
   const height = parseDim(headers, HEADER_DIM_Y);
   const rawNoise = headers.get(HEADER_NOISE_MAD);
   const noiseMad = rawNoise === null ? null : Number(rawNoise);
-  return decodeFloat32Plane(body, width, height, { noiseMad });
+  const flags = headers.get(HEADER_FLAGS) === null ? 0 : parseDim(headers, HEADER_FLAGS);
+  return decodeFloat32Plane(body, width, height, { noiseMad, flags });
 }
 
 /**
@@ -137,4 +141,53 @@ export function decodeTauriPlaneFrame(payload: unknown): PlaneFrame {
     flags,
     data: viewFloat32LE(buffer, offset + PLANE_FRAME_HEADER_BYTES, count),
   };
+}
+
+/** Length of the strip count that starts a §3.2 batch, in bytes. */
+export const STRIP_BATCH_COUNT_BYTES = 4;
+/** Length of the header before each strip of a batch, in bytes. */
+export const STRIP_HEADER_BYTES = 16;
+
+/** One strip of a §3.2 batch. `data` is row-major, real values. */
+export interface StripFrame {
+  width: number;
+  height: number;
+  noiseMad: number;
+  data: Float32Array;
+}
+
+/**
+ * Decodes a packed multi-strip batch (§3.2), identical over HTTP and IPC:
+ * u32 count, then per strip u32 width, u32 height, f32 noise, u32 reserved
+ * and width x height little-endian f32 values. Strips are views into the
+ * received buffer (each payload starts 4-byte aligned).
+ */
+export function decodeStripBatch(payload: unknown): StripFrame[] {
+  const { buffer, offset, length } = toBytes(payload);
+  if (length < STRIP_BATCH_COUNT_BYTES) {
+    throw new WireFormatError(`Strip batch too short for its count: ${length} bytes`);
+  }
+  const view = new DataView(buffer, offset, length);
+  const count = view.getUint32(0, true);
+  const strips: StripFrame[] = [];
+  let at = STRIP_BATCH_COUNT_BYTES;
+  for (let k = 0; k < count; k++) {
+    if (at + STRIP_HEADER_BYTES > length) {
+      throw new WireFormatError(`Strip batch truncated in the header of strip ${k}`);
+    }
+    const width = view.getUint32(at, true);
+    const height = view.getUint32(at + 4, true);
+    const noiseMad = view.getFloat32(at + 8, true);
+    at += STRIP_HEADER_BYTES;
+    const values = width * height;
+    if (at + values * 4 > length) {
+      throw new WireFormatError(`Strip batch truncated in the payload of strip ${k}`);
+    }
+    strips.push({ width, height, noiseMad, data: viewFloat32LE(buffer, offset + at, values) });
+    at += values * 4;
+  }
+  if (at !== length) {
+    throw new WireFormatError(`Strip batch has ${length - at} trailing bytes`);
+  }
+  return strips;
 }

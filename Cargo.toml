@@ -18,6 +18,8 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 # Internal crates
 spex-core = { path = "crates/spex-core" }
+spex-conv = { path = "crates/spex-conv" }
+spex-runner = { path = "crates/spex-runner" }
 spex-service = { path = "crates/spex-service" }
 
 # Core / Serialization / Errors
@@ -27,6 +29,7 @@ thiserror = "2"
 bytes = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+toml = "1"
 
 # Binary I/O & Numerical DSP
 memmap2 = "0.9"
@@ -43,12 +46,15 @@ utoipa-axum = "0.3"
 # Test-only HTTP helpers
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+tokio-tungstenite = "0.29"
+futures-util = "0.3"
 
 # Desktop (Tauri v2 + Specta)
 tauri = { version = "2.13", features = [] }
 tauri-build = { version = "2.8", features = [] }
 tauri-plugin-dialog = "2.9"
 tauri-plugin-opener = "2.7"
+notify = "8"
 specta = { version = "=2.0.0-rc.29", features = ["derive", "function"] }
 specta-typescript = "=0.0.16"
 tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }

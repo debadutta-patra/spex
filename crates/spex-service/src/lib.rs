@@ -1,72 +1,53 @@
 //! Transport-neutral spex backend logic.
 //!
 //! `spex-server` (HTTP) and `spex-desktop` (Tauri IPC) are thin adapters over
-//! this crate: it owns the spectrum registry and the API types both of them
-//! return, so the two backends cannot drift apart. It never depends on
-//! `axum` or `tauri`; the `openapi` and `specta` features only add schema
-//! derives for each adapter's code generator.
+//! this crate: it owns the spectrum registry, jobs, file operations and the
+//! API types both of them return, so the two backends cannot drift apart.
+//! It never depends on `axum` or `tauri`; the `openapi` and `specta`
+//! features only add schema derives for each adapter's code generator.
+//!
+//! Paths given to this crate are already resolved: adapters apply their own
+//! rules (the server's `PathSandbox`, the desktop's data root) first.
+
+pub mod config;
+pub mod conversion;
+pub mod events;
+pub mod files;
+pub mod jobs;
+pub mod spectra;
 
 use std::path::Path;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use spex_core::storage::{Spectrum, SpectrumRegistry};
-use spex_core::{AxisCalibration, CoreError};
+use spex_core::CoreError;
+use tokio::sync::broadcast;
+
+pub use config::NmrPipeConfig;
+pub use conversion::{ConversionSpec, FidComText, InspectConversionRequest};
+pub use events::{FileUpdated, JobEvent, JobUpdate, LogStream, ServiceEvent};
+pub use files::{
+    ComScriptDoc, DiffLine, GdbCell, GdbTableDoc, PatchPsRequest, PatchPsResponse, PsStage,
+    WriteComRequest,
+};
+pub use jobs::{JobInfo, JobRequest, JobService, JobState, PreparedJob, ResolvedJob};
+pub use spectra::{
+    AxisDomain, AxisMetadata, DataRange, PlaneComponent, PlaneData, PlaneRegion, PlaneRequest,
+    Slice1DRequest, SpectrumMetadata, SpectrumService, StripRequest,
+};
+
+/// Capacity of the event broadcast channel. A client that falls further
+/// behind misses events and should refetch.
+pub const EVENT_CHANNEL_CAPACITY: usize = 1024;
 
 /// Request to open a spectrum.
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct OpenSpectrumRequest {
-    /// File path, relative to the server's first workspace root or absolute
-    /// inside one of its roots.
+    /// File path (or `%03d` template), relative to the backend's data root
+    /// or absolute inside it.
     pub path: String,
-}
-
-/// Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3).
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct AxisMetadata {
-    /// Nucleus label, e.g. `HN`.
-    pub label: String,
-    /// Points along the axis.
-    pub size: u32,
-    /// Sweep width (Hz).
-    pub sw_hz: f64,
-    /// Frequency of the last point (Hz).
-    pub orig_hz: f64,
-    /// Observe frequency (MHz).
-    pub obs_mhz: f64,
-}
-
-impl From<AxisCalibration> for AxisMetadata {
-    fn from(a: AxisCalibration) -> Self {
-        Self {
-            label: a.label,
-            size: a.size as u32,
-            sw_hz: a.sw_hz,
-            orig_hz: a.orig_hz,
-            obs_mhz: a.obs_mhz,
-        }
-    }
-}
-
-/// An open spectrum.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-#[serde(rename_all = "camelCase")]
-pub struct SpectrumMetadata {
-    /// Session-scoped id used by the other spectrum routes.
-    pub id: String,
-    /// Path as the client should display it.
-    pub path: String,
-    /// Number of dimensions.
-    pub dims: u32,
-    /// Physical axes in storage order: X first, then Y.
-    pub axes: Vec<AxisMetadata>,
 }
 
 /// Liveness report, identical from both backends.
@@ -90,143 +71,232 @@ impl HealthResponse {
     }
 }
 
-/// A plane ready for either wire framing (`spex_core::wire`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct PlaneData {
-    pub width: usize,
-    pub height: usize,
-    /// Scaled MAD noise estimate of the plane.
-    pub noise_mad: f32,
-    /// Row-major (Y-outer, X-inner) values.
-    pub data: Vec<f32>,
-}
-
 /// Errors every adapter maps to its own transport.
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
     /// No open spectrum has this id.
     #[error("unknown spectrum id: {0}")]
     UnknownSpectrum(String),
-    /// Reading or decoding the file failed.
+    /// No job has this id.
+    #[error("unknown job id: {0}")]
+    UnknownJob(String),
+    /// A file or directory does not exist.
+    #[error("not found: {0}")]
+    NotFound(String),
+    /// The request does not fit the data (axes, ranges, table cells ...).
+    #[error("bad request: {0}")]
+    BadRequest(String),
+    /// Jobs need an NMRPipe installation (decision D1).
+    #[error("NMRPipe not configured: {0}")]
+    NmrPipeNotConfigured(String),
+    /// Reading or decoding a file failed.
     #[error(transparent)]
     Core(#[from] CoreError),
+    /// Starting a script failed.
+    #[error(transparent)]
+    Runner(spex_runner::RunnerError),
+    /// The directory is not a convertible spectrometer dataset.
+    #[error(transparent)]
+    Conversion(#[from] spex_conv::ConvError),
+    /// Writing a file failed.
+    #[error("I/O error: {0}")]
+    Io(String),
 }
 
-/// The spectra one backend process has open.
-#[derive(Default)]
-pub struct SpectrumService {
-    registry: SpectrumRegistry,
+/// Everything one backend process serves: spectra, jobs and file updates.
+pub struct SpexService {
+    spectra: Arc<SpectrumService>,
+    jobs: JobService,
+    events: broadcast::Sender<ServiceEvent>,
 }
 
-impl SpectrumService {
-    pub fn new() -> Self {
-        Self::default()
+impl SpexService {
+    /// A service; `nmrpipe` enables jobs (see [`NmrPipeConfig`]).
+    pub fn new(nmrpipe: Option<NmrPipeConfig>) -> Self {
+        let spectra = Arc::new(SpectrumService::new());
+        let events = broadcast::channel(EVENT_CHANNEL_CAPACITY).0;
+        let jobs = JobService::new(nmrpipe, Arc::clone(&spectra), events.clone());
+        Self {
+            spectra,
+            jobs,
+            events,
+        }
     }
 
-    /// Opens `path` (an already-resolved filesystem path) and describes it.
-    /// `metadata.path` is the canonical path; adapters may rewrite it for display.
-    /// Blocking: call from a blocking-safe thread.
-    pub fn open(&self, path: &Path) -> Result<SpectrumMetadata, ServiceError> {
-        let (id, spectrum) = self.registry.open(path)?;
-        Ok(describe(id, &spectrum)?)
+    pub fn spectra(&self) -> &SpectrumService {
+        &self.spectra
     }
 
-    /// Metadata of an open spectrum.
-    pub fn metadata(&self, id: &str) -> Result<SpectrumMetadata, ServiceError> {
-        let spectrum = self.spectrum(id)?;
-        Ok(describe(id.to_owned(), &spectrum)?)
+    pub fn jobs(&self) -> &JobService {
+        &self.jobs
     }
 
-    /// The 2D plane of an open real 2D spectrum, with its noise estimate.
-    /// Blocking: call from a blocking-safe thread.
-    pub fn plane(&self, id: &str) -> Result<PlaneData, ServiceError> {
-        let plane = self.spectrum(id)?.read_plane_2d()?;
-        Ok(PlaneData {
-            noise_mad: spex_core::dsp::noise_mad(&plane.data),
-            width: plane.width,
-            height: plane.height,
-            data: plane.data,
-        })
+    /// Job and file-update events, from now on.
+    pub fn subscribe(&self) -> broadcast::Receiver<ServiceEvent> {
+        self.events.subscribe()
     }
 
-    fn spectrum(&self, id: &str) -> Result<Arc<Spectrum>, ServiceError> {
-        self.registry
-            .get(id)
-            .ok_or_else(|| ServiceError::UnknownSpectrum(id.to_owned()))
+    /// Reloads every open spectrum whose files changed outside spex (e.g. a
+    /// user running `nmrPipe` in a terminal) and broadcasts one
+    /// [`FileUpdated`] per reloaded spectrum. Blocking.
+    pub fn refresh_changed(&self) -> Vec<FileUpdated> {
+        self.spectra
+            .refresh_all()
+            .into_iter()
+            .map(|r| {
+                let (mtime_ms, byte_len) = file_stamp(&r.path);
+                let update = FileUpdated {
+                    path: r.path.display().to_string(),
+                    mtime_ms,
+                    byte_len,
+                    spectrum_ids: vec![r.id],
+                };
+                let _ = self.events.send(ServiceEvent::FileUpdated(update.clone()));
+                update
+            })
+            .collect()
+    }
+
+    /// Reloads the spectra at or under `path` after an outside change and
+    /// broadcasts a [`FileUpdated`] if any were reloaded. Blocking.
+    pub fn file_changed(&self, path: &Path) -> Option<FileUpdated> {
+        let ids: Vec<String> = self
+            .spectra
+            .refresh_path(path)
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        if ids.is_empty() {
+            return None;
+        }
+        let (mtime_ms, byte_len) = file_stamp(path);
+        let update = FileUpdated {
+            path: path.display().to_string(),
+            mtime_ms,
+            byte_len,
+            spectrum_ids: ids,
+        };
+        let _ = self.events.send(ServiceEvent::FileUpdated(update.clone()));
+        Some(update)
+    }
+
+    /// Reloads the spectra under `path` after spex itself replaced it and
+    /// always broadcasts a [`FileUpdated`]. Blocking.
+    pub fn file_replaced(&self, path: &Path, mtime_ms: u64, byte_len: u64) -> FileUpdated {
+        jobs::publish_file_update(&self.spectra, &self.events, path, mtime_ms, byte_len)
     }
 }
 
-fn describe(id: String, s: &Spectrum) -> Result<SpectrumMetadata, CoreError> {
-    let dims = s.header().dim_count();
-    let mut axes = vec![s.x_axis()?.into()];
-    if dims >= 2 {
-        axes.push(s.y_axis()?.into());
-    }
-    Ok(SpectrumMetadata {
-        id,
-        path: s.path().display().to_string(),
-        dims: dims as u32,
-        axes,
+/// mtime (ms) and length of a file; for a `%03d` template, of its directory.
+fn file_stamp(path: &Path) -> (u64, u64) {
+    let probe = if path
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().contains('%'))
+    {
+        path.parent().unwrap_or(path)
+    } else {
+        path
+    };
+    std::fs::metadata(probe).map_or((0, 0), |m| {
+        let mtime = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis() as u64);
+        (mtime, m.len())
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
 
-    fn golden(name: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/golden")
-            .join(name)
-    }
-
     #[test]
-    fn opens_describes_and_reads_the_golden_plane() {
-        let service = SpectrumService::new();
-        let meta = service.open(&golden("2d_real.ft2")).unwrap();
-        assert_eq!(meta.dims, 2);
+    fn events_serialize_with_a_type_tag() {
+        let job = ServiceEvent::Job(JobUpdate {
+            job_id: "j1".into(),
+            event: JobEvent::Finished { exit_code: 0 },
+        });
+        let json = serde_json::to_value(&job).unwrap();
         assert_eq!(
-            (meta.axes[0].label.as_str(), meta.axes[0].size),
-            ("HN", 128)
+            json,
+            serde_json::json!({"type": "job", "jobId": "j1", "event": {"kind": "finished", "exitCode": 0}})
         );
+        let file = ServiceEvent::FileUpdated(FileUpdated {
+            path: "a.ft2".into(),
+            mtime_ms: 5,
+            byte_len: 7,
+            spectrum_ids: vec!["s1".into()],
+        });
+        let json = serde_json::to_value(&file).unwrap();
         assert_eq!(
-            (meta.axes[1].label.as_str(), meta.axes[1].size),
-            ("N15", 64)
+            json,
+            serde_json::json!({"type": "fileUpdated", "path": "a.ft2", "mtimeMs": 5, "byteLen": 7, "spectrumIds": ["s1"]})
         );
-        assert!(meta.path.ends_with("2d_real.ft2"));
-        assert_eq!(service.metadata(&meta.id).unwrap(), meta);
-
-        let plane = service.plane(&meta.id).unwrap();
-        assert_eq!((plane.width, plane.height), (128, 64));
-        assert!(plane.noise_mad > 0.1 && plane.noise_mad < 1.0);
+        let log = serde_json::to_value(JobEvent::Log {
+            stream: LogStream::Stderr,
+            line: "x".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            log,
+            serde_json::json!({"kind": "log", "stream": "stderr", "line": "x"})
+        );
     }
 
     #[test]
-    fn reopening_returns_the_same_id_and_unknown_ids_fail() {
-        let service = SpectrumService::new();
-        let a = service.open(&golden("2d_real.ft2")).unwrap();
-        let b = service.open(&golden("2d_real.ft2")).unwrap();
-        assert_eq!(a.id, b.id);
-        assert!(matches!(
-            service.plane("missing"),
-            Err(ServiceError::UnknownSpectrum(_))
-        ));
-        assert!(matches!(
-            service.open(&golden("peaks.tab")),
-            Err(ServiceError::Core(_))
-        ));
+    fn requests_deserialize_from_camel_case_json() {
+        let r: JobRequest = serde_json::from_str(r#"{"scriptPath":"a.com"}"#).unwrap();
+        assert_eq!(
+            r,
+            JobRequest::Script {
+                script_path: "a.com".into()
+            }
+        );
+        let r: JobRequest = serde_json::from_str(r#"{"text":"x","cwd":"."}"#).unwrap();
+        assert!(matches!(r, JobRequest::Text { .. }));
+        let p: PlaneRequest =
+            serde_json::from_str(r#"{"xAxis":0,"yAxis":2,"fixedIndices":[0,3,0,0],"component":"magnitude","region":{"x":[0,4],"y":[1,2]}}"#)
+                .unwrap();
+        assert_eq!(p.component, PlaneComponent::Magnitude);
+        assert_eq!(p.region.unwrap().y, [1, 2]);
+        let s: Vec<StripRequest> = serde_json::from_str(
+            r#"[{"id":"a","xAxis":0,"yAxis":1,"xRange":[0,2],"yRange":[0,1]}]"#,
+        )
+        .unwrap();
+        assert_eq!(s[0].fixed_indices, [0; 4]);
+        let cells: Vec<GdbCell> = serde_json::from_str(r#"[1, 2.5, "G12", null]"#).unwrap();
+        assert_eq!(
+            cells,
+            vec![
+                GdbCell::Int(1),
+                GdbCell::Float(2.5),
+                GdbCell::Text("G12".into()),
+                GdbCell::Null
+            ]
+        );
     }
 
     #[test]
-    fn one_d_files_open_but_have_no_plane() {
-        let service = SpectrumService::new();
-        let meta = service.open(&golden("1d_real.ft1")).unwrap();
-        assert_eq!((meta.dims, meta.axes.len()), (1, 1));
-        assert!(matches!(
-            service.plane(&meta.id),
-            Err(ServiceError::Core(_))
-        ));
+    fn outside_changes_reload_and_broadcast() {
+        let dir = std::env::temp_dir().join(format!("spex-svc-ext-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let golden =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/golden");
+        let path = dir.join("a.ft2");
+        std::fs::copy(golden.join("2d_real.ft2"), &path).unwrap();
+        let service = SpexService::new(None);
+        let meta = service.spectra().open(&path).unwrap();
+        let mut rx = service.subscribe();
+        assert!(service.refresh_changed().is_empty());
+        assert!(service.file_changed(&path).is_none());
+        std::fs::copy(golden.join("2d_real_be.ft2"), dir.join("b")).unwrap();
+        std::fs::rename(dir.join("b"), &path).unwrap();
+        let updates = service.refresh_changed();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].spectrum_ids, vec![meta.id]);
+        assert!(matches!(rx.try_recv(), Ok(ServiceEvent::FileUpdated(_))));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

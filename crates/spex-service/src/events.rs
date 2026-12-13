@@ -1,0 +1,85 @@
+//! Events both backends push to clients: job progress and file updates.
+
+use serde::Serialize;
+
+/// Which stream a log line came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum LogStream {
+    Stdout,
+    Stderr,
+}
+
+/// One step in a job's life. `started` comes first; exactly one of
+/// `finished`, `failed` or `cancelled` comes last.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum JobEvent {
+    Started,
+    Log {
+        stream: LogStream,
+        line: String,
+    },
+    /// The script ran to completion. Outputs are committed only when
+    /// `exitCode` is 0.
+    Finished {
+        #[serde(rename = "exitCode")]
+        exit_code: i32,
+    },
+    /// spex could not run or commit the script, or it was killed.
+    Failed {
+        message: String,
+    },
+    Cancelled,
+}
+
+impl JobEvent {
+    /// True for the last event of a job.
+    pub fn is_terminal(&self) -> bool {
+        matches!(
+            self,
+            JobEvent::Finished { .. } | JobEvent::Failed { .. } | JobEvent::Cancelled
+        )
+    }
+}
+
+/// A [`JobEvent`] of one job.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct JobUpdate {
+    pub job_id: String,
+    pub event: JobEvent,
+}
+
+/// A file was replaced (by a job's atomic swap, or an external edit). Open
+/// spectra under `path` were reloaded under the same ids; clients refetch
+/// their metadata and data.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct FileUpdated {
+    /// The replaced file, or directory for a `%03d` series. Adapters may
+    /// rewrite it for display.
+    pub path: String,
+    pub mtime_ms: u64,
+    pub byte_len: u64,
+    /// Open spectra that now read the new data.
+    pub spectrum_ids: Vec<String>,
+}
+
+/// Everything pushed to clients (the `/ws` JSON messages).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ServiceEvent {
+    Job(JobUpdate),
+    FileUpdated(FileUpdated),
+}
