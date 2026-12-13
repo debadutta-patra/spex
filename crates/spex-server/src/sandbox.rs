@@ -11,6 +11,15 @@ pub enum SandboxError {
     Forbidden(String),
 }
 
+impl SandboxError {
+    fn with_request(self, requested: &str) -> Self {
+        match self {
+            SandboxError::NotFound(_) => SandboxError::NotFound(requested.to_owned()),
+            SandboxError::Forbidden(_) => SandboxError::Forbidden(requested.to_owned()),
+        }
+    }
+}
+
 /// Restricts filesystem access to a set of root directories. Paths are
 /// canonicalized first, so `..` segments and symlinks cannot escape a root.
 #[derive(Debug, Clone)]
@@ -46,13 +55,67 @@ impl PathSandbox {
         } else {
             self.roots[0].join(requested_path)
         };
-        let canonical = candidate
-            .canonicalize()
-            .map_err(|_| SandboxError::NotFound(requested.to_owned()))?;
+        let Ok(canonical) = candidate.canonicalize() else {
+            // A missing path is "not found" only if it would lie inside a
+            // root; anything else is refused without probing further.
+            return Err(match self.check_new(&candidate) {
+                Ok(_) => SandboxError::NotFound(requested.to_owned()),
+                Err(e) => e.with_request(requested),
+            });
+        };
         if self.roots.iter().any(|root| canonical.starts_with(root)) {
             Ok(canonical)
         } else {
             Err(SandboxError::Forbidden(requested.to_owned()))
+        }
+    }
+
+    /// Resolves a path that may not exist yet (a file to write, an output
+    /// directory): its parent must exist inside a root, and its last
+    /// component must be a plain name. Returns the canonical parent joined
+    /// with that name. An existing path resolves as in [`Self::resolve`].
+    pub fn resolve_new(&self, requested: &str) -> Result<PathBuf, SandboxError> {
+        let requested_path = Path::new(requested);
+        let candidate = if requested_path.is_absolute() {
+            requested_path.to_path_buf()
+        } else {
+            self.roots[0].join(requested_path)
+        };
+        self.check_new(&candidate)
+            .map_err(|e| e.with_request(requested))
+    }
+
+    /// [`Self::resolve_new`] for an already-absolute path (e.g. a job output).
+    pub fn check_new(&self, candidate: &Path) -> Result<PathBuf, SandboxError> {
+        let shown = || candidate.display().to_string();
+        if candidate.exists() {
+            let canonical = candidate
+                .canonicalize()
+                .map_err(|_| SandboxError::NotFound(shown()))?;
+            return self.inside(canonical, shown);
+        }
+        let name = match candidate.components().next_back() {
+            Some(std::path::Component::Normal(name)) => name.to_owned(),
+            _ => return Err(SandboxError::Forbidden(shown())),
+        };
+        let parent = candidate
+            .parent()
+            .ok_or_else(|| SandboxError::Forbidden(shown()))?
+            .canonicalize()
+            .map_err(|_| SandboxError::NotFound(shown()))?;
+        let parent = self.inside(parent, shown)?;
+        Ok(parent.join(name))
+    }
+
+    fn inside(
+        &self,
+        canonical: PathBuf,
+        shown: impl Fn() -> String,
+    ) -> Result<PathBuf, SandboxError> {
+        if self.roots.iter().any(|root| canonical.starts_with(root)) {
+            Ok(canonical)
+        } else {
+            Err(SandboxError::Forbidden(shown()))
         }
     }
 
@@ -91,6 +154,44 @@ mod tests {
         ));
         assert!(matches!(
             sandbox.resolve("missing.ft2"),
+            Err(SandboxError::NotFound(_))
+        ));
+        assert!(matches!(
+            sandbox.resolve("../missing.ft2"),
+            Err(SandboxError::Forbidden(_))
+        ));
+    }
+
+    #[test]
+    fn resolves_new_paths_only_under_an_existing_parent_inside_a_root() {
+        let sandbox = PathSandbox::new([golden()]).unwrap();
+        let root = &sandbox.roots()[0];
+        assert_eq!(
+            sandbox.resolve_new("new.tab").unwrap(),
+            root.join("new.tab")
+        );
+        assert_eq!(
+            sandbox.resolve_new("cube3d/new.ft3").unwrap(),
+            root.join("cube3d/new.ft3")
+        );
+        assert_eq!(
+            sandbox.resolve_new("peaks.tab").unwrap(),
+            root.join("peaks.tab")
+        );
+        assert!(matches!(
+            sandbox.resolve_new("../new.tab"),
+            Err(SandboxError::Forbidden(_))
+        ));
+        assert!(matches!(
+            sandbox.resolve_new("cube3d/../.."),
+            Err(SandboxError::Forbidden(_))
+        ));
+        assert!(matches!(
+            sandbox.resolve_new("/tmp/new.tab"),
+            Err(SandboxError::Forbidden(_))
+        ));
+        assert!(matches!(
+            sandbox.resolve_new("nodir/new.tab"),
             Err(SandboxError::NotFound(_))
         ));
     }

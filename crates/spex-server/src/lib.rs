@@ -9,14 +9,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::{Json, Router, routing::get};
-use spex_service::{HealthResponse, SpectrumService};
+use spex_service::{HealthResponse, NmrPipeConfig, ServiceEvent, SpexService};
 use tower_http::cors::CorsLayer;
 use utoipa::OpenApi;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+pub mod error;
+pub mod files;
+pub mod jobs;
 pub mod sandbox;
 pub mod spectra;
 
+use error::ApiError;
 use sandbox::PathSandbox;
 
 /// Prefix shared by every spex API route.
@@ -38,8 +42,17 @@ pub const OPENAPI_EXPORT_PATH: &str = "packages/spex-protocol/openapi/spex-serve
     ),
     tags(
         (name = "system", description = "Server status and metadata"),
-        (name = "spectra", description = "Open spectra and read their data")
-    )
+        (name = "spectra", description = "Open spectra and read their data"),
+        (name = "files", description = "GDB tables and .com scripts"),
+        (name = "conversion", description = "Spectrometer data conversion (conv.tcl parity)"),
+        (name = "jobs", description = "NMRPipe jobs and the event stream")
+    ),
+    components(schemas(
+        ServiceEvent,
+        spex_service::PlaneComponent,
+        spex_service::PlaneRequest,
+        spex_service::Slice1DRequest
+    ))
 )]
 struct ApiDoc;
 
@@ -60,13 +73,30 @@ pub struct ServerConfig {
     /// Directories clients may open files from. The first one resolves
     /// relative paths.
     pub data_roots: Vec<PathBuf>,
+    /// The NMRPipe installation jobs run against; `None` disables jobs.
+    pub nmrpipe: Option<NmrPipeConfig>,
 }
 
 /// Shared handler state.
 #[derive(Clone)]
 pub struct AppState {
-    pub service: Arc<SpectrumService>,
+    pub service: Arc<SpexService>,
     pub sandbox: Arc<PathSandbox>,
+}
+
+impl AppState {
+    /// Resolves a spectrum path: a file inside the roots, or a `%03d`
+    /// template whose directory is inside them.
+    pub fn resolve_spectrum(&self, requested: &str) -> Result<PathBuf, ApiError> {
+        let is_template = std::path::Path::new(requested)
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().contains('%'));
+        Ok(if is_template {
+            self.sandbox.resolve_new(requested)?
+        } else {
+            self.sandbox.resolve(requested)?
+        })
+    }
 }
 
 /// Build the API routes and the OpenAPI document that describes them.
@@ -77,8 +107,18 @@ fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
             OpenApiRouter::new()
                 .routes(routes!(health))
                 .routes(routes!(spectra::open_spectrum))
-                .routes(routes!(spectra::get_spectrum))
-                .routes(routes!(spectra::get_plane)),
+                .routes(routes!(spectra::get_spectrum, spectra::close_spectrum))
+                .routes(routes!(spectra::get_plane))
+                .routes(routes!(spectra::get_slice1d))
+                .routes(routes!(spectra::post_strips))
+                .routes(routes!(files::read_tab, files::write_tab))
+                .routes(routes!(files::read_com, files::write_com))
+                .routes(routes!(files::patch_ps))
+                .routes(routes!(files::inspect_conversion))
+                .routes(routes!(files::emit_fid_com))
+                .routes(routes!(jobs::start_job, jobs::list_jobs))
+                .routes(routes!(jobs::cancel_job))
+                .routes(routes!(jobs::ws)),
         )
         .split_for_parts()
 }
@@ -103,7 +143,7 @@ pub fn openapi_json() -> String {
 /// Fails if a data root cannot be canonicalized (for example, it does not exist).
 pub fn build_router(config: ServerConfig) -> std::io::Result<Router> {
     let state = AppState {
-        service: Arc::new(SpectrumService::new()),
+        service: Arc::new(SpexService::new(config.nmrpipe)),
         sandbox: Arc::new(PathSandbox::new(config.data_roots)?),
     };
     let (router, spec) = api();

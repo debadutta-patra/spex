@@ -8,6 +8,11 @@
 //! - **Tauri IPC:** the payload is preceded by a 16-byte [`PlaneFrameHeader`]
 //!   ([`encode_plane_frame`]), because `tauri::ipc::Response` has no headers.
 //!
+//! A 1D slice uses the same two framings with `height = 1`; complex slices set
+//! [`FLAG_COMPLEX_INTERLEAVED`] (HTTP: the [`HEADER_FLAGS`] header) and
+//! interleave real and imaginary values. A batch of strips (§3.2) is one
+//! self-describing frame on both transports ([`encode_strip_batch`]).
+//!
 //! This module is pure byte manipulation so it compiles for
 //! `wasm32-unknown-unknown` without `native-io`.
 
@@ -17,6 +22,10 @@ pub const HEADER_DIM_X: &str = "X-Dim-X";
 pub const HEADER_DIM_Y: &str = "X-Dim-Y";
 /// HTTP response header carrying the plane's median-absolute-deviation noise estimate.
 pub const HEADER_NOISE_MAD: &str = "X-Noise-Mad";
+
+/// HTTP response header carrying the frame flags ([`FLAG_COMPLEX_INTERLEAVED`]).
+/// Absent means `0`.
+pub const HEADER_FLAGS: &str = "X-Frame-Flags";
 
 /// Length in bytes of the Tauri IPC plane-frame header.
 pub const PLANE_FRAME_HEADER_BYTES: usize = 16;
@@ -96,6 +105,65 @@ pub fn encode_plane_frame(
     Ok(out)
 }
 
+/// Length in bytes of the count that starts a strip batch.
+pub const STRIP_BATCH_COUNT_BYTES: usize = 4;
+
+/// Length in bytes of the header before each strip in a batch.
+pub const STRIP_HEADER_BYTES: usize = 16;
+
+/// The 16-byte little-endian header before each strip of a batch (§3.2).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StripFrameHeader {
+    pub width: u32,
+    pub height: u32,
+    /// Median-absolute-deviation noise estimate of the strip.
+    pub noise_mad: f32,
+}
+
+impl StripFrameHeader {
+    /// Number of `f32` values the strip holds.
+    pub fn value_count(&self) -> usize {
+        self.width as usize * self.height as usize
+    }
+
+    /// The header as 16 little-endian bytes; the last 4 (`reserved`) are zero.
+    pub fn to_le_bytes(&self) -> [u8; STRIP_HEADER_BYTES] {
+        let mut out = [0u8; STRIP_HEADER_BYTES];
+        out[0..4].copy_from_slice(&self.width.to_le_bytes());
+        out[4..8].copy_from_slice(&self.height.to_le_bytes());
+        out[8..12].copy_from_slice(&self.noise_mad.to_le_bytes());
+        out
+    }
+}
+
+/// Encodes a packed multi-strip batch (`SYSTEM_ARCHITECTURE.md` §3.2): a
+/// `u32` strip count, then for each strip its [`StripFrameHeader`] and
+/// `width * height` little-endian `f32` values. The same bytes travel over
+/// HTTP and Tauri IPC.
+pub fn encode_strip_batch<'a>(
+    strips: impl IntoIterator<Item = (StripFrameHeader, &'a [f32])>,
+) -> Result<Vec<u8>, PayloadSizeMismatch> {
+    let mut out = vec![0u8; STRIP_BATCH_COUNT_BYTES];
+    let mut count: u32 = 0;
+    for (header, values) in strips {
+        let expected = header.value_count();
+        if values.len() != expected {
+            return Err(PayloadSizeMismatch {
+                expected,
+                actual: values.len(),
+            });
+        }
+        out.reserve(STRIP_HEADER_BYTES + values.len() * 4);
+        out.extend_from_slice(&header.to_le_bytes());
+        for v in values {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        count += 1;
+    }
+    out[0..4].copy_from_slice(&count.to_le_bytes());
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,5 +213,31 @@ mod tests {
                 actual: 1
             })
         );
+    }
+
+    #[test]
+    fn strip_batch_is_count_then_header_and_payload_per_strip() {
+        let a = StripFrameHeader {
+            width: 2,
+            height: 1,
+            noise_mad: 0.5,
+        };
+        let b = StripFrameHeader {
+            width: 1,
+            height: 1,
+            noise_mad: 2.0,
+        };
+        let bytes = encode_strip_batch([(a, &[1.0f32, -2.5][..]), (b, &[3.0f32][..])]).unwrap();
+        assert_eq!(bytes.len(), 4 + 16 + 8 + 16 + 4);
+        assert_eq!(&bytes[0..4], &2u32.to_le_bytes());
+        assert_eq!(&bytes[4..8], &2u32.to_le_bytes());
+        assert_eq!(&bytes[8..12], &1u32.to_le_bytes());
+        assert_eq!(&bytes[12..16], &0.5f32.to_le_bytes());
+        assert_eq!(&bytes[16..20], &[0; 4]);
+        assert_eq!(&bytes[20..28], encode_f32_le(&[1.0, -2.5]).as_slice());
+        assert_eq!(&bytes[28..32], &1u32.to_le_bytes());
+        assert_eq!(&bytes[44..48], &3.0f32.to_le_bytes());
+        assert_eq!(encode_strip_batch([]).unwrap(), 0u32.to_le_bytes());
+        assert!(encode_strip_batch([(a, &[1.0f32][..])]).is_err());
     }
 }

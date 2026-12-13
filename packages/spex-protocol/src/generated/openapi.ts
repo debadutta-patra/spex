@@ -3,6 +3,99 @@
 // `pnpm --filter @spex/protocol codegen`.
 
 export interface paths {
+    "/api/v1/conversion/emit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Render `fid.com` for an (edited) spec. */
+        post: operations["emit_fid_com"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/conversion/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Parse a Bruker, Varian or JEOL Delta dataset into an editable spec. */
+        post: operations["inspect_conversion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/com": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a `.com` script and its `PS` stages. */
+        get: operations["read_com"];
+        /** Write a `.com` script (staged, then renamed). */
+        put: operations["write_com"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/com/patch-ps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set `PS -p0/-p1` on every stage acting on `dim`, in the file or in the
+         *     given `text`; with `write`, also save the result.
+         */
+        post: operations["patch_ps"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/tab": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a GDB `.tab` table. */
+        get: operations["read_tab"];
+        /**
+         * Write a GDB `.tab` table (staged, then renamed). Unchanged rows of an
+         *     existing table keep their exact text.
+         */
+        put: operations["write_tab"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -20,6 +113,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Running and recent jobs, oldest first. */
+        get: operations["list_jobs"];
+        put?: never;
+        /**
+         * Run a `.com` script: `{scriptPath}` runs a file in its own directory,
+         *     `{text, cwd}` runs script text in `cwd`. Every `-out` target must lie
+         *     inside the workspace roots. Progress arrives on `/ws`.
+         */
+        post: operations["start_job"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel a running job (`SIGTERM`, then `SIGKILL`). */
+        delete: operations["cancel_job"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/spectra/open": {
         parameters: {
             query?: never;
@@ -29,7 +161,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Open an NMRPipe file inside the server's workspace roots. */
+        /**
+         * Open an NMRPipe file (or a `%03d` 3D/4D template) inside the server's
+         *     workspace roots. Opening an open file returns its id.
+         */
         post: operations["open_spectrum"];
         delete?: never;
         options?: never;
@@ -48,7 +183,8 @@ export interface paths {
         get: operations["get_spectrum"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Close an open spectrum. */
+        delete: operations["close_spectrum"];
         options?: never;
         head?: never;
         patch?: never;
@@ -62,10 +198,74 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The 2D plane of a real 2D spectrum as raw little-endian `f32` bytes,
-         *     row-major (Y-outer, X-inner).
+         * One 2D plane as raw little-endian `f32` bytes, row-major (Y-outer,
+         *     X-inner). Without a query: the real XY plane at the first Z/A point.
          */
         get: operations["get_plane"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spectra/{id}/slice1d": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One 1D vector as raw little-endian `f32` bytes (`X-Dim-Y` = 1). A
+         *     complex vector sets `X-Frame-Flags` bit 0 and interleaves real and
+         *     imaginary values (`2 * X-Dim-X` values).
+         */
+        get: operations["get_slice1d"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spectra/{id}/strips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Several cropped real strips as one §3.2 batch frame: `u32` count, then
+         *     per strip `u32 width, u32 height, f32 noise_mad, u32 reserved` and its
+         *     little-endian `f32` values. Strips come back in request order.
+         */
+        post: operations["post_strips"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ws": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * WebSocket of JSON [`ServiceEvent`] text messages:
+         *     `{"type":"job","jobId",...,"event":{"kind":...}}` and
+         *     `{"type":"fileUpdated","path","mtimeMs","byteLen","spectrumIds"}`.
+         *     Nothing is replayed on connect; clients refetch after reconnecting.
+         */
+        get: operations["ws"];
         put?: never;
         post?: never;
         delete?: never;
@@ -78,13 +278,18 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description Whether an axis holds frequency-domain (FT'd) or time-domain data.
+         * @enum {string}
+         */
+        AxisDomain: "freq" | "time";
         /** @description Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
         AxisMetadata: {
             /** @description Nucleus label, e.g. `HN`. */
             label: string;
             /**
              * Format: int32
-             * @description Points along the axis.
+             * @description Points along the axis (complex points when `complex`).
              */
             size: number;
             /**
@@ -102,10 +307,152 @@ export interface components {
              * @description Observe frequency (MHz).
              */
             obsMhz: number;
+            /** @description True when the axis stores real and imaginary parts. */
+            complex: boolean;
+            /** @description Frequency or time domain (`NDFTFLAG`). */
+            domain: components["schemas"]["AxisDomain"];
+        };
+        /** @description `bruk2pipe` options. */
+        BrukerOptions: {
+            bigEndian: boolean;
+            digitalFilter?: components["schemas"]["DigitalFilter"] | null;
+            float64: boolean;
+        };
+        /** @description A `.com` script and its `PS` stages. */
+        ComScriptDoc: {
+            text: string;
+            /** @description Every `nmrPipe -fn PS` stage, in script order. */
+            psStages: components["schemas"]["PsStage"][];
+        };
+        /**
+         * @description `-aq2D` keyword.
+         * @enum {string}
+         */
+        ConversionAq2D: "Complex" | "States" | "Real" | "TPPI" | "Magnitude";
+        /**
+         * @description NMRPipe acquisition mode keyword of one axis (`-xMODE` ...).
+         * @enum {string}
+         */
+        ConversionAxisMode: "DQD" | "Complex" | "Real" | "TPPI" | "States" | "States-TPPI" | "Echo-AntiEcho" | "Rance-Kay" | "Sequential";
+        /** @description Conversion parameters of one axis. */
+        ConversionDim: {
+            /**
+             * Format: int32
+             * @description `-xN`: total stored points (real + imaginary).
+             */
+            n: number;
+            /**
+             * Format: int32
+             * @description `-xT`: valid time-domain points.
+             */
+            t: number;
+            mode: components["schemas"]["ConversionAxisMode"];
+            /** Format: double */
+            swHz: number;
+            /** Format: double */
+            obsMhz: number;
+            /** Format: double */
+            carPpm: number;
+            label: string;
+        };
+        /** @description Vendor-specific options, tagged by `vendor`. */
+        ConversionOptions: (components["schemas"]["BrukerOptions"] & {
+            /** @enum {string} */
+            vendor: "bruker";
+        }) | (components["schemas"]["VarianOptions"] & {
+            /** @enum {string} */
+            vendor: "varian";
+        }) | (components["schemas"]["DeltaOptions"] & {
+            /** @enum {string} */
+            vendor: "delta";
+        });
+        /** @description Everything needed to render a deterministic `fid.com`. */
+        ConversionSpec: {
+            vendor: components["schemas"]["ConversionVendor"];
+            /** @description Input path as written in the script (relative to the data directory). */
+            input: string;
+            /** @description Output path or `%03d` template, relative to the data directory. */
+            output: string;
+            /** @description Axes in X, Y, Z, A order. */
+            dims: components["schemas"]["ConversionDim"][];
+            aq2d: components["schemas"]["ConversionAq2D"];
+            options: components["schemas"]["ConversionOptions"];
+            nus?: components["schemas"]["NusSchedule"] | null;
+            /** @description Notes about defaults or fallbacks the parser applied. */
+            notes: string[];
+        };
+        /**
+         * @description Spectrometer vendor; selects `bruk2pipe`, `var2pipe` or `delta2pipe`.
+         * @enum {string}
+         */
+        ConversionVendor: "bruker" | "varian" | "delta";
+        /** @description Cached data range from the header (`FDMIN`/`FDMAX`). */
+        DataRange: {
+            /** Format: double */
+            min: number;
+            /** Format: double */
+            max: number;
+        };
+        /** @description `delta2pipe` options. */
+        DeltaOptions: {
+            digitalFilter: boolean;
+        };
+        /** @description One changed line (1-based). */
+        DiffLine: {
+            /** Format: int32 */
+            line: number;
+            old: string;
+            new: string;
+        };
+        /** @description Bruker digital-filter parameters, as their `acqus` text. */
+        DigitalFilter: {
+            decim: string;
+            dspfvs: string;
+            grpdly: string;
         };
         /** @description JSON error body. */
         ErrorResponse: {
             error: string;
+        };
+        /** @description A rendered `fid.com`. */
+        FidComText: {
+            text: string;
+        };
+        /**
+         * @description A file was replaced (by a job's atomic swap, or an external edit). Open
+         *     spectra under `path` were reloaded under the same ids; clients refetch
+         *     their metadata and data.
+         */
+        FileUpdated: {
+            /**
+             * @description The replaced file, or directory for a `%03d` series. Adapters may
+             *     rewrite it for display.
+             */
+            path: string;
+            /** Format: int64 */
+            mtimeMs: number;
+            /** Format: int64 */
+            byteLen: number;
+            /** @description Open spectra that now read the new data. */
+            spectrumIds: string[];
+        };
+        /**
+         * @description One table cell. Numbers are typed by their column's `FORMAT` (`%d`
+         *     columns take integers, `%f`/`%e`/`%g` columns any number).
+         */
+        GdbCell: number | string | null;
+        /** @description An NMRPipe GDB table (`NMRPIPE_FORMAT_SPEC.md` §5) as JSON. */
+        GdbTableDoc: {
+            /** @description `REMARK` lines, verbatim. */
+            remarks?: string[];
+            /** @description `DATA` lines, verbatim. */
+            data?: string[];
+            /** @description Column names (`VARS`). */
+            vars: string[];
+            /** @description printf formats (`FORMAT`), one per column. */
+            formats: string[];
+            /** @description Typed rows, one cell per column. */
+            rows: components["schemas"]["GdbCell"][][];
         };
         /** @description Liveness report, identical from both backends. */
         HealthResponse: {
@@ -114,27 +461,240 @@ export interface components {
             /** @description Backend crate version. */
             version: string;
         };
+        /** @description Body of `POST /conversion/inspect`. */
+        InspectConversionRequest: {
+            /** @description Spectrometer directory (or JEOL `.jdf` file). */
+            dir: string;
+        };
+        /**
+         * @description One step in a job's life. `started` comes first; exactly one of
+         *     `finished`, `failed` or `cancelled` comes last.
+         */
+        JobEvent: {
+            /** @enum {string} */
+            kind: "started";
+        } | {
+            stream: components["schemas"]["LogStream"];
+            line: string;
+            /** @enum {string} */
+            kind: "log";
+        } | {
+            /** Format: int32 */
+            exitCode: number;
+            /** @enum {string} */
+            kind: "finished";
+        } | {
+            message: string;
+            /** @enum {string} */
+            kind: "failed";
+        } | {
+            /** @enum {string} */
+            kind: "cancelled";
+        };
+        /** @description A running or recent job. */
+        JobInfo: {
+            id: string;
+            state: components["schemas"]["JobState"];
+            /** @description The script file, for script-file jobs. */
+            scriptPath: string | null;
+            cwd: string;
+            /** @description Paths the job replaces when it succeeds. */
+            outputs: string[];
+            /** Format: int64 */
+            startedMs: number;
+            /** Format: int64 */
+            finishedMs: number | null;
+            /** Format: int32 */
+            exitCode: number | null;
+            /** @description Failure reason, or the stderr tail of a non-zero exit. */
+            message: string | null;
+        };
+        /**
+         * @description What to run: a script file (its directory is the working directory), or
+         *     script text run in `cwd`.
+         */
+        JobRequest: {
+            scriptPath: string;
+        } | {
+            text: string;
+            cwd: string;
+        };
+        /**
+         * @description Where a job is in its life.
+         * @enum {string}
+         */
+        JobState: "running" | "finished" | "failed" | "cancelled";
+        /** @description A [`JobEvent`] of one job. */
+        JobUpdate: {
+            jobId: string;
+            event: components["schemas"]["JobEvent"];
+        };
+        /**
+         * @description Which stream a log line came from.
+         * @enum {string}
+         */
+        LogStream: "stdout" | "stderr";
+        /** @description A non-uniform sampling schedule: one row per sampled increment. */
+        NusSchedule: {
+            rows: number[][];
+        };
         /** @description Request to open a spectrum. */
         OpenSpectrumRequest: {
             /**
-             * @description File path, relative to the server's first workspace root or absolute
-             *     inside one of its roots.
+             * @description File path (or `%03d` template), relative to the backend's data root
+             *     or absolute inside it.
              */
             path: string;
+        };
+        /** @description Sets `PS -p0/-p1` on every stage acting on `dim`. */
+        PatchPsRequest: {
+            /** @description The script file. */
+            path: string;
+            /**
+             * Format: double
+             * @description Zero-order phase (degrees).
+             */
+            p0: number;
+            /**
+             * Format: double
+             * @description First-order phase (degrees).
+             */
+            p1: number;
+            /**
+             * Format: int32
+             * @description Original dimension (0 = direct/X).
+             */
+            dim: number;
+            /** @description Patch this text (e.g. an unsaved editor buffer) instead of the file. */
+            text?: string | null;
+            /** @description Also write the result to `path` (staged and renamed). */
+            write?: boolean;
+        };
+        /** @description The patched script and what changed. */
+        PatchPsResponse: {
+            text: string;
+            /** @description Changed lines; patching never adds or removes lines. */
+            diff: components["schemas"]["DiffLine"][];
+            /**
+             * Format: int32
+             * @description Number of `PS` stages patched.
+             */
+            stagesPatched: number;
+        };
+        /**
+         * @description Which part of complex data a plane returns.
+         * @enum {string}
+         */
+        PlaneComponent: "real" | "imag" | "magnitude";
+        /** @description A cropped region, in points: half-open ranges along the plane's X and Y. */
+        PlaneRegion: {
+            x: number[];
+            y: number[];
+        };
+        /**
+         * @description A request for one 2D plane (`spex_core::reader::PlaneRequest`).
+         *     Axis numbers are physical: 0 = X, 1 = Y, 2 = Z, 3 = A.
+         */
+        PlaneRequest: {
+            /**
+             * Format: int32
+             * @description Physical axis shown horizontally.
+             */
+            xAxis: number;
+            /**
+             * Format: int32
+             * @description Physical axis shown vertically.
+             */
+            yAxis: number;
+            /**
+             * @description Point index on every axis that is not shown (entries for the shown
+             *     axes and for missing dimensions are ignored).
+             */
+            fixedIndices?: number[];
+            component?: components["schemas"]["PlaneComponent"];
+            region?: components["schemas"]["PlaneRegion"] | null;
+        };
+        /** @description One `PS` stage of a script. */
+        PsStage: {
+            /**
+             * Format: int32
+             * @description Original dimension the stage acts on (0 = direct/X, 1 = Y, ...),
+             *     following `TP`/`ZTP`/`ATP` transposes.
+             */
+            dim: number;
+            /** Format: double */
+            p0: number | null;
+            /** Format: double */
+            p1: number | null;
+        };
+        /** @description Everything pushed to clients (the `/ws` JSON messages). */
+        ServiceEvent: (components["schemas"]["JobUpdate"] & {
+            /** @enum {string} */
+            type: "job";
+        }) | (components["schemas"]["FileUpdated"] & {
+            /** @enum {string} */
+            type: "fileUpdated";
+        });
+        /** @description A request for one 1D vector. */
+        Slice1DRequest: {
+            /**
+             * Format: int32
+             * @description Physical axis the vector runs along.
+             */
+            axis: number;
+            /** @description Point index on X, Y, Z, A (the entry for `axis` is ignored). */
+            coords?: number[];
+            /** @description Also return the imaginary part when the axis is complex. */
+            complex?: boolean;
         };
         /** @description An open spectrum. */
         SpectrumMetadata: {
             /** @description Session-scoped id used by the other spectrum routes. */
             id: string;
-            /** @description Path as the client should display it. */
+            /** @description Path as the client should display it (a template for multi-file sets). */
             path: string;
             /**
              * Format: int32
              * @description Number of dimensions.
              */
             dims: number;
-            /** @description Physical axes in storage order: X first, then Y. */
+            /** @description Physical axes in storage order: X, Y, Z, A (`dims` entries). */
             axes: components["schemas"]["AxisMetadata"][];
+            /**
+             * @description File name template (e.g. `test%03d.ft3`) of a multi-file set; null
+             *     for single files.
+             */
+            fileTemplate: string | null;
+            dataRange: components["schemas"]["DataRange"] | null;
+            /**
+             * Format: double
+             * @description Scaled MAD noise of the first plane (or of the 1D vector), computed
+             *     on first request and cached per file version.
+             */
+            noiseMad: number | null;
+        };
+        /** @description A request for one cropped real strip (`spex_core::reader::StripRequest`). */
+        StripRequest: {
+            /** @description Caller's label; strips come back in request order. */
+            id: string;
+            /** Format: int32 */
+            xAxis: number;
+            /** Format: int32 */
+            yAxis: number;
+            fixedIndices?: number[];
+            /** @description Half-open point range along `x_axis`. */
+            xRange: number[];
+            /** @description Half-open point range along `y_axis`. */
+            yRange: number[];
+        };
+        /** @description `var2pipe` options. */
+        VarianOptions: {
+            /** Format: int32 */
+            aqOrder: number;
+        };
+        /** @description Body of `PUT /files/com`. */
+        WriteComRequest: {
+            text: string;
         };
     };
     responses: never;
@@ -145,6 +705,309 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    emit_fid_com: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversionSpec"];
+            };
+        };
+        responses: {
+            /** @description The script */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FidComText"];
+                };
+            };
+            /** @description Inconsistent spec */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    inspect_conversion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectConversionRequest"];
+            };
+        };
+        responses: {
+            /** @description Conversion parameters */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversionSpec"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Directory or parameter file not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not a convertible dataset */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_com: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The script */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComScriptDoc"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description File not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    write_com: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WriteComRequest"];
+            };
+        };
+        responses: {
+            /** @description The script as written */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComScriptDoc"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    patch_ps: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchPsRequest"];
+            };
+        };
+        responses: {
+            /** @description Patched text and line diff */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PatchPsResponse"];
+                };
+            };
+            /** @description No PS stage acts on dim */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description File not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_tab: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The table */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GdbTableDoc"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description File not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not a GDB table */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    write_tab: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GdbTableDoc"];
+            };
+        };
+        responses: {
+            /** @description The table as written */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GdbTableDoc"];
+                };
+            };
+            /** @description A cell does not fit its column */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -161,6 +1024,127 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    list_jobs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Jobs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobInfo"][];
+                };
+            };
+        };
+    };
+    start_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JobRequest"];
+            };
+        };
+        responses: {
+            /** @description Job started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobInfo"];
+                };
+            };
+            /** @description Script has no -out target */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description A path is outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Script or working directory not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Script runs a forbidden program */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description NMRPipe not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    cancel_job: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Job id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job; a cancelled event follows if it was running */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobInfo"];
+                };
+            };
+            /** @description Unknown id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -248,9 +1232,54 @@ export interface operations {
             };
         };
     };
-    get_plane: {
+    close_spectrum: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                /** @description Spectrum id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Closed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unknown id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_plane: {
+        parameters: {
+            query?: {
+                /** @description Horizontal axis (default 0). */
+                xAxis?: number;
+                /** @description Vertical axis (default 1). */
+                yAxis?: number;
+                x?: number;
+                y?: number;
+                z?: number;
+                a?: number;
+                /** @description `real` (default), `imag` or `magnitude`. */
+                component?: components["schemas"]["PlaneComponent"];
+                x0?: number;
+                x1?: number;
+                y0?: number;
+                y1?: number;
+            };
             header?: never;
             path: {
                 /** @description Spectrum id from `POST /spectra/open` */
@@ -269,12 +1298,23 @@ export interface operations {
                     "X-Dim-Y"?: number;
                     /** @description Always `float32-le` */
                     "X-Dtype"?: string;
+                    /** @description Always 0 for planes */
+                    "X-Frame-Flags"?: number;
                     /** @description Scaled MAD noise estimate */
                     "X-Noise-Mad"?: number;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/octet-stream": string;
+                };
+            };
+            /** @description Axes, indices or region outside the data */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Unknown id */
@@ -286,13 +1326,129 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Not a real 2D spectrum */
-            422: {
+        };
+    };
+    get_slice1d: {
+        parameters: {
+            query: {
+                /** @description Physical axis the vector runs along. */
+                axis: number;
+                x?: number;
+                y?: number;
+                z?: number;
+                a?: number;
+                /** @description Also return the imaginary part, interleaved, when the axis is complex. */
+                complex?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description Spectrum id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Slice values */
+            200: {
+                headers: {
+                    /** @description Points */
+                    "X-Dim-X"?: number;
+                    /** @description Always 1 */
+                    "X-Dim-Y"?: number;
+                    /** @description Always `float32-le` */
+                    "X-Dtype"?: string;
+                    /** @description Bit 0: complex interleaved */
+                    "X-Frame-Flags"?: number;
+                    /** @description Scaled MAD noise estimate of the real part */
+                    "X-Noise-Mad"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Axis or indices outside the data */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unknown id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    post_strips: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Spectrum id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StripRequest"][];
+            };
+        };
+        responses: {
+            /** @description Strip batch */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description A strip lies outside the data */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unknown id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ws: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description WebSocket upgrade; each text message is a ServiceEvent */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceEvent"];
                 };
             };
         };

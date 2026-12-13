@@ -10,6 +10,389 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/conversion/emit": {
+      "post": {
+        "tags": [
+          "conversion"
+        ],
+        "summary": "Render `fid.com` for an (edited) spec.",
+        "operationId": "emit_fid_com",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversionSpec"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The script",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FidComText"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Inconsistent spec",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/conversion/inspect": {
+      "post": {
+        "tags": [
+          "conversion"
+        ],
+        "summary": "Parse a Bruker, Varian or JEOL Delta dataset into an editable spec.",
+        "operationId": "inspect_conversion",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectConversionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Conversion parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversionSpec"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Directory or parameter file not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a convertible dataset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/com": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Read a `.com` script and its `PS` stages.",
+        "operationId": "read_com",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The script",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComScriptDoc"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "File not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Write a `.com` script (staged, then renamed).",
+        "operationId": "write_com",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteComRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The script as written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComScriptDoc"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/com/patch-ps": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Set `PS -p0/-p1` on every stage acting on `dim`, in the file or in the\ngiven `text`; with `write`, also save the result.",
+        "operationId": "patch_ps",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchPsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Patched text and line diff",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatchPsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No PS stage acts on dim",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "File not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/files/tab": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Read a GDB `.tab` table.",
+        "operationId": "read_tab",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The table",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GdbTableDoc"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "File not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not a GDB table",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Write a GDB `.tab` table (staged, then renamed). Unchanged rows of an\nexisting table keep their exact text.",
+        "operationId": "write_tab",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GdbTableDoc"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The table as written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GdbTableDoc"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A cell does not fit its column",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -31,12 +414,157 @@
         }
       }
     },
+    "/api/v1/jobs": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Running and recent jobs, oldest first.",
+        "operationId": "list_jobs",
+        "responses": {
+          "200": {
+            "description": "Jobs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/JobInfo"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Run a `.com` script: `{scriptPath}` runs a file in its own directory,\n`{text, cwd}` runs script text in `cwd`. Every `-out` target must lie\ninside the workspace roots. Progress arrives on `/ws`.",
+        "operationId": "start_job",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Job started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Script has no -out target",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A path is outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Script or working directory not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Script runs a forbidden program",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "NMRPipe not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}": {
+      "delete": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Cancel a running job (`SIGTERM`, then `SIGKILL`).",
+        "operationId": "cancel_job",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job; a cancelled event follows if it was running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/spectra/open": {
       "post": {
         "tags": [
           "spectra"
         ],
-        "summary": "Open an NMRPipe file inside the server's workspace roots.",
+        "summary": "Open an NMRPipe file (or a `%03d` 3D/4D template) inside the server's\nworkspace roots. Opening an open file returns its id.",
         "operationId": "open_spectrum",
         "requestBody": {
           "content": {
@@ -132,6 +660,39 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "spectra"
+        ],
+        "summary": "Close an open spectrum.",
+        "operationId": "close_spectrum",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Spectrum id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Closed"
+          },
+          "404": {
+            "description": "Unknown id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/spectra/{id}/plane": {
@@ -139,7 +700,7 @@
         "tags": [
           "spectra"
         ],
-        "summary": "The 2D plane of a real 2D spectrum as raw little-endian `f32` bytes,\nrow-major (Y-outer, X-inner).",
+        "summary": "One 2D plane as raw little-endian `f32` bytes, row-major (Y-outer,\nX-inner). Without a query: the real XY plane at the first Z/A point.",
         "operationId": "get_plane",
         "parameters": [
           {
@@ -149,6 +710,117 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "xAxis",
+            "in": "query",
+            "description": "Horizontal axis (default 0).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "yAxis",
+            "in": "query",
+            "description": "Vertical axis (default 1).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "x",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "y",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "z",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "a",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "component",
+            "in": "query",
+            "description": "`real` (default), `imag` or `magnitude`.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PlaneComponent"
+            }
+          },
+          {
+            "name": "x0",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "x1",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "y0",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "y1",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
             }
           }
         ],
@@ -178,6 +850,14 @@
                 },
                 "description": "Always `float32-le`"
               },
+              "X-Frame-Flags": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Always 0 for planes"
+              },
               "X-Noise-Mad": {
                 "schema": {
                   "type": "number",
@@ -194,8 +874,8 @@
               }
             }
           },
-          "404": {
-            "description": "Unknown id",
+          "400": {
+            "description": "Axes, indices or region outside the data",
             "content": {
               "application/json": {
                 "schema": {
@@ -204,8 +884,8 @@
               }
             }
           },
-          "422": {
-            "description": "Not a real 2D spectrum",
+          "404": {
+            "description": "Unknown id",
             "content": {
               "application/json": {
                 "schema": {
@@ -216,10 +896,255 @@
           }
         }
       }
+    },
+    "/api/v1/spectra/{id}/slice1d": {
+      "get": {
+        "tags": [
+          "spectra"
+        ],
+        "summary": "One 1D vector as raw little-endian `f32` bytes (`X-Dim-Y` = 1). A\ncomplex vector sets `X-Frame-Flags` bit 0 and interleaves real and\nimaginary values (`2 * X-Dim-X` values).",
+        "operationId": "get_slice1d",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Spectrum id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "axis",
+            "in": "query",
+            "description": "Physical axis the vector runs along.",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "x",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "y",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "z",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "a",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "complex",
+            "in": "query",
+            "description": "Also return the imaginary part, interleaved, when the axis is complex.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Slice values",
+            "headers": {
+              "X-Dim-X": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Points"
+              },
+              "X-Dim-Y": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Always 1"
+              },
+              "X-Dtype": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Always `float32-le`"
+              },
+              "X-Frame-Flags": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Bit 0: complex interleaved"
+              },
+              "X-Noise-Mad": {
+                "schema": {
+                  "type": "number",
+                  "format": "float"
+                },
+                "description": "Scaled MAD noise estimate of the real part"
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Axis or indices outside the data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/spectra/{id}/strips": {
+      "post": {
+        "tags": [
+          "spectra"
+        ],
+        "summary": "Several cropped real strips as one §3.2 batch frame: `u32` count, then\nper strip `u32 width, u32 height, f32 noise_mad, u32 reserved` and its\nlittle-endian `f32` values. Strips come back in request order.",
+        "operationId": "post_strips",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Spectrum id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/StripRequest"
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Strip batch",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A strip lies outside the data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ws": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "WebSocket of JSON [`ServiceEvent`] text messages:\n`{\"type\":\"job\",\"jobId\",...,\"event\":{\"kind\":...}}` and\n`{\"type\":\"fileUpdated\",\"path\",\"mtimeMs\",\"byteLen\",\"spectrumIds\"}`.\nNothing is replayed on connect; clients refetch after reconnecting.",
+        "operationId": "ws",
+        "responses": {
+          "101": {
+            "description": "WebSocket upgrade; each text message is a ServiceEvent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceEvent"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AxisDomain": {
+        "type": "string",
+        "description": "Whether an axis holds frequency-domain (FT'd) or time-domain data.",
+        "enum": [
+          "freq",
+          "time"
+        ]
+      },
       "AxisMetadata": {
         "type": "object",
         "description": "Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3).",
@@ -228,7 +1153,9 @@
           "size",
           "swHz",
           "origHz",
-          "obsMhz"
+          "obsMhz",
+          "complex",
+          "domain"
         ],
         "properties": {
           "label": {
@@ -238,7 +1165,7 @@
           "size": {
             "type": "integer",
             "format": "int32",
-            "description": "Points along the axis.",
+            "description": "Points along the axis (complex points when `complex`).",
             "minimum": 0
           },
           "swHz": {
@@ -255,6 +1182,337 @@
             "type": "number",
             "format": "double",
             "description": "Observe frequency (MHz)."
+          },
+          "complex": {
+            "type": "boolean",
+            "description": "True when the axis stores real and imaginary parts."
+          },
+          "domain": {
+            "$ref": "#/components/schemas/AxisDomain",
+            "description": "Frequency or time domain (`NDFTFLAG`)."
+          }
+        }
+      },
+      "BrukerOptions": {
+        "type": "object",
+        "description": "`bruk2pipe` options.",
+        "required": [
+          "bigEndian",
+          "float64"
+        ],
+        "properties": {
+          "bigEndian": {
+            "type": "boolean"
+          },
+          "digitalFilter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DigitalFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "float64": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ComScriptDoc": {
+        "type": "object",
+        "description": "A `.com` script and its `PS` stages.",
+        "required": [
+          "text",
+          "psStages"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "psStages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PsStage"
+            },
+            "description": "Every `nmrPipe -fn PS` stage, in script order."
+          }
+        }
+      },
+      "ConversionAq2D": {
+        "type": "string",
+        "description": "`-aq2D` keyword.",
+        "enum": [
+          "Complex",
+          "States",
+          "Real",
+          "TPPI",
+          "Magnitude"
+        ]
+      },
+      "ConversionAxisMode": {
+        "type": "string",
+        "description": "NMRPipe acquisition mode keyword of one axis (`-xMODE` ...).",
+        "enum": [
+          "DQD",
+          "Complex",
+          "Real",
+          "TPPI",
+          "States",
+          "States-TPPI",
+          "Echo-AntiEcho",
+          "Rance-Kay",
+          "Sequential"
+        ]
+      },
+      "ConversionDim": {
+        "type": "object",
+        "description": "Conversion parameters of one axis.",
+        "required": [
+          "n",
+          "t",
+          "mode",
+          "swHz",
+          "obsMhz",
+          "carPpm",
+          "label"
+        ],
+        "properties": {
+          "n": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`-xN`: total stored points (real + imaginary).",
+            "minimum": 0
+          },
+          "t": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`-xT`: valid time-domain points.",
+            "minimum": 0
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ConversionAxisMode"
+          },
+          "swHz": {
+            "type": "number",
+            "format": "double"
+          },
+          "obsMhz": {
+            "type": "number",
+            "format": "double"
+          },
+          "carPpm": {
+            "type": "number",
+            "format": "double"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "ConversionOptions": {
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BrukerOptions"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "vendor"
+                ],
+                "properties": {
+                  "vendor": {
+                    "type": "string",
+                    "enum": [
+                      "bruker"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/VarianOptions"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "vendor"
+                ],
+                "properties": {
+                  "vendor": {
+                    "type": "string",
+                    "enum": [
+                      "varian"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DeltaOptions"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "vendor"
+                ],
+                "properties": {
+                  "vendor": {
+                    "type": "string",
+                    "enum": [
+                      "delta"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "description": "Vendor-specific options, tagged by `vendor`."
+      },
+      "ConversionSpec": {
+        "type": "object",
+        "description": "Everything needed to render a deterministic `fid.com`.",
+        "required": [
+          "vendor",
+          "input",
+          "output",
+          "dims",
+          "aq2d",
+          "options",
+          "notes"
+        ],
+        "properties": {
+          "vendor": {
+            "$ref": "#/components/schemas/ConversionVendor"
+          },
+          "input": {
+            "type": "string",
+            "description": "Input path as written in the script (relative to the data directory)."
+          },
+          "output": {
+            "type": "string",
+            "description": "Output path or `%03d` template, relative to the data directory."
+          },
+          "dims": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversionDim"
+            },
+            "description": "Axes in X, Y, Z, A order."
+          },
+          "aq2d": {
+            "$ref": "#/components/schemas/ConversionAq2D"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ConversionOptions"
+          },
+          "nus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NusSchedule",
+                "description": "NUS schedule; NUS data is converted unexpanded."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Notes about defaults or fallbacks the parser applied."
+          }
+        }
+      },
+      "ConversionVendor": {
+        "type": "string",
+        "description": "Spectrometer vendor; selects `bruk2pipe`, `var2pipe` or `delta2pipe`.",
+        "enum": [
+          "bruker",
+          "varian",
+          "delta"
+        ]
+      },
+      "DataRange": {
+        "type": "object",
+        "description": "Cached data range from the header (`FDMIN`/`FDMAX`).",
+        "required": [
+          "min",
+          "max"
+        ],
+        "properties": {
+          "min": {
+            "type": "number",
+            "format": "double"
+          },
+          "max": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "DeltaOptions": {
+        "type": "object",
+        "description": "`delta2pipe` options.",
+        "required": [
+          "digitalFilter"
+        ],
+        "properties": {
+          "digitalFilter": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DiffLine": {
+        "type": "object",
+        "description": "One changed line (1-based).",
+        "required": [
+          "line",
+          "old",
+          "new"
+        ],
+        "properties": {
+          "line": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "old": {
+            "type": "string"
+          },
+          "new": {
+            "type": "string"
+          }
+        }
+      },
+      "DigitalFilter": {
+        "type": "object",
+        "description": "Bruker digital-filter parameters, as their `acqus` text.",
+        "required": [
+          "decim",
+          "dspfvs",
+          "grpdly"
+        ],
+        "properties": {
+          "decim": {
+            "type": "string"
+          },
+          "dspfvs": {
+            "type": "string"
+          },
+          "grpdly": {
+            "type": "string"
           }
         }
       },
@@ -267,6 +1525,121 @@
         "properties": {
           "error": {
             "type": "string"
+          }
+        }
+      },
+      "FidComText": {
+        "type": "object",
+        "description": "A rendered `fid.com`.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "FileUpdated": {
+        "type": "object",
+        "description": "A file was replaced (by a job's atomic swap, or an external edit). Open\nspectra under `path` were reloaded under the same ids; clients refetch\ntheir metadata and data.",
+        "required": [
+          "path",
+          "mtimeMs",
+          "byteLen",
+          "spectrumIds"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The replaced file, or directory for a `%03d` series. Adapters may\nrewrite it for display."
+          },
+          "mtimeMs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "byteLen": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "spectrumIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Open spectra that now read the new data."
+          }
+        }
+      },
+      "GdbCell": {
+        "oneOf": [
+          {
+            "type": "integer",
+            "format": "int64"
+          },
+          {
+            "type": "number",
+            "format": "double"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "null",
+            "description": "The `None` placeholder.",
+            "default": null
+          }
+        ],
+        "description": "One table cell. Numbers are typed by their column's `FORMAT` (`%d`\ncolumns take integers, `%f`/`%e`/`%g` columns any number)."
+      },
+      "GdbTableDoc": {
+        "type": "object",
+        "description": "An NMRPipe GDB table (`NMRPIPE_FORMAT_SPEC.md` §5) as JSON.",
+        "required": [
+          "vars",
+          "formats",
+          "rows"
+        ],
+        "properties": {
+          "remarks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`REMARK` lines, verbatim."
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`DATA` lines, verbatim."
+          },
+          "vars": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Column names (`VARS`)."
+          },
+          "formats": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "printf formats (`FORMAT`), one per column."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/GdbCell"
+              }
+            },
+            "description": "Typed rows, one cell per column."
           }
         }
       },
@@ -288,6 +1661,265 @@
           }
         }
       },
+      "InspectConversionRequest": {
+        "type": "object",
+        "description": "Body of `POST /conversion/inspect`.",
+        "required": [
+          "dir"
+        ],
+        "properties": {
+          "dir": {
+            "type": "string",
+            "description": "Spectrometer directory (or JEOL `.jdf` file)."
+          }
+        }
+      },
+      "JobEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "started"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "stream",
+              "line",
+              "kind"
+            ],
+            "properties": {
+              "stream": {
+                "$ref": "#/components/schemas/LogStream"
+              },
+              "line": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "log"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The script ran to completion. Outputs are committed only when\n`exitCode` is 0.",
+            "required": [
+              "exitCode",
+              "kind"
+            ],
+            "properties": {
+              "exitCode": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "finished"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "spex could not run or commit the script, or it was killed.",
+            "required": [
+              "message",
+              "kind"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "cancelled"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "One step in a job's life. `started` comes first; exactly one of\n`finished`, `failed` or `cancelled` comes last."
+      },
+      "JobInfo": {
+        "type": "object",
+        "description": "A running or recent job.",
+        "required": [
+          "id",
+          "state",
+          "scriptPath",
+          "cwd",
+          "outputs",
+          "startedMs",
+          "finishedMs",
+          "exitCode",
+          "message"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "scriptPath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The script file, for script-file jobs."
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Paths the job replaces when it succeeds."
+          },
+          "startedMs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "finishedMs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "exitCode": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Failure reason, or the stderr tail of a non-zero exit."
+          }
+        }
+      },
+      "JobRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "scriptPath"
+            ],
+            "properties": {
+              "scriptPath": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "text",
+              "cwd"
+            ],
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "cwd": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "description": "What to run: a script file (its directory is the working directory), or\nscript text run in `cwd`."
+      },
+      "JobState": {
+        "type": "string",
+        "description": "Where a job is in its life.",
+        "enum": [
+          "running",
+          "finished",
+          "failed",
+          "cancelled"
+        ]
+      },
+      "JobUpdate": {
+        "type": "object",
+        "description": "A [`JobEvent`] of one job.",
+        "required": [
+          "jobId",
+          "event"
+        ],
+        "properties": {
+          "jobId": {
+            "type": "string"
+          },
+          "event": {
+            "$ref": "#/components/schemas/JobEvent"
+          }
+        }
+      },
+      "LogStream": {
+        "type": "string",
+        "description": "Which stream a log line came from.",
+        "enum": [
+          "stdout",
+          "stderr"
+        ]
+      },
+      "NusSchedule": {
+        "type": "object",
+        "description": "A non-uniform sampling schedule: one row per sampled increment.",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
       "OpenSpectrumRequest": {
         "type": "object",
         "description": "Request to open a spectrum.",
@@ -297,7 +1929,262 @@
         "properties": {
           "path": {
             "type": "string",
-            "description": "File path, relative to the server's first workspace root or absolute\ninside one of its roots."
+            "description": "File path (or `%03d` template), relative to the backend's data root\nor absolute inside it."
+          }
+        }
+      },
+      "PatchPsRequest": {
+        "type": "object",
+        "description": "Sets `PS -p0/-p1` on every stage acting on `dim`.",
+        "required": [
+          "path",
+          "p0",
+          "p1",
+          "dim"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The script file."
+          },
+          "p0": {
+            "type": "number",
+            "format": "double",
+            "description": "Zero-order phase (degrees)."
+          },
+          "p1": {
+            "type": "number",
+            "format": "double",
+            "description": "First-order phase (degrees)."
+          },
+          "dim": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Original dimension (0 = direct/X).",
+            "minimum": 0
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Patch this text (e.g. an unsaved editor buffer) instead of the file."
+          },
+          "write": {
+            "type": "boolean",
+            "description": "Also write the result to `path` (staged and renamed)."
+          }
+        }
+      },
+      "PatchPsResponse": {
+        "type": "object",
+        "description": "The patched script and what changed.",
+        "required": [
+          "text",
+          "diff",
+          "stagesPatched"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiffLine"
+            },
+            "description": "Changed lines; patching never adds or removes lines."
+          },
+          "stagesPatched": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of `PS` stages patched.",
+            "minimum": 0
+          }
+        }
+      },
+      "PlaneComponent": {
+        "type": "string",
+        "description": "Which part of complex data a plane returns.",
+        "enum": [
+          "real",
+          "imag",
+          "magnitude"
+        ]
+      },
+      "PlaneRegion": {
+        "type": "object",
+        "description": "A cropped region, in points: half-open ranges along the plane's X and Y.",
+        "required": [
+          "x",
+          "y"
+        ],
+        "properties": {
+          "x": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          "y": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "PlaneRequest": {
+        "type": "object",
+        "description": "A request for one 2D plane (`spex_core::reader::PlaneRequest`).\nAxis numbers are physical: 0 = X, 1 = Y, 2 = Z, 3 = A.",
+        "required": [
+          "xAxis",
+          "yAxis"
+        ],
+        "properties": {
+          "xAxis": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Physical axis shown horizontally.",
+            "minimum": 0
+          },
+          "yAxis": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Physical axis shown vertically.",
+            "minimum": 0
+          },
+          "fixedIndices": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Point index on every axis that is not shown (entries for the shown\naxes and for missing dimensions are ignored)."
+          },
+          "component": {
+            "$ref": "#/components/schemas/PlaneComponent"
+          },
+          "region": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlaneRegion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "PsStage": {
+        "type": "object",
+        "description": "One `PS` stage of a script.",
+        "required": [
+          "dim",
+          "p0",
+          "p1"
+        ],
+        "properties": {
+          "dim": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Original dimension the stage acts on (0 = direct/X, 1 = Y, ...),\nfollowing `TP`/`ZTP`/`ATP` transposes.",
+            "minimum": 0
+          },
+          "p0": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "p1": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          }
+        }
+      },
+      "ServiceEvent": {
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/JobUpdate"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "job"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FileUpdated"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "fileUpdated"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "description": "Everything pushed to clients (the `/ws` JSON messages)."
+      },
+      "Slice1DRequest": {
+        "type": "object",
+        "description": "A request for one 1D vector.",
+        "required": [
+          "axis"
+        ],
+        "properties": {
+          "axis": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Physical axis the vector runs along.",
+            "minimum": 0
+          },
+          "coords": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Point index on X, Y, Z, A (the entry for `axis` is ignored)."
+          },
+          "complex": {
+            "type": "boolean",
+            "description": "Also return the imaginary part when the axis is complex."
           }
         }
       },
@@ -308,7 +2195,10 @@
           "id",
           "path",
           "dims",
-          "axes"
+          "axes",
+          "fileTemplate",
+          "dataRange",
+          "noiseMad"
         ],
         "properties": {
           "id": {
@@ -317,7 +2207,7 @@
           },
           "path": {
             "type": "string",
-            "description": "Path as the client should display it."
+            "description": "Path as the client should display it (a template for multi-file sets)."
           },
           "dims": {
             "type": "integer",
@@ -330,7 +2220,112 @@
             "items": {
               "$ref": "#/components/schemas/AxisMetadata"
             },
-            "description": "Physical axes in storage order: X first, then Y."
+            "description": "Physical axes in storage order: X, Y, Z, A (`dims` entries)."
+          },
+          "fileTemplate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "File name template (e.g. `test%03d.ft3`) of a multi-file set; null\nfor single files."
+          },
+          "dataRange": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DataRange",
+                "description": "`FDMIN`/`FDMAX`, when `FDSCALEFLAG` marks them valid."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "noiseMad": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Scaled MAD noise of the first plane (or of the 1D vector), computed\non first request and cached per file version."
+          }
+        }
+      },
+      "StripRequest": {
+        "type": "object",
+        "description": "A request for one cropped real strip (`spex_core::reader::StripRequest`).",
+        "required": [
+          "id",
+          "xAxis",
+          "yAxis",
+          "xRange",
+          "yRange"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Caller's label; strips come back in request order."
+          },
+          "xAxis": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "yAxis": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "fixedIndices": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          "xRange": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Half-open point range along `x_axis`."
+          },
+          "yRange": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Half-open point range along `y_axis`."
+          }
+        }
+      },
+      "VarianOptions": {
+        "type": "object",
+        "description": "`var2pipe` options.",
+        "required": [
+          "aqOrder"
+        ],
+        "properties": {
+          "aqOrder": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "WriteComRequest": {
+        "type": "object",
+        "description": "Body of `PUT /files/com`.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
           }
         }
       }
@@ -344,6 +2339,18 @@
     {
       "name": "spectra",
       "description": "Open spectra and read their data"
+    },
+    {
+      "name": "files",
+      "description": "GDB tables and .com scripts"
+    },
+    {
+      "name": "conversion",
+      "description": "Spectrometer data conversion (conv.tcl parity)"
+    },
+    {
+      "name": "jobs",
+      "description": "NMRPipe jobs and the event stream"
     }
   ]
 }

@@ -8,8 +8,11 @@ default-run = "spex-server"
 
 [dependencies]
 spex-core = { workspace = true }
+spex-conv = { workspace = true }
+spex-runner = { workspace = true }
 spex-service = { workspace = true, features = ["openapi"] }
 axum = { workspace = true }
+futures-util = { workspace = true }
 bytes = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -23,3 +26,4 @@ utoipa-axum = { workspace = true }
 [dev-dependencies]
 tower = { workspace = true }
 http-body-util = { workspace = true }
+tokio-tungstenite = { workspace = true }

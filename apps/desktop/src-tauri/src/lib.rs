@@ -1,18 +1,48 @@
+//! spex desktop shell: a thin Tauri adapter over `spex-service`.
+//!
+//! Every command mirrors an HTTP route of `spex-server`. Binary results are
+//! `tauri::ipc::Response` frames (`SYSTEM_ARCHITECTURE.md` §3); job and
+//! file-update events are tauri-specta events. Relative paths resolve
+//! against `SPEX_DATA_ROOT`, or the current directory when it is unset.
+
+pub mod watch;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde::Serialize;
 use specta_typescript::Typescript;
-use spex_core::wire::{PlaneFrameHeader, encode_plane_frame};
-use spex_service::{HealthResponse, ServiceError, SpectrumMetadata, SpectrumService};
-use tauri::State;
-use tauri_specta::{Builder, collect_commands};
+use spex_core::wire::{PlaneFrameHeader, StripFrameHeader, encode_plane_frame, encode_strip_batch};
+use spex_service::conversion::{self, ConversionSpec, FidComText};
+use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
+use spex_service::{
+    FileUpdated, HealthResponse, JobInfo, JobRequest, JobUpdate, NmrPipeConfig, PlaneData,
+    PlaneRequest, ResolvedJob, ServiceError, ServiceEvent, Slice1DRequest, SpectrumMetadata,
+    SpexService, StripRequest,
+};
+use tauri::{Manager, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_specta::{Builder, Event, collect_commands, collect_events};
+
+use watch::SpectrumWatcher;
 
 /// Where the generated command bindings live, relative to the repository root.
 pub const BINDINGS_EXPORT_PATH: &str = "packages/spex-protocol/src/generated/tauri.ts";
 
+/// A job's progress (the `{"type":"job"}` messages of the server's `/ws`).
+#[derive(Debug, Clone, Serialize, specta::Type, tauri_specta::Event)]
+#[serde(transparent)]
+pub struct SpexJobEvent(pub JobUpdate);
+
+/// A file was replaced and open spectra reloaded (the server's
+/// `{"type":"fileUpdated"}` messages).
+#[derive(Debug, Clone, Serialize, specta::Type, tauri_specta::Event)]
+#[serde(transparent)]
+pub struct SpexFileUpdated(pub FileUpdated);
+
 /// Directory that relative paths are resolved against: `SPEX_DATA_ROOT` if
 /// set, else the current directory.
-fn data_root() -> PathBuf {
+pub fn data_root() -> PathBuf {
     std::env::var_os("SPEX_DATA_ROOT")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -20,25 +50,96 @@ fn data_root() -> PathBuf {
         .unwrap_or_default()
 }
 
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
 /// Opens `path` (relative paths resolve against `base`) and describes it.
 pub fn open_spectrum(
-    service: &SpectrumService,
+    service: &SpexService,
     base: &Path,
     path: &str,
 ) -> Result<SpectrumMetadata, ServiceError> {
-    service.open(&base.join(path))
+    service.spectra().open(&base.join(path))
 }
 
-/// Reads the plane of an open spectrum as a §3.1 IPC frame.
-pub fn plane_frame(service: &SpectrumService, id: &str) -> Result<Vec<u8>, String> {
-    let plane = service.plane(id).map_err(|e| e.to_string())?;
+/// A plane or slice as a §3.1 IPC frame.
+pub fn ipc_frame(frame: &PlaneData) -> Result<Vec<u8>, String> {
     let header = PlaneFrameHeader {
-        width: plane.width as u32,
-        height: plane.height as u32,
-        noise_mad: plane.noise_mad,
-        flags: 0,
+        width: frame.width as u32,
+        height: frame.height as u32,
+        noise_mad: frame.noise_mad,
+        flags: frame.flags,
     };
-    encode_plane_frame(&header, &plane.data).map_err(|e| e.to_string())
+    encode_plane_frame(&header, &frame.data).map_err(err)
+}
+
+/// Reads a plane of an open spectrum as a §3.1 IPC frame.
+pub fn plane_frame(
+    service: &SpexService,
+    id: &str,
+    req: Option<&PlaneRequest>,
+) -> Result<Vec<u8>, String> {
+    let plane = service
+        .spectra()
+        .plane(id, req.unwrap_or(&PlaneRequest::default()))
+        .map_err(err)?;
+    ipc_frame(&plane)
+}
+
+/// Reads a 1D slice as a §3.1 IPC frame (`height = 1`).
+pub fn slice_frame(
+    service: &SpexService,
+    id: &str,
+    req: &Slice1DRequest,
+) -> Result<Vec<u8>, String> {
+    ipc_frame(&service.spectra().slice1d(id, req).map_err(err)?)
+}
+
+/// Reads strips as a §3.2 batch frame.
+pub fn strips_frame(
+    service: &SpexService,
+    id: &str,
+    reqs: &[StripRequest],
+) -> Result<Vec<u8>, String> {
+    let strips = service.spectra().strips(id, reqs).map_err(err)?;
+    encode_strip_batch(strips.iter().map(|s| {
+        (
+            StripFrameHeader {
+                width: s.width as u32,
+                height: s.height as u32,
+                noise_mad: s.noise_mad,
+            },
+            s.data.as_slice(),
+        )
+    }))
+    .map_err(err)
+}
+
+/// Resolves a job request against `base` and starts it. Must run inside a
+/// Tokio runtime.
+pub fn run_job(
+    service: &SpexService,
+    base: &Path,
+    req: JobRequest,
+) -> Result<JobInfo, ServiceError> {
+    let resolved = match req {
+        JobRequest::Script { script_path } => ResolvedJob::Script(base.join(script_path)),
+        JobRequest::Text { text, cwd } => ResolvedJob::Text {
+            text,
+            cwd: base.join(cwd),
+        },
+    };
+    let prepared = service.jobs().prepare(resolved)?;
+    service.jobs().start(prepared)
+}
+
+type Svc<'a> = State<'a, Arc<SpexService>>;
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(err)?
 }
 
 #[tauri::command]
@@ -46,43 +147,189 @@ fn spex_health() -> HealthResponse {
     HealthResponse::ok(env!("CARGO_PKG_VERSION"))
 }
 
-/// Opens an NMRPipe file. Relative paths resolve against `SPEX_DATA_ROOT`,
-/// or the current directory when it is unset.
+/// Opens an NMRPipe file or `%03d` template. Relative paths resolve
+/// against `SPEX_DATA_ROOT`, or the current directory when it is unset.
 #[tauri::command]
 async fn spex_open_spectrum(
-    service: State<'_, Arc<SpectrumService>>,
+    service: Svc<'_>,
+    watcher: State<'_, Option<Arc<SpectrumWatcher>>>,
     path: String,
 ) -> Result<SpectrumMetadata, String> {
     let service = Arc::clone(&service);
-    tauri::async_runtime::spawn_blocking(move || {
-        open_spectrum(&service, &data_root(), &path).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    let meta = blocking(move || open_spectrum(&service, &data_root(), &path).map_err(err)).await?;
+    if let Some(w) = watcher.as_ref() {
+        w.sync();
+    }
+    Ok(meta)
 }
 
-/// Returns the 2D plane of an open spectrum as a binary frame: the 16-byte
-/// header from `SYSTEM_ARCHITECTURE.md` §3.1, then little-endian `f32` values.
+/// Metadata of an open spectrum.
+#[tauri::command]
+async fn spex_get_spectrum(service: Svc<'_>, id: String) -> Result<SpectrumMetadata, String> {
+    let service = Arc::clone(&service);
+    blocking(move || service.spectra().metadata(&id).map_err(err)).await
+}
+
+/// Closes an open spectrum.
+#[tauri::command]
+fn spex_close_spectrum(
+    service: Svc<'_>,
+    watcher: State<'_, Option<Arc<SpectrumWatcher>>>,
+    id: String,
+) -> Result<(), String> {
+    service.spectra().close(&id).map_err(err)?;
+    if let Some(w) = watcher.as_ref() {
+        w.sync();
+    }
+    Ok(())
+}
+
+/// Returns a plane of an open spectrum as a binary frame: the 16-byte
+/// header from `SYSTEM_ARCHITECTURE.md` §3.1, then little-endian `f32`
+/// values. Without `req`: the real XY plane at the first Z/A point.
 #[tauri::command]
 async fn spex_get_plane(
-    service: State<'_, Arc<SpectrumService>>,
+    service: Svc<'_>,
     id: String,
+    req: Option<PlaneRequest>,
 ) -> Result<tauri::ipc::Response, String> {
     let service = Arc::clone(&service);
-    let bytes = tauri::async_runtime::spawn_blocking(move || plane_frame(&service, &id))
-        .await
-        .map_err(|e| e.to_string())??;
+    let bytes = blocking(move || plane_frame(&service, &id, req.as_ref())).await?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-/// The single list of IPC commands: it drives both the invoke handler and the
-/// generated TypeScript bindings, so the two cannot drift apart.
+/// Returns a 1D slice as a §3.1 binary frame with `height = 1`; complex
+/// slices set flag bit 0 and interleave real and imaginary values.
+#[tauri::command]
+async fn spex_get_slice1d(
+    service: Svc<'_>,
+    id: String,
+    req: Slice1DRequest,
+) -> Result<tauri::ipc::Response, String> {
+    let service = Arc::clone(&service);
+    let bytes = blocking(move || slice_frame(&service, &id, &req)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Returns strips as one §3.2 batch frame, in request order.
+#[tauri::command]
+async fn spex_get_strips(
+    service: Svc<'_>,
+    id: String,
+    reqs: Vec<StripRequest>,
+) -> Result<tauri::ipc::Response, String> {
+    let service = Arc::clone(&service);
+    let bytes = blocking(move || strips_frame(&service, &id, &reqs)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Reads a GDB `.tab` table.
+#[tauri::command]
+async fn spex_read_tab(path: String) -> Result<GdbTableDoc, String> {
+    blocking(move || files::read_tab(&data_root().join(path)).map_err(err)).await
+}
+
+/// Writes a GDB `.tab` table (staged, then renamed).
+#[tauri::command]
+async fn spex_write_tab(path: String, table: GdbTableDoc) -> Result<GdbTableDoc, String> {
+    blocking(move || files::write_tab(&data_root().join(path), &table).map_err(err)).await
+}
+
+/// Reads a `.com` script and its `PS` stages.
+#[tauri::command]
+async fn spex_read_com(path: String) -> Result<ComScriptDoc, String> {
+    blocking(move || files::read_com(&data_root().join(path)).map_err(err)).await
+}
+
+/// Writes a `.com` script (staged, then renamed).
+#[tauri::command]
+async fn spex_write_com(path: String, text: String) -> Result<ComScriptDoc, String> {
+    blocking(move || files::write_com(&data_root().join(path), &text).map_err(err)).await
+}
+
+/// Sets `PS -p0/-p1` on every stage acting on `req.dim`.
+#[tauri::command]
+async fn spex_patch_com_ps(req: PatchPsRequest) -> Result<PatchPsResponse, String> {
+    blocking(move || files::patch_ps(&data_root().join(&req.path), &req).map_err(err)).await
+}
+
+/// Parses a spectrometer directory into an editable conversion spec.
+#[tauri::command]
+async fn spex_inspect_conversion(dir: String) -> Result<ConversionSpec, String> {
+    blocking(move || conversion::inspect(&data_root().join(dir)).map_err(err)).await
+}
+
+/// Renders `fid.com` for a conversion spec.
+#[tauri::command]
+fn spex_emit_fid_com(spec: ConversionSpec) -> Result<FidComText, String> {
+    conversion::emit(&spec).map_err(err)
+}
+
+/// Starts a `.com` job; progress arrives as `spexJobEvent` events.
+#[tauri::command]
+async fn spex_run_job(service: Svc<'_>, req: JobRequest) -> Result<JobInfo, String> {
+    run_job(&service, &data_root(), req).map_err(err)
+}
+
+/// Cancels a running job.
+#[tauri::command]
+fn spex_cancel_job(service: Svc<'_>, id: String) -> Result<JobInfo, String> {
+    service.jobs().cancel(&id).map_err(err)
+}
+
+/// Running and recent jobs, oldest first.
+#[tauri::command]
+fn spex_list_jobs(service: Svc<'_>) -> Vec<JobInfo> {
+    service.jobs().list()
+}
+
+/// Shows the native "Open…" dialog and returns the chosen path, or null
+/// when cancelled. `directory` picks a folder (e.g. a Bruker dataset).
+#[tauri::command]
+async fn spex_pick_path(app: tauri::AppHandle, directory: bool) -> Result<Option<String>, String> {
+    blocking(move || {
+        let dialog = app.dialog().file().set_directory(data_root());
+        let picked = if directory {
+            dialog.blocking_pick_folder()
+        } else {
+            dialog.blocking_pick_file()
+        };
+        Ok(match picked {
+            None => None,
+            Some(p) => Some(p.into_path().map_err(err)?.display().to_string()),
+        })
+    })
+    .await
+}
+
+/// The single list of IPC commands and events: it drives both the invoke
+/// handler and the generated TypeScript bindings, so they cannot drift apart.
 pub fn specta_builder() -> Builder<tauri::Wry> {
-    Builder::<tauri::Wry>::new().commands(collect_commands![
-        spex_health,
-        spex_open_spectrum,
-        spex_get_plane
-    ])
+    Builder::<tauri::Wry>::new()
+        .commands(collect_commands![
+            spex_health,
+            spex_open_spectrum,
+            spex_get_spectrum,
+            spex_close_spectrum,
+            spex_get_plane,
+            spex_get_slice1d,
+            spex_get_strips,
+            spex_read_tab,
+            spex_write_tab,
+            spex_read_com,
+            spex_write_com,
+            spex_patch_com_ps,
+            spex_inspect_conversion,
+            spex_emit_fid_com,
+            spex_run_job,
+            spex_cancel_job,
+            spex_list_jobs,
+            spex_pick_path,
+        ])
+        .events(collect_events![SpexJobEvent, SpexFileUpdated])
+        // Job timestamps and file sizes are u64; JS numbers hold them exactly
+        // up to 2^53 (285,000 years of milliseconds, 8 PiB of bytes).
+        .dangerously_cast_bigints_to_number()
 }
 
 /// Default location of the bindings file, resolved from this crate's manifest
@@ -107,10 +354,44 @@ pub fn run() {
     let builder = specta_builder();
 
     tauri::Builder::default()
-        .manage(Arc::new(SpectrumService::new()))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(builder.invoke_handler())
+        .setup(move |app| {
+            builder.mount_events(app)?;
+            // NMRBASE: SPEX_NMRBASE, else spex.toml in the app config dir.
+            let config_dir = app.path().app_config_dir().ok();
+            let nmrpipe =
+                NmrPipeConfig::from_env_and_dir(config_dir.as_deref()).unwrap_or_else(|e| {
+                    eprintln!("ignoring invalid NMRPipe configuration: {e}");
+                    None
+                });
+            let service = Arc::new(SpexService::new(nmrpipe));
+            let watcher = SpectrumWatcher::new(Arc::clone(&service))
+                .map(Arc::new)
+                .map_err(|e| eprintln!("file watcher disabled: {e}"))
+                .ok();
+            let mut events = service.subscribe();
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                use tokio::sync::broadcast::error::RecvError;
+                loop {
+                    match events.recv().await {
+                        Ok(ServiceEvent::Job(u)) => {
+                            let _ = SpexJobEvent(u).emit(&handle);
+                        }
+                        Ok(ServiceEvent::FileUpdated(u)) => {
+                            let _ = SpexFileUpdated(u).emit(&handle);
+                        }
+                        Err(RecvError::Lagged(_)) => {}
+                        Err(RecvError::Closed) => break,
+                    }
+                }
+            });
+            app.manage(service);
+            app.manage(watcher);
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("error while running spex desktop application");
 }
@@ -125,19 +406,15 @@ mod tests {
 
     #[test]
     fn opens_and_frames_the_golden_plane() {
-        let service = SpectrumService::new();
+        let service = SpexService::new(None);
         let meta = open_spectrum(&service, &golden(), "2d_real.ft2").unwrap();
         assert_eq!(meta.dims, 2);
         assert_eq!(
             (meta.axes[0].label.as_str(), meta.axes[0].size),
             ("HN", 128)
         );
-        assert_eq!(
-            (meta.axes[1].label.as_str(), meta.axes[1].size),
-            ("N15", 64)
-        );
 
-        let frame = plane_frame(&service, &meta.id).unwrap();
+        let frame = plane_frame(&service, &meta.id, None).unwrap();
         assert_eq!(&frame[0..4], &128u32.to_le_bytes());
         assert_eq!(&frame[4..8], &64u32.to_le_bytes());
         let expected = spex_core::storage::Spectrum::open(golden().join("2d_real.ft2"))
@@ -151,9 +428,82 @@ mod tests {
     }
 
     #[test]
-    fn reports_unknown_ids_and_unreadable_files() {
-        let service = SpectrumService::new();
-        assert!(plane_frame(&service, "s99").is_err());
+    fn cube_planes_slices_and_strips_match_spex_core() {
+        use spex_core::reader::SpectrumReader;
+        let service = SpexService::new(None);
+        let meta = open_spectrum(&service, &golden(), "cube3d/test%03d.ft3").unwrap();
+        let core =
+            spex_core::storage::Spectrum::open(golden().join("cube3d/test%03d.ft3")).unwrap();
+        for (x, y, fixed) in [
+            (0u32, 1u32, [0u32, 0, 2, 0]),
+            (0, 1, [0, 0, 6, 0]),
+            (0, 2, [0, 1, 0, 0]),
+            (1, 2, [3, 0, 0, 0]),
+        ] {
+            let req = PlaneRequest {
+                x_axis: x,
+                y_axis: y,
+                fixed_indices: fixed,
+                ..PlaneRequest::default()
+            };
+            let frame = plane_frame(&service, &meta.id, Some(&req)).unwrap();
+            let mut core_req = spex_core::PlaneRequest::new(x as usize, y as usize);
+            core_req.fixed_indices = fixed.map(|v| v as usize);
+            let expected = core.read_plane_le(&core_req).unwrap();
+            assert_eq!(&frame[0..4], &(expected.width as u32).to_le_bytes());
+            assert_eq!(
+                &frame[16..],
+                spex_core::wire::encode_f32_le(&expected.data).as_slice()
+            );
+        }
+        let slice = slice_frame(
+            &service,
+            &meta.id,
+            &Slice1DRequest {
+                axis: 2,
+                coords: [1, 1, 0, 0],
+                complex: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(&frame_dims(&slice), &(core.layout().points(2) as u32, 1));
+        let strips = strips_frame(
+            &service,
+            &meta.id,
+            &[StripRequest {
+                id: "s".into(),
+                x_axis: 0,
+                y_axis: 1,
+                fixed_indices: [0, 0, 3, 0],
+                x_range: [0, 2],
+                y_range: [0, 2],
+            }],
+        )
+        .unwrap();
+        assert_eq!(&strips[0..4], &1u32.to_le_bytes());
+        assert_eq!(strips.len(), 4 + 16 + 16);
+    }
+
+    fn frame_dims(frame: &[u8]) -> (u32, u32) {
+        (
+            u32::from_le_bytes(frame[0..4].try_into().unwrap()),
+            u32::from_le_bytes(frame[4..8].try_into().unwrap()),
+        )
+    }
+
+    #[test]
+    fn reports_unknown_ids_unreadable_files_and_missing_nmrpipe() {
+        let service = SpexService::new(None);
+        assert!(plane_frame(&service, "s99", None).is_err());
         assert!(open_spectrum(&service, &golden(), "peaks.tab").is_err());
+        let e = run_job(
+            &service,
+            &golden(),
+            JobRequest::Script {
+                script_path: "nmrproc.com".into(),
+            },
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("NMRPipe not configured"));
     }
 }

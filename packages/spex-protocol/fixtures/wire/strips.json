@@ -1,0 +1,6 @@
+{
+  "strips": [
+    { "width": 2, "height": 2, "noise_mad": 0.25, "values": [1.0, 2.0, 3.0, 4.0] },
+    { "width": 3, "height": 1, "noise_mad": 1.5, "values": [-1.0, 0.5, 1000000.0] }
+  ]
+}

@@ -11,7 +11,10 @@
 use std::fs;
 use std::path::PathBuf;
 
-use spex_core::wire::{PlaneFrameHeader, encode_f32_le, encode_plane_frame};
+use spex_core::wire::{
+    FLAG_COMPLEX_INTERLEAVED, PlaneFrameHeader, StripFrameHeader, encode_f32_le,
+    encode_plane_frame, encode_strip_batch,
+};
 
 const WIDTH: u32 = 4;
 const HEIGHT: u32 = 3;
@@ -46,6 +49,39 @@ fn manifest() -> String {
     )
 }
 
+/// A complex 1D slice of 3 points, interleaved re/im.
+const SLICE_POINTS: u32 = 3;
+const SLICE_NOISE_MAD: f32 = 0.5;
+const SLICE_VALUES: [f32; 6] = [1.0, -1.0, 2.5, 0.0, -3.25, 1e-3];
+
+/// Two strips: 2x2 and 3x1.
+const STRIPS: [(u32, u32, f32, &[f32]); 2] = [
+    (2, 2, 0.25, &[1.0, 2.0, 3.0, 4.0]),
+    (3, 1, 1.5, &[-1.0, 0.5, 1e6]),
+];
+
+fn slice_manifest() -> String {
+    let values: Vec<String> = SLICE_VALUES.iter().map(|v| format!("{v:?}")).collect();
+    format!(
+        "{{\n  \"width\": {SLICE_POINTS},\n  \"height\": 1,\n  \"noise_mad\": {SLICE_NOISE_MAD},\n  \"flags\": {FLAG_COMPLEX_INTERLEAVED},\n  \"values\": [{}]\n}}\n",
+        values.join(", ")
+    )
+}
+
+fn strips_manifest() -> String {
+    let strips: Vec<String> = STRIPS
+        .iter()
+        .map(|(w, h, n, v)| {
+            let values: Vec<String> = v.iter().map(|x| format!("{x:?}")).collect();
+            format!(
+                "    {{ \"width\": {w}, \"height\": {h}, \"noise_mad\": {n}, \"values\": [{}] }}",
+                values.join(", ")
+            )
+        })
+        .collect();
+    format!("{{\n  \"strips\": [\n{}\n  ]\n}}\n", strips.join(",\n"))
+}
+
 fn expected_files() -> Vec<(&'static str, Vec<u8>)> {
     let values: Vec<f32> = BITS.iter().map(|b| f32::from_bits(*b)).collect();
     let header = PlaneFrameHeader {
@@ -60,6 +96,36 @@ fn expected_files() -> Vec<(&'static str, Vec<u8>)> {
         (
             "plane.tauri.bin",
             encode_plane_frame(&header, &values).expect("header matches payload"),
+        ),
+        ("slice.json", slice_manifest().into_bytes()),
+        ("slice.http.bin", encode_f32_le(&SLICE_VALUES)),
+        (
+            "slice.tauri.bin",
+            encode_plane_frame(
+                &PlaneFrameHeader {
+                    width: SLICE_POINTS,
+                    height: 1,
+                    noise_mad: SLICE_NOISE_MAD,
+                    flags: FLAG_COMPLEX_INTERLEAVED,
+                },
+                &SLICE_VALUES,
+            )
+            .expect("header matches payload"),
+        ),
+        ("strips.json", strips_manifest().into_bytes()),
+        (
+            "strips.bin",
+            encode_strip_batch(STRIPS.iter().map(|(width, height, noise_mad, v)| {
+                (
+                    StripFrameHeader {
+                        width: *width,
+                        height: *height,
+                        noise_mad: *noise_mad,
+                    },
+                    *v,
+                )
+            }))
+            .expect("headers match payloads"),
         ),
     ]
 }

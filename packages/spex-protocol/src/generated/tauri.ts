@@ -8,15 +8,58 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	spexHealth: (options?: InvokeOptions) => __TAURI_INVOKE<HealthResponse>("spex_health", undefined, options),
 	/**
-	 * Opens an NMRPipe file. Relative paths resolve against `SPEX_DATA_ROOT`,
-	 * or the current directory when it is unset.
+	 * Opens an NMRPipe file or `%03d` template. Relative paths resolve
+	 * against `SPEX_DATA_ROOT`, or the current directory when it is unset.
 	 */
-	spexOpenSpectrum: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<SpectrumMetadata>("spex_open_spectrum", { path }, options),
+	spexOpenSpectrum: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<SpectrumMetadata_Serialize>("spex_open_spectrum", { path }, options),
+	/** Metadata of an open spectrum. */
+	spexGetSpectrum: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<SpectrumMetadata_Serialize>("spex_get_spectrum", { id }, options),
+	/** Closes an open spectrum. */
+	spexCloseSpectrum: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("spex_close_spectrum", { id }, options),
 	/**
-	 * Returns the 2D plane of an open spectrum as a binary frame: the 16-byte
-	 * header from `SYSTEM_ARCHITECTURE.md` §3.1, then little-endian `f32` values.
+	 * Returns a plane of an open spectrum as a binary frame: the 16-byte
+	 * header from `SYSTEM_ARCHITECTURE.md` §3.1, then little-endian `f32`
+	 * values. Without `req`: the real XY plane at the first Z/A point.
 	 */
-	spexGetPlane: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<unknown>("spex_get_plane", { id }, options),
+	spexGetPlane: (id: string, req: PlaneRequest_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<unknown>("spex_get_plane", { id, req }, options),
+	/**
+	 * Returns a 1D slice as a §3.1 binary frame with `height = 1`; complex
+	 * slices set flag bit 0 and interleave real and imaginary values.
+	 */
+	spexGetSlice1d: (id: string, req: Slice1DRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<unknown>("spex_get_slice1d", { id, req }, options),
+	/** Returns strips as one §3.2 batch frame, in request order. */
+	spexGetStrips: (id: string, reqs: StripRequest_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<unknown>("spex_get_strips", { id, reqs }, options),
+	/** Reads a GDB `.tab` table. */
+	spexReadTab: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<GdbTableDoc_Serialize>("spex_read_tab", { path }, options),
+	/** Writes a GDB `.tab` table (staged, then renamed). */
+	spexWriteTab: (path: string, table: GdbTableDoc_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<GdbTableDoc_Serialize>("spex_write_tab", { path, table }, options),
+	/** Reads a `.com` script and its `PS` stages. */
+	spexReadCom: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<ComScriptDoc_Serialize>("spex_read_com", { path }, options),
+	/** Writes a `.com` script (staged, then renamed). */
+	spexWriteCom: (path: string, text: string, options?: InvokeOptions) => __TAURI_INVOKE<ComScriptDoc_Serialize>("spex_write_com", { path, text }, options),
+	/** Sets `PS -p0/-p1` on every stage acting on `req.dim`. */
+	spexPatchComPs: (req: PatchPsRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PatchPsResponse>("spex_patch_com_ps", { req }, options),
+	/** Parses a spectrometer directory into an editable conversion spec. */
+	spexInspectConversion: (dir: string, options?: InvokeOptions) => __TAURI_INVOKE<ConversionSpec_Serialize>("spex_inspect_conversion", { dir }, options),
+	/** Renders `fid.com` for a conversion spec. */
+	spexEmitFidCom: (spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<FidComText>("spex_emit_fid_com", { spec }, options),
+	/** Starts a `.com` job; progress arrives as `spexJobEvent` events. */
+	spexRunJob: (req: JobRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobInfo_Serialize>("spex_run_job", { req }, options),
+	/** Cancels a running job. */
+	spexCancelJob: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<JobInfo_Serialize>("spex_cancel_job", { id }, options),
+	/** Running and recent jobs, oldest first. */
+	spexListJobs: (options?: InvokeOptions) => __TAURI_INVOKE<JobInfo_Serialize[]>("spex_list_jobs", undefined, options),
+	/**
+	 * Shows the native "Open…" dialog and returns the chosen path, or null
+	 * when cancelled. `directory` picks a folder (e.g. a Bruker dataset).
+	 */
+	spexPickPath: (directory: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("spex_pick_path", { directory }, options),
+};
+
+/** Events */
+export const events = {
+	spexFileUpdated: makeEvent<SpexFileUpdated, SpexFileUpdated>("spex-file-updated"),
+	spexJobEvent: makeEvent<SpexJobEvent, SpexJobEvent>("spex-job-event"),
 };
 
 /** Built-in Tauri events */
@@ -56,11 +99,14 @@ export const tauriEvents = {
 };
 
 /* Types */
+/**  Whether an axis holds frequency-domain (FT'd) or time-domain data. */
+export type AxisDomain = "freq" | "time";
+
 /**  Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
 export type AxisMetadata = {
 	/**  Nucleus label, e.g. `HN`. */
 	label: string,
-	/**  Points along the axis. */
+	/**  Points along the axis (complex points when `complex`). */
 	size: number,
 	/**  Sweep width (Hz). */
 	swHz: number | null,
@@ -68,6 +114,210 @@ export type AxisMetadata = {
 	origHz: number | null,
 	/**  Observe frequency (MHz). */
 	obsMhz: number | null,
+	/**  True when the axis stores real and imaginary parts. */
+	complex: boolean,
+	/**  Frequency or time domain (`NDFTFLAG`). */
+	domain: AxisDomain,
+};
+
+/**  `bruk2pipe` options. */
+export type BrukerOptions = BrukerOptions_Serialize | BrukerOptions_Deserialize;
+
+/**  `bruk2pipe` options. */
+export type BrukerOptions_Deserialize = {
+	bigEndian: boolean,
+	digitalFilter?: DigitalFilter | null,
+	float64: boolean,
+};
+
+/**  `bruk2pipe` options. */
+export type BrukerOptions_Serialize = {
+	bigEndian: boolean,
+	digitalFilter: DigitalFilter | null,
+	float64: boolean,
+};
+
+/**  A `.com` script and its `PS` stages. */
+export type ComScriptDoc = ComScriptDoc_Serialize | ComScriptDoc_Deserialize;
+
+/**  A `.com` script and its `PS` stages. */
+export type ComScriptDoc_Deserialize = {
+	text: string,
+	/**  Every `nmrPipe -fn PS` stage, in script order. */
+	psStages: PsStage_Deserialize[],
+};
+
+/**  A `.com` script and its `PS` stages. */
+export type ComScriptDoc_Serialize = {
+	text: string,
+	/**  Every `nmrPipe -fn PS` stage, in script order. */
+	psStages: PsStage_Serialize[],
+};
+
+/**  `-aq2D` keyword. */
+export type ConversionAq2D = "Complex" | "States" | "Real" | "TPPI" | "Magnitude";
+
+/**  NMRPipe acquisition mode keyword of one axis (`-xMODE` ...). */
+export type ConversionAxisMode = "DQD" | "Complex" | "Real" | "TPPI" | "States" | "States-TPPI" | "Echo-AntiEcho" | "Rance-Kay" | "Sequential";
+
+/**  Conversion parameters of one axis. */
+export type ConversionDim = {
+	/**  `-xN`: total stored points (real + imaginary). */
+	n: number,
+	/**  `-xT`: valid time-domain points. */
+	t: number,
+	mode: ConversionAxisMode,
+	swHz: number | null,
+	obsMhz: number | null,
+	carPpm: number | null,
+	label: string,
+};
+
+/**  Vendor-specific options, tagged by `vendor`. */
+export type ConversionOptions = ConversionOptions_Serialize | ConversionOptions_Deserialize;
+
+/**  Vendor-specific options, tagged by `vendor`. */
+export type ConversionOptions_Deserialize = {
+	vendor: "bruker",
+} & BrukerOptions_Deserialize | {
+	vendor: "varian",
+} & VarianOptions | {
+	vendor: "delta",
+} & DeltaOptions;
+
+/**  Vendor-specific options, tagged by `vendor`. */
+export type ConversionOptions_Serialize = {
+	vendor: "bruker",
+} & BrukerOptions_Serialize | {
+	vendor: "varian",
+} & VarianOptions | {
+	vendor: "delta",
+} & DeltaOptions;
+
+/**  Everything needed to render a deterministic `fid.com`. */
+export type ConversionSpec = ConversionSpec_Serialize | ConversionSpec_Deserialize;
+
+/**  Everything needed to render a deterministic `fid.com`. */
+export type ConversionSpec_Deserialize = {
+	vendor: ConversionVendor,
+	/**  Input path as written in the script (relative to the data directory). */
+	input: string,
+	/**  Output path or `%03d` template, relative to the data directory. */
+	output: string,
+	/**  Axes in X, Y, Z, A order. */
+	dims: ConversionDim[],
+	aq2d: ConversionAq2D,
+	options: ConversionOptions_Deserialize,
+	/**  NUS schedule; NUS data is converted unexpanded. */
+	nus?: NusSchedule | null,
+	/**  Notes about defaults or fallbacks the parser applied. */
+	notes: string[],
+};
+
+/**  Everything needed to render a deterministic `fid.com`. */
+export type ConversionSpec_Serialize = {
+	vendor: ConversionVendor,
+	/**  Input path as written in the script (relative to the data directory). */
+	input: string,
+	/**  Output path or `%03d` template, relative to the data directory. */
+	output: string,
+	/**  Axes in X, Y, Z, A order. */
+	dims: ConversionDim[],
+	aq2d: ConversionAq2D,
+	options: ConversionOptions_Serialize,
+	/**  NUS schedule; NUS data is converted unexpanded. */
+	nus: NusSchedule | null,
+	/**  Notes about defaults or fallbacks the parser applied. */
+	notes: string[],
+};
+
+/**  Spectrometer vendor; selects `bruk2pipe`, `var2pipe` or `delta2pipe`. */
+export type ConversionVendor = "bruker" | "varian" | "delta";
+
+/**  Cached data range from the header (`FDMIN`/`FDMAX`). */
+export type DataRange = {
+	min: number | null,
+	max: number | null,
+};
+
+/**  `delta2pipe` options. */
+export type DeltaOptions = {
+	digitalFilter: boolean,
+};
+
+/**  One changed line (1-based). */
+export type DiffLine = {
+	line: number,
+	old: string,
+	new: string,
+};
+
+/**  Bruker digital-filter parameters, as their `acqus` text. */
+export type DigitalFilter = {
+	decim: string,
+	dspfvs: string,
+	grpdly: string,
+};
+
+/**  A rendered `fid.com`. */
+export type FidComText = {
+	text: string,
+};
+
+/**
+ *  A file was replaced (by a job's atomic swap, or an external edit). Open
+ *  spectra under `path` were reloaded under the same ids; clients refetch
+ *  their metadata and data.
+ */
+export type FileUpdated = {
+	/**
+	 *  The replaced file, or directory for a `%03d` series. Adapters may
+	 *  rewrite it for display.
+	 */
+	path: string,
+	mtimeMs: number,
+	byteLen: number,
+	/**  Open spectra that now read the new data. */
+	spectrumIds: string[],
+};
+
+/**
+ *  One table cell. Numbers are typed by their column's `FORMAT` (`%d`
+ *  columns take integers, `%f`/`%e`/`%g` columns any number).
+ */
+export type GdbCell = number | number | null | string | 
+/**  The `None` placeholder. */
+null;
+
+/**  An NMRPipe GDB table (`NMRPIPE_FORMAT_SPEC.md` §5) as JSON. */
+export type GdbTableDoc = GdbTableDoc_Serialize | GdbTableDoc_Deserialize;
+
+/**  An NMRPipe GDB table (`NMRPIPE_FORMAT_SPEC.md` §5) as JSON. */
+export type GdbTableDoc_Deserialize = {
+	/**  `REMARK` lines, verbatim. */
+	remarks?: string[],
+	/**  `DATA` lines, verbatim. */
+	data?: string[],
+	/**  Column names (`VARS`). */
+	vars: string[],
+	/**  printf formats (`FORMAT`), one per column. */
+	formats: string[],
+	/**  Typed rows, one cell per column. */
+	rows: GdbCell[][],
+};
+
+/**  An NMRPipe GDB table (`NMRPIPE_FORMAT_SPEC.md` §5) as JSON. */
+export type GdbTableDoc_Serialize = {
+	/**  `REMARK` lines, verbatim. */
+	remarks: string[],
+	/**  `DATA` lines, verbatim. */
+	data: string[],
+	/**  Column names (`VARS`). */
+	vars: string[],
+	/**  printf formats (`FORMAT`), one per column. */
+	formats: string[],
+	/**  Typed rows, one cell per column. */
+	rows: GdbCell[][],
 };
 
 /**  Liveness report, identical from both backends. */
@@ -78,16 +328,320 @@ export type HealthResponse = {
 	version: string,
 };
 
+/**
+ *  One step in a job's life. `started` comes first; exactly one of
+ *  `finished`, `failed` or `cancelled` comes last.
+ */
+export type JobEvent = { kind: "started" } | { kind: "log"; stream: LogStream; line: string } | 
+/**
+ *  The script ran to completion. Outputs are committed only when
+ *  `exitCode` is 0.
+ */
+{ kind: "finished"; exitCode: number } | 
+/**  spex could not run or commit the script, or it was killed. */
+{ kind: "failed"; message: string } | { kind: "cancelled" };
+
+/**  A running or recent job. */
+export type JobInfo = JobInfo_Serialize | JobInfo_Deserialize;
+
+/**  A running or recent job. */
+export type JobInfo_Deserialize = {
+	id: string,
+	state: JobState,
+	/**  The script file, for script-file jobs. */
+	scriptPath?: string | null,
+	cwd: string,
+	/**  Paths the job replaces when it succeeds. */
+	outputs: string[],
+	startedMs: number,
+	finishedMs?: number | null,
+	exitCode?: number | null,
+	/**  Failure reason, or the stderr tail of a non-zero exit. */
+	message?: string | null,
+};
+
+/**  A running or recent job. */
+export type JobInfo_Serialize = {
+	id: string,
+	state: JobState,
+	/**  The script file, for script-file jobs. */
+	scriptPath: string | null,
+	cwd: string,
+	/**  Paths the job replaces when it succeeds. */
+	outputs: string[],
+	startedMs: number,
+	finishedMs: number | null,
+	exitCode: number | null,
+	/**  Failure reason, or the stderr tail of a non-zero exit. */
+	message: string | null,
+};
+
+/**
+ *  What to run: a script file (its directory is the working directory), or
+ *  script text run in `cwd`.
+ */
+export type JobRequest = ({ scriptPath: string }) & { cwd?: never; text?: never } | ({ text: string; cwd: string }) & { scriptPath?: never };
+
+/**  Where a job is in its life. */
+export type JobState = "running" | 
+/**  Ran to completion; see `exitCode`. */
+"finished" | "failed" | "cancelled";
+
+/**  A [`JobEvent`] of one job. */
+export type JobUpdate = {
+	jobId: string,
+	event: JobEvent,
+};
+
+/**  Which stream a log line came from. */
+export type LogStream = "stdout" | "stderr";
+
+/**  A non-uniform sampling schedule: one row per sampled increment. */
+export type NusSchedule = {
+	rows: number[][],
+};
+
+/**  Sets `PS -p0/-p1` on every stage acting on `dim`. */
+export type PatchPsRequest = PatchPsRequest_Serialize | PatchPsRequest_Deserialize;
+
+/**  Sets `PS -p0/-p1` on every stage acting on `dim`. */
+export type PatchPsRequest_Deserialize = {
+	/**  The script file. */
+	path: string,
+	/**  Zero-order phase (degrees). */
+	p0: number | null,
+	/**  First-order phase (degrees). */
+	p1: number | null,
+	/**  Original dimension (0 = direct/X). */
+	dim: number,
+	/**  Patch this text (e.g. an unsaved editor buffer) instead of the file. */
+	text?: string | null,
+	/**  Also write the result to `path` (staged and renamed). */
+	write?: boolean,
+};
+
+/**  Sets `PS -p0/-p1` on every stage acting on `dim`. */
+export type PatchPsRequest_Serialize = {
+	/**  The script file. */
+	path: string,
+	/**  Zero-order phase (degrees). */
+	p0: number | null,
+	/**  First-order phase (degrees). */
+	p1: number | null,
+	/**  Original dimension (0 = direct/X). */
+	dim: number,
+	/**  Patch this text (e.g. an unsaved editor buffer) instead of the file. */
+	text: string | null,
+	/**  Also write the result to `path` (staged and renamed). */
+	write: boolean,
+};
+
+/**  The patched script and what changed. */
+export type PatchPsResponse = {
+	text: string,
+	/**  Changed lines; patching never adds or removes lines. */
+	diff: DiffLine[],
+	/**  Number of `PS` stages patched. */
+	stagesPatched: number,
+};
+
+/**  Which part of complex data a plane returns. */
+export type PlaneComponent = 
+/**  The real part on every axis. */
+"real" | 
+/**  The imaginary part along the plane's X axis. */
+"imag" | 
+/**  `sqrt(re^2 + im^2)` along the plane's X axis. */
+"magnitude";
+
+/**  A cropped region, in points: half-open ranges along the plane's X and Y. */
+export type PlaneRegion = {
+	x: [number, number],
+	y: [number, number],
+};
+
+/**
+ *  A request for one 2D plane (`spex_core::reader::PlaneRequest`).
+ *  Axis numbers are physical: 0 = X, 1 = Y, 2 = Z, 3 = A.
+ */
+export type PlaneRequest = PlaneRequest_Serialize | PlaneRequest_Deserialize;
+
+/**
+ *  A request for one 2D plane (`spex_core::reader::PlaneRequest`).
+ *  Axis numbers are physical: 0 = X, 1 = Y, 2 = Z, 3 = A.
+ */
+export type PlaneRequest_Deserialize = {
+	/**  Physical axis shown horizontally. */
+	xAxis: number,
+	/**  Physical axis shown vertically. */
+	yAxis: number,
+	/**
+	 *  Point index on every axis that is not shown (entries for the shown
+	 *  axes and for missing dimensions are ignored).
+	 */
+	fixedIndices?: [number, number, number, number],
+	component?: PlaneComponent,
+	region?: PlaneRegion | null,
+};
+
+/**
+ *  A request for one 2D plane (`spex_core::reader::PlaneRequest`).
+ *  Axis numbers are physical: 0 = X, 1 = Y, 2 = Z, 3 = A.
+ */
+export type PlaneRequest_Serialize = {
+	/**  Physical axis shown horizontally. */
+	xAxis: number,
+	/**  Physical axis shown vertically. */
+	yAxis: number,
+	/**
+	 *  Point index on every axis that is not shown (entries for the shown
+	 *  axes and for missing dimensions are ignored).
+	 */
+	fixedIndices: [number, number, number, number],
+	component: PlaneComponent,
+	region: PlaneRegion | null,
+};
+
+/**  One `PS` stage of a script. */
+export type PsStage = PsStage_Serialize | PsStage_Deserialize;
+
+/**  One `PS` stage of a script. */
+export type PsStage_Deserialize = {
+	/**
+	 *  Original dimension the stage acts on (0 = direct/X, 1 = Y, ...),
+	 *  following `TP`/`ZTP`/`ATP` transposes.
+	 */
+	dim: number,
+	p0?: number | null,
+	p1?: number | null,
+};
+
+/**  One `PS` stage of a script. */
+export type PsStage_Serialize = {
+	/**
+	 *  Original dimension the stage acts on (0 = direct/X, 1 = Y, ...),
+	 *  following `TP`/`ZTP`/`ATP` transposes.
+	 */
+	dim: number,
+	p0: number | null,
+	p1: number | null,
+};
+
+/**  A request for one 1D vector. */
+export type Slice1DRequest = Slice1DRequest_Serialize | Slice1DRequest_Deserialize;
+
+/**  A request for one 1D vector. */
+export type Slice1DRequest_Deserialize = {
+	/**  Physical axis the vector runs along. */
+	axis: number,
+	/**  Point index on X, Y, Z, A (the entry for `axis` is ignored). */
+	coords?: [number, number, number, number],
+	/**  Also return the imaginary part when the axis is complex. */
+	complex?: boolean,
+};
+
+/**  A request for one 1D vector. */
+export type Slice1DRequest_Serialize = {
+	/**  Physical axis the vector runs along. */
+	axis: number,
+	/**  Point index on X, Y, Z, A (the entry for `axis` is ignored). */
+	coords: [number, number, number, number],
+	/**  Also return the imaginary part when the axis is complex. */
+	complex: boolean,
+};
+
 /**  An open spectrum. */
-export type SpectrumMetadata = {
+export type SpectrumMetadata = SpectrumMetadata_Serialize | SpectrumMetadata_Deserialize;
+
+/**  An open spectrum. */
+export type SpectrumMetadata_Deserialize = {
 	/**  Session-scoped id used by the other spectrum routes. */
 	id: string,
-	/**  Path as the client should display it. */
+	/**  Path as the client should display it (a template for multi-file sets). */
 	path: string,
 	/**  Number of dimensions. */
 	dims: number,
-	/**  Physical axes in storage order: X first, then Y. */
+	/**  Physical axes in storage order: X, Y, Z, A (`dims` entries). */
 	axes: AxisMetadata[],
+	/**
+	 *  File name template (e.g. `test%03d.ft3`) of a multi-file set; null
+	 *  for single files.
+	 */
+	fileTemplate?: string | null,
+	/**  `FDMIN`/`FDMAX`, when `FDSCALEFLAG` marks them valid. */
+	dataRange?: DataRange | null,
+	/**
+	 *  Scaled MAD noise of the first plane (or of the 1D vector), computed
+	 *  on first request and cached per file version.
+	 */
+	noiseMad?: number | null,
+};
+
+/**  An open spectrum. */
+export type SpectrumMetadata_Serialize = {
+	/**  Session-scoped id used by the other spectrum routes. */
+	id: string,
+	/**  Path as the client should display it (a template for multi-file sets). */
+	path: string,
+	/**  Number of dimensions. */
+	dims: number,
+	/**  Physical axes in storage order: X, Y, Z, A (`dims` entries). */
+	axes: AxisMetadata[],
+	/**
+	 *  File name template (e.g. `test%03d.ft3`) of a multi-file set; null
+	 *  for single files.
+	 */
+	fileTemplate: string | null,
+	/**  `FDMIN`/`FDMAX`, when `FDSCALEFLAG` marks them valid. */
+	dataRange: DataRange | null,
+	/**
+	 *  Scaled MAD noise of the first plane (or of the 1D vector), computed
+	 *  on first request and cached per file version.
+	 */
+	noiseMad: number | null,
+};
+
+/**
+ *  A file was replaced and open spectra reloaded (the server's
+ *  `{"type":"fileUpdated"}` messages).
+ */
+export type SpexFileUpdated = FileUpdated;
+
+/**  A job's progress (the `{"type":"job"}` messages of the server's `/ws`). */
+export type SpexJobEvent = JobUpdate;
+
+/**  A request for one cropped real strip (`spex_core::reader::StripRequest`). */
+export type StripRequest = StripRequest_Serialize | StripRequest_Deserialize;
+
+/**  A request for one cropped real strip (`spex_core::reader::StripRequest`). */
+export type StripRequest_Deserialize = {
+	/**  Caller's label; strips come back in request order. */
+	id: string,
+	xAxis: number,
+	yAxis: number,
+	fixedIndices?: [number, number, number, number],
+	/**  Half-open point range along `x_axis`. */
+	xRange: [number, number],
+	/**  Half-open point range along `y_axis`. */
+	yRange: [number, number],
+};
+
+/**  A request for one cropped real strip (`spex_core::reader::StripRequest`). */
+export type StripRequest_Serialize = {
+	/**  Caller's label; strips come back in request order. */
+	id: string,
+	xAxis: number,
+	yAxis: number,
+	fixedIndices: [number, number, number, number],
+	/**  Half-open point range along `x_axis`. */
+	xRange: [number, number],
+	/**  Half-open point range along `y_axis`. */
+	yRange: [number, number],
+};
+
+/**  `var2pipe` options. */
+export type VarianOptions = {
+	aqOrder: number,
 };
 
 /* Tauri Specta runtime */
