@@ -29,3 +29,17 @@ export {
   useSpexStore,
   useSpexStoreApi,
 } from "./react";
+export {
+  comPathSet,
+  DEFAULT_PHASE,
+  initialNmrDrawSettings,
+  type NmrDrawSettings,
+  type PhaseAxis,
+  type PhaseSettings,
+  phaseSet,
+  TRIAL_FUNCTIONS,
+  type TrialFunction,
+  type TrialSettings,
+  type TrialStep,
+  trialSet,
+} from "./nmrdraw";

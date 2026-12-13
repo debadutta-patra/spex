@@ -14,10 +14,27 @@ export * from "./keymap";
 export * from "./state";
 export { DevProfiler, type SpexDevStats } from "./dev/DevProfiler";
 export {
+  DEFAULT_COM_SCRIPT,
   type NmrDrawDebugHandle,
   NmrDrawWorkspace,
   type NmrDrawWorkspaceProps,
 } from "./workspaces/nmrdraw/NmrDrawWorkspace";
+export {
+  buildTrialScript,
+  type ComStage,
+  parseComPipelines,
+  psForDim,
+  scriptInput,
+  trialChainFromScript,
+} from "./workspaces/nmrdraw/com-script";
+export { comLanguage } from "./workspaces/nmrdraw/com-language";
+export { MacroEditor, type MacroEditorProps } from "./workspaces/nmrdraw/MacroEditor";
+export { PhasingDrawer, type PhasingDrawerProps } from "./workspaces/nmrdraw/PhasingDrawer";
+export { NmrDrawPane } from "./workspaces/nmrdraw/plane-pane";
+export { LruCache, PLANE_CACHE_SIZE, planeRequest, PlaneStepper } from "./workspaces/nmrdraw/plane-stepper";
+export { psFromPivot, type Slice, SliceOverlay } from "./workspaces/nmrdraw/slice-overlay";
+export { type EditorBridge, type NmrDrawTools } from "./workspaces/nmrdraw/tools";
+export { TRIAL_OUTPUT, TrialPanel, type TrialPanelProps } from "./workspaces/nmrdraw/TrialPanel";
 export { ContourPanel, type ContourPanelProps, formatLevel } from "./workspaces/nmrdraw/ContourPanel";
 export {
   lutByName,
@@ -26,4 +43,5 @@ export {
   PLOT_MARGINS,
   PlaneController,
   type PlaneControllerOptions,
+  sliceAxes,
 } from "./workspaces/nmrdraw/plane-controller";

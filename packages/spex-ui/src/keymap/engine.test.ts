@@ -49,3 +49,37 @@ describe("KeymapEngine", () => {
     expect(CLASSIC_BINDINGS.filter((b) => b.source === "convention")).toEqual([]);
   });
 });
+
+describe("P1-07b bindings", () => {
+  it("steps planes with PageUp/PageDown in both modes (Shift for A)", () => {
+    for (const mode of ["classic", "modern"] as const) {
+      const k = new KeymapEngine(mode);
+      expect(k.resolve({ key: "PageDown" })).toBe("planeNextZ");
+      expect(k.resolve({ key: "PageUp" })).toBe("planePrevZ");
+      expect(k.resolve({ key: "PageDown", shiftKey: true })).toBe("planeNextA");
+      expect(k.resolve({ key: "PageUp", shiftKey: true })).toBe("planePrevA");
+    }
+  });
+
+  it("keeps nmrDraw's own letters for slices, phasing, trial and macro in classic mode", () => {
+    const k = new KeymapEngine("classic");
+    expect(k.resolve({ key: "h" })).toBe("slice1DHorizontal");
+    expect(k.resolve({ key: "v" })).toBe("slice1DVertical");
+    expect(k.resolve({ key: "b" })).toBe("slice1DBoth");
+    expect(k.resolve({ key: "$", shiftKey: true })).toBe("phaseSettings");
+    expect(k.resolve({ key: "p" })).toBe("autoProcess1D");
+    expect(k.resolve({ key: "m" })).toBe("macroEdit");
+    // Plane stepping has no nmrDraw key: it is marked as a spex addition.
+    expect(CLASSIC_BINDINGS.filter((b) => b.action.startsWith("plane")).every((b) => b.source === "spex")).toBe(true);
+  });
+
+  it("offers the same tools in modern mode", () => {
+    const k = new KeymapEngine("modern");
+    expect(k.resolve({ key: "]" })).toBe("planeNextZ");
+    expect(k.resolve({ key: "[" })).toBe("planePrevZ");
+    expect(k.resolve({ key: "p" })).toBe("phaseSettings");
+    expect(k.resolve({ key: "t" })).toBe("autoProcess1D");
+    expect(k.resolve({ key: "M", shiftKey: true })).toBe("macroEdit");
+    expect(k.resolve({ key: "Delete" })).toBe("delete1D");
+  });
+});

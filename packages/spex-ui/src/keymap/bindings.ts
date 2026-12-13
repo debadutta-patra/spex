@@ -17,7 +17,9 @@
 // sensitive ("f" is 2D Full, "F" is 1D Full).
 //
 // Bindings marked `spex` have no nmrDraw equivalent and are spex additions;
-// they use keys nmrDraw leaves unbound.
+// they use keys nmrDraw leaves unbound. Plane stepping is one of them: in
+// nmrDraw the Z and A planes are stepped with the command panel's Z: and A:
+// widgets (`nmrDraw.1`, "THE COMMAND PANEL"), which have no keyboard letter.
 //
 // MODERN bindings follow common viewer conventions (image viewers, plotting
 // libraries, map viewers): Home / f for full view, Backspace or Alt+Left for
@@ -28,8 +30,8 @@
 
 /**
  * Everything a key can ask for. The workspace implements a subset; the
- * others belong to later tickets (P1-07b: slices, phasing, macro editor;
- * Phase 2: peaks) and are reported as "not available yet" when pressed.
+ * others belong to later tickets (Phase 2: peaks, extraction, export) and
+ * are reported as "not available yet" when pressed.
  */
 export type KeyAction =
   // Display
@@ -92,6 +94,10 @@ export type KeyAction =
   | "extract2DVA"
   | "extract2DZA"
   | "drawAllPlanes"
+  | "planeNextZ"
+  | "planePrevZ"
+  | "planeNextA"
+  | "planePrevA"
   // Processing and peaks (later phases)
   | "autoProcess1D"
   | "nmrPipeCommand"
@@ -200,6 +206,11 @@ export const CLASSIC_BINDINGS: readonly KeyBinding[] = [
   // spex additions (nmrDraw has no zoom history or aspect lock key)
   { key: "Backspace", action: "zoomBack", label: "Zoom back (previous view)", source: "spex" },
   { key: "Escape", action: "cancel", label: "Cancel the zoom box", source: "spex" },
+  // spex additions for the command panel's Z: and A: widgets
+  { key: "PageDown", action: "planeNextZ", label: "Next Z plane", source: "spex" },
+  { key: "PageUp", action: "planePrevZ", label: "Previous Z plane", source: "spex" },
+  { key: "Shift+PageDown", action: "planeNextA", label: "Next A plane (4D)", source: "spex" },
+  { key: "Shift+PageUp", action: "planePrevA", label: "Previous A plane (4D)", source: "spex" },
 ];
 
 export const MODERN_BINDINGS: readonly KeyBinding[] = [
@@ -223,6 +234,21 @@ export const MODERN_BINDINGS: readonly KeyBinding[] = [
   { key: "Mod+o", action: "selectFile", label: "Open a file", source: "convention" },
   { key: "r", action: "read", label: "Reload the file", source: "convention" },
   { key: "?", action: "help", label: "Help", source: "convention" },
+  { key: "PageDown", action: "planeNextZ", label: "Next Z plane", source: "convention" },
+  { key: "PageUp", action: "planePrevZ", label: "Previous Z plane", source: "convention" },
+  { key: "]", action: "planeNextZ", label: "Next Z plane", source: "convention" },
+  { key: "[", action: "planePrevZ", label: "Previous Z plane", source: "convention" },
+  { key: "Shift+PageDown", action: "planeNextA", label: "Next A plane (4D)", source: "convention" },
+  { key: "Shift+PageUp", action: "planePrevA", label: "Previous A plane (4D)", source: "convention" },
+  { key: "}", action: "planeNextA", label: "Next A plane (4D)", source: "convention" },
+  { key: "{", action: "planePrevA", label: "Previous A plane (4D)", source: "convention" },
+  { key: "h", action: "slice1DHorizontal", label: "Horizontal slice at the pointer", source: "convention" },
+  { key: "v", action: "slice1DVertical", label: "Vertical slice at the pointer", source: "convention" },
+  { key: "b", action: "slice1DBoth", label: "Both slices at the pointer", source: "convention" },
+  { key: "Delete", action: "delete1D", label: "Remove the slices", source: "convention" },
+  { key: "p", action: "phaseSettings", label: "Phasing", source: "convention" },
+  { key: "t", action: "autoProcess1D", label: "1D trial processing", source: "convention" },
+  { key: "M", action: "macroEdit", label: "Edit the .com script", source: "convention" },
 ];
 
 export const KEYMAPS: Readonly<Record<KeymapMode, readonly KeyBinding[]>> = {
