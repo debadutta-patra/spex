@@ -29,6 +29,8 @@ const SERVER_PORT = 8797;
 const WEB_PORT = 5197;
 const SERVER_URL = `http://127.0.0.1:${SERVER_PORT}`;
 const WEB_URL = `http://127.0.0.1:${WEB_PORT}`;
+/** @spex/canvas engine harness (packages/spex-canvas/harness), for e2e/canvas-engine.spec.ts. */
+const CANVAS_HARNESS_PORT = 5198;
 const root = __dirname;
 
 export default defineConfig({
@@ -84,6 +86,13 @@ export default defineConfig({
       cwd: path.join(root, "apps/web"),
       url: WEB_URL,
       env: { SPEX_SERVER_URL: SERVER_URL },
+      timeout: 120_000,
+      reuseExistingServer: !process.env.CI,
+    },
+    {
+      command: `npx vite packages/spex-canvas/harness --host 127.0.0.1 --port ${CANVAS_HARNESS_PORT} --strictPort`,
+      cwd: root,
+      url: `http://127.0.0.1:${CANVAS_HARNESS_PORT}`,
       timeout: 120_000,
       reuseExistingServer: !process.env.CI,
     },
