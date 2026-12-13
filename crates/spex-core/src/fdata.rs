@@ -3,12 +3,15 @@
 //! Pure byte handling, available without `native-io`.
 //!
 //! Sizes of the physical axes, as checked against 64-bit NMRPipe output
-//! (`tests/data/nmrpipe`): X holds `FDSIZE` points (complex points when X is
-//! complex), Y holds `FDSPECNUM` stored vectors, Z `FDF3SIZE` stored planes
-//! and A `FDF4SIZE` stored cubes. Y, Z and A counts include imaginary vectors
-//! when the axis is complex. `FDF3SIZE`/`FDF4SIZE` give the size of physical
-//! Z/A whatever dimension code is stored there (after `ZTP`, Z holding F2
-//! still reports its size in `FDF3SIZE`).
+//! (`tests/data/nmrpipe`, `NMRPIPE_FORMAT_SPEC.md` §4): X holds `FDSIZE`
+//! points (complex points when X is complex). `FDSPECNUM` counts NMRPipe's
+//! Y vectors: stored rows, except when X is real and Y complex, where one
+//! vector is a real row plus its imaginary row, so Y stores
+//! `2 * FDSPECNUM` rows. Z holds `FDF3SIZE` stored planes and A `FDF4SIZE`
+//! stored cubes, imaginary ones included, whatever the X quadrature.
+//! `FDF3SIZE`/`FDF4SIZE` give the size of physical Z/A whatever dimension
+//! code is stored there (after `ZTP`, Z holding F2 still reports its size
+//! in `FDF3SIZE`).
 
 use crate::CoreError;
 use crate::axis::AxisCalibration;
@@ -127,6 +130,21 @@ pub const fn dim_indices(code: u8) -> Option<DimIndices> {
         }),
         _ => None,
     }
+}
+
+/// Magnitude at and above which `FDMIN`/`FDMAX` are treated as unset.
+/// `bruk2pipe` writes `±1e17` there.
+pub const DATA_RANGE_SENTINEL: f32 = 1e16;
+
+/// How the header's Y size is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeReading {
+    /// NMRPipe's rule: `FDSPECNUM` counts complex Y points when X is real
+    /// and Y complex, stored rows otherwise.
+    Nmrpipe,
+    /// `FDSPECNUM` always counts stored rows (the pre-P1-09 reading). Only
+    /// used as a fallback for files whose size fits this reading alone.
+    StoredRows,
 }
 
 /// Byte order of an NMRPipe file, detected from `FDFLTORDER`.
@@ -271,25 +289,60 @@ impl FdataHeader {
         self.get(FDSIZE) as usize
     }
 
-    /// Number of stored 1D vectors along physical Y (real and imaginary rows
-    /// counted together): `FDSPECNUM`.
+    /// `FDSPECNUM` as stored, truncated: NMRPipe's Y vector count. It
+    /// counts stored rows except when X is real and Y complex; use
+    /// [`Self::stored_size`] for the stored row count.
     pub fn specnum(&self) -> usize {
         self.get(FDSPECNUM) as usize
     }
 
-    /// Stored size of a physical axis: complex points for X, stored vectors
-    /// (real and imaginary counted separately when complex) for Y, Z and A.
-    /// Axes beyond the dimension count have size 1.
+    /// True when the dimension stored on physical `axis` is complex
+    /// (`NDQUADFLAG == 0`). False for axes past the dimension count or with
+    /// an invalid dimension code.
+    pub fn is_complex(&self, axis: PhysicalAxis) -> bool {
+        axis.index() < self.dim_count()
+            && self
+                .dim_code(axis)
+                .ok()
+                .and_then(dim_indices)
+                .is_some_and(|idx| self.get(idx.quad_flag) == 0.0)
+    }
+
+    /// True when `FDSPECNUM` counts complex Y points rather than stored
+    /// rows: X is real and Y complex (`NMRPIPE_FORMAT_SPEC.md` §4).
+    pub fn specnum_counts_y_points(&self) -> bool {
+        self.dim_count() >= 2
+            && !self.is_complex(PhysicalAxis::X)
+            && self.is_complex(PhysicalAxis::Y)
+    }
+
+    /// Stored size of a physical axis by NMRPipe's sizing rule: complex
+    /// points for X, stored vectors (real and imaginary counted separately
+    /// when complex) for Y, Z and A. Axes beyond the dimension count have
+    /// size 1. See [`SizeReading`].
     pub fn stored_size(&self, axis: PhysicalAxis) -> usize {
+        self.stored_size_as(axis, SizeReading::Nmrpipe)
+    }
+
+    /// Stored size of a physical axis under `reading`. The two readings
+    /// differ only for Y when X is real and Y complex.
+    pub fn stored_size_as(&self, axis: PhysicalAxis, reading: SizeReading) -> usize {
         if axis.index() >= self.dim_count() {
             return 1;
         }
-        let raw = match axis {
+        let mut raw = match axis {
             PhysicalAxis::X => self.get(FDSIZE),
             PhysicalAxis::Y => self.get(FDSPECNUM),
             PhysicalAxis::Z => self.get(FDF3SIZE),
             PhysicalAxis::A => self.get(FDF4SIZE),
         };
+        if axis == PhysicalAxis::Y
+            && reading == SizeReading::Nmrpipe
+            && self.specnum_counts_y_points()
+        {
+            // NMRPipe writes 0.5 after `FT -di` of a single stored vector.
+            raw *= 2.0;
+        }
         if raw.is_finite() && raw >= 0.0 {
             raw as usize
         } else {
@@ -312,9 +365,18 @@ impl FdataHeader {
         self.get(FDFILECOUNT).max(0.0) as usize
     }
 
-    /// Cached data range (`FDMIN`, `FDMAX`), if `FDSCALEFLAG` marks it valid.
+    /// Cached data range (`FDMIN`, `FDMAX`), if `FDSCALEFLAG` marks it valid
+    /// and the values are plausible. `None` when `FDMIN > FDMAX`, or either
+    /// value is non-finite or has magnitude of at least
+    /// [`DATA_RANGE_SENTINEL`]: `bruk2pipe` sets the flag but leaves
+    /// `FDMIN = 1e17`, `FDMAX = -1e17` ("not computed").
     pub fn data_range(&self) -> Option<(f32, f32)> {
-        (self.get(FDSCALEFLAG) != 0.0).then(|| (self.get(FDMIN), self.get(FDMAX)))
+        if self.get(FDSCALEFLAG) == 0.0 {
+            return None;
+        }
+        let (lo, hi) = (self.get(FDMIN), self.get(FDMAX));
+        let plausible = |v: f32| v.is_finite() && v.abs() < DATA_RANGE_SENTINEL;
+        (plausible(lo) && plausible(hi) && lo <= hi).then_some((lo, hi))
     }
 
     /// Calibration of a physical axis, looked up by the dimension code stored
@@ -452,15 +514,19 @@ impl FdataHeader {
         self.set_label(axis, &cal.label)
     }
 
-    /// Sets the stored size of a physical axis (see [`Self::stored_size`]).
+    /// Sets the stored size of a physical axis (see [`Self::stored_size`]),
+    /// writing it the way NMRPipe does: for Y with real X and complex Y,
+    /// `FDSPECNUM` gets half the stored row count. Set the quadrature flags
+    /// ([`Self::set_axis`]) first.
     pub fn set_stored_size(&mut self, axis: PhysicalAxis, size: usize) {
-        let index = match axis {
-            PhysicalAxis::X => FDSIZE,
-            PhysicalAxis::Y => FDSPECNUM,
-            PhysicalAxis::Z => FDF3SIZE,
-            PhysicalAxis::A => FDF4SIZE,
+        let (index, value) = match axis {
+            PhysicalAxis::X => (FDSIZE, size as f32),
+            PhysicalAxis::Y if self.specnum_counts_y_points() => (FDSPECNUM, size as f32 / 2.0),
+            PhysicalAxis::Y => (FDSPECNUM, size as f32),
+            PhysicalAxis::Z => (FDF3SIZE, size as f32),
+            PhysicalAxis::A => (FDF4SIZE, size as f32),
         };
-        self.set(index, size as f32);
+        self.set(index, value);
     }
 
     /// The 2,048 header bytes in this header's byte order. A parsed header
@@ -571,13 +637,75 @@ mod tests {
     }
 
     #[test]
-    fn complex_y_counts_point_pairs() {
+    fn complex_y_size_depends_on_x_quadrature() {
+        // Y (F2) complex, X (F1) real: FDSPECNUM 256 counts complex points.
         let mut bytes = transposed_2d(ByteOrder::Little);
-        bytes[56 * 4..56 * 4 + 4].copy_from_slice(&0f32.to_le_bytes()); // F2 complex
+        bytes[56 * 4..56 * 4 + 4].copy_from_slice(&0f32.to_le_bytes());
         let h = FdataHeader::parse(&bytes).unwrap();
+        assert!(h.specnum_counts_y_points());
         let y = h.axis(PhysicalAxis::Y).unwrap();
         assert!(y.complex);
-        assert_eq!(y.size, 128);
+        assert_eq!(y.size, 256);
+        assert_eq!(h.stored_size(PhysicalAxis::Y), 512);
+        assert_eq!(
+            h.stored_size_as(PhysicalAxis::Y, SizeReading::StoredRows),
+            256
+        );
+
+        // X complex too: FDSPECNUM 256 counts stored rows.
+        bytes[55 * 4..55 * 4 + 4].copy_from_slice(&0f32.to_le_bytes());
+        let h = FdataHeader::parse(&bytes).unwrap();
+        assert!(!h.specnum_counts_y_points());
+        assert_eq!(h.axis(PhysicalAxis::Y).unwrap().size, 128);
+        assert_eq!(h.stored_size(PhysicalAxis::Y), 256);
+    }
+
+    #[test]
+    fn set_stored_size_writes_nmrpipes_convention() {
+        let mut h = FdataHeader::new(2).unwrap();
+        h.set(56, 1.0); // F2 (X) real
+        h.set(55, 0.0); // F1 (Y) complex
+        h.set_stored_size(PhysicalAxis::Y, 2);
+        assert_eq!(h.get(FDSPECNUM), 1.0);
+        assert_eq!(h.stored_size(PhysicalAxis::Y), 2);
+        h.set(56, 0.0); // X complex: FDSPECNUM is the row count
+        h.set_stored_size(PhysicalAxis::Y, 2);
+        assert_eq!(h.get(FDSPECNUM), 2.0);
+        // FDF3SIZE counts stored planes whatever X is.
+        let mut h = FdataHeader::new(3).unwrap();
+        h.set(51, 0.0);
+        h.set_stored_size(PhysicalAxis::Z, 4);
+        assert_eq!(
+            (h.get(FDF3SIZE), h.axis(PhysicalAxis::Z).unwrap().size),
+            (4.0, 2)
+        );
+    }
+
+    #[test]
+    fn data_range_ignores_unset_and_implausible_values() {
+        let range = |min: f32, max: f32, flag: f32| {
+            let bytes = header(
+                ByteOrder::Little,
+                &[
+                    (FDDIMCOUNT, 1.0),
+                    (FDMIN, min),
+                    (FDMAX, max),
+                    (FDSCALEFLAG, flag),
+                ],
+                &[],
+            );
+            FdataHeader::parse(&bytes).unwrap().data_range()
+        };
+        assert_eq!(range(-3.5, 120.0, 1.0), Some((-3.5, 120.0)));
+        assert_eq!(range(2.0, 2.0, 1.0), Some((2.0, 2.0)));
+        assert_eq!(range(-3.5, 120.0, 0.0), None);
+        // bruk2pipe: FDSCALEFLAG set, FDMIN = 1e17, FDMAX = -1e17.
+        assert_eq!(range(1e17, -1e17, 1.0), None);
+        assert_eq!(range(-1e17, 1e17, 1.0), None);
+        assert_eq!(range(0.0, 1e16, 1.0), None);
+        assert_eq!(range(5.0, 1.0, 1.0), None);
+        assert_eq!(range(f32::NAN, 1.0, 1.0), None);
+        assert_eq!(range(0.0, f32::INFINITY, 1.0), None);
     }
 
     #[test]
