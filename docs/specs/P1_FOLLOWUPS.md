@@ -82,6 +82,7 @@ The NMRPipe-only Playwright tests are gated on `SPEX_NMRPIPE=1` alone. If `SPEX_
 ### `P1-11`: Bruker 3D `FnMODE=6` (F4)
 
 * **Blocked on a human step:** a real 3D Bruker dataset with `FnMODE=6` in an indirect dimension (an HNCO or HSQC-NOESY-HSQC is fine; truncate the `ser` to a few planes), plus the `fid.com` that NMRPipe's `bruker` / `conv.tcl` GUI writes for it. That GUI needs `nmrWish`, so generate the script once, on a machine where NMRPipe's own GUI runs, outside spex. spex itself never calls it (invariant 1).
+* **Checked and not suitable:** the NMRPipe demo sets `gb3` (2D, `FnMODE=5`) and `cbcaconh` (3D, XWIN-NMR, no `FnMODE`, parameter files describe a pseudo-2D). Both are now conversion fixtures (`bruker_2d_gb3`, `bruker_3d_cbcaconh`), but neither covers `FnMODE=6` in 3D.
 * **Targets:** `crates/spex-conv` (Bruker parser and emitter), `crates/spex-conv/tests/data/bruker_3d_ref/`.
 * **Deliverables:**
   - Add the dataset as `bruker_3d_ref` with the reference script, in the same form as the 2D references.

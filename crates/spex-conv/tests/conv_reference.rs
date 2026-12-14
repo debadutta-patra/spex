@@ -11,6 +11,8 @@ use std::process::{Command, Stdio};
 use spex_conv::parsers::bruker::BrukerDataset;
 use spex_conv::{emit_fid_com, spec_from_path};
 use spex_core::FdataHeader;
+use spex_core::fdata::PhysicalAxis;
+use spex_core::reader::{PlaneRequest, SpectrumReader};
 
 fn data(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -170,6 +172,45 @@ fn bruker_nus_schedule_is_parsed() {
     assert!(emit_fid_com(&spec).starts_with("#!/bin/csh\n\n# NUS: 5 sampled"));
 }
 
+/// NMRPipe demo `gb3` (2D 1H-15N, `FnMODE=5`, TopSpin, `GRPDLY=-1`). Its
+/// `fid.com` was written by `conv.tcl` in its default mode, which differs from
+/// the `-topspin -nouseH2O -noscale` mode spex follows in two ways only: the
+/// carriers come from the water shift at `TE`, and a `MULT` stage scales the
+/// data. The stored `ser` keeps the first 8 of 340 records.
+#[test]
+fn bruker_2d_gb3_matches_demo_script() {
+    let t = stage_ref("bruker_2d_gb3");
+    let spec = spec_from_path(&t.0).unwrap();
+    assert_eq!(
+        spec.notes,
+        ["ser is 114688 bytes, expected 4874240 from TD values"]
+    );
+    let expected = reference("bruker_2d_gb3")
+        .replace("-xCAR           4.773", "-xCAR           4.720")
+        .replace("-yCAR         118.562", "-yCAR         118.500")
+        .replace("| nmrPipe -fn MULT -c 1.56250e+01 \\\n", "");
+    assert_eq!(emit_fid_com(&spec), expected);
+}
+
+/// NMRPipe demo `cbcaconh`: a 3D HN/CACB/N experiment saved by XWIN-NMR as a
+/// pseudo-2D. `acqus` says `PARMODE=1`, there is no `acqu3s`, and `acqu2s`
+/// holds `TD=6232` (82 x 76 FIDs) with a meaningless `SW_h`. The parameter
+/// files cannot describe the 3D layout, so spex (like `conv.tcl`) reads a
+/// 2D; the demo's `fid.com` is written by hand. The stored `ser` keeps 8 Y
+/// records of each of the first 4 Z increments.
+#[test]
+fn bruker_3d_cbcaconh_parameters_describe_a_2d() {
+    let ds = BrukerDataset::open(&data("bruker_3d_cbcaconh")).unwrap();
+    assert_eq!(ds.dims.len(), 2);
+    assert_eq!((ds.dims[0].td, ds.dims[1].td), (1024, 82 * 76));
+    let spec = ds.to_spec().unwrap();
+    assert_eq!(
+        spec.notes,
+        ["ser is 131072 bytes, expected 25526272 from TD values"]
+    );
+    assert!(reference("bruker_3d_cbcaconh").contains("-ndim               3"));
+}
+
 // ---------------------------------------------------------------------------
 // NMRPipe-gated: run generated scripts through the local 64-bit bruk2pipe.
 
@@ -265,4 +306,107 @@ fn nmrpipe_bruker_byte_order_roundtrip() {
         let expected: Vec<f32> = (0..128).map(|k| (2 * k + 1) as f32).collect();
         assert_eq!(real, expected, "big_endian={big}");
     }
+}
+
+/// Replaces the value after `flag` in a `bruk2pipe` script, keeping the
+/// column width.
+fn set_flag(script: &str, flag: &str, value: &str) -> String {
+    let start = script
+        .find(&format!("{flag} "))
+        .unwrap_or_else(|| panic!("{flag}"));
+    let rest = &script[start + flag.len()..];
+    let digits = rest.trim_start();
+    let end = start + flag.len() + (rest.len() - digits.len()) + digits.find(' ').unwrap();
+    let width = end - start - flag.len();
+    format!(
+        "{}{flag}{value:>width$}{}",
+        &script[..start],
+        &script[end..]
+    )
+}
+
+fn copy_ref(name: &str, tag: &str) -> TempDir {
+    let t = TempDir::new(tag);
+    for f in ["acqus", "acqu2s", "ser"] {
+        std::fs::copy(data(name).join(f), t.0.join(f)).unwrap();
+    }
+    t
+}
+
+/// Converts the cut `gb3` with spex's script and with the demo's: the data
+/// agree once the demo's `MULT -c 15.625` is divided out.
+#[test]
+fn nmrpipe_converts_gb3_like_the_demo_script() {
+    if !nmrpipe_enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let ours = copy_ref("bruker_2d_gb3", "gb3-spex");
+    let acqu2s = std::fs::read_to_string(ours.0.join("acqu2s")).unwrap();
+    std::fs::write(
+        ours.0.join("acqu2s"),
+        acqu2s.replace("##$TD= 340", "##$TD= 8"),
+    )
+    .unwrap();
+    let spec = spec_from_path(&ours.0).unwrap();
+    assert!(spec.notes.is_empty(), "{:?}", spec.notes);
+    run_fid_com(&ours.0, &emit_fid_com(&spec));
+
+    let demo = copy_ref("bruker_2d_gb3", "gb3-demo");
+    let script = set_flag(&reference("bruker_2d_gb3"), "-yN", "8");
+    run_fid_com(&demo.0, &set_flag(&script, "-yT", "4"));
+
+    let (h, a) = read_pipe(&ours.0.join("test.fid"));
+    let (_, b) = read_pipe(&demo.0.join("test.fid"));
+    assert_eq!(a.len(), b.len());
+    assert!(a.iter().any(|v| *v != 0.0));
+    for (i, (x, y)) in a.iter().zip(&b).enumerate() {
+        assert!(
+            (x * 15.625 - y).abs() <= 1e-5 * y.abs().max(1.0),
+            "{i}: {x} {y}"
+        );
+    }
+    let s = spex_core::storage::Spectrum::open(ours.0.join("test.fid")).unwrap();
+    let (x, y) = (s.x_axis().unwrap(), s.y_axis().unwrap());
+    assert_eq!(
+        (x.size, x.complex, y.size, y.complex),
+        (1676, true, 4, true)
+    );
+    assert_eq!(h.dim_count(), 2);
+}
+
+/// Runs the demo's hand-written 3D script on the cut `cbcaconh` and reads the
+/// plane series back.
+#[test]
+fn nmrpipe_converts_cbcaconh_with_the_demo_script() {
+    if !nmrpipe_enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let t = copy_ref("bruker_3d_cbcaconh", "cbcaconh");
+    let mut script = reference("bruker_3d_cbcaconh");
+    for (flag, v) in [("-yN", "8"), ("-yT", "4"), ("-zN", "4"), ("-zT", "2")] {
+        script = set_flag(&script, flag, v);
+    }
+    run_fid_com(&t.0, &script);
+    let s = spex_core::storage::Spectrum::open(t.0.join("fid/test%03d.fid")).unwrap();
+    assert!(s.is_multi_file());
+    let axes: Vec<_> = [PhysicalAxis::X, PhysicalAxis::Y, PhysicalAxis::Z]
+        .into_iter()
+        .map(|a| {
+            let c = s.axis(a).unwrap();
+            (c.size, c.complex, c.label)
+        })
+        .collect();
+    // `-DMX` makes bruk2pipe drop the digital-filter delay: 512 -> 439.
+    assert_eq!(
+        axes,
+        [
+            (439, true, "HN".to_string()),
+            (4, true, "CACB".to_string()),
+            (2, true, "N".to_string()),
+        ]
+    );
+    let plane = s.read_plane_le(&PlaneRequest::new(0, 1)).unwrap();
+    assert!(plane.data.iter().any(|v| *v != 0.0));
 }

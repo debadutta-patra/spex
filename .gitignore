@@ -41,3 +41,6 @@ Thumbs.db
 *.swp
 .env
 .env.local
+
+# Local NMR data sets (cut-down copies live in crates/*/tests/data)
+/test-data/
