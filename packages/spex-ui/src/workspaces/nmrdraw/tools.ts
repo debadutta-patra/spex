@@ -5,6 +5,7 @@
 import type { Dsp } from "@spex/dsp-wasm";
 import type { JobEvent, JobRequest, SpectrumDataProvider } from "@spex/protocol";
 
+import type { DockTab } from "../../state/layout";
 import type { PhaseAxis } from "../../state/nmrdraw";
 import type { SpexStore } from "../../state/store";
 import type { JobLog } from "./job-log";
@@ -30,8 +31,14 @@ export interface NmrDrawTools {
   ensureSlice(axis: PhaseAxis): Promise<void>;
   /** The WASM DSP module (loaded once), or null when it cannot load. */
   loadDsp(): Promise<Dsp | null>;
-  /** Runs a job, streaming it into the log; resolves with its last event, or null when it did not start. */
-  runJob(title: string, req: JobRequest): Promise<JobEvent | null>;
+  /**
+   * Runs a job, streaming it into the log; resolves with its last event, or
+   * null when it did not start. The dock switches to the Job log tab unless
+   * `options.showLog` is false (the 1D trial keeps its own tab in view).
+   */
+  runJob(title: string, req: JobRequest, options?: RunJobOptions): Promise<JobEvent | null>;
+  /** Shows a dock tab (`"script"`, `"trial"` or `"log"`), mounting its panel and expanding the dock. */
+  openDockTab(tab: DockTab): void;
   log: JobLog;
   /** The open macro editor, if any. */
   editor: Slot<EditorBridge>;
@@ -39,6 +46,11 @@ export interface NmrDrawTools {
   pivotListener: Slot<(ppm: number, settled: boolean) => void>;
   /** Shows a short message in the status bar. */
   flash(text: string): void;
+}
+
+export interface RunJobOptions {
+  /** Switch the dock to the Job log tab (default true). */
+  showLog?: boolean;
 }
 
 /** A mutable holder that drawers fill while mounted. */

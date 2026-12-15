@@ -1,6 +1,11 @@
 // The `.com` macro editor (m Macro Edit): CodeMirror 6 with the NMRPipe
 // `.com` mode, two-way `PS` sync with the phasing sliders, staged save, and
-// Run with the job log streamed below.
+// Run with the job log streamed into the Job log tab.
+//
+// A script path with no file yet shows a prompt, not an error: create the
+// script from the processing defaults of the open FID (`processingDefaults`
+// then `emitProcScript`) or as an empty csh stub. Either loads the text
+// unsaved; Save writes it through the staged write.
 //
 // PS sync, both ways through the store's settled phase:
 //   sliders -> store -> patchComPs({ text: buffer }) -> buffer
@@ -11,9 +16,11 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
-import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
+import { color, font, space } from "../../shell/tokens";
 import { useSpexStore } from "../../state/react";
+import { activeSpectrum } from "../../state/store";
 import { comLanguage } from "./com-language";
 import { psForDim } from "./com-script";
 import { drawerStyles } from "./drawer-styles";
@@ -26,6 +33,17 @@ export interface MacroEditorProps {
 
 /** Edits settle into the sliders after this many ms without typing. */
 const EDIT_SETTLE_MS = 150;
+
+/** The "Create empty" script. */
+export const EMPTY_SCRIPT = "#!/bin/csh\n\n";
+
+/** Whether a provider error means the file does not exist (HTTP 404, or the desktop's `not found:`). */
+export function isNotFound(e: unknown): boolean {
+  if (typeof e === "object" && e !== null && (e as { status?: unknown }).status === 404) {
+    return true;
+  }
+  return /^not found:/i.test(errorText(e));
+}
 
 const theme = EditorView.theme(
   {
@@ -54,6 +72,14 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
   const [dirty, setDirty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The loaded path has no file yet: the prompt replaces the editor until a script is created. */
+  const [missing, setMissing] = useState<string | null>(null);
+  /** Notes from the processing defaults (what they could not cover). */
+  const [notes, setNotes] = useState<string[]>([]);
+  const fid = useSpexStore((s) => {
+    const meta = activeSpectrum(s);
+    return meta && meta.axes[0]?.domain === "time" ? meta.path : null;
+  });
 
   // The editor view, the bridge and both sync directions.
   useEffect(() => {
@@ -167,26 +193,73 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
     };
   }, [store, provider, tools]);
 
+  /** Reads `path` into the editor; a missing file shows the create prompt. */
+  const load = useCallback(
+    (path: string, stale: () => boolean = () => false) => {
+      provider.readComScript(path).then(
+        (doc) => {
+          if (!stale()) {
+            loadedPath.current = path;
+            tools.editor.get()?.setText(doc.text, true);
+            setMissing(null);
+            setNotes([]);
+            setError(null);
+          }
+        },
+        (e: unknown) => {
+          if (stale()) {
+            return;
+          }
+          if (isNotFound(e)) {
+            loadedPath.current = path;
+            tools.editor.get()?.setText("", true);
+            setMissing(path);
+            setNotes([]);
+            setError(null);
+          } else {
+            setError(errorText(e));
+          }
+        },
+      );
+    },
+    [provider, tools],
+  );
+
+  /** Loads a new script's text, unsaved. */
+  const create = (text: string, created: string[] = []) => {
+    tools.editor.get()?.setText(text, false);
+    setMissing(null);
+    setNotes(created);
+    setError(null);
+  };
+
+  const createFromDefaults = async () => {
+    const path = loadedPath.current;
+    if (!fid || !path) {
+      return;
+    }
+    setBusy(true);
+    try {
+      const defaults = await provider.processingDefaults(fid, path);
+      create(await provider.emitProcScript(defaults.params), defaults.notes);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // Load the store's script.
   useEffect(() => {
     if (!comPath) {
       return;
     }
     let stale = false;
-    provider
-      .readComScript(comPath)
-      .then((doc) => {
-        if (!stale) {
-          loadedPath.current = comPath;
-          tools.editor.get()?.setText(doc.text, true);
-          setError(null);
-        }
-      })
-      .catch((e: unknown) => !stale && setError(errorText(e)));
+    load(comPath, () => stale);
     return () => {
       stale = true;
     };
-  }, [comPath, provider, tools]);
+  }, [comPath, load]);
 
   const save = async (): Promise<boolean> => {
     const path = loadedPath.current;
@@ -222,7 +295,7 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
     store.getState().actions.setComPath(pathField);
     if (pathField === comPath && comPath) {
       // Same path: reload it.
-      void provider.readComScript(comPath).then((doc) => tools.editor.get()?.setText(doc.text, true), (e: unknown) => setError(errorText(e)));
+      load(comPath);
     }
   };
 
@@ -243,14 +316,45 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
         <button type="button" onClick={() => void save()} disabled={!dirty} data-testid="spex-com-save">
           Save{dirty ? " *" : ""}
         </button>
-        <button type="button" onClick={() => void run()} disabled={busy || !comPath} data-testid="spex-com-run">
+        <button type="button" onClick={() => void run()} disabled={busy || !comPath || missing !== null} data-testid="spex-com-run">
           Run
         </button>
         <button type="button" onClick={onClose} aria-label="Close macro editor" style={drawerStyles.close}>
           ×
         </button>
       </form>
-      <div ref={hostRef} style={styles.editor} data-testid="spex-com-editor" />
+      {missing !== null && (
+        <div style={styles.prompt} data-testid="spex-com-missing">
+          <p style={styles.promptText}>
+            There is no script at <code>{missing}</code> yet. Create one, then Save writes it.
+          </p>
+          <div style={styles.promptActions}>
+            <button
+              type="button"
+              onClick={() => void createFromDefaults()}
+              disabled={busy || !fid}
+              title={fid ? `basicFT defaults for ${fid}` : "Open a time-domain FID to use its processing defaults"}
+            >
+              Create from processing defaults
+            </button>
+            <button type="button" onClick={() => create(EMPTY_SCRIPT)} disabled={busy} title="A #!/bin/csh stub">
+              Create empty
+            </button>
+          </div>
+        </div>
+      )}
+      <div
+        ref={hostRef}
+        style={{ ...styles.editor, ...(missing !== null ? styles.hidden : {}) }}
+        data-testid="spex-com-editor"
+      />
+      {notes.length > 0 && (
+        <ul style={styles.notes} data-testid="spex-com-notes">
+          {notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      )}
       {error && (
         <p role="alert" style={drawerStyles.error}>
           {error}
@@ -267,5 +371,19 @@ function sameValue(a: number, b: number): boolean {
 const styles = {
   drawer: { ...drawerStyles.drawer, flex: "2 1 28rem" },
   path: { flex: 1, minWidth: 0, fontFamily: "monospace" },
-  editor: { height: "11rem", overflow: "hidden", border: "1px solid #2d333b", borderRadius: 4 },
+  editor: { height: "11rem", overflow: "hidden", border: `1px solid ${color.border}`, borderRadius: 4 },
+  hidden: { display: "none" },
+  prompt: {
+    display: "flex",
+    flexDirection: "column",
+    gap: space.md,
+    padding: space.lg,
+    border: `1px dashed ${color.border}`,
+    borderRadius: 4,
+    background: color.inset,
+    color: color.textMuted,
+  },
+  promptText: { margin: 0 },
+  promptActions: { display: "flex", gap: space.md, flexWrap: "wrap" },
+  notes: { margin: 0, paddingLeft: "1.2rem", color: color.textMuted, fontSize: font.size.sm },
 } satisfies Record<string, CSSProperties>;
