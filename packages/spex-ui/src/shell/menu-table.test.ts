@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest";
+
+import { CLASSIC_BINDINGS, type KeyAction, MODERN_BINDINGS } from "../keymap/bindings";
+import { keyText, type MenuCommand, menuItemState, menuKey, MENUS, NOT_YET_TOOLTIP, PHASE2_TOOLTIP } from "./menu-table";
+
+const item = (command: MenuCommand) =>
+  MENUS.flatMap((m) => m.items).find((i) => i.command === command) ?? { command, label: command };
+
+describe("MENUS", () => {
+  it("has nmrDraw's menus in nmrDraw's order", () => {
+    expect(MENUS.map((m) => m.label)).toEqual(["File", "Draw", "1D", "Mouse", "Peak", "Proc"]);
+  });
+
+  it("marks every Peak item and the later-phase items as Phase 2", () => {
+    expect(MENUS.find((m) => m.id === "peak")!.items.every((i) => i.phase2)).toBe(true);
+    for (const c of ["hardCopyPlot", "dotPlot", "peakMarks", "peakPick"] as const) {
+      expect(item(c).phase2, c).toBe(true);
+    }
+  });
+
+  it("labels each item once per menu", () => {
+    for (const m of MENUS) {
+      const labels = m.items.map((i) => i.label);
+      expect(new Set(labels).size, m.label).toBe(labels.length);
+    }
+  });
+});
+
+describe("menuKey", () => {
+  it("shows the Classic nmrDraw letters", () => {
+    expect(menuKey("drawContours", "classic")).toBe("d");
+    expect(menuKey("drawPixmap", "classic")).toBe("i");
+    expect(menuKey("fullView", "classic")).toBe("f");
+    expect(menuKey("selectFile", "classic")).toBe("S");
+    expect(menuKey("macroEdit", "classic")).toBe("m");
+    expect(menuKey("zoomBack", "classic")).toBe("Backspace");
+    expect(menuKey("convert", "classic")).toBeNull();
+  });
+
+  it("follows the Modern keymap, preferring one character", () => {
+    expect(menuKey("drawContours", "modern")).toBe("1");
+    expect(menuKey("fullView", "modern")).toBe("f");
+    expect(menuKey("selectFile", "modern")).toBe("Mod+o");
+  });
+
+  it("matches a binding of the same action, so a menu item and its key agree", () => {
+    for (const [mode, bindings] of [
+      ["classic", CLASSIC_BINDINGS],
+      ["modern", MODERN_BINDINGS],
+    ] as const) {
+      for (const m of MENUS) {
+        for (const i of m.items) {
+          const key = menuKey(i.command, mode);
+          if (key) {
+            expect(bindings.some((b) => b.key === key && b.action === (i.command as KeyAction))).toBe(true);
+          }
+        }
+      }
+    }
+  });
+});
+
+describe("keyText", () => {
+  it("formats modifiers", () => {
+    expect(keyText("d")).toBe("d");
+    expect(keyText("Mod+o")).toBe("Ctrl+O");
+    expect(keyText("Mod+o", true)).toBe("⌘O");
+    expect(keyText("Shift+PageDown")).toBe("Shift+PageDown");
+  });
+});
+
+describe("menuItemState", () => {
+  it("disables Phase 2 items whatever the workspace implements", () => {
+    expect(menuItemState(item("dotPlot"), () => true, "D")).toEqual({ enabled: false, tooltip: PHASE2_TOOLTIP });
+  });
+
+  it("disables commands the workspace does not implement", () => {
+    expect(menuItemState(item("limits2D"), () => false, "L")).toEqual({ enabled: false, tooltip: NOT_YET_TOOLTIP });
+  });
+
+  it("names the key in the tooltip of an enabled item", () => {
+    expect(menuItemState(item("drawContours"), () => true, "d")).toEqual({ enabled: true, tooltip: "Contours (d)" });
+    expect(menuItemState(item("convert"), () => true, null).tooltip).toBe("Convert spectrometer data…");
+  });
+});

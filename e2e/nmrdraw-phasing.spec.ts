@@ -275,6 +275,9 @@ test.describe(".com macro editor", () => {
     expect(existsSync(path.join(scratch, "2d_processed.ft2"))).toBe(true);
 
     // Show the output, zoom in, then run again: the view reloads in place.
+    // File ▸ Open… (the path field moved from the toolbar into the menu, P1-13).
+    await page.getByRole("menuitem", { name: "File" }).click();
+    await page.getByRole("menuitem", { name: /Open…/ }).click();
     await page.getByLabel("Spectrum path").fill(`${SCRATCH}/2d_processed.ft2`);
     await page.getByRole("button", { name: "Open", exact: true }).click();
     await expect(page.getByRole("status")).toContainText("2d_processed.ft2");
@@ -294,7 +297,12 @@ test.describe(".com macro editor", () => {
     await expect(status).toHaveAttribute("data-state", "running");
     await expect(status).toHaveAttribute("data-state", "finished", { timeout: 60_000 });
     await expect(canvas).toHaveAttribute("data-loads", String(loads + 1), { timeout: 10_000 });
-    expect(await page.evaluate(() => (window as unknown as W).spexNmrDraw.view())).toEqual(zoomed);
+    // Same view, to float rounding: Camera2D re-normalises the stored view on reload
+    // (centre ± span/2), which can move an edge by one ulp depending on the plot size.
+    const kept = await page.evaluate(() => (window as unknown as W).spexNmrDraw.view());
+    for (const k of ["x0", "x1", "y0", "y1"] as const) {
+      expect(kept[k]).toBeCloseTo(zoomed[k], 9);
+    }
     await expect(page.getByTestId("spex-job-log")).toContainText("[finished]");
     expect(problems).toEqual([]);
   });
@@ -309,7 +317,8 @@ test.describe(".com macro editor", () => {
         scripts.push((req.postDataJSON() as { text?: string }).text ?? "");
       }
     });
-    await page.getByRole("button", { name: "Proc", exact: true }).click();
+    // The 1D trial is a dock tab since P1-13 (it was the "Proc" drawer button).
+    await page.getByRole("tab", { name: "1D trial" }).click();
     const traces: Record<string, number[]> = {};
     // 2d_hypercomplex.fid has complex X and Y: complex row k is stored rows 2k-1..2k.
     for (const [row, ext] of [

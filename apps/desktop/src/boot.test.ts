@@ -1,10 +1,10 @@
-import { SPEX_VERSION } from "@spex/ui";
 import { describe, expect, it } from "vitest";
 
-import { desktopBootInfo } from "./boot";
+import { DEFAULT_SPECTRUM } from "./boot";
 
-describe("desktopBootInfo", () => {
-  it("names the desktop shell and the shared UI version", () => {
-    expect(desktopBootInfo()).toBe(`spex desktop shell v${SPEX_VERSION}`);
+describe("DEFAULT_SPECTRUM", () => {
+  it("is relative, so it resolves against SPEX_DATA_ROOT", () => {
+    expect(DEFAULT_SPECTRUM).toBe("2d_real.ft2");
+    expect(DEFAULT_SPECTRUM.startsWith("/")).toBe(false);
   });
 });

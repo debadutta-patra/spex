@@ -67,6 +67,12 @@ export interface TauriEvents {
   spexFileUpdated: TauriEventSource<TauriFileUpdated>;
 }
 
+/** The native window calls this adapter uses (`@tauri-apps/api/window`). */
+export interface TauriWindow {
+  setTitle(title: string): Promise<void>;
+  close(): Promise<void>;
+}
+
 /** Error a desktop command returned (invoke rejects with the Rust error string). */
 export class TauriCommandError extends Error {
   override name = "TauriCommandError";
@@ -168,17 +174,26 @@ export interface TauriDataProviderOptions {
   commands?: TauriCommands;
   /** Injected events, for tests. Default: the generated tauri-specta events. */
   events?: TauriEvents;
+  /** Injected window, for tests. Default: `getCurrentWindow()` of `@tauri-apps/api/window`. */
+  window?: TauriWindow;
 }
 
 export class TauriDataProvider implements SpectrumDataProvider {
   private commandsPromise: Promise<TauriCommands> | null;
   private eventsPromise: Promise<TauriEvents> | null;
+  private windowPromise: Promise<TauriWindow> | null;
   private readonly jobs = new JobEventRouter();
   private jobListener: Promise<() => void> | null = null;
 
   constructor(options: TauriDataProviderOptions = {}) {
     this.commandsPromise = options.commands ? Promise.resolve(withErrors(options.commands)) : null;
     this.eventsPromise = options.events ? Promise.resolve(options.events) : null;
+    this.windowPromise = options.window ? Promise.resolve(options.window) : null;
+  }
+
+  private window(): Promise<TauriWindow> {
+    this.windowPromise ??= import("@tauri-apps/api/window").then((m) => m.getCurrentWindow());
+    return this.windowPromise;
   }
 
   private commands(): Promise<TauriCommands> {
@@ -311,5 +326,15 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async pickPath(options: { directory: boolean }): Promise<string | null> {
     return await (await this.commands()).spexPickPath(options.directory);
+  }
+
+  /** Needs the `core:window:allow-set-title` capability. */
+  async setWindowTitle(title: string): Promise<void> {
+    await (await this.window()).setTitle(title);
+  }
+
+  /** Needs the `core:window:allow-close` capability. */
+  async quit(): Promise<void> {
+    await (await this.window()).close();
   }
 }

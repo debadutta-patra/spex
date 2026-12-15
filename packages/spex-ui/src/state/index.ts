@@ -43,3 +43,14 @@ export {
   type TrialStep,
   trialSet,
 } from "./nmrdraw";
+export {
+  DOCK_TABS,
+  type DockTab,
+  initialLayout,
+  LAYOUT_LIMITS,
+  type LayoutPatch,
+  type LayoutSettings,
+  layoutSet,
+  mergeLayout,
+} from "./layout";
+export { loadPersistedState, persistSpexStore, type PersistedState, SPEX_STORAGE_KEY } from "./persist";

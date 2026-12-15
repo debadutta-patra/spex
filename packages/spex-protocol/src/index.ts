@@ -111,6 +111,10 @@ export interface SpectrumDataProvider {
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void;
   /** Native "Open…" dialog (desktop only); null when cancelled. */
   pickPath?(options: { directory: boolean }): Promise<string | null>;
+  /** Sets the native window's title (desktop only; a web page sets `document.title`). */
+  setWindowTitle?(title: string): Promise<void>;
+  /** Closes the app window: File ▸ Quit (desktop only). */
+  quit?(): Promise<void>;
 }
 
 /**

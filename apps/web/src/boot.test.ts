@@ -1,13 +1,6 @@
-import { SPEX_VERSION } from "@spex/ui";
 import { describe, expect, it } from "vitest";
 
-import { bootInfo, initialConversionDir, initialSpectrumPath, initialWorkspace } from "./boot";
-
-describe("bootInfo", () => {
-  it("names the web shell and the shared UI version", () => {
-    expect(bootInfo()).toBe(`spex web shell v${SPEX_VERSION}`);
-  });
-});
+import { initialConversionDir, initialSpectrumPath, initialWorkspace } from "./boot";
 
 describe("initialSpectrumPath", () => {
   it("prefers ?file= and falls back to the golden 2D plane", () => {
