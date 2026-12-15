@@ -16,8 +16,8 @@ use spex_core::wire::{PlaneFrameHeader, StripFrameHeader, encode_plane_frame, en
 use spex_service::conversion::{self, ConversionSpec, ExpandedNus, FidComText};
 use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
 use spex_service::processing::{
-    self, ParsedProcScript, ProcParams, ProcScriptText, ProcessingDefaults,
-    ProcessingDefaultsRequest,
+    self, ParsedProcScript, ProcParams, ProcParmLoaded, ProcParmReadRequest, ProcParmWriteRequest,
+    ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
 };
 use spex_service::{
     FileUpdated, HealthResponse, JobInfo, JobRequest, JobUpdate, NmrPipeConfig, PlaneData,
@@ -296,6 +296,26 @@ fn spex_parse_proc_script(text: String) -> ParsedProcScript {
     processing::parse(&text)
 }
 
+/// Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values.
+#[tauri::command]
+async fn spex_read_proc_parm(req: ProcParmReadRequest) -> Result<ProcParmLoaded, String> {
+    blocking(move || {
+        let root = data_root();
+        processing::read_parm(&root.join(&req.fid), &root.join(&req.path), &req).map_err(err)
+    })
+    .await
+}
+
+/// Settings ▸ Save Parameters: writes the panel as an nmrDraw `procParm.txt`.
+#[tauri::command]
+async fn spex_write_proc_parm(req: ProcParmWriteRequest) -> Result<ProcParmWritten, String> {
+    blocking(move || {
+        let root = data_root();
+        processing::write_parm(&root.join(&req.fid), &root.join(&req.path), &req).map_err(err)
+    })
+    .await
+}
+
 /// Starts a `.com` job; progress arrives as `spexJobEvent` events.
 #[tauri::command]
 async fn spex_run_job(service: Svc<'_>, req: JobRequest) -> Result<JobInfo, String> {
@@ -354,6 +374,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_emit_fid_com,
             spex_expand_nus,
             spex_processing_defaults,
+            spex_read_proc_parm,
+            spex_write_proc_parm,
             spex_emit_proc_script,
             spex_parse_proc_script,
             spex_run_job,

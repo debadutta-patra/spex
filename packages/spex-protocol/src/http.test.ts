@@ -190,6 +190,12 @@ describe("HttpDataProvider processing scripts", () => {
       if (u.endsWith("/emit")) {
         return Response.json({ text: "#!/bin/csh\n" });
       }
+      if (u.endsWith("/parm/read")) {
+        return Response.json({ params: { input: "test.fid" }, ftScript: "nmr_ft.com", notes: [], text: "t" });
+      }
+      if (u.endsWith("/parm/write")) {
+        return Response.json({ text: "t", notes: [] });
+      }
       return Response.json(calls.length === 3 ? { params: { input: "a" } } : {});
     };
     const p = new HttpDataProvider({ fetch: fetchMock });
@@ -200,12 +206,24 @@ describe("HttpDataProvider processing scripts", () => {
     // A hand-edited script: the server omits or nulls `params`.
     await expect(p.parseProcScript("y")).resolves.toBeNull();
     await p.processingDefaults("hnco/fid/test%03d.fid", "hnco/proc.com");
+    await p.processingDefaults("hnco/fid/test%03d.fid", undefined, true);
+    const loaded = await p.readProcParm({ path: "hsqc/procParm.txt", fid: "hsqc/test.fid", script: null });
+    expect(loaded.ftScript).toBe("nmr_ft.com");
+    await expect(
+      p.writeProcParm({ path: "hsqc/procParm.txt", fid: "hsqc/test.fid", params: d.params, ftScript: "nmrproc.com" }),
+    ).resolves.toEqual({ text: "t", notes: [] });
     expect(calls).toEqual([
       ["/api/v1/processing/defaults", { fid: "hsqc/test.fid", script: null }],
       ["/api/v1/processing/emit", { input: "test.fid" }],
       ["/api/v1/processing/parse", { text: "x" }],
       ["/api/v1/processing/parse", { text: "y" }],
       ["/api/v1/processing/defaults", { fid: "hnco/fid/test%03d.fid", script: "hnco/proc.com" }],
+      ["/api/v1/processing/defaults", { fid: "hnco/fid/test%03d.fid", script: null, pseudo3d: true }],
+      ["/api/v1/processing/parm/read", { path: "hsqc/procParm.txt", fid: "hsqc/test.fid", script: null }],
+      [
+        "/api/v1/processing/parm/write",
+        { path: "hsqc/procParm.txt", fid: "hsqc/test.fid", params: { input: "test.fid" }, ftScript: "nmrproc.com" },
+      ],
     ]);
   });
 });

@@ -35,7 +35,8 @@ pub use files::{
 };
 pub use jobs::{JobInfo, JobRequest, JobService, JobState, PreparedJob, ResolvedJob};
 pub use processing::{
-    ParsedProcScript, ProcParams, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
+    ParsedProcScript, ProcParams, ProcParmLoaded, ProcParmReadRequest, ProcParmWriteRequest,
+    ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
 };
 pub use spectra::{
     AxisDomain, AxisMetadata, DataRange, PlaneComponent, PlaneData, PlaneRegion, PlaneRequest,

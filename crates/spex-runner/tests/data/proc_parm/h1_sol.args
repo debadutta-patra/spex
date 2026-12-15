@@ -1,0 +1,1 @@
+basicFT2.com -in test.fid -out test.ft2 -xSOL SOL -xEXTX1 0% -xEXTXN 100% -append -list -noexec

@@ -64,6 +64,7 @@ fn process(dir: &Path, fid: &str) -> String {
     let req = ProcessingDefaultsRequest {
         fid: fid.into(),
         script: None,
+        pseudo3d: None,
     };
     let d = processing::defaults(&dir.join(fid), &req).unwrap();
     assert!(d.notes.is_empty(), "{:?}", d.notes);
@@ -181,6 +182,7 @@ fn hsqc_auto_phase_job_reports_p0() {
     let req = ProcessingDefaultsRequest {
         fid: "test.fid".into(),
         script: None,
+        pseudo3d: None,
     };
     let mut params = processing::defaults(&t.0.join("test.fid"), &req)
         .unwrap()

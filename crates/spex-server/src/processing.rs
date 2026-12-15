@@ -1,11 +1,11 @@
-//! Processing-script routes: `basicFT2/3.com`-form `nmrproc.com` defaults,
-//! emit and parse.
+//! Processing-script routes: `basicFT`-form `nmrproc.com` defaults, emit
+//! and parse, and nmrDraw's `procParm.txt` parameter files.
 
 use axum::Json;
 use axum::extract::State;
 use spex_service::processing::{
-    self, ParsedProcScript, ProcParams, ProcScriptText, ProcessingDefaults,
-    ProcessingDefaultsRequest,
+    self, ParsedProcScript, ProcParams, ProcParmLoaded, ProcParmReadRequest, ProcParmWriteRequest,
+    ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
 };
 
 use crate::AppState;
@@ -19,7 +19,7 @@ use crate::error::{ApiError, ErrorResponse, blocking};
     request_body = ProcessingDefaultsRequest,
     responses(
         (status = 200, description = "Default parameters and script path", body = ProcessingDefaults),
-        (status = 400, description = "Not a 2D or 3D FID, or the FID is outside the script's directory", body = ErrorResponse),
+        (status = 400, description = "Not a 1D–4D FID, or the FID is outside the script's directory", body = ErrorResponse),
         (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
         (status = 404, description = "FID not found", body = ErrorResponse),
         (status = 422, description = "Not an NMRPipe file", body = ErrorResponse),
@@ -68,4 +68,57 @@ pub async fn emit_proc_script(
 )]
 pub async fn parse_proc_script(Json(req): Json<ProcScriptText>) -> Json<ParsedProcScript> {
     Json(processing::parse(&req.text))
+}
+
+/// Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values.
+#[utoipa::path(
+    post,
+    path = "/processing/parm/read",
+    tag = "processing",
+    request_body = ProcParmReadRequest,
+    responses(
+        (status = 200, description = "The parameters the file gives", body = ProcParmLoaded),
+        (status = 400, description = "Not a parameter file, or its values do not fit the FID", body = ErrorResponse),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "FID or parameter file not found", body = ErrorResponse),
+        (status = 422, description = "The FID is not an NMRPipe file", body = ErrorResponse),
+    )
+)]
+pub async fn read_proc_parm(
+    State(state): State<AppState>,
+    Json(req): Json<ProcParmReadRequest>,
+) -> Result<Json<ProcParmLoaded>, ApiError> {
+    let fid = state.resolve_spectrum(&req.fid)?;
+    let parm = state.sandbox.resolve(&req.path)?;
+    if let Some(script) = &req.script {
+        state.sandbox.resolve_new(script)?;
+    }
+    Ok(Json(
+        blocking(move || processing::read_parm(&fid, &parm, &req)).await?,
+    ))
+}
+
+/// Settings ▸ Save Parameters: write the panel as an nmrDraw `procParm.txt`
+/// (atomically; keys spex does not model are kept from the old file).
+#[utoipa::path(
+    post,
+    path = "/processing/parm/write",
+    tag = "processing",
+    request_body = ProcParmWriteRequest,
+    responses(
+        (status = 200, description = "The file as written", body = ProcParmWritten),
+        (status = 400, description = "A value is not a number, or the FT Script is not a file name", body = ErrorResponse),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "FID not found", body = ErrorResponse),
+    )
+)]
+pub async fn write_proc_parm(
+    State(state): State<AppState>,
+    Json(req): Json<ProcParmWriteRequest>,
+) -> Result<Json<ProcParmWritten>, ApiError> {
+    let fid = state.resolve_spectrum(&req.fid)?;
+    let parm = state.sandbox.resolve_new(&req.path)?;
+    Ok(Json(
+        blocking(move || processing::write_parm(&fid, &parm, &req)).await?,
+    ))
 }

@@ -26,7 +26,7 @@ async function openWorkspace(page: Page, file: string): Promise<string[]> {
   const problems: string[] = [];
   page.on("console", (msg) => {
     // Looking for a script that does not exist yet is a 404 the panel expects.
-    const missingScript = msg.text().includes("404") && /\/com\?path=[^&]*nmrproc\.com/.test(msg.location().url);
+    const missingScript = msg.text().includes("404") && /\/com\?path=[^&]*(nmrproc|my_ft)\.com/.test(msg.location().url);
     if (msg.type() === "error" && !missingScript) {
       problems.push(`console: ${msg.text()}`);
     }
@@ -73,12 +73,16 @@ test.describe("processing panel", () => {
     await expect(p.getByLabel("X window")).toHaveValue("SP");
     await expect(p.getByLabel("X pow")).toHaveValue("2");
     await expect(p.getByLabel("Y pow")).toHaveValue("1");
-    // 2D data: XY only; NUS shown but disabled.
-    await expect(p.getByRole("button", { name: "Show XY" })).toBeEnabled();
-    await expect(p.getByRole("button", { name: "Show XZ" })).toBeDisabled();
-    await expect(p.getByRole("button", { name: "Show YZ" })).toBeDisabled();
-    await expect(p.getByLabel("NUS reconstruction")).toBeDisabled();
-    await expect(p.getByLabel("Exchange Y/Z")).toBeDisabled();
+    // 2D data: no plane buttons (as nmrDraw); NUS and Other Options shown but disabled.
+    await expect(p.getByRole("button", { name: "Show XY" })).toHaveCount(0);
+    await expect(p.getByLabel("NUS-Style Extrapolation")).toBeDisabled();
+    await expect(p.getByLabel("Other Options")).toBeDisabled();
+    await expect(p.getByLabel("Exchange Y and Z Axis")).toBeDisabled();
+    // nmrDraw's menus: SOL, baseline, presets (Auto on X only).
+    await expect(p.getByLabel("X solvent filter")).toHaveValue("none");
+    await expect(p.getByLabel("X baseline")).toHaveValue("none");
+    await expect(p.getByLabel("X phase presets").locator("option", { hasText: "Auto" })).toHaveCount(1);
+    await expect(p.getByLabel("Y phase presets").locator("option", { hasText: "Auto" })).toHaveCount(0);
     // The store's script is the panel's.
     expect(await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().nmrdraw.comPath)).toBe(
       `${SCRATCH}/nmrproc.com`,
@@ -122,7 +126,7 @@ test.describe("processing panel", () => {
     expect(readFileSync(script, "utf8")).not.toContain("-fn MC");
 
     // Edit Script opens the dock's Script tab on the same file.
-    await p.getByRole("button", { name: "Edit", exact: true }).click();
+    await p.getByRole("button", { name: "Edit Script", exact: true }).click();
     await expect(page.getByTestId("spex-macro-editor")).toBeVisible();
     await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.comText())).toBe(readFileSync(script, "utf8"));
     expect(problems).toEqual([]);
@@ -145,6 +149,65 @@ test.describe("processing panel", () => {
     await p.getByLabel("Y P0").fill("90");
     await page.waitForTimeout(400);
     expect(await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().nmrdraw.phase.p0)).toBeCloseTo(30, 4);
+    expect(problems).toEqual([]);
+  });
+
+  test("menus and presets write nmrDraw's flags; Settings saves, reads and renames", async ({ page }) => {
+    const problems = await openWorkspace(page, FID);
+    await panelReady(page);
+    const p = panel(page);
+
+    await p.getByLabel("X solvent filter").selectOption("polyTime");
+    await p.getByLabel("Y baseline").selectOption("2");
+    await p.getByLabel("Y phase presets").selectOption("-90.0 180.0");
+    await expect(p.getByLabel("Y P0")).toHaveValue("-90.0");
+    await expect(p.getByLabel("Y P1")).toHaveValue("180.0");
+    await p.getByLabel("X region presets").selectOption("11.5ppm 5.5ppm");
+    await expect(p.getByLabel("X extract x1")).toHaveValue("11.5ppm");
+    await p.getByTestId("spex-proc-lp").locator("summary").click();
+    await p.getByLabel("Use Y-Axis Linear Prediction").check();
+    await expect(p.getByLabel("Y LP order")).toHaveValue("8");
+    await p.getByLabel("Y LP mode").selectOption("ps90-180");
+    await p.getByLabel("Y FT -neg").check();
+
+    // Save Parameters: procParm.txt beside the script, in nmrDraw's format.
+    await p.getByRole("button", { name: "Settings…" }).click();
+    const settings = page.getByRole("dialog", { name: "Processing settings" });
+    await expect(settings.getByLabel("FT Script")).toHaveValue("nmrproc.com");
+    await expect(settings.getByLabel("NUS Mask")).toBeDisabled();
+    await expect(settings.getByLabel("Parameter file")).toHaveValue(`${SCRATCH}/procParm.txt`);
+    await settings.getByRole("button", { name: "Save Parameters…" }).click();
+    await expect(p.getByTestId("spex-proc-message")).toHaveText(`Saved parameters to ${SCRATCH}/procParm.txt`);
+    const parm = readFileSync(path.join(scratch, "procParm.txt"), "utf8");
+    expect(parm).toContain("xSOL            2 POLY,time\n");
+    expect(parm).toContain("yBASE_VAL       3 ord=2\n");
+    expect(parm).toContain("yLP_VAL         3 mir\n");
+    expect(parm).toContain("yFT_VAL         1 neg\n");
+    expect(parm).toContain("ftScriptName    nmrproc.com\n");
+
+    // Rename the script (Settings ▸ FT Script); Update Script now also writes the parameter file.
+    await settings.getByLabel("FT Script").fill("my_ft.com");
+    await settings.getByRole("button", { name: "Done" }).click();
+    await expect(settings).toHaveCount(0);
+    await expect(p.getByTestId("spex-proc-script")).toContainText(`${SCRATCH}/my_ft.com (new)`);
+    await p.getByRole("button", { name: /^Update Script/ }).click();
+    await expect(p.getByTestId("spex-proc-message")).toHaveText(`Wrote ${SCRATCH}/my_ft.com and ${SCRATCH}/procParm.txt`);
+    const text = readFileSync(path.join(scratch, "my_ft.com"), "utf8");
+    expect(text).toMatch(/POLY -time/);
+    expect(text).toMatch(/LP -ps90-180 -ord 8/);
+    expect(text).toMatch(/PS -p0 -90\.0 -p1 180\.0/);
+    expect(text).toMatch(/EXT -x1 11\.5ppm -xn 5\.5ppm -sw/);
+    expect(readFileSync(path.join(scratch, "procParm.txt"), "utf8")).toContain("ftScriptName    my_ft.com\n");
+
+    // Change the form, then Read Parameters brings the file's values back.
+    await p.getByLabel("Y baseline").selectOption("none");
+    await p.getByRole("button", { name: "Settings…" }).click();
+    await settings.getByRole("button", { name: "Read Parameters…" }).click();
+    await expect(p.getByTestId("spex-proc-message")).toHaveText(`Read parameters from ${SCRATCH}/procParm.txt`);
+    await settings.getByRole("button", { name: "Done" }).click();
+    await expect(p.getByLabel("Y baseline")).toHaveValue("2");
+    await expect(p.getByLabel("X solvent filter")).toHaveValue("polyTime");
+    await expect(p).toHaveAttribute("data-dirty", "false");
     expect(problems).toEqual([]);
   });
 
@@ -178,11 +241,11 @@ test.describe("processing panel", () => {
     await expect(p.getByTestId("spex-proc-message")).toHaveText(`Wrote ${SCRATCH}/nmrproc.com`);
     expect(readFileSync(script, "utf8")).toMatch(/ZF -zf 2 -auto/);
 
-    await p.getByRole("button", { name: "Execute", exact: true }).click();
+    await p.getByRole("button", { name: "Execute Script", exact: true }).click();
     await expect(page.getByTestId("spex-job-status")).toHaveAttribute("data-state", "finished", { timeout: 60_000 });
     await expect(p.getByTestId("spex-proc-message")).toContainText("Script finished");
 
-    await p.getByRole("button", { name: "FT", exact: true }).click();
+    await p.getByRole("button", { name: "Show FT", exact: true }).click();
     await expect(page.getByTestId("spex-status-bar").getByRole("status")).toContainText(`${SCRATCH}/test.ft2`);
     await expect(page.getByTestId("spex-plane-canvas")).toHaveAttribute("data-state", "ready");
     await expect(page.getByTestId("spex-viewer")).toHaveAttribute("data-units", "ppm,ppm");
@@ -201,7 +264,7 @@ test.describe("processing panel", () => {
     await expect(p.getByLabel("X zero fill", { exact: true })).toHaveValue("2");
 
     // Show FID goes back to the input.
-    await p.getByRole("button", { name: "FID", exact: true }).click();
+    await p.getByRole("button", { name: "Show FID", exact: true }).click();
     await expect(page.getByTestId("spex-viewer")).toHaveAttribute("data-units", "pts,pts");
     expect(problems).toEqual([]);
   });
