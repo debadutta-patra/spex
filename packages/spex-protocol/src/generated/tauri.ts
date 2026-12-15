@@ -361,6 +361,13 @@ export type HealthResponse = {
  */
 export type JobEvent = { kind: "started" } | { kind: "log"; stream: LogStream; line: string } | 
 /**
+ *  `basicAutoPhase.com` chose the X-axis P0 of an `-xP0 Auto` script
+ *  (its `Auto-Phase xP0: %.1f` line, which also comes as a `log`).
+ */
+{ kind: "autoPhase"; 
+/**  Degrees, as printed (one decimal). */
+p0: number | null } | 
+/**
  *  The script ran to completion. Outputs are committed only when
  *  `exitCode` is 0.
  */
@@ -601,6 +608,122 @@ export type ProcApod_Serialize = {
 	c: string | null,
 };
 
+/**
+ *  `basicAutoPhase.com` options for an X P0 of `Auto`. `null` leaves an
+ *  option at its default and out of the script. Coordinates take `pts`,
+ *  `Hz`, `ppm` or `%`.
+ */
+export type ProcAutoPhase = ProcAutoPhase_Serialize | ProcAutoPhase_Deserialize;
+
+/**  `basicAutoPhase.com -apMode`: the metric `phaseNMR` optimises. */
+export type ProcAutoPhaseMode = 
+/**  Minimise the sum of negative values (default). */
+"sumNeg" | 
+/**  Maximise the sum. */
+"sum" | 
+/**  Maximise the minimum. */
+"min" | 
+/**  Maximise the maximum. */
+"max" | 
+/**  Minimise the RMS (adds 180° when the sum is negative). */
+"rms" | 
+/**  Minimise the left/right edge difference over `bdx`. */
+"balance";
+
+/**
+ *  `basicAutoPhase.com` options for an X P0 of `Auto`. `null` leaves an
+ *  option at its default and out of the script. Coordinates take `pts`,
+ *  `Hz`, `ppm` or `%`.
+ */
+export type ProcAutoPhase_Deserialize = {
+	/**  `-apOrd`: temporary baseline order, -1 for none (default 0). */
+	ord: number,
+	/**  `-apMode` (default `sumNeg`). */
+	mode?: ProcAutoPhaseMode | null,
+	/**
+	 *  `-apx1`/`-apxn`: X analysis region (default 15%–45% for `HN*`
+	 *  labels, else 55%–95%).
+	 */
+	x1?: string | null,
+	xn?: string | null,
+	/**  `-apy1`/`-apyn`: Y analysis region (default 33%–66%). */
+	y1?: string | null,
+	yn?: string | null,
+	/**  `-apBDX`: edge width for `balance` (default 0.1ppm). */
+	bdx?: string | null,
+	/**  `-apxELB`/`-apxGLB`/`-apyELB`/`-apyGLB`: extra interim broadening, Hz. */
+	xElb?: string | null,
+	xGlb?: string | null,
+	yElb?: string | null,
+	yGlb?: string | null,
+	/**  `-apWindow`: automatic baseline window (default 8 points). */
+	window?: string | null,
+	/**  `-apbx1`/`-apbxn`: signal-free region for the baseline (both or none). */
+	bx1?: string | null,
+	bxn?: string | null,
+	/**  `-apsx1`/`-apsxn`: solvent band zeroed before the search (both or none). */
+	sx1?: string | null,
+	sxn?: string | null,
+	/**  `-apxP0First`/`-apxP0Last`/`-apxP0Step` (default -200, 200, 1). */
+	p0First?: string | null,
+	p0Last?: string | null,
+	p0Step?: string | null,
+	/**  3D: phase on the XZ plane (`-apxz`, with Z's phase and FT flags). */
+	xz: boolean,
+	/**
+	 *  3D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`); `null`
+	 *  is plane 1.
+	 */
+	plane?: number | null,
+};
+
+/**
+ *  `basicAutoPhase.com` options for an X P0 of `Auto`. `null` leaves an
+ *  option at its default and out of the script. Coordinates take `pts`,
+ *  `Hz`, `ppm` or `%`.
+ */
+export type ProcAutoPhase_Serialize = {
+	/**  `-apOrd`: temporary baseline order, -1 for none (default 0). */
+	ord: number,
+	/**  `-apMode` (default `sumNeg`). */
+	mode: ProcAutoPhaseMode | null,
+	/**
+	 *  `-apx1`/`-apxn`: X analysis region (default 15%–45% for `HN*`
+	 *  labels, else 55%–95%).
+	 */
+	x1: string | null,
+	xn: string | null,
+	/**  `-apy1`/`-apyn`: Y analysis region (default 33%–66%). */
+	y1: string | null,
+	yn: string | null,
+	/**  `-apBDX`: edge width for `balance` (default 0.1ppm). */
+	bdx: string | null,
+	/**  `-apxELB`/`-apxGLB`/`-apyELB`/`-apyGLB`: extra interim broadening, Hz. */
+	xElb: string | null,
+	xGlb: string | null,
+	yElb: string | null,
+	yGlb: string | null,
+	/**  `-apWindow`: automatic baseline window (default 8 points). */
+	window: string | null,
+	/**  `-apbx1`/`-apbxn`: signal-free region for the baseline (both or none). */
+	bx1: string | null,
+	bxn: string | null,
+	/**  `-apsx1`/`-apsxn`: solvent band zeroed before the search (both or none). */
+	sx1: string | null,
+	sxn: string | null,
+	/**  `-apxP0First`/`-apxP0Last`/`-apxP0Step` (default -200, 200, 1). */
+	p0First: string | null,
+	p0Last: string | null,
+	p0Step: string | null,
+	/**  3D: phase on the XZ plane (`-apxz`, with Z's phase and FT flags). */
+	xz: boolean,
+	/**
+	 *  3D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`); `null`
+	 *  is plane 1.
+	 */
+	plane: number | null,
+};
+
 /**  Processing of one axis, in stage order. */
 export type ProcAxis = ProcAxis_Serialize | ProcAxis_Deserialize;
 
@@ -613,7 +736,10 @@ export type ProcAxis_Deserialize = {
 	apod: ProcApod_Deserialize,
 	zf: ProcZeroFill,
 	ft: ProcFt,
-	/**  `PS -p0`, degrees as written. */
+	/**
+	 *  `PS -p0`, degrees as written, or `Auto` (X only: `basicFT`'s
+	 *  `-xP0 Auto`, found by `basicAutoPhase.com` when the script runs).
+	 */
 	p0: string,
 	/**  `PS -p1`. */
 	p1: string,
@@ -632,7 +758,10 @@ export type ProcAxis_Serialize = {
 	apod: ProcApod_Serialize,
 	zf: ProcZeroFill,
 	ft: ProcFt,
-	/**  `PS -p0`, degrees as written. */
+	/**
+	 *  `PS -p0`, degrees as written, or `Auto` (X only: `basicFT`'s
+	 *  `-xP0 Auto`, found by `basicAutoPhase.com` when the script runs).
+	 */
 	p0: string,
 	/**  `PS -p1`. */
 	p1: string,
@@ -703,6 +832,11 @@ export type ProcParams_Deserialize = {
 	intermediate?: string | null,
 	/**  3D: write the result with Y and Z exchanged (`basicFT3.com -yz`). */
 	exchangeYz: boolean,
+	/**
+	 *  `basicAutoPhase.com` options, used while `x.p0` is `Auto` (absent:
+	 *  all defaults) and ignored otherwise.
+	 */
+	autophase?: ProcAutoPhase_Deserialize | null,
 };
 
 /**  A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script. */
@@ -718,6 +852,11 @@ export type ProcParams_Serialize = {
 	intermediate: string | null,
 	/**  3D: write the result with Y and Z exchanged (`basicFT3.com -yz`). */
 	exchangeYz: boolean,
+	/**
+	 *  `basicAutoPhase.com` options, used while `x.p0` is `Auto` (absent:
+	 *  all defaults) and ignored otherwise.
+	 */
+	autophase?: ProcAutoPhase_Serialize,
 };
 
 /**  Script text: the result of emit, the body of parse. */

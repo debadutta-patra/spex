@@ -8,7 +8,7 @@
 
 Every agent must enforce these five rules on all PRs and tickets:
 
-1. **Zero 32-Bit Dependencies:** Never invoke `nmrDraw`, `nmrWish`, or any 32-bit `i386` binary. Only verified 64-bit CLI tools (`nmrPipe`, `bruk2pipe`, `var2pipe`, `delta2pipe`, `xyz2pipe`, `pipe2xyz`, `addNMR`, `nlinLS`, `modelXY`) may be executed by `crates/spex-runner`.
+1. **Zero 32-Bit Dependencies:** Never invoke `nmrDraw`, `nmrWish`, or any 32-bit `i386` binary. Only verified 64-bit CLI tools (`nmrPipe`, `bruk2pipe`, `var2pipe`, `delta2pipe`, `xyz2pipe`, `pipe2xyz`, `addNMR`, `nlinLS`, `modelXY`, `phaseNMR`) may be executed by `crates/spex-runner`. For `-xP0 Auto` scripts (P1-20) a processing script may also call the NMRPipe csh scripts `basicAutoPhase.com`, `basicFT1.com` and `basicFT2.com`, resolved only under `$NMRBASE/com` (never `PATH`), with their 64-bit helpers (`nmrPrintf`, `getParm`, `string`) checked. Those scripts reach `nmrWish` only through `prettyPrintCmnd.tcl`, which the runner replaces with a stand-in; `nmrWish`/`nmrDraw` are tripwires that fail the job.
 2. **Binary Wire Format for Spectral Data:** All 2D planes, 1D slices, and 3D strips MUST be transferred as raw little-endian IEEE 754 `f32` bytes (`application/octet-stream` over HTTP; `tauri::ipc::Response::new(bytes)` over Tauri IPC). Never serialize spectral float arrays as JSON.
 3. **Canonical NMR Axis Orientation & Math:**
    For 0-based point index $i \in [0, N-1]$:

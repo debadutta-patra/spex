@@ -567,6 +567,14 @@ export interface components {
             /** @enum {string} */
             kind: "log";
         } | {
+            /**
+             * Format: double
+             * @description Degrees, as printed (one decimal).
+             */
+            p0: number;
+            /** @enum {string} */
+            kind: "autoPhase";
+        } | {
             /** Format: int32 */
             exitCode: number;
             /** @enum {string} */
@@ -730,6 +738,60 @@ export interface components {
              */
             c?: string | null;
         };
+        /**
+         * @description `basicAutoPhase.com` options for an X P0 of `Auto`. `null` leaves an
+         *     option at its default and out of the script. Coordinates take `pts`,
+         *     `Hz`, `ppm` or `%`.
+         */
+        ProcAutoPhase: {
+            /**
+             * Format: int32
+             * @description `-apOrd`: temporary baseline order, -1 for none (default 0).
+             */
+            ord: number;
+            mode?: components["schemas"]["ProcAutoPhaseMode"] | null;
+            /**
+             * @description `-apx1`/`-apxn`: X analysis region (default 15%–45% for `HN*`
+             *     labels, else 55%–95%).
+             */
+            x1?: string | null;
+            xn?: string | null;
+            /** @description `-apy1`/`-apyn`: Y analysis region (default 33%–66%). */
+            y1?: string | null;
+            yn?: string | null;
+            /** @description `-apBDX`: edge width for `balance` (default 0.1ppm). */
+            bdx?: string | null;
+            /** @description `-apxELB`/`-apxGLB`/`-apyELB`/`-apyGLB`: extra interim broadening, Hz. */
+            xElb?: string | null;
+            xGlb?: string | null;
+            yElb?: string | null;
+            yGlb?: string | null;
+            /** @description `-apWindow`: automatic baseline window (default 8 points). */
+            window?: string | null;
+            /** @description `-apbx1`/`-apbxn`: signal-free region for the baseline (both or none). */
+            bx1?: string | null;
+            bxn?: string | null;
+            /** @description `-apsx1`/`-apsxn`: solvent band zeroed before the search (both or none). */
+            sx1?: string | null;
+            sxn?: string | null;
+            /** @description `-apxP0First`/`-apxP0Last`/`-apxP0Step` (default -200, 200, 1). */
+            p0First?: string | null;
+            p0Last?: string | null;
+            p0Step?: string | null;
+            /** @description 3D: phase on the XZ plane (`-apxz`, with Z's phase and FT flags). */
+            xz: boolean;
+            /**
+             * Format: int32
+             * @description 3D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`); `null`
+             *     is plane 1.
+             */
+            plane?: number | null;
+        };
+        /**
+         * @description `basicAutoPhase.com -apMode`: the metric `phaseNMR` optimises.
+         * @enum {string}
+         */
+        ProcAutoPhaseMode: "sumNeg" | "sum" | "min" | "max" | "rms" | "balance";
         /** @description Processing of one axis, in stage order. */
         ProcAxis: {
             /** @description `SOL` (direct axis only). */
@@ -738,7 +800,10 @@ export interface components {
             apod: components["schemas"]["ProcApod"];
             zf: components["schemas"]["ProcZeroFill"];
             ft: components["schemas"]["ProcFt"];
-            /** @description `PS -p0`, degrees as written. */
+            /**
+             * @description `PS -p0`, degrees as written, or `Auto` (X only: `basicFT`'s
+             *     `-xP0 Auto`, found by `basicAutoPhase.com` when the script runs).
+             */
             p0: string;
             /** @description `PS -p1`. */
             p1: string;
@@ -784,6 +849,7 @@ export interface components {
             intermediate?: string | null;
             /** @description 3D: write the result with Y and Z exchanged (`basicFT3.com -yz`). */
             exchangeYz: boolean;
+            autophase?: components["schemas"]["ProcAutoPhase"] | null;
         };
         /** @description Script text: the result of emit, the body of parse. */
         ProcScriptText: {

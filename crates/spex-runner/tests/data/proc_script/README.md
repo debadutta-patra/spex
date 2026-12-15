@@ -33,6 +33,23 @@ repository).
        -yLP fb -zP1 360 -yz -xEXTX1 5% -noclean -noexec -script hnco_lp.com
    ```
 
+   and for `-xP0 Auto` (ticket `P1-20`; the `-apArgs` options are written in
+   the order spex emits them):
+
+   ```csh
+   # HSQC
+   basicFT2.com -in test.fid -out test.ft2 -xP0 Auto -apOrd 1 \
+       -apArgs apMode=balance,apy1=120.0ppm,apyn=114.0ppm,apBDX=0.2ppm,apxELB=2,apWindow=4%,apsx1=4.9ppm,apsxn=4.6ppm,apxP0First=-180,apxP0Last=180 \
+       -yFTARG neg,alt -yP0 -90 -yP1 180 -noexec -script hsqc_auto_args.com
+   # HNCO
+   basicFT3.com -in fid/test%03d.fid -xP0 Auto -noclean -noexec -script hnco_auto.com
+   basicFT3.com -in fid/test%03d.fid -xP0 Auto -apOrd None -apzPlane 3 \
+       -noclean -noexec -script hnco_auto_z.com
+   basicFT3.com -in fid/test%03d.fid -xP0 Auto -apOrd 2 -apxz -apyPlane 7 \
+       -apArgs apMode=rms,apx1=10%,apxn=40%,apbx1=9.5ppm,apbxn=9.0ppm,apxP0Step=0.5 \
+       -zFTARG alt -zP0 -90 -zP1 180 -xP1 10 -noclean -noexec -script hnco_auto_xz.com
+   ```
+
 3. The FID headers the defaults are derived from are the first 2048 bytes of
    each input: `head -c 2048 test.fid > hsqc_test.fid.hdr`, the same for
    `h1.fid` (`hsqc_h1.fid.hdr`) and `fid/test001.fid` (`hnco_test001.fid.hdr`).

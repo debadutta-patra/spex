@@ -6,7 +6,7 @@
 //! survive byte-for-byte.
 
 use crate::RunnerError;
-use crate::env::FORBIDDEN_TOOLS;
+use crate::env::{FORBIDDEN_TOOLS, SCRIPT_TOOLS};
 
 /// One shell word with its byte range in the script text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,6 +235,48 @@ struct Splice {
     text: String,
 }
 
+/// Byte ranges of the commands inside `` `…` `` substitutions (outside
+/// single quotes and comments), without the backticks.
+fn backtick_spans(text: &str) -> Vec<(usize, usize)> {
+    let b = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut i = 0;
+    let mut single = false;
+    while i < b.len() {
+        let c = b[i];
+        match c {
+            b'\\' => i += 1,
+            b'\'' => single = !single,
+            b'#' if !single && (i == 0 || b[i - 1].is_ascii_whitespace()) => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'`' if !single => {
+                let start = i + 1;
+                let mut j = start;
+                while j < b.len() && b[j] != b'`' {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+                if j >= b.len() {
+                    break;
+                }
+                spans.push((start, j));
+                i = j;
+            }
+            b'\n' => single = false,
+            _ => {}
+        }
+        i += 1;
+    }
+    spans
+}
+
+fn shift(t: &mut Token, by: usize) {
+    t.start += by;
+    t.end += by;
+}
+
 impl ComScript {
     pub fn parse(text: &str) -> Self {
         ComScript {
@@ -259,13 +301,79 @@ impl ComScript {
         self.pipelines = parse_pipelines(&self.text);
     }
 
-    /// Programs this script would run that spex refuses to execute:
-    /// `nmrDraw`, `nmrWish`, and `.tcl` scripts (which run under `nmrWish`).
-    pub fn forbidden_programs(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
+    /// Stages of the commands inside `` `…` `` substitutions (such as
+    /// `set xP0 = (`basicAutoPhase.com …`)`), with byte ranges in this
+    /// script's text.
+    pub fn substituted_stages(&self) -> Vec<Stage> {
+        let mut out = Vec::new();
+        for (start, end) in backtick_spans(&self.text) {
+            for p in parse_pipelines(&self.text[start..end]) {
+                for mut s in p.stages {
+                    shift(&mut s.program, start);
+                    s.args.iter_mut().for_each(|t| shift(t, start));
+                    out.push(s);
+                }
+            }
+        }
+        out
+    }
+
+    /// Every stage the script runs: its pipelines' and those inside
+    /// substitutions.
+    pub fn all_stages(&self) -> Vec<Stage> {
+        let mut out: Vec<Stage> = self
             .pipelines
             .iter()
-            .flat_map(|p| &p.stages)
+            .flat_map(|p| p.stages.iter().cloned())
+            .collect();
+        out.extend(self.substituted_stages());
+        out
+    }
+
+    /// The stages that call one of NMRPipe's scripts in
+    /// [`SCRIPT_TOOLS`] (`basicAutoPhase.com` …), by name or by path.
+    pub fn script_tool_calls(&self) -> Vec<Stage> {
+        self.all_stages()
+            .into_iter()
+            .filter(|s| SCRIPT_TOOLS.contains(&s.program_name()))
+            .collect()
+    }
+
+    /// Replaces each [`script_tool_calls`](Self::script_tool_calls)
+    /// program with `resolve(name)`, and inserts `extra(name)` arguments
+    /// right after it (where `getArgD` takes them over any later copy).
+    pub fn resolve_script_tools(
+        &mut self,
+        mut resolve: impl FnMut(&str) -> String,
+        mut extra: impl FnMut(&str) -> Vec<String>,
+    ) {
+        let splices = self
+            .script_tool_calls()
+            .iter()
+            .map(|s| {
+                let name = s.program_name();
+                let mut text = csh_quote(&resolve(name));
+                for a in extra(name) {
+                    text.push(' ');
+                    text.push_str(&csh_quote(&a));
+                }
+                Splice {
+                    start: s.program.start,
+                    end: s.program.end,
+                    text,
+                }
+            })
+            .collect();
+        self.apply(splices);
+    }
+
+    /// Programs this script would run that spex refuses to execute:
+    /// `nmrDraw`, `nmrWish`, and `.tcl` scripts (which run under `nmrWish`),
+    /// including those inside `` `…` `` substitutions.
+    pub fn forbidden_programs(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .all_stages()
+            .iter()
             .map(|s| s.program_name().to_string())
             .filter(|n| FORBIDDEN_TOOLS.contains(&n.as_str()) || n.ends_with(".tcl"))
             .collect();

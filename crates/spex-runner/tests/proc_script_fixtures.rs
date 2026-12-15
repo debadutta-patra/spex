@@ -9,7 +9,8 @@ use std::path::PathBuf;
 
 use spex_core::fdata::{FdataHeader, PhysicalAxis};
 use spex_runner::proc_script::{
-    self, Baseline, Extract, FidInfo, FtOptions, LinearPrediction, ProcParams, Window, ZfMode,
+    self, AutoPhaseArgs, AutoPhaseMode, Baseline, Extract, FidInfo, FtOptions, LinearPrediction,
+    Phase, ProcParams, Window, ZfMode,
 };
 
 fn data(name: &str) -> PathBuf {
@@ -120,7 +121,7 @@ fn hsqc_h1_label_defaults() {
 #[test]
 fn hsqc_phased() {
     let mut p = hsqc();
-    p.x.p0 = "-98.0".into();
+    p.x.p0 = Phase::Value("-98.0".into());
     p.x.zf.count = 2;
     p.y.zf.count = 2;
     p.y.ft.alt = true;
@@ -163,7 +164,7 @@ fn hnco_defaults() {
 #[test]
 fn hnco_lp_exchange_and_z_baseline() {
     let mut p = hnco();
-    p.x.p0 = "92.0".into();
+    p.x.p0 = Phase::Value("92.0".into());
     p.x.ext = Some(Extract {
         x1: "5%".into(),
         xn: "47%".into(),
@@ -198,4 +199,127 @@ fn hnco_cleanup_form_parses() {
     );
     let other = text.replace("/bin/rm -rf ft2", "/bin/rm -rf ft");
     assert_eq!(proc_script::parse(&other), None);
+}
+
+// ------------------------------------------------------------ -xP0 Auto
+
+/// What `parse` gives for an `-xP0 Auto` script: the options it read, all
+/// defaults when the script wrote none.
+fn auto(mut p: ProcParams, args: AutoPhaseArgs) -> ProcParams {
+    p.x.p0 = Phase::Auto;
+    p.autophase = Some(args);
+    p
+}
+
+/// nmrDraw 12.6's own `nmr_ft.com` (Update Script with X P0 = Auto).
+#[test]
+fn hsqc_nmrdraw_auto() {
+    let p = auto(hsqc(), AutoPhaseArgs::default());
+    check("hsqc_nmrdraw_auto.com", &p);
+    // `None` and all-default options write the same script.
+    let mut bare = p.clone();
+    bare.autophase = None;
+    assert_eq!(
+        proc_script::emit(&bare).unwrap(),
+        proc_script::emit(&p).unwrap()
+    );
+}
+
+/// `basicFT2.com -xP0 Auto -apOrd 1 -apArgs apMode=balance,apy1=120.0ppm,
+///  apyn=114.0ppm,apBDX=0.2ppm,apxELB=2,apWindow=4%,apsx1=4.9ppm,
+///  apsxn=4.6ppm,apxP0First=-180,apxP0Last=180 -yFTARG neg,alt -yP0 -90
+///  -yP1 180`: Y's phase and FT flags reach `-apyP0 -apyP1 -apyFTARG`.
+#[test]
+fn hsqc_auto_args() {
+    let mut p = auto(
+        hsqc(),
+        AutoPhaseArgs {
+            ord: 1,
+            mode: Some(AutoPhaseMode::Balance),
+            y1: Some("120.0ppm".into()),
+            yn: Some("114.0ppm".into()),
+            bdx: Some("0.2ppm".into()),
+            x_elb: Some("2".into()),
+            window: Some("4%".into()),
+            sx1: Some("4.9ppm".into()),
+            sxn: Some("4.6ppm".into()),
+            p0_first: Some("-180".into()),
+            p0_last: Some("180".into()),
+            ..Default::default()
+        },
+    );
+    p.y.p0 = Phase::Value("-90".into());
+    p.y.p1 = "180".into();
+    p.y.ft = FtOptions {
+        neg: true,
+        alt: true,
+        auto: false,
+    };
+    check("hsqc_auto_args.com", &p);
+}
+
+/// `basicFT3.com -in fid/test%03d.fid -xP0 Auto -noclean`: the 3D reference.
+#[test]
+fn hnco_auto() {
+    check("hnco_auto.com", &auto(hnco(), AutoPhaseArgs::default()));
+}
+
+/// `-xP0 Auto -apOrd None -apzPlane 3 -noclean`: no temporary baseline
+/// (`-apOrd -1`), XY plane 3.
+#[test]
+fn hnco_auto_plane() {
+    let p = auto(
+        hnco(),
+        AutoPhaseArgs {
+            ord: -1,
+            plane: Some(3),
+            ..Default::default()
+        },
+    );
+    check("hnco_auto_z.com", &p);
+}
+
+/// `-xP0 Auto -apOrd 2 -apxz -apyPlane 7 -apArgs apMode=rms,apx1=10%,
+///  apxn=40%,apbx1=9.5ppm,apbxn=9.0ppm,apxP0Step=0.5 -zFTARG alt -zP0 -90
+///  -zP1 180 -xP1 10 -noclean`: the XZ plane, with Z's phase and FT flags.
+#[test]
+fn hnco_auto_xz() {
+    let mut p = auto(
+        hnco(),
+        AutoPhaseArgs {
+            ord: 2,
+            mode: Some(AutoPhaseMode::Rms),
+            x1: Some("10%".into()),
+            xn: Some("40%".into()),
+            bx1: Some("9.5ppm".into()),
+            bxn: Some("9.0ppm".into()),
+            p0_step: Some("0.5".into()),
+            xz: true,
+            plane: Some(7),
+            ..Default::default()
+        },
+    );
+    p.x.p1 = "10".into();
+    let z = p.z.as_mut().unwrap();
+    z.ft.alt = true;
+    z.p0 = Phase::Value("-90".into());
+    z.p1 = "180".into();
+    check("hnco_auto_xz.com", &p);
+}
+
+/// `basicFT2.com -noverb` writes the `set xP0` line without the two
+/// `nmrPrintf` lines; spex reads it, and writes them back.
+#[test]
+fn auto_without_printf_lines_parses() {
+    let text = read("hsqc_nmrdraw_auto.com");
+    let quiet: String = text
+        .lines()
+        .filter(|l| !l.starts_with("nmrPrintf"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_ne!(quiet, text);
+    assert_eq!(proc_script::parse(&quiet), proc_script::parse(&text));
+    // One line without the other is not basicFT's form.
+    let half = text.replacen("nmrPrintf \"Auto-Phase ...\\n\\n\"", "", 1);
+    assert_eq!(proc_script::parse(&half), None);
 }
