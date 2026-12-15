@@ -15,6 +15,10 @@ use specta_typescript::Typescript;
 use spex_core::wire::{PlaneFrameHeader, StripFrameHeader, encode_plane_frame, encode_strip_batch};
 use spex_service::conversion::{self, ConversionSpec, ExpandedNus, FidComText};
 use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
+use spex_service::processing::{
+    self, ParsedProcScript, ProcParams, ProcScriptText, ProcessingDefaults,
+    ProcessingDefaultsRequest,
+};
 use spex_service::{
     FileUpdated, HealthResponse, JobInfo, JobRequest, JobUpdate, NmrPipeConfig, PlaneData,
     PlaneRequest, ResolvedJob, ServiceError, ServiceEvent, Slice1DRequest, SpectrumMetadata,
@@ -271,6 +275,27 @@ fn spex_emit_fid_com(spec: ConversionSpec) -> Result<FidComText, String> {
     conversion::emit(&spec).map_err(err)
 }
 
+/// basicFT's processing defaults for a FID (file or `%03d` template).
+#[tauri::command]
+async fn spex_processing_defaults(
+    req: ProcessingDefaultsRequest,
+) -> Result<ProcessingDefaults, String> {
+    blocking(move || processing::defaults(&data_root().join(&req.fid), &req).map_err(err)).await
+}
+
+/// Renders `nmrproc.com` for processing parameters.
+#[tauri::command]
+fn spex_emit_proc_script(params: ProcParams) -> Result<ProcScriptText, String> {
+    processing::emit(&params).map_err(err)
+}
+
+/// Reads a script back into processing parameters (`params` null when it
+/// is not in basicFT form).
+#[tauri::command]
+fn spex_parse_proc_script(text: String) -> ParsedProcScript {
+    processing::parse(&text)
+}
+
 /// Starts a `.com` job; progress arrives as `spexJobEvent` events.
 #[tauri::command]
 async fn spex_run_job(service: Svc<'_>, req: JobRequest) -> Result<JobInfo, String> {
@@ -328,6 +353,9 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_inspect_conversion,
             spex_emit_fid_com,
             spex_expand_nus,
+            spex_processing_defaults,
+            spex_emit_proc_script,
+            spex_parse_proc_script,
             spex_run_job,
             spex_cancel_job,
             spex_list_jobs,

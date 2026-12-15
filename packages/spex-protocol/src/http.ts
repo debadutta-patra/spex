@@ -17,6 +17,8 @@ import {
   type PatchPsRequest,
   type PatchPsResponse,
   type PlaneRequest,
+  type ProcParams,
+  type ProcessingDefaults,
   type ServiceEvent,
   type Slice1DFrame,
   type Slice1DRequest,
@@ -38,6 +40,9 @@ const P = {
   inspect: "/api/v1/conversion/inspect",
   emit: "/api/v1/conversion/emit",
   expandNus: "/api/v1/conversion/expand-nus",
+  procDefaults: "/api/v1/processing/defaults",
+  procEmit: "/api/v1/processing/emit",
+  procParse: "/api/v1/processing/parse",
   jobs: "/api/v1/jobs",
   job: "/api/v1/jobs/{id}",
   ws: "/api/v1/ws",
@@ -45,6 +50,8 @@ const P = {
 
 type ErrorResponse = components["schemas"]["ErrorResponse"];
 type FidComText = components["schemas"]["FidComText"];
+type ProcScriptText = components["schemas"]["ProcScriptText"];
+type ParsedProcScript = components["schemas"]["ParsedProcScript"];
 
 const withId = (path: string, id: string) => path.replace("{id}", encodeURIComponent(id));
 
@@ -351,6 +358,18 @@ export class HttpDataProvider implements SpectrumDataProvider {
 
   async expandNus(dir: string, spec: ConversionSpec): Promise<string> {
     return (await this.json<{ file: string }>(P.expandNus, { json: { dir, spec } })).file;
+  }
+
+  async processingDefaults(fid: string, script?: string): Promise<ProcessingDefaults> {
+    return this.json(P.procDefaults, { json: { fid, script: script ?? null } });
+  }
+
+  async emitProcScript(params: ProcParams): Promise<string> {
+    return (await this.json<ProcScriptText>(P.procEmit, { json: params })).text;
+  }
+
+  async parseProcScript(text: string): Promise<ProcParams | null> {
+    return (await this.json<ParsedProcScript>(P.procParse, { json: { text } })).params ?? null;
   }
 
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void {

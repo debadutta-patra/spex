@@ -5,6 +5,8 @@ import {
   type ConversionSpec,
   type HealthResponse,
   type JobInfo,
+  type ProcParams,
+  type ProcessingDefaults,
   type SpectrumMetadata,
 } from "./index";
 import type { commands, SpectrumMetadata_Serialize as TauriSpectrumMetadata } from "./generated/tauri";
@@ -63,6 +65,9 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
     spexInspectConversion: () => ({ dims: [{ n: 2, t: 1, mode: "DQD", swHz: 1, obsMhz: 2, carPpm: 3, label: "H" }] }),
     spexEmitFidCom: () => ({ text: "fid" }),
     spexExpandNus: () => ({ file: "ser_full" }),
+    spexProcessingDefaults: () => ({ params: { input: "test.fid" }, script: "nmrproc.com", notes: [] }),
+    spexEmitProcScript: () => ({ text: "proc" }),
+    spexParseProcScript: () => ({ params: null }),
     spexRunJob: () => JOB,
     spexCancelJob: () => ({ ...JOB, state: "cancelled" }),
     spexListJobs: () => [JOB],
@@ -187,6 +192,22 @@ describe("TauriDataProvider", () => {
     expect(calls[10]![1]).toEqual([true]);
   });
 
+  it("maps processing defaults, emit and parse onto commands", async () => {
+    const { commands, calls } = fakeCommands();
+    const p = new TauriDataProvider({ commands });
+    const d = await p.processingDefaults("test.fid");
+    expect(d.script).toBe("nmrproc.com");
+    await expect(p.emitProcScript(d.params)).resolves.toBe("proc");
+    await expect(p.parseProcScript("hand edited")).resolves.toBeNull();
+    await p.processingDefaults("fid/test%03d.fid", "proc.com");
+    expect(calls).toEqual([
+      ["spexProcessingDefaults", [{ fid: "test.fid", script: null }]],
+      ["spexEmitProcScript", [{ input: "test.fid" }]],
+      ["spexParseProcScript", ["hand edited"]],
+      ["spexProcessingDefaults", [{ fid: "fid/test%03d.fid", script: "proc.com" }]],
+    ]);
+  });
+
   it("runs a job, delivering events emitted before the command returned", async () => {
     const ev = fakeEvents();
     const { commands } = fakeCommands({
@@ -271,6 +292,14 @@ describe("generated types", () => {
     expectTypeOf<keyof TauriSpectrumMetadata["axes"][number]>().toEqualTypeOf<
       keyof SpectrumMetadata["axes"][number]
     >();
+  });
+
+  it("share the processing types with the OpenAPI shape", () => {
+    type TauriDefaults = Awaited<ReturnType<typeof commands.spexProcessingDefaults>>;
+    expectTypeOf<TauriDefaults>().toExtend<ProcessingDefaults>();
+    expectTypeOf<ProcParams>().toExtend<Parameters<typeof commands.spexEmitProcScript>[0]>();
+    type TauriParsed = Awaited<ReturnType<typeof commands.spexParseProcScript>>;
+    expectTypeOf<TauriParsed["params"]>().toExtend<ProcParams | null>();
   });
 
   it("narrow conversion specs to the OpenAPI shape", () => {
