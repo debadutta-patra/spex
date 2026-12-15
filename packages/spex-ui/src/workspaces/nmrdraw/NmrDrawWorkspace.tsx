@@ -26,14 +26,14 @@ import type { MenuCommand } from "../../shell/menu-table";
 import { OpenDialog } from "../../shell/OpenDialog";
 import { SpectrumTitle } from "../../shell/SpectrumTitle";
 import { StatusBar } from "../../shell/StatusBar";
-import { color, font, SHELL_CSS, space } from "../../shell/tokens";
+import { color, font, SHELL_CSS } from "../../shell/tokens";
 import type { DockTab } from "../../state/layout";
 import type { PhaseAxis } from "../../state/nmrdraw";
 import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
 import { activeSpectrum, DEFAULT_PLANE, type PlaneSelection, type SpexStore } from "../../state/store";
 import { dirname, joinPath } from "./com-script";
 import { ContourPanel } from "./ContourPanel";
-import { JobLog } from "./job-log";
+import { JobLog, JobLogPanel } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
 import { PhasingRow } from "./PhasingRow";
 import { type MouseMode, PLOT_MARGINS, PlaneController } from "./plane-controller";
@@ -111,6 +111,8 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
   const messageRef = useRef<HTMLSpanElement>(null);
   const jobStatusRef = useRef<HTMLSpanElement>(null);
   const logRef = useRef<HTMLPreElement>(null);
+  /** The job status in the Job log tab (the status bar has `jobStatusRef`). */
+  const logStatusRef = useRef<HTMLSpanElement>(null);
   /** The command row's X/Y fields follow the plot's cursor through this. */
   const cursorSlot = useMemo(() => new Slot<CursorListener>(), []);
   const controllerRef = useRef<PlaneController | null>(null);
@@ -278,7 +280,10 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         });
         return dspRef.current;
       },
-      runJob: async (title, req) => {
+      runJob: async (title, req, options) => {
+        if (options?.showLog !== false) {
+          openTool("log");
+        }
         jobLog.start(title);
         let handle: JobHandle | null = null;
         try {
@@ -298,8 +303,9 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       editor: new Slot(),
       pivotListener: new Slot(),
       flash,
+      openDockTab: openTool,
     }),
-    [provider, store, ensureSlice, jobLog, flash],
+    [provider, store, ensureSlice, jobLog, flash, openTool],
   );
 
   // ---- the engine: created once per mounted canvas ----
@@ -663,8 +669,8 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
 
   // The job log's elements live in the dock and the status bar.
   useEffect(() => {
-    jobLog.attach(logRef.current, jobStatusRef.current);
-    return () => jobLog.attach(null, null);
+    jobLog.attach(logRef.current, jobStatusRef.current, logStatusRef.current);
+    return () => jobLog.attach(null);
   }, [jobLog]);
 
   /** Menu state, read when a menu opens (not per frame). */
@@ -798,7 +804,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
             id: "log",
             label: "Job log",
             title: "Output of the last job",
-            content: <pre ref={logRef} data-testid="spex-job-log" aria-label="Job log" style={styles.logText} />,
+            content: <JobLogPanel logRef={logRef} statusRef={logStatusRef} />,
           },
         ]}
       />
@@ -845,15 +851,4 @@ const styles = {
     height: `calc(100% - ${PLOT_MARGINS.top + PLOT_MARGINS.bottom}px)`,
   },
   hud: { position: "absolute", inset: 0, width: "100%", height: "100%" },
-  logText: {
-    flex: 1,
-    margin: 0,
-    minHeight: "4rem",
-    overflow: "auto",
-    background: color.inset,
-    border: `1px solid ${color.border}`,
-    borderRadius: 4,
-    padding: space.sm,
-    fontSize: font.size.sm,
-  },
 } satisfies Record<string, CSSProperties>;

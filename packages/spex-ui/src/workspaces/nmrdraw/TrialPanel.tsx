@@ -2,14 +2,22 @@
 // ZF, LP, FT, PS, POLY or CBF steps run on the script's input as a job
 // (`runJob` with script text) on the chosen row, cut with `EXT` first; the
 // one-row result is overlaid on the plane.
+//
+// Each step shows its arguments as fields named after `ProcParams`
+// (`trial-fields.ts`), plus an "other" field for the words no field claims.
+// Steps keep their argument text, so a chain loaded "From script" runs with
+// the script's exact arguments until a field is edited.
 
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, useState } from "react";
+
+import { color, font, space } from "../../shell/tokens";
 
 import { TRIAL_FUNCTIONS, type TrialFunction, type TrialStep } from "../../state/nmrdraw";
 import { useSpexStore } from "../../state/react";
 import { buildTrialScript, dirname, joinPath, scriptInput, trialChainFromScript, type TrialInputQuad } from "./com-script";
 import { drawerStyles } from "./drawer-styles";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
+import { DEFAULT_TRIAL_ARGS, readStepArgs, setStepField, setStepRaw, trialFields } from "./trial-fields";
 
 /** Where trial results are written, next to the `.com` script. */
 export const TRIAL_OUTPUT = "spex_trial.ft1";
@@ -39,7 +47,7 @@ export function TrialPanel({ tools, onClose }: TrialPanelProps) {
 
   const fromScript = async () => {
     if (!comPath) {
-      setError("Set the .com script in the macro editor first");
+      setError("Set the .com script in the Script tab first");
       return;
     }
     try {
@@ -68,7 +76,7 @@ export function TrialPanel({ tools, onClose }: TrialPanelProps) {
 
   const run = async () => {
     if (!comPath) {
-      setError("Set the .com script in the macro editor first");
+      setError("Set the .com script in the Script tab first");
       return;
     }
     setBusy(true);
@@ -88,7 +96,8 @@ export function TrialPanel({ tools, onClose }: TrialPanelProps) {
         steps: trial.steps,
         ...(shape && { row: { row, ...shape.quad } }),
       });
-      const last = await tools.runJob("Trial", { text, cwd });
+      // The dock stays on this tab: the status bar and the Job log tab show the job.
+      const last = await tools.runJob("Trial", { text, cwd }, { showLog: false });
       if (last?.kind !== "finished" || last.exitCode !== 0) {
         return;
       }
@@ -131,32 +140,17 @@ export function TrialPanel({ tools, onClose }: TrialPanelProps) {
       </header>
       <ol style={styles.list}>
         {trial.steps.map((step, i) => (
-          <li key={i} style={styles.step}>
-            <select
-              aria-label={`Step ${i + 1} function`}
-              value={step.fn}
-              onChange={(e) => update(i, { fn: e.target.value as TrialFunction })}
-            >
-              {TRIAL_FUNCTIONS.map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </select>
-            <input
-              aria-label={`Step ${i + 1} arguments`}
-              value={step.args}
-              onChange={(e) => update(i, { args: e.target.value })}
-              style={styles.args}
-            />
-            <button type="button" aria-label={`Remove step ${i + 1}`} onClick={() => setSteps(trial.steps.filter((_, k) => k !== i))}>
-              −
-            </button>
-          </li>
+          <StepRow
+            key={i}
+            index={i}
+            step={step}
+            onChange={(next) => update(i, next)}
+            onRemove={() => setSteps(trial.steps.filter((_, k) => k !== i))}
+          />
         ))}
       </ol>
       <div style={styles.actions}>
-        <button type="button" onClick={() => setSteps([...trial.steps, { fn: "EM", args: "-lb 5" }])}>
+        <button type="button" onClick={() => setSteps([...trial.steps, { fn: "EM", args: DEFAULT_TRIAL_ARGS.EM }])}>
           Add step
         </button>
         <button type="button" onClick={() => void fromScript()} disabled={!comPath}>
@@ -178,9 +172,101 @@ export function TrialPanel({ tools, onClose }: TrialPanelProps) {
   );
 }
 
+interface StepRowProps {
+  index: number;
+  step: TrialStep;
+  onChange(step: TrialStep): void;
+  onRemove(): void;
+}
+
+/** One trial step: the function, its named fields and the other arguments. */
+function StepRow({ index, step, onChange, onRemove }: StepRowProps) {
+  const n = index + 1;
+  const fields = trialFields(step.fn);
+  const parsed = readStepArgs(step.fn, step.args);
+  // The other-arguments field commits on blur or Enter, so a half-typed flag
+  // is not claimed by a named field while it is typed.
+  const [draft, setDraft] = useState<string | null>(null);
+  const commitRaw = () => {
+    if (draft !== null && draft !== parsed.raw) {
+      onChange({ ...step, args: setStepRaw(step.fn, step.args, draft) });
+    }
+    setDraft(null);
+  };
+  const onRawKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      commitRaw();
+    } else if (e.key === "Escape") {
+      setDraft(null);
+    }
+  };
+  return (
+    <li style={styles.step} data-testid={`spex-trial-step-${n}`}>
+      <select
+        aria-label={`Step ${n} function`}
+        value={step.fn}
+        onChange={(e) => {
+          const fn = e.target.value as TrialFunction;
+          setDraft(null);
+          onChange({ fn, args: DEFAULT_TRIAL_ARGS[fn] });
+        }}
+        style={styles.fn}
+      >
+        {TRIAL_FUNCTIONS.map((f) => (
+          <option key={f} value={f}>
+            {f}
+          </option>
+        ))}
+      </select>
+      {fields.map((f) =>
+        f.kind === "value" ? (
+          <label key={f.key} style={styles.field} title={`${f.flag}: ${f.title}`}>
+            {f.key}
+            <input
+              aria-label={`Step ${n} ${step.fn} ${f.key}`}
+              value={parsed.values[f.key] ?? ""}
+              onChange={(e) => onChange({ ...step, args: setStepField(step.fn, step.args, f.key, e.target.value) })}
+              style={styles.value}
+            />
+          </label>
+        ) : (
+          <label key={f.key} style={styles.field} title={`${f.flag}: ${f.title}`}>
+            <input
+              type="checkbox"
+              aria-label={`Step ${n} ${step.fn} ${f.key}`}
+              checked={parsed.switches[f.key] ?? false}
+              onChange={(e) => onChange({ ...step, args: setStepField(step.fn, step.args, f.key, e.target.checked) })}
+            />
+            {f.key}
+          </label>
+        ),
+      )}
+      <label style={{ ...styles.field, ...styles.rawLabel }} title="Arguments no field above covers, as nmrPipe takes them">
+        {fields.length ? "other" : "args"}
+        <input
+          aria-label={`Step ${n} other arguments`}
+          value={draft ?? parsed.raw}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commitRaw}
+          onKeyDown={onRawKey}
+          placeholder={fields.length ? "" : `${step.fn} arguments`}
+          style={styles.raw}
+        />
+      </label>
+      <button type="button" aria-label={`Remove step ${n}`} title="Remove this step" onClick={onRemove}>
+        −
+      </button>
+    </li>
+  );
+}
+
 const styles = {
-  list: { margin: 0, paddingLeft: "1.5rem", display: "flex", flexDirection: "column", gap: 4, maxHeight: "9rem", overflow: "auto" },
-  step: { display: "flex", gap: 4 },
-  args: { flex: 1, minWidth: 0, fontFamily: "monospace" },
+  list: { margin: 0, paddingLeft: "1.5rem", display: "flex", flexDirection: "column", gap: space.sm, overflow: "auto" },
+  step: { display: "flex", alignItems: "center", gap: space.md, flexWrap: "wrap" },
+  fn: { width: "5.5rem" },
+  field: { display: "flex", alignItems: "center", gap: space.xs, color: color.textMuted, fontSize: font.size.md },
+  value: { width: "4.5rem", fontFamily: font.mono },
+  rawLabel: { flex: "1 1 8rem", minWidth: "8rem" },
+  raw: { flex: 1, minWidth: 0, fontFamily: font.mono },
   actions: { display: "flex", gap: 8, flexWrap: "wrap" },
 } satisfies Record<string, CSSProperties>;

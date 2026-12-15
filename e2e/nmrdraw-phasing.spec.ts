@@ -379,6 +379,8 @@ test.describe(".com macro editor", () => {
 
     const status = page.getByTestId("spex-job-status");
     await page.getByTestId("spex-com-run").click();
+    // A job that starts shows the Job log tab (P1-18).
+    await expect(page.getByRole("tab", { name: "Job log" })).toHaveAttribute("aria-selected", "true");
     await expect(status).toHaveAttribute("data-state", "finished", { timeout: 60_000 });
     expect(existsSync(path.join(scratch, "2d_processed.ft2"))).toBe(true);
 
@@ -401,6 +403,8 @@ test.describe(".com macro editor", () => {
     const zoomed = await page.evaluate(() => (window as unknown as W).spexNmrDraw.view());
     const loads = Number(await canvas.getAttribute("data-loads"));
 
+    // The first run switched the dock to the Job log: back to the Script tab.
+    await page.getByRole("tab", { name: "Script" }).click();
     await page.getByTestId("spex-com-run").click();
     await expect(status).toHaveAttribute("data-state", "running");
     await expect(status).toHaveAttribute("data-state", "finished", { timeout: 60_000 });
