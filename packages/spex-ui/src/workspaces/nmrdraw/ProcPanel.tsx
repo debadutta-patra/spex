@@ -1,11 +1,20 @@
-// The processing panel (P1-17): nmrDraw's left panel as a form over
-// `ProcParams` (`basicFT2.com` / `basicFT3.com`), in nmrDraw's order:
+// The processing panel (P1-17, P1-23): nmrDraw's "Processing Script
+// Generation" panel as a form over `ProcParams` (`basicFT1–4.com`, and
+// `basicFT2.com -pseudo3D`), in nmrDraw's order:
 //
 //   Update Script / Edit Script / Execute Script
-//   Show FID / Show FT / Show XY / Show XZ / Show YZ
-//   Output, then per-axis sections X / Y / Z (solvent filter, window, zero
-//   fill, FT, phase, extract, baseline), Linear prediction (Y/Z) and Special
-//   (exchange Y/Z; NUS reconstruction, shown disabled).
+//   Show FID / Show FT (/ Show XY / Show XZ / Show YZ for 3D data)
+//   Output, Settings…, then per axis X / Y / Z / A: Solvent Filter menu (X),
+//   window, Exp/Gauss, zero fill, FT Reverse/Rotate Halves, P0/P1 with the ▷
+//   preset menu (Auto on X only), Region with its ▷ presets (X), Baseline
+//   Correction menu; Linear Prediction per indirect axis (order, mode); and
+//   Special (exchange axes, pseudo-3D; NUS extrapolation and Other Options
+//   shown disabled).
+//
+// Settings… is nmrDraw's window: FID Name, NUS mask/schedule (disabled), FT
+// Script (default `nmrproc.com`, spec §5.6), NUS Script (disabled), Read
+// Parameters… and Save Parameters… (nmrDraw's `procParm.txt`). Once a
+// parameter file has been read or saved, Update Script writes it too.
 //
 // The form starts from the script beside the data (`parseProcScript`), or
 // from `processingDefaults` when a FID has none. A script that does not
@@ -16,7 +25,7 @@
 // Cold state only: the form is React state changed by typing and by the
 // phasing row's settled phase (the store), never per frame.
 
-import type { ProcAxis, ProcParams, ProcWindow, SpectrumMetadata } from "@spex/protocol";
+import type { ProcAxis, ProcLpMode, ProcParams, ProcSolvent, ProcWindow, SpectrumMetadata } from "@spex/protocol";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { color, font, radius, space } from "../../shell/tokens";
@@ -27,7 +36,24 @@ import {
   type AxisKey,
   axisKeys,
   axisOf,
+  BASELINES,
+  type BaselineChoice,
+  baselineChoice,
+  baseName,
+  defaultParmPath,
   dimAxisKey,
+  LP_MODES,
+  mergeLoaded,
+  mirrorMode,
+  parmScriptName,
+  phasePresets,
+  REGION_PRESETS,
+  scriptNameProblem,
+  setBaselineChoice,
+  setRegion,
+  shapeOf,
+  SOLVENTS,
+  withScriptName,
   intText,
   isFid,
   isNotFound,
@@ -41,7 +67,6 @@ import {
   samePath,
   samePhase,
   scriptFiles,
-  setBaseline,
   setExtract,
   setFirstPoint,
   setLp,
@@ -84,7 +109,8 @@ type Message = { kind: "info" | "error"; text: string } | null;
 /** Phase typed in the form settles into the phasing row after this many ms. */
 const PHASE_SETTLE_MS = 150;
 
-const NUS_TOOLTIP = "NUS reconstruction runs nusPipe (SMILE), which spex does not run yet";
+const NUS_TOOLTIP = "NUS reconstruction runs nusPipe (IST, SMILE, ...), which spex does not run yet";
+const AUX_TOOLTIP = "Other Options: extra basicFT arguments, which spex does not pass yet";
 
 export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
   const { store, provider } = tools;
@@ -98,8 +124,11 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
   const [owner, setOwner] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [message, setMessage] = useState<Message>(null);
-  const [busy, setBusy] = useState<"load" | "update" | "execute" | null>(null);
+  const [busy, setBusy] = useState<"load" | "update" | "execute" | "parm" | null>(null);
   const [pending, setPending] = useState<PendingWrite | null>(null);
+  /** The parameter file Update Script also writes, once one was read or saved. */
+  const [parmPath, setParmPath] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // The form belongs to the open data when it was loaded for it, or the data is
   // its script's input or output (Show FID / Show FT); otherwise it is hidden.
   const ownFiles = docState && paramsState ? scriptFiles(docState.path, paramsState) : null;
@@ -141,6 +170,7 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
       const request = ++loadRef.current;
       setBusy("load");
       setPending(null);
+      setParmPath(null);
       try {
         let script = store.getState().nmrdraw.comPath;
         let defaults: ProcParams | null = null;
@@ -283,15 +313,134 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
     const res = await provider.writeComScript(target.path, text);
     setDoc({ path: target.path, disk: res.text, saved: written, handEdited: false });
     setPending(null);
+    let wrote = `Wrote ${target.path}`;
+    if (parmPath) {
+      // As nmrDraw's status line says ("Parameter Output: procParm.txt").
+      const w = await provider.writeProcParm({
+        path: parmPath,
+        fid: scriptFiles(target.path, written).fid,
+        params: written,
+        ftScript: baseName(target.path),
+      });
+      setNotes(w.notes);
+      wrote += ` and ${parmPath}`;
+    }
     const editor = tools.editor.get();
     if (editor?.path() === target.path) {
       if (editor.dirty()) {
-        setMessage({ kind: "info", text: `Wrote ${target.path}. The Script tab still has unsaved edits of it.` });
+        setMessage({ kind: "info", text: `${wrote}. The Script tab still has unsaved edits of it.` });
         return;
       }
       editor.setText(res.text, true);
     }
-    setMessage({ kind: "info", text: `Wrote ${target.path}` });
+    setMessage({ kind: "info", text: wrote });
+  };
+
+  // ---- Settings ----
+
+  /** Settings ▸ FT Script: the form now belongs to that script (same directory); the values stay. */
+  const renameScript = async (name: string): Promise<boolean> => {
+    const target = docRef.current;
+    const problem = scriptNameProblem(name);
+    if (problem) {
+      setMessage({ kind: "error", text: problem });
+      return false;
+    }
+    if (!target) {
+      return false;
+    }
+    const path = withScriptName(target.path, name);
+    if (path === target.path) {
+      return true;
+    }
+    const disk = await readScript(path);
+    const parsed = disk === null ? null : await provider.parseProcScript(disk);
+    setDoc({ path, disk, saved: parsed, handEdited: disk !== null && parsed === null });
+    store.getState().actions.setComPath(path);
+    return true;
+  };
+
+  const readParms = async (path: string) => {
+    const target = docRef.current;
+    const p = paramsRef.current;
+    if (!target || !p) {
+      return;
+    }
+    setBusy("parm");
+    setMessage(null);
+    try {
+      const loaded = await provider.readProcParm({
+        path,
+        fid: scriptFiles(target.path, p).fid,
+        script: target.path,
+        ...(p.pseudo3d ? { pseudo3d: true } : {}),
+      });
+      const name = parmScriptName(loaded.ftScript, target.path);
+      if (name) {
+        await renameScript(name);
+      }
+      const next = mergeLoaded(loaded.params, p);
+      paramsRef.current = next;
+      setParams(next);
+      setNotes(loaded.notes);
+      setParmPath(path);
+      setMessage({ kind: "info", text: `Read parameters from ${path}` });
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveParms = async (path: string) => {
+    const target = docRef.current;
+    const p = paramsRef.current;
+    if (!target || !p) {
+      return;
+    }
+    const problems = validate(p);
+    if (problems.length) {
+      setMessage({ kind: "error", text: problems.join("\n") });
+      return;
+    }
+    setBusy("parm");
+    setMessage(null);
+    try {
+      const w = await provider.writeProcParm({
+        path,
+        fid: scriptFiles(target.path, p).fid,
+        params: p,
+        ftScript: baseName(target.path),
+      });
+      setNotes(w.notes);
+      setParmPath(path);
+      setMessage({ kind: "info", text: `Saved parameters to ${path}` });
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Special ▸ Pseudo-3D: the 3D FID's defaults as a series of 2D planes, or back. */
+  const setPseudo3d = async (on: boolean) => {
+    const target = docRef.current;
+    const p = paramsRef.current;
+    if (!target || !p) {
+      return;
+    }
+    setBusy("load");
+    try {
+      const d = await provider.processingDefaults(scriptFiles(target.path, p).fid, target.path, on);
+      paramsRef.current = d.params;
+      setParams(d.params);
+      setNotes(d.notes);
+      setMessage(null);
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e) });
+    } finally {
+      setBusy(null);
+    }
   };
 
   const update = async () => {
@@ -383,10 +532,10 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
           disabled={!params || !doc || busy !== null}
           onClick={() => void update()}
         >
-          Update{dirty ? " *" : ""}
+          Update Script{dirty ? " *" : ""}
         </button>
         <button type="button" style={styles.button} title="Edit Script: open the script in the Script tab (m)" onClick={onEditScript}>
-          Edit
+          Edit Script
         </button>
         <button
           type="button"
@@ -395,7 +544,7 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
           disabled={!doc || busy !== null}
           onClick={() => void execute()}
         >
-          Execute
+          Execute Script
         </button>
       </div>
       <div style={styles.buttons}>
@@ -406,7 +555,7 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
           disabled={!files}
           onClick={() => files && onOpen(files.fid)}
         >
-          FID
+          Show FID
         </button>
         <button
           type="button"
@@ -415,8 +564,12 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
           disabled={!files}
           onClick={() => files && onOpen(files.ft)}
         >
-          FT
+          Show FT
         </button>
+      </div>
+      {/* As nmrDraw: the plane buttons appear for data with a third axis. */}
+      {planes.xz && (
+        <div style={styles.buttons}>
         {(["xy", "xz", "yz"] as const).map((c: PlaneChoice) => (
           <button
             key={c}
@@ -428,10 +581,11 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
             disabled={!planes[c]}
             onClick={() => store.getState().actions.selectPlane(PLANE_AXES[c])}
           >
-            {c.toUpperCase()}
+            Show {c.toUpperCase()}
           </button>
         ))}
-      </div>
+        </div>
+      )}
 
       {!doc && !params && meta && !isFid(meta) && busy === null && (
         <div style={styles.buttons}>
@@ -493,11 +647,22 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
 
       {params && (
         <>
-          <Field label="Output" title="Output: the processed file (2D) or file template (3D)">
+          <Field label="Output" title="Output: the processed file (1D, 2D) or file template (pseudo-3D, 3D, 4D)">
             <input aria-label="Output" style={styles.input} value={params.output} onChange={(e) => edit((p) => ({ ...p, output: e.target.value }))} />
           </Field>
+          <div style={styles.buttons}>
+            <button
+              type="button"
+              style={styles.button}
+              title={`Settings: FID name, FT script name, read and save parameters${parmPath ? ` (Update Script also writes ${parmPath})` : ""}`}
+              disabled={busy !== null}
+              onClick={() => setSettingsOpen(true)}
+            >
+              Settings…
+            </button>
+          </div>
           {params.z && (
-            <Field label="Interm." title="3D: the template the XY pass writes and the Z pass reads (basicFT3.com -ft2)">
+            <Field label="Interm." title="3D/4D: the template the first pass writes and the second reads (basicFT3.com -ft2, basicFT4.com -ft3)">
               <input
                 aria-label="Intermediate"
                 style={styles.input}
@@ -519,52 +684,84 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
             />
           ))}
 
-          {params.z && (
-            <Section title="Linear prediction" testId="spex-proc-lp">
-              {(["y", "z"] as const).map((key) => {
-                const a = axisOf(params, key)!;
-                const K = key.toUpperCase();
-                return (
-                  <div key={key} style={styles.group}>
-                    <Check
-                      label={`${K} LP`}
-                      title={`LP on ${K}: linear prediction before the window (basicFT3 -${key}LP)`}
-                      checked={!!a.lp}
-                      onChange={(on) => edit((p) => setLp(p, key, on))}
-                    />
-                    {a.lp && <LpFields axisKey={key} lp={a.lp} editAxis={editAxis} />}
-                  </div>
-                );
-              })}
-            </Section>
-          )}
-          {!params.z && (
-            <Section title="Linear prediction" testId="spex-proc-lp">
-              <Check
-                label="Y LP"
-                title="LP on Y: linear prediction before the window (basicFT2 -yLP)"
-                checked={!!params.y.lp}
-                onChange={(on) => edit((p) => setLp(p, "y", on))}
-              />
-              {params.y.lp && <LpFields axisKey="y" lp={params.y.lp} editAxis={editAxis} />}
+          {params.y && (
+            <Section title="Linear Prediction" testId="spex-proc-lp">
+              {axisKeys(params)
+                .filter((key) => key !== "x")
+                .map((key) => {
+                  const a = axisOf(params, key)!;
+                  const K = key.toUpperCase();
+                  return (
+                    <div key={key} style={styles.group}>
+                      <Check
+                        label={`Use ${K}-Axis Linear Prediction`}
+                        title={`LP on ${K}: linear prediction before the window (basicFT -${key}LP)`}
+                        checked={!!a.lp}
+                        onChange={(on) => edit((p) => setLp(p, key, on))}
+                      />
+                      {a.lp && <LpFields axisKey={key} lp={a.lp} p1={a.p1} editAxis={editAxis} />}
+                    </div>
+                  );
+                })}
             </Section>
           )}
 
           <Section title="Special" testId="spex-proc-special">
-            <Check
-              label="Exchange Y/Z"
-              title={params.z ? "Write the result with Y and Z exchanged (basicFT3.com -yz)" : "Exchange Y/Z applies to 3D data"}
-              checked={params.exchangeYz}
-              disabled={!params.z}
-              onChange={(on) => edit((p) => ({ ...p, exchangeYz: on }))}
-            />
-            <span title={NUS_TOOLTIP} style={styles.disabledWrap}>
-              <Check label="NUS reconstruction" title={NUS_TOOLTIP} checked={false} disabled onChange={() => undefined} />
-            </span>
+            {(() => {
+              const shape = shapeOf(params);
+              const nd = shape === "3D" || shape === "4D";
+              return (
+                <>
+                  <Check
+                    label="Exchange Y and Z Axis"
+                    title={nd ? "Write the result with Y and Z exchanged (basicFT -yz)" : "Exchange Y and Z applies to 3D and 4D data"}
+                    checked={params.exchangeYz}
+                    disabled={!nd}
+                    onChange={(on) => edit((p) => ({ ...p, exchangeYz: on, exchangeYa: on ? false : p.exchangeYa }))}
+                  />
+                  {shape === "4D" && (
+                    <Check
+                      label="Exchange Y and A Axis"
+                      title="Write the result with Y and A exchanged (basicFT4.com -ya)"
+                      checked={params.exchangeYa}
+                      onChange={(on) => edit((p) => ({ ...p, exchangeYa: on, exchangeYz: on ? false : p.exchangeYz }))}
+                    />
+                  )}
+                  {(shape === "3D" || shape === "pseudo-3D") && (
+                    <Check
+                      label="Pseudo-3D"
+                      title="Process the 3D FID as a series of 2D planes (basicFT2.com -pseudo3D); switching starts from the defaults"
+                      checked={params.pseudo3d}
+                      disabled={busy !== null}
+                      onChange={(on) => void setPseudo3d(on)}
+                    />
+                  )}
+                  <span title={NUS_TOOLTIP} style={styles.disabledWrap}>
+                    <Check label="NUS-Style Extrapolation" title={NUS_TOOLTIP} checked={false} disabled onChange={() => undefined} />
+                  </span>
+                  <Field label="Other" title={AUX_TOOLTIP}>
+                    <input aria-label="Other Options" style={styles.input} disabled placeholder="Other Options" />
+                  </Field>
+                </>
+              );
+            })()}
           </Section>
         </>
       )}
 
+      {settingsOpen && doc && params && (
+        <SettingsDialog
+          doc={doc}
+          params={params}
+          parmPath={parmPath ?? defaultParmPath(doc.path)}
+          busy={busy !== null}
+          onFid={(input) => edit((p) => ({ ...p, input }))}
+          onRename={renameScript}
+          onRead={(path) => void readParms(path)}
+          onSave={(path) => void saveParms(path)}
+          onDone={() => setSettingsOpen(false)}
+        />
+      )}
       {pending && doc && (
         <DiffDialog
           path={doc.path}
@@ -601,13 +798,20 @@ function AxisSection({ axisKey: key, label, axis: a, edit, editAxis, editPhase }
   return (
     <Section title={`${K} axis${label ? `: ${label}` : ""}`} testId={`spex-proc-axis-${key}`} open>
       {direct && (
-        <Check
-          label={`${K} solvent filter`}
-          text="Solvent filter (SOL)"
-          title="SOL: time-domain solvent filter (basicFT -xSOL)"
-          checked={a.sol}
-          onChange={(on) => editAxis(key, (x) => ({ ...x, sol: on }))}
-        />
+        <Field label="Solvent" title="Solvent Filter: time-domain solvent filter before the window (basicFT -xSOL)">
+          <select
+            aria-label={`${K} solvent filter`}
+            style={styles.input}
+            value={a.sol}
+            onChange={(e) => editAxis(key, (x) => ({ ...x, sol: e.target.value as ProcSolvent }))}
+          >
+            {SOLVENTS.map((o) => (
+              <option key={o.value} value={o.value} title={o.title}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </Field>
       )}
       <Field label="Window" title={`${K} window function (basicFT -${key}APOD)`}>
         <select
@@ -646,6 +850,25 @@ function AxisSection({ axisKey: key, label, axis: a, edit, editAxis, editPhase }
           />
         </label>
       </div>
+      <div style={styles.triple}>
+        {(
+          [
+            ["elb", "Exp Hz", "-elb: exponential line broadening in Hz"],
+            ["glb", "Gauss Hz", "-glb: inverse Gaussian broadening in Hz"],
+            ["goff", "Gauss Off", "-goff: Gaussian offset, 0 to 1"],
+          ] as const
+        ).map(([field, name, title]) => (
+          <label key={field} style={styles.mini} title={title}>
+            <span style={styles.miniLabel}>{name}</span>
+            <input
+              aria-label={`${K} ${name}`}
+              style={styles.input}
+              value={a.apod[field]}
+              onChange={(e) => edit((p) => updateApod(p, key, { [field]: e.target.value }))}
+            />
+          </label>
+        ))}
+      </div>
       <Field label="Zero fill" title={`${K} ZF: -zf doubles N times, -size sets the size, -pad adds points`}>
         <div style={styles.inline}>
           <select
@@ -672,8 +895,8 @@ function AxisSection({ axisKey: key, label, axis: a, edit, editAxis, editPhase }
           />
           <Check
             label={`${K} zero fill auto`}
-            text="-auto"
-            title="-auto: round up to a power of two"
+            text="Pow 2"
+            title="Round to Power of 2 (-auto)"
             checked={a.zf.auto}
             onChange={(on) => editAxis(key, (x) => ({ ...x, zf: { ...x.zf, auto: on } }))}
           />
@@ -685,12 +908,12 @@ function AxisSection({ axisKey: key, label, axis: a, edit, editAxis, editPhase }
             <Check
               key={flag}
               label={`${K} FT -${flag}`}
-              text={`-${flag}`}
+              text={flag === "neg" ? "Reverse" : flag === "alt" ? "Rotate" : "-auto"}
               title={
                 flag === "neg"
-                  ? "-neg: negate imaginaries (reverse the spectrum)"
+                  ? "Reverse (-neg): negate imaginaries (reverse the spectrum)"
                   : flag === "alt"
-                    ? "-alt: sign-alternate the data (centre the spectrum)"
+                    ? "Rotate Halves (-alt): sign-alternate the data (centre the spectrum)"
                     : "-auto: choose the FT mode from the header"
               }
               checked={a.ft[flag]}
@@ -703,17 +926,38 @@ function AxisSection({ axisKey: key, label, axis: a, edit, editAxis, editPhase }
         <div style={styles.inline}>
           <input aria-label={`${K} P0`} title="P0 (degrees)" style={styles.input} value={a.p0} onChange={(e) => editPhase(key, "p0", e.target.value)} />
           <input aria-label={`${K} P1`} title="P1 (degrees)" style={styles.input} value={a.p1} onChange={(e) => editPhase(key, "p1", e.target.value)} />
+          <Preset
+            label={`${K} phase presets`}
+            title={direct ? "P0/P1 presets (Auto: auto-phase P0 when the script runs)" : "P0/P1 presets"}
+            options={phasePresets(key).map(([p0, p1]) => ({ value: `${p0} ${p1}`, label: `${p0} ${p1}` }))}
+            onPick={(v) => {
+              const [p0, p1] = v.split(" ") as [string, string];
+              editPhase(key, "p1", p1);
+              editPhase(key, "p0", p0);
+            }}
+          />
         </div>
       </Field>
       {direct && (
         <>
-          <Check
-            label={`${K} extract`}
-            text="Extract region (EXT)"
-            title="EXT: keep part of the spectrum (basicFT -xEXT)"
-            checked={!!a.ext}
-            onChange={(on) => edit((p) => setExtract(p, on))}
-          />
+          <div style={styles.inline}>
+            <Check
+              label={`${K} extract`}
+              text="Region (EXT)"
+              title="EXT: keep part of the spectrum (basicFT -xEXTX1/-xEXTXN)"
+              checked={!!a.ext}
+              onChange={(on) => edit((p) => setExtract(p, on))}
+            />
+            <Preset
+              label={`${K} region presets`}
+              title="Region presets"
+              options={REGION_PRESETS.map(([x1, xn]) => ({ value: `${x1} ${xn}`, label: `${x1} – ${xn}` }))}
+              onPick={(v) => {
+                const [x1, xn] = v.split(" ") as [string, string];
+                edit((p) => setRegion(p, x1, xn));
+              }}
+            />
+          </div>
           {a.ext && (
             <div style={styles.inline}>
               <input
@@ -741,25 +985,23 @@ function AxisSection({ axisKey: key, label, axis: a, edit, editAxis, editPhase }
           )}
         </>
       )}
-      <div style={styles.inline}>
-        <Check
-          label={`${K} baseline`}
-          text="Baseline (POLY)"
-          title={`POLY -auto: automatic polynomial baseline correction${direct ? " (runs last, after the indirect axes)" : ""}`}
-          checked={!!a.baseline}
-          onChange={(on) => edit((p) => setBaseline(p, key, on))}
-        />
-        {a.baseline && (
-          <input
-            aria-label={`${K} baseline order`}
-            title="-ord: polynomial order; empty is NMRPipe's default"
-            placeholder="ord"
-            style={{ ...styles.input, flex: "0 0 3.5em" }}
-            value={intText(a.baseline.ord)}
-            onChange={(e) => editAxis(key, (x) => ({ ...x, baseline: { ord: optionalInt(e.target.value) } }))}
-          />
-        )}
-      </div>
+      <Field
+        label="Baseline"
+        title={`Baseline Correction: POLY -auto after the transform${direct ? " (runs last, after the indirect axes)" : ""} (basicFT -${key}BASEARG)`}
+      >
+        <select
+          aria-label={`${K} baseline`}
+          style={styles.input}
+          value={baselineChoice(a)}
+          onChange={(e) => edit((p) => setBaselineChoice(p, key, e.target.value as BaselineChoice))}
+        >
+          {BASELINES.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </Field>
     </Section>
   );
 }
@@ -767,17 +1009,42 @@ function AxisSection({ axisKey: key, label, axis: a, edit, editAxis, editPhase }
 function LpFields({
   axisKey: key,
   lp,
+  p1,
   editAxis,
 }: {
   axisKey: AxisKey;
   lp: NonNullable<ProcAxis["lp"]>;
+  /** The axis' P1: nmrDraw picks the mirror mode from it. */
+  p1: string;
   editAxis(key: AxisKey, f: (a: ProcAxis) => ProcAxis): void;
 }) {
   const K = key.toUpperCase();
   const set = (patch: Partial<typeof lp>) => editAxis(key, (a) => ({ ...a, lp: a.lp ? { ...a.lp, ...patch } : null }));
+  const mode = lp.mode ?? "";
+  const mirror = mode === "ps90-180" || mode === "ps0-0";
   return (
     <div style={styles.inline}>
-      <Check label={`${K} LP -fb`} text="-fb" title="-fb: forward-backward prediction" checked={lp.fb} onChange={(fb) => set({ fb })} />
+      <input
+        aria-label={`${K} LP order`}
+        title="LP order (-ord); empty is NMRPipe's default"
+        placeholder="ord"
+        style={styles.input}
+        value={intText(lp.ord)}
+        onChange={(e) => set({ ord: optionalInt(e.target.value) })}
+      />
+      <select
+        aria-label={`${K} LP mode`}
+        title={mirror && mode !== mirrorMode(p1) ? `nmrDraw would pick ${mirrorMode(p1)} for P1 ${p1}` : "LP mode"}
+        style={styles.input}
+        value={mode}
+        onChange={(e) => set({ mode: e.target.value === "" ? null : (e.target.value as ProcLpMode) })}
+      >
+        {LP_MODES.map((o) => (
+          <option key={o.value} value={o.value} title={o.title}>
+            {o.label}
+          </option>
+        ))}
+      </select>
       <input
         aria-label={`${K} LP points`}
         title="-pred: points to predict; empty is NMRPipe's default"
@@ -786,14 +1053,121 @@ function LpFields({
         value={intText(lp.pred)}
         onChange={(e) => set({ pred: optionalInt(e.target.value) })}
       />
-      <input
-        aria-label={`${K} LP order`}
-        title="-ord: prediction order; empty is NMRPipe's default"
-        placeholder="ord"
-        style={styles.input}
-        value={intText(lp.ord)}
-        onChange={(e) => set({ ord: optionalInt(e.target.value) })}
-      />
+    </div>
+  );
+}
+
+/** A ▷ preset menu: picking an entry applies it; the menu itself keeps no value. */
+function Preset({
+  label,
+  title,
+  options,
+  onPick,
+}: {
+  label: string;
+  title: string;
+  options: { value: string; label: string }[];
+  onPick(value: string): void;
+}) {
+  return (
+    <select
+      aria-label={label}
+      title={title}
+      style={styles.preset}
+      value=""
+      onChange={(e) => {
+        if (e.target.value) onPick(e.target.value);
+      }}
+    >
+      <option value="">▷</option>
+      {options.map((o) => (
+        <option key={o.value} value={o.value}>
+          {o.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** nmrDraw's Settings window (Settings… on the panel). */
+function SettingsDialog({
+  doc,
+  params,
+  parmPath,
+  busy,
+  onFid,
+  onRename,
+  onRead,
+  onSave,
+  onDone,
+}: {
+  doc: ScriptDoc;
+  params: ProcParams;
+  parmPath: string;
+  busy: boolean;
+  onFid(input: string): void;
+  onRename(name: string): Promise<boolean>;
+  onRead(path: string): void;
+  onSave(path: string): void;
+  onDone(): void;
+}) {
+  const [name, setName] = useState(baseName(doc.path));
+  const [parm, setParm] = useState(parmPath);
+  // The script may be renamed by Read Parameters: follow it (adjusted while rendering).
+  const [shownPath, setShownPath] = useState(doc.path);
+  if (shownPath !== doc.path) {
+    setShownPath(doc.path);
+    setName(baseName(doc.path));
+  }
+  const problem = scriptNameProblem(name);
+  const applyName = async () => (name.trim() === baseName(doc.path) ? true : onRename(name));
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Processing settings" style={styles.dialog} data-testid="spex-proc-settings">
+      <strong>Settings</strong>
+      <Field label="FID Name" title="The FID the script reads, relative to the script's directory">
+        <input aria-label="FID Name" style={styles.input} value={params.input} onChange={(e) => onFid(e.target.value)} />
+      </Field>
+      <Field label="NUS Mask" title={NUS_TOOLTIP}>
+        <input aria-label="NUS Mask" style={styles.input} disabled />
+      </Field>
+      <Field label="NUS Sched." title={NUS_TOOLTIP}>
+        <input aria-label="NUS Schedule" style={styles.input} disabled />
+      </Field>
+      <Field label="FT Script" title="The script Update Script writes, in the same directory (nmrDraw's default is nmr_ft.com; spex's is nmrproc.com)">
+        <input
+          aria-label="FT Script"
+          aria-invalid={!!problem}
+          style={styles.input}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={() => void applyName()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void applyName();
+          }}
+        />
+      </Field>
+      {problem && <p style={styles.error}>{problem}</p>}
+      <Field label="NUS Script" title={NUS_TOOLTIP}>
+        <input aria-label="NUS Script" style={styles.input} disabled value="nmr_nus.com" readOnly />
+      </Field>
+      <Field label="Parameters" title="nmrDraw's parameter file (procParm.txt), relative to the workspace">
+        <input aria-label="Parameter file" style={styles.input} value={parm} onChange={(e) => setParm(e.target.value)} />
+      </Field>
+      <div style={styles.buttons}>
+        <button type="button" disabled={busy || !parm.trim()} onClick={() => onRead(parm.trim())}>
+          Read Parameters…
+        </button>
+        <button
+          type="button"
+          disabled={busy || !parm.trim() || !!problem}
+          onClick={() => void applyName().then((ok) => ok && onSave(parm.trim()))}
+        >
+          Save Parameters…
+        </button>
+        <button type="button" onClick={() => void applyName().then((ok) => ok && onDone())}>
+          Done
+        </button>
+      </div>
     </div>
   );
 }
@@ -900,6 +1274,7 @@ const styles = {
   button: { flex: 1, minWidth: 0 },
   small: { flex: 1, minWidth: 0, padding: "1px 2px" },
   pressed: { background: color.hover },
+  preset: { flex: "0 0 2.4em", minWidth: 0, fontSize: font.size.md },
   script: {
     display: "flex",
     alignItems: "center",

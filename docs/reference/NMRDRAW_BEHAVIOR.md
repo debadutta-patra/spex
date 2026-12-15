@@ -105,10 +105,25 @@ The user pointed out the two ways nmrDraw is used for phasing; both were then ru
 - All shown slices share one P0/P1 and pivot: after a change, the green and yellow slices were both re-phased (FID rows at P0 −98 → −88; columns at P0 45).
 - **Quirk:** right after an append, P0/P1 changes re-phased neither slice until **Phasing was switched Off and On again**; from then on both followed every change. Seen in both workflows.
 
+## 6b. Processing panel menus and parameter files (observed for `P1-23`)
+
+Run on 2026-12-16 with `nmrDraw -process -fid test.fid -in test.fid` on the HSQC, an H1-relabelled copy, a 1D FID and the HNCO; one parameter file and script per menu entry, kept as fixtures in `crates/spex-runner/tests/data/proc_parm/` (README there).
+
+- **Only changed fields are passed.** nmrDraw runs `basicFT%d.com -in … -out … [flags] -append -list -noexec`, passing a flag only for a field that differs from **its own panel default**, plus `-xEXTX1/-xEXTXN` always. Other Options go first on the command line.
+- **Panel defaults depend on the X label.** HN data: Solvent Filter `1 SOL`, Baseline `5 ord=4`, Region 3%–47%. Other data (H1): Solvent `0 Auto`, Baseline `0 None`, Region 0%–100%. Entry 5 on HN data passes nothing (so the script has `POLY -auto`), on H1 data `-xBASEARG POLY,auto,ord=4`.
+- **Menu indices** (written `<index> <text>` in `procParm.txt`): Solvent `0 Auto, 1 SOL, 2 POLY,time, 3 NULL`; Baseline (every axis, and `xBASE_FT1_VAL`) `0 None, 1 ord=0, 2 ord=1, 3 ord=2, 4 ord=3, 5 ord=4`; LP mode `0 fb, 1 f, 2 b, 3 mir`; FT `0 None, 1 neg, 2 alt, 3 neg,alt`; NUS-Style Extrapolation `0 None, 1 IST, 2 RIST, 3 SMILE, 4 HMSIST, 5 NESTA, 6 MAXENT` (flags `-nusZF -ist`, `-ist -retain`, `-smile`, `-hmsIST`, `-nesta`, `-maxent`; the output becomes `ist.ft2`, `rist.ft2`, `smile.ft2`, `hms_ist.ft2`, `nesta.ft2`, `maxent.ft2`).
+- **Solvent `3 NULL` passes nothing**, so on HN data the script keeps basicFT's `SOL` (a quirk; spex writes `-xSOL NULL`'s meaning, no filter).
+- **LP `mir`** passes `ps90-180` when that axis's P1 is 180 (seen with P0/P1 -90 180 and -45 180), else `ps0-0` (0 0, 90 0, -90 0, -180 360). LP is always passed as `-yLP mode,ord=N` (order default 8). With LP on, the output becomes `lp.ft2` (2D) or `lp/test%03d.ft3` (3D).
+- **Labels:** FT checkboxes are "Reverse (-neg)" and "Rotate Halves (-alt)". The 2D panel has no Y baseline menu; a `yBASE_VAL` in a file read is ignored. The 3D panel adds Show XY/XZ/YZ/Strips, the Z axis, Z LP and "Exchange Y and Z Axis" (`yzFlag 1` → `-yz`); its script ends with `/bin/rm -rf ft2` and `proj3D.tcl -in ft/test%03d.ft3 -axis -outDir ftproj`.
+- **1D panel** shows SP 0.95/2 and first point 0.0 but passes none of them, so basicFT1's own defaults (0.5/1, `-c 1.0`) apply.
+- **Region ▷ presets** (12): 0%–100%, 0%–50%, 3%–47%, 50%–100%, 53%–97%, 0%–5.0ppm, 11.5ppm–5.5ppm, 10.5ppm–5.5ppm, 3.5ppm–0.0ppm, 3.5ppm–-1.0ppm, 3.5ppm–-1.5ppm, 3.5ppm–100%. **P0/P1 ▷ presets:** X `0 0, Auto 0, 90 0, -90 0, -90 180, -45 180, -135 180, -180 360`; Y the same without Auto. X P0 Auto is saved as `xP0 Auto`.
+- **Parameter files:** Save Parameters reports "Saved 72 Entries", Read Parameters "Read 71 Entries" (VERSION is not counted). The Read chooser has no file-name field (typing the folder path and Return refreshes its list). After Read or Save, the status line says "Parameter Output: procParm.txt", but **Update Script does not rewrite the file** in 12.6 (spex writes it on Update once a file is set, as the status line promises). Settings ▸ FT Script renamed the script Update writes (`my_ft.com`). spex takes a file's `ftScriptName` on Read, except nmrDraw's default `nmr_ft.com` (spex keeps `nmrproc.com`).
+- One child process core-dumped once during the probes; nmrDraw itself kept running.
+
 ## 7. Related NMRPipe files (from files, not nmrDraw features)
 
 - `$NMRTXT/aph.M`, `aph1D.M`, `autoP0.M`, `aph1DRMS.M`, `aphP1_1D.M`, … are nmrPipe `MAC` macros for per-slice auto-phase (P0 grid search maximising sum or minimum). They are used by `ezProc1D.tcl`, `autoProc.tcl` and other Tcl tools, **not by nmrDraw**.
 
 ## 8. Not checked
 
-1D Location and 2D Location output, P1 with a pivot on a vertical slice, `#` Delete 1D with appended slices, 1D/2D Toggle, Axis Toggle, Dot Plot, Draw All Planes, Write with a 1D shown, Close Pipe, Shell Command, Calibrate Apply/Save, Hard Copy Execute, Peak Edit, Read Only, Previous Data, Raise Panel, mouse buttons on the border in 1D modes (scale, offset, pivot), and 4D data.
+1D Location and 2D Location output, P1 with a pivot on a vertical slice, `#` Delete 1D with appended slices, 1D/2D Toggle, Axis Toggle, Dot Plot, Draw All Planes, Write with a 1D shown, Close Pipe, Shell Command, Calibrate Apply/Save, Hard Copy Execute, Peak Edit, Read Only, Previous Data, Raise Panel, mouse buttons on the border in 1D modes (scale, offset, pivot), and 4D data (the 4D processing panel included: spex's 4D form follows `basicFT4.com` itself).

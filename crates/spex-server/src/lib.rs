@@ -46,7 +46,7 @@ pub const OPENAPI_EXPORT_PATH: &str = "packages/spex-protocol/openapi/spex-serve
         (name = "spectra", description = "Open spectra and read their data"),
         (name = "files", description = "GDB tables and .com scripts"),
         (name = "conversion", description = "Spectrometer data conversion (conv.tcl parity)"),
-        (name = "processing", description = "basicFT2/3.com-form processing scripts"),
+        (name = "processing", description = "basicFT-form processing scripts and nmrDraw parameter files"),
         (name = "jobs", description = "NMRPipe jobs and the event stream")
     ),
     components(schemas(
@@ -122,6 +122,8 @@ fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
                 .routes(routes!(processing::processing_defaults))
                 .routes(routes!(processing::emit_proc_script))
                 .routes(routes!(processing::parse_proc_script))
+                .routes(routes!(processing::read_proc_parm))
+                .routes(routes!(processing::write_proc_parm))
                 .routes(routes!(jobs::start_job, jobs::list_jobs))
                 .routes(routes!(jobs::cancel_job))
                 .routes(routes!(jobs::ws)),

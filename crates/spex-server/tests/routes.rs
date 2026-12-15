@@ -577,6 +577,8 @@ async fn openapi_lists_every_route() {
         ("/api/v1/files/com/patch-ps", "post"),
         ("/api/v1/conversion/inspect", "post"),
         ("/api/v1/conversion/emit", "post"),
+        ("/api/v1/processing/parm/read", "post"),
+        ("/api/v1/processing/parm/write", "post"),
         ("/api/v1/jobs", "post"),
         ("/api/v1/jobs", "get"),
         ("/api/v1/jobs/{id}", "delete"),
@@ -643,7 +645,10 @@ async fn processing_defaults_emit_and_parse() {
     for (body, expected) in [
         (json!({"fid": "../../x.fid"}), StatusCode::FORBIDDEN),
         (json!({"fid": "missing.fid"}), StatusCode::NOT_FOUND),
-        (json!({"fid": "1d_real.ft1"}), StatusCode::BAD_REQUEST),
+        (
+            json!({"fid": "2d_hypercomplex.fid", "pseudo3d": true}),
+            StatusCode::BAD_REQUEST,
+        ),
         (
             json!({"fid": "2d_hypercomplex.fid", "script": "/nmrproc.com"}),
             StatusCode::FORBIDDEN,
@@ -661,5 +666,80 @@ async fn processing_defaults_emit_and_parse() {
             )
             .await;
         assert_eq!(status, expected, "{body}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn proc_parm_files_are_written_and_read() {
+    let f = Fixture::new("parm");
+    let (_, d) = f
+        .json(
+            Method::POST,
+            "/api/v1/processing/defaults",
+            Some(json!({"fid": "2d_hypercomplex.fid"})),
+        )
+        .await;
+    let mut params = d["params"].clone();
+    params["y"]["ft"]["neg"] = json!(true);
+    let (status, w) = f
+        .json(
+            Method::POST,
+            "/api/v1/processing/parm/write",
+            Some(json!({
+                "path": "procParm.txt",
+                "fid": "2d_hypercomplex.fid",
+                "params": params,
+                "ftScript": "nmrproc.com",
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{w}");
+    let text = std::fs::read_to_string(f.root.join("procParm.txt")).unwrap();
+    assert_eq!(w["text"], text);
+    assert!(text.contains("yFT_VAL         1 neg\n"));
+
+    let (status, r) = f
+        .json(
+            Method::POST,
+            "/api/v1/processing/parm/read",
+            Some(json!({"path": "procParm.txt", "fid": "2d_hypercomplex.fid"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["params"], params);
+    assert_eq!(r["ftScript"], "nmrproc.com");
+
+    for (route, body, expected) in [
+        (
+            "read",
+            json!({"path": "missing.txt", "fid": "2d_hypercomplex.fid"}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "read",
+            json!({"path": "../../etc/passwd", "fid": "2d_hypercomplex.fid"}),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "write",
+            json!({"path": "../../procParm.txt", "fid": "2d_hypercomplex.fid",
+                   "params": params, "ftScript": "nmrproc.com"}),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "write",
+            json!({"path": "procParm.txt", "fid": "2d_hypercomplex.fid",
+                   "params": params, "ftScript": "a/b.com"}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, err) = f
+            .json(
+                Method::POST,
+                &format!("/api/v1/processing/parm/{route}"),
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(status, expected, "{route} {body}: {err}");
     }
 }

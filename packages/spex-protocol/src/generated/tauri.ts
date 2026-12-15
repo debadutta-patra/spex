@@ -47,6 +47,10 @@ export const commands = {
 	spexExpandNus: (dir: string, spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ExpandedNus>("spex_expand_nus", { dir, spec }, options),
 	/** basicFT's processing defaults for a FID (file or `%03d` template). */
 	spexProcessingDefaults: (req: ProcessingDefaultsRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcessingDefaults_Serialize>("spex_processing_defaults", { req }, options),
+	/** Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values. */
+	spexReadProcParm: (req: ProcParmReadRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcParmLoaded_Serialize>("spex_read_proc_parm", { req }, options),
+	/** Settings ▸ Save Parameters: writes the panel as an nmrDraw `procParm.txt`. */
+	spexWriteProcParm: (req: ProcParmWriteRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcParmWritten>("spex_write_proc_parm", { req }, options),
 	/** Renders `nmrproc.com` for processing parameters. */
 	spexEmitProcScript: (params: ProcParams_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcScriptText>("spex_emit_proc_script", { params }, options),
 	/**
@@ -671,10 +675,12 @@ export type ProcAutoPhase_Deserialize = {
 	/**  3D: phase on the XZ plane (`-apxz`, with Z's phase and FT flags). */
 	xz: boolean,
 	/**
-	 *  3D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`); `null`
-	 *  is plane 1.
+	 *  3D/4D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`);
+	 *  `null` is plane 1.
 	 */
 	plane?: number | null,
+	/**  4D: the A coordinate of the plane (`-apaPlane`); `null` is 1. */
+	aPlane?: number | null,
 };
 
 /**
@@ -718,10 +724,12 @@ export type ProcAutoPhase_Serialize = {
 	/**  3D: phase on the XZ plane (`-apxz`, with Z's phase and FT flags). */
 	xz: boolean,
 	/**
-	 *  3D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`); `null`
-	 *  is plane 1.
+	 *  3D/4D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`);
+	 *  `null` is plane 1.
 	 */
 	plane: number | null,
+	/**  4D: the A coordinate of the plane (`-apaPlane`); `null` is 1. */
+	aPlane?: number,
 };
 
 /**  Processing of one axis, in stage order. */
@@ -729,8 +737,8 @@ export type ProcAxis = ProcAxis_Serialize | ProcAxis_Deserialize;
 
 /**  Processing of one axis, in stage order. */
 export type ProcAxis_Deserialize = {
-	/**  `SOL` (direct axis only). */
-	sol: boolean,
+	/**  Solvent filter (direct axis only). */
+	sol: ProcSolvent,
 	/**  Linear prediction (indirect axes only). */
 	lp?: ProcLp_Deserialize | null,
 	apod: ProcApod_Deserialize,
@@ -751,8 +759,8 @@ export type ProcAxis_Deserialize = {
 
 /**  Processing of one axis, in stage order. */
 export type ProcAxis_Serialize = {
-	/**  `SOL` (direct axis only). */
-	sol: boolean,
+	/**  Solvent filter (direct axis only). */
+	sol: ProcSolvent,
 	/**  Linear prediction (indirect axes only). */
 	lp: ProcLp_Serialize | null,
 	apod: ProcApod_Serialize,
@@ -799,39 +807,70 @@ export type ProcFt = {
 	auto: boolean,
 };
 
-/**  `LP [-fb] [-pred N] [-ord N]` (indirect axes). */
+/**  `LP [-mode] [-pred N] [-ord N]` (indirect axes). */
 export type ProcLp = ProcLp_Serialize | ProcLp_Deserialize;
 
-/**  `LP [-fb] [-pred N] [-ord N]` (indirect axes). */
+/**  `LP` mode flag. */
+export type ProcLpMode = 
+/**  `-fb`: forward-backward. */
+"fb" | 
+/**  `-f`: forward. */
+"f" | 
+/**  `-b`: backward. */
+"b" | 
+/**  `-ps90-180`: mirror image for data phased -90/180. */
+"ps90-180" | 
+/**  `-ps0-0`: mirror image for data phased 0/0. */
+"ps0-0";
+
+/**  `LP [-mode] [-pred N] [-ord N]` (indirect axes). */
 export type ProcLp_Deserialize = {
-	fb: boolean,
+	/**  Mode flag; `null` writes none (NMRPipe's forward prediction). */
+	mode?: ProcLpMode | null,
 	pred?: number | null,
 	ord?: number | null,
 };
 
-/**  `LP [-fb] [-pred N] [-ord N]` (indirect axes). */
+/**  `LP [-mode] [-pred N] [-ord N]` (indirect axes). */
 export type ProcLp_Serialize = {
-	fb: boolean,
+	/**  Mode flag; `null` writes none (NMRPipe's forward prediction). */
+	mode: ProcLpMode | null,
 	pred: number | null,
 	ord: number | null,
 };
 
-/**  A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script. */
+/**
+ *  A `basicFT1.com` (1D: `y` null), `basicFT2.com` (2D, or a pseudo-3D
+ *  series with `pseudo3d`), `basicFT3.com` (3D: `z` set) or `basicFT4.com`
+ *  (4D: `z` and `a` set) processing script.
+ */
 export type ProcParams = ProcParams_Serialize | ProcParams_Deserialize;
 
-/**  A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script. */
+/**
+ *  A `basicFT1.com` (1D: `y` null), `basicFT2.com` (2D, or a pseudo-3D
+ *  series with `pseudo3d`), `basicFT3.com` (3D: `z` set) or `basicFT4.com`
+ *  (4D: `z` and `a` set) processing script.
+ */
 export type ProcParams_Deserialize = {
 	/**  FID file or `%03d` template, relative to the script's directory. */
 	input: string,
-	/**  Output file (2D) or `%03d` template (3D). */
+	/**  Output file (1D/2D) or `%03d` template (pseudo-3D, 3D, 4D). */
 	output: string,
 	x: ProcAxis_Deserialize,
-	y: ProcAxis_Deserialize,
+	y?: ProcAxis_Deserialize | null,
 	z?: ProcAxis_Deserialize | null,
-	/**  3D: template the XY pass writes and the Z pass reads (`ft2/…`). */
+	a?: ProcAxis_Deserialize | null,
+	/**
+	 *  3D/4D: template the first pass writes and the last pass reads
+	 *  (`ft2/…`, `ft3/…`).
+	 */
 	intermediate?: string | null,
-	/**  3D: write the result with Y and Z exchanged (`basicFT3.com -yz`). */
+	/**  3D/4D: write the result with Y and Z exchanged (`-yz`). */
 	exchangeYz: boolean,
+	/**  4D: write the result with Y and A exchanged (`basicFT4.com -ya`). */
+	exchangeYa: boolean,
+	/**  A series of 2D planes (`basicFT2.com -pseudo3D`). */
+	pseudo3d: boolean,
 	/**
 	 *  `basicAutoPhase.com` options, used while `x.p0` is `Auto` (absent:
 	 *  all defaults) and ignored otherwise.
@@ -839,19 +878,31 @@ export type ProcParams_Deserialize = {
 	autophase?: ProcAutoPhase_Deserialize | null,
 };
 
-/**  A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script. */
+/**
+ *  A `basicFT1.com` (1D: `y` null), `basicFT2.com` (2D, or a pseudo-3D
+ *  series with `pseudo3d`), `basicFT3.com` (3D: `z` set) or `basicFT4.com`
+ *  (4D: `z` and `a` set) processing script.
+ */
 export type ProcParams_Serialize = {
 	/**  FID file or `%03d` template, relative to the script's directory. */
 	input: string,
-	/**  Output file (2D) or `%03d` template (3D). */
+	/**  Output file (1D/2D) or `%03d` template (pseudo-3D, 3D, 4D). */
 	output: string,
 	x: ProcAxis_Serialize,
-	y: ProcAxis_Serialize,
+	y: ProcAxis_Serialize | null,
 	z: ProcAxis_Serialize | null,
-	/**  3D: template the XY pass writes and the Z pass reads (`ft2/…`). */
+	a: ProcAxis_Serialize | null,
+	/**
+	 *  3D/4D: template the first pass writes and the last pass reads
+	 *  (`ft2/…`, `ft3/…`).
+	 */
 	intermediate: string | null,
-	/**  3D: write the result with Y and Z exchanged (`basicFT3.com -yz`). */
+	/**  3D/4D: write the result with Y and Z exchanged (`-yz`). */
 	exchangeYz: boolean,
+	/**  4D: write the result with Y and A exchanged (`basicFT4.com -ya`). */
+	exchangeYa: boolean,
+	/**  A series of 2D planes (`basicFT2.com -pseudo3D`). */
+	pseudo3d: boolean,
 	/**
 	 *  `basicAutoPhase.com` options, used while `x.p0` is `Auto` (absent:
 	 *  all defaults) and ignored otherwise.
@@ -859,10 +910,132 @@ export type ProcParams_Serialize = {
 	autophase?: ProcAutoPhase_Serialize,
 };
 
+/**  The panel loaded from a parameter file. */
+export type ProcParmLoaded = ProcParmLoaded_Serialize | ProcParmLoaded_Deserialize;
+
+/**  The panel loaded from a parameter file. */
+export type ProcParmLoaded_Deserialize = {
+	/**
+	 *  basicFT's defaults with each field the file changes from nmrDraw's
+	 *  panel defaults (no auto-phase options: the file has none).
+	 */
+	params: ProcParams_Deserialize,
+	/**  Settings ▸ FT Script in the file (nmrDraw writes `nmr_ft.com`). */
+	ftScript?: string | null,
+	/**  What the file asks for that the script will not do. */
+	notes: string[],
+	/**  The file as read. */
+	text: string,
+};
+
+/**  The panel loaded from a parameter file. */
+export type ProcParmLoaded_Serialize = {
+	/**
+	 *  basicFT's defaults with each field the file changes from nmrDraw's
+	 *  panel defaults (no auto-phase options: the file has none).
+	 */
+	params: ProcParams_Serialize,
+	/**  Settings ▸ FT Script in the file (nmrDraw writes `nmr_ft.com`). */
+	ftScript: string | null,
+	/**  What the file asks for that the script will not do. */
+	notes: string[],
+	/**  The file as read. */
+	text: string,
+};
+
+/**
+ *  Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
+ *  Parameters.
+ */
+export type ProcParmReadRequest = ProcParmReadRequest_Serialize | ProcParmReadRequest_Deserialize;
+
+/**
+ *  Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
+ *  Parameters.
+ */
+export type ProcParmReadRequest_Deserialize = {
+	/**  The parameter file (`procParm.txt`). */
+	path: string,
+	/**  The FID the panel processes (file or `%03d` template). */
+	fid: string,
+	/**
+	 *  The panel's script path; the FID is relative to its directory
+	 *  (default as for `/processing/defaults`).
+	 */
+	script?: string | null,
+	/**  Load into a pseudo-3D panel (a 3D FID template as 2D planes). */
+	pseudo3d?: boolean | null,
+};
+
+/**
+ *  Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
+ *  Parameters.
+ */
+export type ProcParmReadRequest_Serialize = {
+	/**  The parameter file (`procParm.txt`). */
+	path: string,
+	/**  The FID the panel processes (file or `%03d` template). */
+	fid: string,
+	/**
+	 *  The panel's script path; the FID is relative to its directory
+	 *  (default as for `/processing/defaults`).
+	 */
+	script: string | null,
+	/**  Load into a pseudo-3D panel (a 3D FID template as 2D planes). */
+	pseudo3d?: boolean | null,
+};
+
+/**  Body of `POST /processing/parm/write`: Settings ▸ Save Parameters. */
+export type ProcParmWriteRequest = ProcParmWriteRequest_Serialize | ProcParmWriteRequest_Deserialize;
+
+/**  Body of `POST /processing/parm/write`: Settings ▸ Save Parameters. */
+export type ProcParmWriteRequest_Deserialize = {
+	/**
+	 *  The parameter file; keys spex does not model are kept from the file
+	 *  it replaces.
+	 */
+	path: string,
+	/**  The FID the parameters are for (its X label sets the menu defaults). */
+	fid: string,
+	params: ProcParams_Deserialize,
+	/**  Settings ▸ FT Script (`ftScriptName`). */
+	ftScript: string,
+};
+
+/**  Body of `POST /processing/parm/write`: Settings ▸ Save Parameters. */
+export type ProcParmWriteRequest_Serialize = {
+	/**
+	 *  The parameter file; keys spex does not model are kept from the file
+	 *  it replaces.
+	 */
+	path: string,
+	/**  The FID the parameters are for (its X label sets the menu defaults). */
+	fid: string,
+	params: ProcParams_Serialize,
+	/**  Settings ▸ FT Script (`ftScriptName`). */
+	ftScript: string,
+};
+
+/**  The parameter file as written. */
+export type ProcParmWritten = {
+	text: string,
+	/**  What the file could not hold (another window, LP -pred, ...). */
+	notes: string[],
+};
+
 /**  Script text: the result of emit, the body of parse. */
 export type ProcScriptText = {
 	text: string,
 };
+
+/**  Direct-axis solvent filter (`basicFT -xSOL`). */
+export type ProcSolvent = 
+/**  No solvent filter (`-xSOL NULL`). */
+"none" | 
+/**  `nmrPipe -fn SOL`. */
+"sol" | 
+/**  `nmrPipe -fn POLY -time` (`-xSOL POLY,time`). */
+"polyTime";
 
 /**  Window function (`SP`, or an `APOD -qName` window). */
 export type ProcWindow = "SP" | "EM" | "GM" | "GMB" | "TM" | "TRI" | "JMOD";
@@ -899,6 +1072,11 @@ export type ProcessingDefaultsRequest_Deserialize = {
 	 *  FID, or above a `fid/` or `data/` template directory.
 	 */
 	script?: string | null,
+	/**
+	 *  A 3D FID template processed as a series of 2D planes
+	 *  (`basicFT2.com -pseudo3D`).
+	 */
+	pseudo3d?: boolean | null,
 };
 
 /**  Body of `POST /processing/defaults`. */
@@ -910,6 +1088,11 @@ export type ProcessingDefaultsRequest_Serialize = {
 	 *  FID, or above a `fid/` or `data/` template directory.
 	 */
 	script: string | null,
+	/**
+	 *  A 3D FID template processed as a series of 2D planes
+	 *  (`basicFT2.com -pseudo3D`).
+	 */
+	pseudo3d?: boolean | null,
 };
 
 /**  `basicFT`'s defaults for a FID. */

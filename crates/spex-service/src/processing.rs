@@ -1,5 +1,6 @@
-//! `nmrproc.com` processing scripts in `basicFT2.com` / `basicFT3.com` form
-//! (`spex_runner::proc_script`): defaults from a FID, emit and parse.
+//! `nmrproc.com` processing scripts in `basicFT1.com` to `basicFT4.com` form
+//! (`spex_runner::proc_script`): defaults from a FID, emit and parse; and
+//! nmrDraw's `procParm.txt` parameter files (`spex_runner::proc_parm`).
 //!
 //! `spex_runner::proc_script::ProcParams` is plain data without schema
 //! derives, so the API mirrors it here with camelCase fields and converts
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use spex_core::fdata::PhysicalAxis;
 use spex_core::storage::Spectrum;
 use spex_runner::RunnerError;
+use spex_runner::proc_parm as pp;
 use spex_runner::proc_script as ps;
 
 use crate::ServiceError;
@@ -115,13 +117,50 @@ pub struct ProcBaseline {
     pub ord: Option<u32>,
 }
 
-/// `LP [-fb] [-pred N] [-ord N]` (indirect axes).
+/// Direct-axis solvent filter (`basicFT -xSOL`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum ProcSolvent {
+    /// No solvent filter (`-xSOL NULL`).
+    None,
+    /// `nmrPipe -fn SOL`.
+    Sol,
+    /// `nmrPipe -fn POLY -time` (`-xSOL POLY,time`).
+    PolyTime,
+}
+
+/// `LP` mode flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ProcLpMode {
+    /// `-fb`: forward-backward.
+    #[serde(rename = "fb")]
+    Fb,
+    /// `-f`: forward.
+    #[serde(rename = "f")]
+    F,
+    /// `-b`: backward.
+    #[serde(rename = "b")]
+    B,
+    /// `-ps90-180`: mirror image for data phased -90/180.
+    #[serde(rename = "ps90-180")]
+    Ps90_180,
+    /// `-ps0-0`: mirror image for data phased 0/0.
+    #[serde(rename = "ps0-0")]
+    Ps0_0,
+}
+
+/// `LP [-mode] [-pred N] [-ord N]` (indirect axes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ProcLp {
-    pub fb: bool,
+    /// Mode flag; `null` writes none (NMRPipe's forward prediction).
+    pub mode: Option<ProcLpMode>,
     pub pred: Option<u32>,
     pub ord: Option<u32>,
 }
@@ -132,8 +171,8 @@ pub struct ProcLp {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ProcAxis {
-    /// `SOL` (direct axis only).
-    pub sol: bool,
+    /// Solvent filter (direct axis only).
+    pub sol: ProcSolvent,
     /// Linear prediction (indirect axes only).
     pub lp: Option<ProcLp>,
     pub apod: ProcApod,
@@ -210,12 +249,18 @@ pub struct ProcAutoPhase {
     pub p0_step: Option<String>,
     /// 3D: phase on the XZ plane (`-apxz`, with Z's phase and FT flags).
     pub xz: bool,
-    /// 3D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`); `null`
-    /// is plane 1.
+    /// 3D/4D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`);
+    /// `null` is plane 1.
     pub plane: Option<u32>,
+    /// 4D: the A coordinate of the plane (`-apaPlane`); `null` is 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub a_plane: Option<u32>,
 }
 
-/// A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script.
+/// A `basicFT1.com` (1D: `y` null), `basicFT2.com` (2D, or a pseudo-3D
+/// series with `pseudo3d`), `basicFT3.com` (3D: `z` set) or `basicFT4.com`
+/// (4D: `z` and `a` set) processing script.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -223,15 +268,21 @@ pub struct ProcAutoPhase {
 pub struct ProcParams {
     /// FID file or `%03d` template, relative to the script's directory.
     pub input: String,
-    /// Output file (2D) or `%03d` template (3D).
+    /// Output file (1D/2D) or `%03d` template (pseudo-3D, 3D, 4D).
     pub output: String,
     pub x: ProcAxis,
-    pub y: ProcAxis,
+    pub y: Option<ProcAxis>,
     pub z: Option<ProcAxis>,
-    /// 3D: template the XY pass writes and the Z pass reads (`ft2/…`).
+    pub a: Option<ProcAxis>,
+    /// 3D/4D: template the first pass writes and the last pass reads
+    /// (`ft2/…`, `ft3/…`).
     pub intermediate: Option<String>,
-    /// 3D: write the result with Y and Z exchanged (`basicFT3.com -yz`).
+    /// 3D/4D: write the result with Y and Z exchanged (`-yz`).
     pub exchange_yz: bool,
+    /// 4D: write the result with Y and A exchanged (`basicFT4.com -ya`).
+    pub exchange_ya: bool,
+    /// A series of 2D planes (`basicFT2.com -pseudo3D`).
+    pub pseudo3d: bool,
     /// `basicAutoPhase.com` options, used while `x.p0` is `Auto` (absent:
     /// all defaults) and ignored otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -249,6 +300,11 @@ pub struct ProcessingDefaultsRequest {
     /// Where the script will be written; default `nmrproc.com` next to the
     /// FID, or above a `fid/` or `data/` template directory.
     pub script: Option<String>,
+    /// A 3D FID template processed as a series of 2D planes
+    /// (`basicFT2.com -pseudo3D`).
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub pseudo3d: Option<bool>,
 }
 
 /// `basicFT`'s defaults for a FID.
@@ -280,6 +336,68 @@ pub struct ParsedProcScript {
     pub params: Option<ProcParams>,
 }
 
+/// Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
+/// Parameters.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ProcParmReadRequest {
+    /// The parameter file (`procParm.txt`).
+    pub path: String,
+    /// The FID the panel processes (file or `%03d` template).
+    pub fid: String,
+    /// The panel's script path; the FID is relative to its directory
+    /// (default as for `/processing/defaults`).
+    pub script: Option<String>,
+    /// Load into a pseudo-3D panel (a 3D FID template as 2D planes).
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub pseudo3d: Option<bool>,
+}
+
+/// The panel loaded from a parameter file.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ProcParmLoaded {
+    /// basicFT's defaults with each field the file changes from nmrDraw's
+    /// panel defaults (no auto-phase options: the file has none).
+    pub params: ProcParams,
+    /// Settings ▸ FT Script in the file (nmrDraw writes `nmr_ft.com`).
+    pub ft_script: Option<String>,
+    /// What the file asks for that the script will not do.
+    pub notes: Vec<String>,
+    /// The file as read.
+    pub text: String,
+}
+
+/// Body of `POST /processing/parm/write`: Settings ▸ Save Parameters.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ProcParmWriteRequest {
+    /// The parameter file; keys spex does not model are kept from the file
+    /// it replaces.
+    pub path: String,
+    /// The FID the parameters are for (its X label sets the menu defaults).
+    pub fid: String,
+    pub params: ProcParams,
+    /// Settings ▸ FT Script (`ftScriptName`).
+    pub ft_script: String,
+}
+
+/// The parameter file as written.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ProcParmWritten {
+    pub text: String,
+    /// What the file could not hold (another window, LP -pred, ...).
+    pub notes: Vec<String>,
+}
+
 // ------------------------------------------------------------ conversions
 
 macro_rules! mirror_enum {
@@ -299,6 +417,8 @@ macro_rules! mirror_enum {
 
 mirror_enum!(ps::Window, ProcWindow, [Sp, Em, Gm, Gmb, Tm, Tri, Jmod]);
 mirror_enum!(ps::ZfMode, ProcZfMode, [Zf, Size, Pad]);
+mirror_enum!(ps::Solvent, ProcSolvent, [None, Sol, PolyTime]);
+mirror_enum!(ps::LpMode, ProcLpMode, [Fb, F, B, Ps90_180, Ps0_0]);
 mirror_enum!(
     ps::AutoPhaseMode,
     ProcAutoPhaseMode,
@@ -331,6 +451,7 @@ macro_rules! mirror_autophase {
             p0_step: a.p0_step,
             xz: a.xz,
             plane: a.plane,
+            a_plane: a.a_plane,
         }
     }};
 }
@@ -351,9 +472,9 @@ impl From<ProcAutoPhase> for ps::AutoPhaseArgs {
 impl From<ps::AxisProc> for ProcAxis {
     fn from(a: ps::AxisProc) -> Self {
         Self {
-            sol: a.sol,
+            sol: a.sol.into(),
             lp: a.lp.map(|l| ProcLp {
-                fb: l.fb,
+                mode: l.mode.map(Into::into),
                 pred: l.pred,
                 ord: l.ord,
             }),
@@ -392,9 +513,9 @@ impl From<ps::AxisProc> for ProcAxis {
 impl From<ProcAxis> for ps::AxisProc {
     fn from(a: ProcAxis) -> Self {
         Self {
-            sol: a.sol,
+            sol: a.sol.into(),
             lp: a.lp.map(|l| ps::LinearPrediction {
-                fb: l.fb,
+                mode: l.mode.map(Into::into),
                 pred: l.pred,
                 ord: l.ord,
             }),
@@ -436,10 +557,13 @@ impl From<ps::ProcParams> for ProcParams {
             input: p.input,
             output: p.output,
             x: p.x.into(),
-            y: p.y.into(),
+            y: p.y.map(Into::into),
             z: p.z.map(Into::into),
+            a: p.a.map(Into::into),
             intermediate: p.intermediate,
             exchange_yz: p.exchange_yz,
+            exchange_ya: p.exchange_ya,
+            pseudo3d: p.pseudo3d,
             autophase: p.autophase.map(Into::into),
         }
     }
@@ -451,10 +575,13 @@ impl From<ProcParams> for ps::ProcParams {
             input: p.input,
             output: p.output,
             x: p.x.into(),
-            y: p.y.into(),
+            y: p.y.map(Into::into),
             z: p.z.map(Into::into),
+            a: p.a.map(Into::into),
             intermediate: p.intermediate,
             exchange_yz: p.exchange_yz,
+            exchange_ya: p.exchange_ya,
+            pseudo3d: p.pseudo3d,
             autophase: p.autophase.map(Into::into),
         }
     }
@@ -520,15 +647,24 @@ pub fn defaults(
     let (script, input) = layout(&req.fid, req.script.as_deref())?;
     let spectrum = Spectrum::open(fid_path)?;
     let h = spectrum.header();
-    let info = ps::FidInfo {
-        ndim: h.dim_count(),
-        x_label: h.label(PhysicalAxis::X)?,
-    };
+    let info = fid_info(&spectrum)?;
     let input = input.to_string_lossy().into_owned();
-    let params = ps::ProcParams::defaults(&info, &input).map_err(bad_request)?;
+    let pseudo3d = req.pseudo3d.unwrap_or(false);
+    let params = if pseudo3d {
+        if info.ndim != 3 {
+            return Err(ServiceError::BadRequest(format!(
+                "pseudo-3D processing needs a 3D FID template; this FID has {} dimension(s)",
+                info.ndim
+            )));
+        }
+        ps::ProcParams::pseudo3d_defaults(&info, &input)
+    } else {
+        ps::ProcParams::defaults(&info, &input)
+    }
+    .map_err(bad_request)?;
 
     let mut notes = Vec::new();
-    if info.ndim == 3 && !h.is_complex(PhysicalAxis::Z) {
+    if info.ndim == 3 && !pseudo3d && !h.is_complex(PhysicalAxis::Z) {
         notes.push(
             "The Z axis is real, not complex: check the conversion (basicFT3.com warns here)."
                 .to_string(),
@@ -551,6 +687,74 @@ pub fn defaults(
         script: script.to_string_lossy().into_owned(),
         notes,
     })
+}
+
+fn fid_info(spectrum: &Spectrum) -> Result<ps::FidInfo, ServiceError> {
+    let h = spectrum.header();
+    Ok(ps::FidInfo {
+        ndim: h.dim_count(),
+        x_label: h.label(PhysicalAxis::X)?,
+    })
+}
+
+fn parm_error(e: RunnerError) -> ServiceError {
+    bad_request(e)
+}
+
+/// Settings ▸ Read Parameters: the panel for the FID at `fid_path`, loaded
+/// from the parameter file at `parm_path` (both resolved by the adapter).
+/// Blocking.
+pub fn read_parm(
+    fid_path: &Path,
+    parm_path: &Path,
+    req: &ProcParmReadRequest,
+) -> Result<ProcParmLoaded, ServiceError> {
+    let (_, input) = layout(&req.fid, req.script.as_deref())?;
+    let info = fid_info(&Spectrum::open(fid_path)?)?;
+    let text = std::fs::read_to_string(parm_path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => ServiceError::NotFound(parm_path.display().to_string()),
+        _ => ServiceError::Io(format!("{}: {e}", parm_path.display())),
+    })?;
+    let parm = pp::ProcParm::parse(&text).map_err(parm_error)?;
+    let load = pp::params_from_parm(
+        &parm,
+        &info,
+        &input.to_string_lossy(),
+        req.pseudo3d.unwrap_or(false),
+    )
+    .map_err(parm_error)?;
+    Ok(ProcParmLoaded {
+        params: load.params.into(),
+        ft_script: load.ft_script,
+        notes: load.notes,
+        text,
+    })
+}
+
+/// Settings ▸ Save Parameters: writes the parameter file at `parm_path`
+/// (staged and renamed), keeping the keys spex does not model from the file
+/// it replaces. Blocking.
+pub fn write_parm(
+    fid_path: &Path,
+    parm_path: &Path,
+    req: &ProcParmWriteRequest,
+) -> Result<ProcParmWritten, ServiceError> {
+    let info = fid_info(&Spectrum::open(fid_path)?)?;
+    let name = req.ft_script.trim();
+    if name.is_empty() || name.chars().any(char::is_control) || name.contains('/') {
+        return Err(ServiceError::BadRequest(format!(
+            "FT Script {name:?}: give a file name, such as nmrproc.com"
+        )));
+    }
+    let base = std::fs::read_to_string(parm_path)
+        .ok()
+        .and_then(|t| pp::ProcParm::parse(&t).ok());
+    let params: ps::ProcParams = req.params.clone().into();
+    let (parm, notes) =
+        pp::parm_from_params(&params, &info, name, base.as_ref()).map_err(parm_error)?;
+    let text = parm.to_text();
+    crate::files::write_atomic(parm_path, text.as_bytes())?;
+    Ok(ProcParmWritten { text, notes })
 }
 
 /// Renders the script for (edited) parameters.
@@ -607,6 +811,7 @@ mod tests {
         let req = ProcessingDefaultsRequest {
             fid: "2d_hypercomplex.fid".into(),
             script: None,
+            pseudo3d: None,
         };
         let d = defaults(&golden("2d_hypercomplex.fid"), &req).unwrap();
         assert_eq!(d.script, "nmrproc.com");
@@ -652,20 +857,115 @@ mod tests {
         let from_json: ProcParams = serde_json::from_value(json).unwrap();
         assert_eq!(from_json, back);
         let mut y_auto = d.params.clone();
-        y_auto.y.p0 = "Auto".into();
+        y_auto.y.as_mut().unwrap().p0 = "Auto".into();
         assert!(matches!(emit(&y_auto), Err(ServiceError::BadRequest(_))));
         assert_eq!(parse("nmrPipe -in a -out b\n").params, None);
     }
 
     #[test]
-    fn defaults_refuse_a_spectrum_that_is_not_2d_or_3d() {
+    fn defaults_cover_1d_and_refuse_pseudo3d_of_2d_data() {
         let req = ProcessingDefaultsRequest {
             fid: "1d_real.ft1".into(),
             script: None,
+            pseudo3d: None,
+        };
+        let d = defaults(&golden("1d_real.ft1"), &req).unwrap();
+        assert!(d.params.y.is_none());
+        assert_eq!(d.params.output, "test.ft1");
+        let json = serde_json::to_value(&d).unwrap();
+        assert!(json["params"]["y"].is_null());
+        assert_eq!(json["params"]["x"]["sol"], "none");
+        let text = emit(&d.params).unwrap().text;
+        assert_eq!(parse(&text).params.unwrap().y, None);
+
+        let req = ProcessingDefaultsRequest {
+            fid: "2d_hypercomplex.fid".into(),
+            script: None,
+            pseudo3d: Some(true),
         };
         assert!(matches!(
-            defaults(&golden("1d_real.ft1"), &req),
+            defaults(&golden("2d_hypercomplex.fid"), &req),
             Err(ServiceError::BadRequest(_))
         ));
+    }
+
+    #[test]
+    fn parameter_files_are_read_and_written() {
+        let dir = std::env::temp_dir().join(format!("spex-parm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fid = golden("2d_hypercomplex.fid");
+        let parm = dir.join("procParm.txt");
+
+        let req = ProcessingDefaultsRequest {
+            fid: "2d_hypercomplex.fid".into(),
+            script: None,
+            pseudo3d: None,
+        };
+        let mut params = defaults(&fid, &req).unwrap().params;
+        params.y.as_mut().unwrap().ft.neg = true;
+        params.y.as_mut().unwrap().lp = Some(ProcLp {
+            mode: Some(ProcLpMode::B),
+            pred: None,
+            ord: Some(12),
+        });
+        let written = write_parm(
+            &fid,
+            &parm,
+            &ProcParmWriteRequest {
+                path: "procParm.txt".into(),
+                fid: "2d_hypercomplex.fid".into(),
+                params: params.clone(),
+                ft_script: "nmrproc.com".into(),
+            },
+        )
+        .unwrap();
+        assert!(written.notes.is_empty(), "{:?}", written.notes);
+        assert!(written.text.contains("yLP_VAL         2 b\n"));
+        assert_eq!(std::fs::read_to_string(&parm).unwrap(), written.text);
+
+        let loaded = read_parm(
+            &fid,
+            &parm,
+            &ProcParmReadRequest {
+                path: "procParm.txt".into(),
+                fid: "2d_hypercomplex.fid".into(),
+                script: None,
+                pseudo3d: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(loaded.ft_script.as_deref(), Some("nmrproc.com"));
+        // nmrDraw renames the output when LP is on.
+        assert_eq!(loaded.params.output, "lp.ft2");
+        let mut want = params.clone();
+        want.output = "lp.ft2".into();
+        assert_eq!(loaded.params, want);
+        let json = serde_json::to_value(&loaded).unwrap();
+        assert_eq!(json["params"]["y"]["lp"]["mode"], "b");
+        assert_eq!(json["ftScript"], "nmrproc.com");
+
+        let bad = ProcParmWriteRequest {
+            path: "procParm.txt".into(),
+            fid: "2d_hypercomplex.fid".into(),
+            params,
+            ft_script: "../x.com".into(),
+        };
+        assert!(matches!(
+            write_parm(&fid, &parm, &bad),
+            Err(ServiceError::BadRequest(_))
+        ));
+        std::fs::write(&parm, "xSOL 7 What\n").unwrap();
+        let err = read_parm(
+            &fid,
+            &parm,
+            &ProcParmReadRequest {
+                path: "procParm.txt".into(),
+                fid: "2d_hypercomplex.fid".into(),
+                script: None,
+                pseudo3d: None,
+            },
+        );
+        assert!(matches!(err, Err(ServiceError::BadRequest(_))));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

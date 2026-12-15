@@ -16,8 +16,23 @@ import {
   sameParams,
   samePath,
   scriptFiles,
+  BASELINES,
+  baseName,
+  baselineChoice,
+  defaultParmPath,
+  LP_MODES,
+  mergeLoaded,
+  mirrorMode,
+  parmScriptName,
+  phasePresets,
+  REGION_PRESETS,
+  scriptNameProblem,
   setBaseline,
+  setBaselineChoice,
   setExtract,
+  setRegion,
+  shapeOf,
+  withScriptName,
   setFirstPoint,
   setLp,
   setWindow,
@@ -30,7 +45,7 @@ import {
 /** spex-runner `AxisProc::indirect`. */
 function indirect(off: string): ProcAxis {
   return {
-    sol: false,
+    sol: "none",
     lp: null,
     apod: { window: "SP", q1: off, q2: "0.95", q3: "1", elb: "0.0", glb: "0.0", goff: "0.0", c: null },
     zf: { mode: "zf", count: 1, auto: true },
@@ -49,7 +64,7 @@ function defaults2d(): ProcParams {
     output: "test.ft2",
     x: {
       ...indirect("0.5"),
-      sol: true,
+      sol: "sol",
       apod: { ...indirect("0.5").apod, q3: "2" },
       ext: { x1: "3%", xn: "47%", sw: true },
       baseline: { ord: null },
@@ -58,6 +73,8 @@ function defaults2d(): ProcParams {
     z: null,
     intermediate: null,
     exchangeYz: false,
+    exchangeYa: false,
+    pseudo3d: false,
   };
 }
 
@@ -81,10 +98,10 @@ describe("axes", () => {
   it("updates one axis without touching the others, and leaves a missing Z alone", () => {
     const p = defaults2d();
     const q = updateAxis(p, "y", (a) => ({ ...a, ft: { ...a.ft, neg: true } }));
-    expect(q.y.ft.neg).toBe(true);
+    expect(q.y!.ft.neg).toBe(true);
     expect(q.x).toBe(p.x);
-    expect(p.y.ft.neg).toBe(false);
-    expect(updateAxis(p, "z", (a) => ({ ...a, sol: true }))).toBe(p);
+    expect(p.y!.ft.neg).toBe(false);
+    expect(updateAxis(p, "z", (a) => ({ ...a, sol: "sol" }))).toBe(p);
   });
 });
 
@@ -95,15 +112,15 @@ describe("window", () => {
     expect(em.x.apod).toMatchObject({ window: "EM", q1: "5.0", q2: "0.0", q3: "0.0", elb: "1.0" });
     // Back to SP: basicFT's power (2 on X, 1 on Y/Z).
     expect(setWindow(em, "x", "SP").x.apod).toMatchObject({ window: "SP", q1: "0.5", q2: "0.95", q3: "2" });
-    expect(setWindow(setWindow(p, "y", "GM"), "y", "SP").y.apod.q3).toBe("1");
+    expect(setWindow(setWindow(p, "y", "GM"), "y", "SP").y!.apod.q3).toBe("1");
     // Choosing the same window keeps the typed values.
     expect(setWindow(p, "x", "SP")).toBe(p);
   });
 
   it("maps an empty first-point field to Auto (null)", () => {
     const p = setFirstPoint(defaults2d(), "y", " 1.0 ");
-    expect(p.y.apod.c).toBe("1.0");
-    expect(setFirstPoint(p, "y", "").y.apod.c).toBeNull();
+    expect(p.y!.apod.c).toBe("1.0");
+    expect(setFirstPoint(p, "y", "").y!.apod.c).toBeNull();
   });
 });
 
@@ -121,9 +138,15 @@ describe("optional stages", () => {
     expect(p.z?.baseline).toEqual({ ord: null });
     expect(setBaseline(p, "x", false).x.baseline).toBeNull();
     const lp = setLp(p, "y", true);
-    expect(lp.y.lp).toEqual({ fb: true, pred: null, ord: null });
-    expect(setLp(lp, "y", false).y.lp).toBeNull();
+    expect(lp.y!.lp).toEqual({ mode: "fb", pred: null, ord: 8 });
+    expect(setLp(lp, "y", false).y!.lp).toBeNull();
     expect(setLp(p, "x", true)).toBe(p);
+    // basicFT's LP output names, while any LP is on.
+    expect(lp.output).toBe("lp/test%03d.ft3");
+    expect(setLp(setLp(lp, "z", true), "y", false).output).toBe("lp/test%03d.ft3");
+    expect(setLp(lp, "y", false).output).toBe("ft/test%03d.ft3");
+    expect(setLp(defaults2d(), "y", true).output).toBe("lp.ft2");
+    expect(setLp({ ...defaults2d(), output: "mine.ft2" }, "y", true).output).toBe("mine.ft2");
   });
 
   it("reads optional whole numbers", () => {
@@ -133,6 +156,104 @@ describe("optional stages", () => {
     expect(optionalInt("-1")).toBeNull();
     expect(intText(null)).toBe("");
     expect(intText(3)).toBe("3");
+  });
+});
+
+describe("nmrDraw menus", () => {
+  it("lists every shape's axes", () => {
+    const one: ProcParams = { ...defaults2d(), y: null, output: "test.ft1" };
+    expect(axisKeys(one)).toEqual(["x"]);
+    expect(shapeOf(one)).toBe("1D");
+    expect(shapeOf(defaults2d())).toBe("2D");
+    expect(shapeOf(defaults3d())).toBe("3D");
+    const four: ProcParams = { ...defaults3d(), a: indirect("0.50"), output: "ft/test%04d.ft4" };
+    expect(axisKeys(four)).toEqual(["x", "y", "z", "a"]);
+    expect(shapeOf(four)).toBe("4D");
+    expect(shapeOf({ ...defaults2d(), pseudo3d: true })).toBe("pseudo-3D");
+    expect(dimAxisKey(four, 3)).toBe("a");
+  });
+
+  it("maps the baseline menu to POLY -auto orders", () => {
+    const p = defaults2d();
+    expect(baselineChoice(p.x)).toBe("auto");
+    expect(baselineChoice(p.y!)).toBe("none");
+    const q = setBaselineChoice(p, "y", "2");
+    expect(q.y!.baseline).toEqual({ ord: 2 });
+    expect(baselineChoice(q.y!)).toBe("2");
+    expect(setBaselineChoice(q, "x", "none").x.baseline).toBeNull();
+    expect(setBaselineChoice(q, "x", "auto").x.baseline).toEqual({ ord: null });
+    expect(BASELINES.map((b) => b.label)).toEqual(["None", "ord=0", "ord=1", "ord=2", "ord=3", "ord=4", "POLY -auto"]);
+    // An order the menu lacks still shows (as POLY -auto's entry).
+    expect(baselineChoice({ ...p.x, baseline: { ord: 7 } })).toBe("auto");
+  });
+
+  it("has nmrDraw's phase and region presets, Auto on X only", () => {
+    expect(phasePresets("x").map(([a, b]) => `${a} ${b}`)).toEqual([
+      "0.0 0.0",
+      "Auto 0.0",
+      "90.0 0.0",
+      "-90.0 0.0",
+      "-90.0 180.0",
+      "-45.0 180.0",
+      "-135.0 180.0",
+      "-180.0 360.0",
+    ]);
+    expect(phasePresets("y").some(([a]) => a === "Auto")).toBe(false);
+    expect(phasePresets("y")).toHaveLength(7);
+    expect(REGION_PRESETS).toHaveLength(12);
+    expect(setRegion(setExtract(defaults2d(), false), "11.5ppm", "5.5ppm").x.ext).toEqual({
+      x1: "11.5ppm",
+      xn: "5.5ppm",
+      sw: true,
+    });
+  });
+
+  it("picks nmrDraw's mirror LP mode from P1", () => {
+    expect(mirrorMode("180.0")).toBe("ps90-180");
+    expect(mirrorMode("0.0")).toBe("ps0-0");
+    expect(mirrorMode("360")).toBe("ps0-0");
+    expect(LP_MODES.map((m) => m.value)).toContain("ps90-180");
+  });
+
+  it("accepts Auto as X P0 only", () => {
+    const p = updateAxis(defaults2d(), "x", (a) => ({ ...a, p0: "Auto" }));
+    expect(validate(p)).toEqual([]);
+    expect(validate(updateAxis(p, "y", (a) => ({ ...a, p0: "Auto" })))).toEqual(['Y P0: "Auto" is not a number']);
+  });
+
+  it("checks pseudo-3D templates and exchanges", () => {
+    expect(validate({ ...defaults2d(), pseudo3d: true })).toEqual([
+      "Input: a pseudo-3D script needs a file template such as ft/test%03d.ft2",
+      "Output: a pseudo-3D script needs a file template such as ft/test%03d.ft2",
+    ]);
+    expect(validate({ ...defaults3d(), exchangeYz: true, exchangeYa: true })).toContain("Exchange Y with Z or with A, not both");
+  });
+});
+
+describe("settings", () => {
+  it("renames the script in its directory and checks the name", () => {
+    expect(withScriptName("hsqc/nmrproc.com", "my_ft.com")).toBe("hsqc/my_ft.com");
+    expect(withScriptName("nmrproc.com", "a.com")).toBe("a.com");
+    expect(baseName("hsqc/nmrproc.com")).toBe("nmrproc.com");
+    expect(scriptNameProblem("a/b.com")).not.toBeNull();
+    expect(scriptNameProblem(" ")).not.toBeNull();
+    expect(scriptNameProblem("my_ft.com")).toBeNull();
+    expect(defaultParmPath("hsqc/nmrproc.com")).toBe("hsqc/procParm.txt");
+  });
+
+  it("takes a parameter file's script name, except nmrDraw's default", () => {
+    expect(parmScriptName("nmr_ft.com", "hsqc/nmrproc.com")).toBeNull();
+    expect(parmScriptName("my_ft.com", "hsqc/nmrproc.com")).toBe("my_ft.com");
+    expect(parmScriptName("nmrproc.com", "hsqc/nmrproc.com")).toBeNull();
+    expect(parmScriptName(null, "hsqc/nmrproc.com")).toBeNull();
+    expect(parmScriptName("../x.com", "hsqc/nmrproc.com")).toBeNull();
+  });
+
+  it("keeps the form's auto-phase options when a file keeps X P0 Auto", () => {
+    const auto = updateAxis(defaults2d(), "x", (a) => ({ ...a, p0: "Auto" }));
+    const current: ProcParams = { ...auto, autophase: { ord: 0, xz: false, mode: "rms" } };
+    expect(mergeLoaded(auto, current).autophase).toEqual({ ord: 0, xz: false, mode: "rms" });
+    expect(mergeLoaded(defaults2d(), current).autophase).toBeUndefined();
   });
 });
 

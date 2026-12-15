@@ -1,4 +1,4 @@
-//! `proc_script` against scripts NMRPipe's `basicFT2.com` / `basicFT3.com`
+//! `proc_script` against scripts NMRPipe's `basicFT1.com` to `basicFT4.com`
 //! wrote for the `drb2d1` HSQC and HNCO (see `tests/data/proc_script/README.md`).
 //!
 //! For each fixture: the defaults from the FID header, edited the way the
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use spex_core::fdata::{FdataHeader, PhysicalAxis};
 use spex_runner::proc_script::{
     self, AutoPhaseArgs, AutoPhaseMode, Baseline, Extract, FidInfo, FtOptions, LinearPrediction,
-    Phase, ProcParams, Window, ZfMode,
+    LpMode, Phase, ProcParams, Solvent, Window, ZfMode,
 };
 
 fn data(name: &str) -> PathBuf {
@@ -70,8 +70,9 @@ fn check(fixture: &str, params: &ProcParams) {
     let mut resolved = params.clone();
     for a in [
         Some(&mut resolved.x),
-        Some(&mut resolved.y),
+        resolved.y.as_mut(),
         resolved.z.as_mut(),
+        resolved.a.as_mut(),
     ]
     .into_iter()
     .flatten()
@@ -113,7 +114,7 @@ fn hsqc_defaults() {
 fn hsqc_h1_label_defaults() {
     let mut p = ProcParams::defaults(&info("hsqc_h1.fid.hdr"), "h1.fid").unwrap();
     p.output = "h1.ft2".into();
-    assert!(!p.x.sol && p.x.baseline.is_none());
+    assert!(p.x.sol == Solvent::None && p.x.baseline.is_none());
     check("hsqc_h1.com", &p);
 }
 
@@ -123,8 +124,9 @@ fn hsqc_phased() {
     let mut p = hsqc();
     p.x.p0 = Phase::Value("-98.0".into());
     p.x.zf.count = 2;
-    p.y.zf.count = 2;
-    p.y.ft.alt = true;
+    let y = p.y.as_mut().unwrap();
+    y.zf.count = 2;
+    y.ft.alt = true;
     check("hsqc_phased.com", &p);
 }
 
@@ -135,19 +137,20 @@ fn hsqc_gm_window_lp_and_auto_c() {
     let mut p = hsqc();
     p.x.apod.window = Window::Gm;
     (p.x.apod.q1, p.x.apod.q2, p.x.apod.q3) = ("5".into(), "10".into(), "0.1".into());
-    p.y.apod.goff = "0.1".into();
-    p.y.p1 = "-180".into();
-    p.y.ft = FtOptions {
+    let y = p.y.as_mut().unwrap();
+    y.apod.goff = "0.1".into();
+    y.p1 = "-180".into();
+    y.ft = FtOptions {
         neg: true,
         alt: true,
         auto: false,
     };
-    p.y.lp = Some(LinearPrediction {
-        fb: true,
+    y.lp = Some(LinearPrediction {
+        mode: Some(LpMode::Fb),
         pred: None,
         ord: Some(8),
     });
-    assert_eq!(p.y.first_point_scale(), "1.0");
+    assert_eq!(y.first_point_scale(), "1.0");
     check("hsqc_gm.com", &p);
 }
 
@@ -170,8 +173,8 @@ fn hnco_lp_exchange_and_z_baseline() {
         xn: "47%".into(),
         sw: true,
     });
-    p.y.lp = Some(LinearPrediction {
-        fb: true,
+    p.y.as_mut().unwrap().lp = Some(LinearPrediction {
+        mode: Some(LpMode::Fb),
         ..Default::default()
     });
     let z = p.z.as_mut().unwrap();
@@ -179,7 +182,7 @@ fn hnco_lp_exchange_and_z_baseline() {
     z.p1 = "360".into();
     // basicFT3.com adds `POLY -auto -ord 0` when P1 is near 360.
     z.baseline = Some(Baseline { ord: Some(0) });
-    for a in [&mut p.x, &mut p.y, p.z.as_mut().unwrap()] {
+    for a in [&mut p.x, p.y.as_mut().unwrap(), p.z.as_mut().unwrap()] {
         assert_eq!(a.zf.mode, ZfMode::Zf);
         a.zf.count = 2;
     }
@@ -248,9 +251,10 @@ fn hsqc_auto_args() {
             ..Default::default()
         },
     );
-    p.y.p0 = Phase::Value("-90".into());
-    p.y.p1 = "180".into();
-    p.y.ft = FtOptions {
+    let y = p.y.as_mut().unwrap();
+    y.p0 = Phase::Value("-90".into());
+    y.p1 = "180".into();
+    y.ft = FtOptions {
         neg: true,
         alt: true,
         auto: false,
@@ -322,4 +326,232 @@ fn auto_without_printf_lines_parses() {
     // One line without the other is not basicFT's form.
     let half = text.replacen("nmrPrintf \"Auto-Phase ...\\n\\n\"", "", 1);
     assert_eq!(proc_script::parse(&half), None);
+}
+
+// ------------------------------------------------- 1D, 4D and pseudo-3D (P1-23)
+
+fn one_d() -> ProcParams {
+    ProcParams::defaults(&info("h1d_test.fid.hdr"), "test.fid").unwrap()
+}
+
+fn four_d() -> ProcParams {
+    ProcParams::defaults(&info("h4d_test001001.fid.hdr"), "fid/test%03d%03d.fid").unwrap()
+}
+
+#[test]
+fn new_headers_describe_the_data() {
+    assert_eq!(info("h1d_test.fid.hdr").ndim, 1);
+    assert_eq!(info("h4d_test001001.fid.hdr").ndim, 4);
+}
+
+/// `basicFT1.com -in test.fid -out test.ft1`
+#[test]
+fn h1d_defaults() {
+    let p = one_d();
+    assert!(p.y.is_none());
+    assert_eq!(p.x.apod.q2, "0.5");
+    check("h1d_default.com", &p);
+}
+
+/// `-xSOL POLY,time -xBASEARG NULL -xFTARG neg -xC1 1.0 -xAPOD EM -xQ1 2`
+#[test]
+fn h1d_options() {
+    let mut p = one_d();
+    p.x.sol = Solvent::PolyTime;
+    p.x.baseline = None;
+    p.x.ft.neg = true;
+    p.x.apod.c = Some("1.0".into());
+    p.x.apod.window = Window::Em;
+    p.x.apod.q1 = "2".into();
+    check("h1d_opts.com", &p);
+}
+
+/// `basicFT1.com -xP0 Auto`: `-apxELB` (the X ELB) and `-apWindow 2%`
+/// written always, in basicFT1's order.
+#[test]
+fn h1d_auto() {
+    check("h1d_auto.com", &auto(one_d(), AutoPhaseArgs::default()));
+}
+
+/// `-xP0 Auto -apOrd 2 -apWindow 4% -apxELB 3 -apArgs apMode=rms,
+///  apx1=10ppm,apxn=6ppm`
+#[test]
+fn h1d_auto_args() {
+    let p = auto(
+        one_d(),
+        AutoPhaseArgs {
+            ord: 2,
+            mode: Some(AutoPhaseMode::Rms),
+            x1: Some("10ppm".into()),
+            xn: Some("6ppm".into()),
+            x_elb: Some("3".into()),
+            window: Some("4%".into()),
+            ..Default::default()
+        },
+    );
+    check("h1d_auto_args.com", &p);
+}
+
+/// `basicFT4.com -in fid/test%03d%03d.fid -noclean`
+#[test]
+fn h4d_defaults() {
+    let p = four_d();
+    assert_eq!(p.intermediate.as_deref(), Some("ft3/test%05d.ft3"));
+    assert_eq!(p.output, "ft/test%04d.ft4");
+    check("h4d_default.com", &p);
+}
+
+/// Without `-noclean` the script ends with `/bin/rm -rf ft3`.
+#[test]
+fn h4d_cleanup_form_parses() {
+    assert_eq!(
+        proc_script::parse(&read("h4d_clean.com")),
+        proc_script::parse(&read("h4d_default.com"))
+    );
+}
+
+/// `-yLP fb -zLP fb,ord=8 -aLP fb`
+#[test]
+fn h4d_lp() {
+    let mut p = four_d();
+    let fb = |ord| {
+        Some(LinearPrediction {
+            mode: Some(LpMode::Fb),
+            pred: None,
+            ord,
+        })
+    };
+    p.y.as_mut().unwrap().lp = fb(None);
+    p.z.as_mut().unwrap().lp = fb(Some(8));
+    p.a.as_mut().unwrap().lp = fb(None);
+    check("h4d_lp.com", &p);
+}
+
+/// `-ya -yFTARG neg,alt -aP1 180`
+#[test]
+fn h4d_exchange_ya() {
+    let mut p = four_d();
+    p.exchange_ya = true;
+    let y = p.y.as_mut().unwrap();
+    y.ft.neg = true;
+    y.ft.alt = true;
+    p.a.as_mut().unwrap().p1 = "180".into();
+    check("h4d_ya.com", &p);
+}
+
+/// `-yz`
+#[test]
+fn h4d_exchange_yz() {
+    let mut p = four_d();
+    p.exchange_yz = true;
+    check("h4d_yz.com", &p);
+}
+
+/// `-yBASEARG POLY,auto,ord=1 -zBASEARG POLY,auto,ord=0
+///  -aBASEARG POLY,auto,ord=2 -xBASEARG NULL`
+#[test]
+fn h4d_baselines() {
+    let mut p = four_d();
+    p.x.baseline = None;
+    p.y.as_mut().unwrap().baseline = Some(Baseline { ord: Some(1) });
+    p.z.as_mut().unwrap().baseline = Some(Baseline { ord: Some(0) });
+    p.a.as_mut().unwrap().baseline = Some(Baseline { ord: Some(2) });
+    check("h4d_base.com", &p);
+}
+
+/// `basicFT4.com -xP0 Auto`
+#[test]
+fn h4d_auto() {
+    check("h4d_auto.com", &auto(four_d(), AutoPhaseArgs::default()));
+}
+
+/// `-xP0 Auto -apOrd 1 -zPlane 2 -aPlane 3 -apArgs apMode=rms -zLP fb`
+#[test]
+fn h4d_auto_planes() {
+    let mut p = auto(
+        four_d(),
+        AutoPhaseArgs {
+            ord: 1,
+            mode: Some(AutoPhaseMode::Rms),
+            plane: Some(2),
+            a_plane: Some(3),
+            ..Default::default()
+        },
+    );
+    p.z.as_mut().unwrap().lp = Some(LinearPrediction {
+        mode: Some(LpMode::Fb),
+        ..Default::default()
+    });
+    check("h4d_auto_planes.com", &p);
+}
+
+/// `basicFT2.com -in fid/test%03d.fid -pseudo3D`: spex writes the pipeline
+/// without the `copyTau.com` line, and reads the script with it.
+#[test]
+fn hnco_pseudo3d() {
+    let p =
+        ProcParams::pseudo3d_defaults(&info("hnco_test001.fid.hdr"), "fid/test%03d.fid").unwrap();
+    assert!(p.pseudo3d && p.z.is_none());
+    assert_eq!(p.output, "ft/test%03d.ft2");
+    let text = read("hnco_pseudo3d.com");
+    assert!(text.contains("\ncopyTau.com "));
+    let without: String = text
+        .lines()
+        .filter(|l| !l.starts_with("copyTau.com"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_eq!(code(&proc_script::emit(&p).unwrap()), code(&without));
+    assert_eq!(proc_script::parse(&text), proc_script::parse(&without));
+    let mut resolved = p.clone();
+    resolved.x.apod.c = Some("0.5".into());
+    resolved.y.as_mut().unwrap().apod.c = Some("0.5".into());
+    assert_eq!(proc_script::parse(&text), Some(resolved));
+    // Another file in the copyTau.com line is not basicFT2's form.
+    let other = text.replace("copyTau.com fid/test%03d.fid", "copyTau.com fid/x%03d.fid");
+    assert_eq!(proc_script::parse(&other), None);
+}
+
+/// `basicFT2.com -pseudo3D -xP0 Auto`: `basicAutoPhase.com -pseudo3D`.
+#[test]
+fn hnco_pseudo3d_auto() {
+    let p = auto(
+        ProcParams::pseudo3d_defaults(&info("hnco_test001.fid.hdr"), "fid/test%03d.fid").unwrap(),
+        AutoPhaseArgs::default(),
+    );
+    let emitted = proc_script::emit(&p).unwrap();
+    assert!(emitted.contains("basicAutoPhase.com -pseudo3D -in fid/test%03d.fid -apxP1"));
+    let text = read("hnco_pseudo3d_auto.com");
+    let parsed = proc_script::parse(&text).unwrap();
+    assert!(parsed.pseudo3d && parsed.x.p0.is_auto());
+    assert_eq!(code(&proc_script::emit(&parsed).unwrap()), code(&emitted));
+}
+
+/// The rest of `basicFT`'s `-xSOL` and `-yLP` modes, as nmrDraw passes them
+/// (`tests/data/proc_parm/`): `POLY -time`, and `LP -f/-b/-ps90-180/-ps0-0`.
+#[test]
+fn nmrdraw_solvent_and_lp_modes() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/proc_parm");
+    let script = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+
+    let p = proc_script::parse(&script("sol2_poly.com")).unwrap();
+    assert_eq!(p.x.sol, Solvent::PolyTime);
+    assert_eq!(
+        code(&proc_script::emit(&p).unwrap()),
+        code(&script("sol2_poly.com"))
+    );
+
+    for (name, mode, p0, p1) in [
+        ("ylpm90_mode1.com", LpMode::F, "-90.0", "180.0"),
+        ("ylpm90_mode2.com", LpMode::B, "-90.0", "180.0"),
+        ("ylpm90_mode3.com", LpMode::Ps90_180, "-90.0", "180.0"),
+        ("ylpmir_00.com", LpMode::Ps0_0, "0.0", "0.0"),
+    ] {
+        let text = script(name);
+        let p = proc_script::parse(&text).unwrap_or_else(|| panic!("{name}"));
+        let y = p.y.as_ref().unwrap();
+        assert_eq!(y.lp.unwrap().mode, Some(mode), "{name}");
+        assert_eq!(y.lp.unwrap().ord, Some(8), "{name}");
+        assert_eq!((y.p0.text(), y.p1.as_str()), (p0, p1), "{name}");
+        assert_eq!(code(&proc_script::emit(&p).unwrap()), code(&text), "{name}");
+    }
 }

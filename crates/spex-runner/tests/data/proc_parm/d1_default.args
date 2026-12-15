@@ -1,0 +1,1 @@
+basicFT1.com -in test.fid -out test.ft1 -xEXTX1 3% -xEXTXN 47% -append -list -noexec

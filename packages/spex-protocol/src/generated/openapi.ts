@@ -203,6 +203,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/processing/parm/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values. */
+        post: operations["read_proc_parm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/parm/write": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Settings ▸ Save Parameters: write the panel as an nmrDraw `procParm.txt`
+         *     (atomically; keys spex does not model are kept from the old file).
+         */
+        post: operations["write_proc_parm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/processing/parse": {
         parameters: {
             query?: never;
@@ -782,10 +819,15 @@ export interface components {
             xz: boolean;
             /**
              * Format: int32
-             * @description 3D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`); `null`
-             *     is plane 1.
+             * @description 3D/4D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`);
+             *     `null` is plane 1.
              */
             plane?: number | null;
+            /**
+             * Format: int32
+             * @description 4D: the A coordinate of the plane (`-apaPlane`); `null` is 1.
+             */
+            aPlane?: number | null;
         };
         /**
          * @description `basicAutoPhase.com -apMode`: the metric `phaseNMR` optimises.
@@ -794,8 +836,8 @@ export interface components {
         ProcAutoPhaseMode: "sumNeg" | "sum" | "min" | "max" | "rms" | "balance";
         /** @description Processing of one axis, in stage order. */
         ProcAxis: {
-            /** @description `SOL` (direct axis only). */
-            sol: boolean;
+            /** @description Solvent filter (direct axis only). */
+            sol: components["schemas"]["ProcSolvent"];
             lp?: components["schemas"]["ProcLp"] | null;
             apod: components["schemas"]["ProcApod"];
             zf: components["schemas"]["ProcZeroFill"];
@@ -828,33 +870,105 @@ export interface components {
             alt: boolean;
             auto: boolean;
         };
-        /** @description `LP [-fb] [-pred N] [-ord N]` (indirect axes). */
+        /** @description `LP [-mode] [-pred N] [-ord N]` (indirect axes). */
         ProcLp: {
-            fb: boolean;
+            mode?: components["schemas"]["ProcLpMode"] | null;
             /** Format: int32 */
             pred?: number | null;
             /** Format: int32 */
             ord?: number | null;
         };
-        /** @description A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script. */
+        /**
+         * @description `LP` mode flag.
+         * @enum {string}
+         */
+        ProcLpMode: "fb" | "f" | "b" | "ps90-180" | "ps0-0";
+        /**
+         * @description A `basicFT1.com` (1D: `y` null), `basicFT2.com` (2D, or a pseudo-3D
+         *     series with `pseudo3d`), `basicFT3.com` (3D: `z` set) or `basicFT4.com`
+         *     (4D: `z` and `a` set) processing script.
+         */
         ProcParams: {
             /** @description FID file or `%03d` template, relative to the script's directory. */
             input: string;
-            /** @description Output file (2D) or `%03d` template (3D). */
+            /** @description Output file (1D/2D) or `%03d` template (pseudo-3D, 3D, 4D). */
             output: string;
             x: components["schemas"]["ProcAxis"];
-            y: components["schemas"]["ProcAxis"];
+            y?: components["schemas"]["ProcAxis"] | null;
             z?: components["schemas"]["ProcAxis"] | null;
-            /** @description 3D: template the XY pass writes and the Z pass reads (`ft2/…`). */
+            a?: components["schemas"]["ProcAxis"] | null;
+            /**
+             * @description 3D/4D: template the first pass writes and the last pass reads
+             *     (`ft2/…`, `ft3/…`).
+             */
             intermediate?: string | null;
-            /** @description 3D: write the result with Y and Z exchanged (`basicFT3.com -yz`). */
+            /** @description 3D/4D: write the result with Y and Z exchanged (`-yz`). */
             exchangeYz: boolean;
+            /** @description 4D: write the result with Y and A exchanged (`basicFT4.com -ya`). */
+            exchangeYa: boolean;
+            /** @description A series of 2D planes (`basicFT2.com -pseudo3D`). */
+            pseudo3d: boolean;
             autophase?: components["schemas"]["ProcAutoPhase"] | null;
+        };
+        /** @description The panel loaded from a parameter file. */
+        ProcParmLoaded: {
+            /**
+             * @description basicFT's defaults with each field the file changes from nmrDraw's
+             *     panel defaults (no auto-phase options: the file has none).
+             */
+            params: components["schemas"]["ProcParams"];
+            /** @description Settings ▸ FT Script in the file (nmrDraw writes `nmr_ft.com`). */
+            ftScript?: string | null;
+            /** @description What the file asks for that the script will not do. */
+            notes: string[];
+            /** @description The file as read. */
+            text: string;
+        };
+        /**
+         * @description Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
+         *     Parameters.
+         */
+        ProcParmReadRequest: {
+            /** @description The parameter file (`procParm.txt`). */
+            path: string;
+            /** @description The FID the panel processes (file or `%03d` template). */
+            fid: string;
+            /**
+             * @description The panel's script path; the FID is relative to its directory
+             *     (default as for `/processing/defaults`).
+             */
+            script?: string | null;
+            /** @description Load into a pseudo-3D panel (a 3D FID template as 2D planes). */
+            pseudo3d?: boolean | null;
+        };
+        /** @description Body of `POST /processing/parm/write`: Settings ▸ Save Parameters. */
+        ProcParmWriteRequest: {
+            /**
+             * @description The parameter file; keys spex does not model are kept from the file
+             *     it replaces.
+             */
+            path: string;
+            /** @description The FID the parameters are for (its X label sets the menu defaults). */
+            fid: string;
+            params: components["schemas"]["ProcParams"];
+            /** @description Settings ▸ FT Script (`ftScriptName`). */
+            ftScript: string;
+        };
+        /** @description The parameter file as written. */
+        ProcParmWritten: {
+            text: string;
+            /** @description What the file could not hold (another window, LP -pred, ...). */
+            notes: string[];
         };
         /** @description Script text: the result of emit, the body of parse. */
         ProcScriptText: {
             text: string;
         };
+        /**
+         * @description Direct-axis solvent filter (`basicFT -xSOL`).
+         * @enum {string}
+         */
+        ProcSolvent: "none" | "sol" | "polyTime";
         /**
          * @description Window function (`SP`, or an `APOD -qName` window).
          * @enum {string}
@@ -890,6 +1004,11 @@ export interface components {
              *     FID, or above a `fid/` or `data/` template directory.
              */
             script?: string | null;
+            /**
+             * @description A 3D FID template processed as a series of 2D planes
+             *     (`basicFT2.com -pseudo3D`).
+             */
+            pseudo3d?: boolean | null;
         };
         /** @description One `PS` stage of a script. */
         PsStage: {
@@ -1499,7 +1618,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProcessingDefaults"];
                 };
             };
-            /** @description Not a 2D or 3D FID, or the FID is outside the script's directory */
+            /** @description Not a 1D–4D FID, or the FID is outside the script's directory */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1561,6 +1680,117 @@ export interface operations {
             };
             /** @description A value is not a number, or the axes do not fit */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_proc_parm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProcParmReadRequest"];
+            };
+        };
+        responses: {
+            /** @description The parameters the file gives */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcParmLoaded"];
+                };
+            };
+            /** @description Not a parameter file, or its values do not fit the FID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description FID or parameter file not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The FID is not an NMRPipe file */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    write_proc_parm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProcParmWriteRequest"];
+            };
+        };
+        responses: {
+            /** @description The file as written */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcParmWritten"];
+                };
+            };
+            /** @description A value is not a number, or the FT Script is not a file name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description FID not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

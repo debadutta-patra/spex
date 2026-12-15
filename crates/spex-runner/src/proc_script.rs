@@ -1,27 +1,33 @@
-//! Processing-script model in NMRPipe's `basicFT2.com` / `basicFT3.com` form.
+//! Processing-script model in NMRPipe's `basicFT1.com`, `basicFT2.com`,
+//! `basicFT3.com` and `basicFT4.com` form.
 //!
-//! [`ProcParams`] holds the options of those two generators (per axis: SOL,
-//! window, first-point scale, zero fill, FT flags, phase, extract, baseline,
-//! linear prediction; then the 3D layout). [`ProcParams::defaults`] derives
-//! them from the FID header the way `basicFT` does, [`emit`] writes the
-//! script with the same stages and flags, and [`parse`] reads back a script
-//! of that form (anything else is `None`: the script was edited by hand).
+//! [`ProcParams`] holds the options of those generators (per axis: solvent
+//! filter, window, first-point scale, zero fill, FT flags, phase, extract,
+//! baseline, linear prediction; then the 3D/4D layout). [`ProcParams::defaults`]
+//! derives them from the FID header the way `basicFT` does, [`emit`] writes
+//! the script with the same stages and flags, and [`parse`] reads back a
+//! script of that form (anything else is `None`: the script was edited by
+//! hand). The shapes ([`Shape`]): 1D, 2D, a pseudo-3D series of 2D planes
+//! (`basicFT2.com -pseudo3D`), 3D and 4D.
 //!
 //! Numbers are kept as the text written in the script (`0.50` stays
 //! `0.50`), so a script read with [`parse`] and written again with [`emit`]
 //! is unchanged. Every number is checked before it reaches a script.
 //!
-//! The script runs only allowed 64-bit tools: `nmrPipe` for 2D, and
-//! `xyz2pipe … | pipe2xyz` for 3D (invariant 1). An X-axis P0 of
-//! [`Phase::Auto`] adds `basicFT`'s `-xP0 Auto` block: `set xP0 =
+//! The script runs only allowed 64-bit tools: `nmrPipe` for 1D/2D, and
+//! `xyz2pipe … | pipe2xyz` for pseudo-3D, 3D and 4D (invariant 1). An X-axis
+//! P0 of [`Phase::Auto`] adds `basicFT`'s `-xP0 Auto` block: `set xP0 =
 //! (`basicAutoPhase.com …`)` between two `nmrPrintf` lines, and `PS -p0
 //! $xP0` (ticket `P1-20`; the runner resolves the NMRPipe scripts it calls,
 //! see `env::SCRIPT_TOOLS`). Not modelled, because they need programs spex
 //! does not run or a different script shape:
-//! NUS reconstruction (`nusPipe` SMILE, IST, NESTA, hmsIST), `-inv` LP mode, pseudo-3D, magnitude mode
-//! (`MC`), the `-xPREFT`/`-xPOSTFT`/extra-baseline hooks, `rescale.com`,
-//! `sethdr.com` titles and the `/bin/rm` clean-up of the 3D intermediate
-//! (spex writes `basicFT3.com -noclean`'s form and keeps it).
+//! NUS reconstruction (`nusPipe` SMILE, IST, NESTA, hmsIST), `-inv` LP mode,
+//! 2D planes of 3D/4D data (`basicFT2.com -xy/-xz/-xa`, which call
+//! `ext_xy.com` and friends), magnitude mode (`MC`), the
+//! `-xPREFT`/`-xPOSTFT`/extra-baseline hooks, `rescale.com`, `sethdr.com`
+//! titles, pseudo-3D's `copyTau.com` header copy (spex reads a script with
+//! it and writes one without) and the `/bin/rm` clean-up of the 3D/4D
+//! intermediate (spex writes the `-noclean` form and keeps it).
 
 use crate::RunnerError;
 use crate::script_ast::{ComScript, Pipeline, Stage, csh_quote};
@@ -137,11 +143,78 @@ pub struct Baseline {
     pub ord: Option<u32>,
 }
 
-/// `LP [-fb] [-pred N] [-ord N]` before the window of an indirect axis.
+/// Time-domain solvent filter of the direct axis (`basicFT -xSOL`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Solvent {
+    /// `-xSOL NULL`: none.
+    #[default]
+    None,
+    /// `-xSOL SOL`: `nmrPipe -fn SOL`.
+    Sol,
+    /// `-xSOL POLY,time`: `nmrPipe -fn POLY -time`.
+    PolyTime,
+}
+
+impl Solvent {
+    /// The stage it writes, if any.
+    fn stage(self) -> Option<&'static str> {
+        match self {
+            Solvent::None => None,
+            Solvent::Sol => Some("SOL"),
+            Solvent::PolyTime => Some("POLY -time"),
+        }
+    }
+}
+
+/// `LP` mode flag (`basicFT -yLP mode,ord=N`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LpMode {
+    /// `-fb`: forward-backward.
+    Fb,
+    /// `-f`: forward.
+    F,
+    /// `-b`: backward.
+    B,
+    /// `-ps90-180`: mirror image, for data phased -90/180.
+    Ps90_180,
+    /// `-ps0-0`: mirror image, for data phased 0/0.
+    Ps0_0,
+}
+
+impl LpMode {
+    pub const ALL: [LpMode; 5] = [
+        LpMode::Fb,
+        LpMode::F,
+        LpMode::B,
+        LpMode::Ps90_180,
+        LpMode::Ps0_0,
+    ];
+
+    /// The flag without its dash (`fb`, `ps90-180`), as `-yLP` writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            LpMode::Fb => "fb",
+            LpMode::F => "f",
+            LpMode::B => "b",
+            LpMode::Ps90_180 => "ps90-180",
+            LpMode::Ps0_0 => "ps0-0",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.name() == name)
+    }
+
+    pub fn is_mirror(self) -> bool {
+        matches!(self, LpMode::Ps90_180 | LpMode::Ps0_0)
+    }
+}
+
+/// `LP [-mode] [-pred N] [-ord N]` before the window of an indirect axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LinearPrediction {
-    /// Forward-backward (`-fb`) instead of forward only.
-    pub fb: bool,
+    /// Mode flag; `None` writes none (NMRPipe's forward prediction).
+    pub mode: Option<LpMode>,
     pub pred: Option<u32>,
     pub ord: Option<u32>,
 }
@@ -272,9 +345,11 @@ pub struct AutoPhaseArgs {
     /// 3D only: phase on the XZ plane (`basicFT3.com -apxz`), with the Z
     /// axis's phase and FT flags, instead of the XY plane.
     pub xz: bool,
-    /// 3D only: the plane to analyse, `-apzPlane` (XY) or `-apyPlane` (XZ);
-    /// `None` is plane 1.
+    /// 3D/4D: the plane to analyse, `-apzPlane` (XY) or, in 3D with `xz`,
+    /// `-apyPlane` (XZ); `None` is plane 1.
     pub plane: Option<u32>,
+    /// 4D only: the A coordinate of the XY plane (`-apaPlane`); `None` is 1.
+    pub a_plane: Option<u32>,
 }
 
 /// `(flag, field, kind)` of every optional `basicAutoPhase.com` option, in
@@ -319,7 +394,7 @@ impl ApKind {
 }
 
 impl AutoPhaseArgs {
-    fn validate(&self, is_3d: bool) -> Result<(), RunnerError> {
+    fn validate(&self, shape: Shape) -> Result<(), RunnerError> {
         if self.ord < -1 {
             return Err(bad(format!(
                 "autophase.ord: {} (use -1 for no baseline, or an order of 0 or more)",
@@ -340,13 +415,29 @@ impl AutoPhaseArgs {
         if self.sx1.is_some() != self.sxn.is_some() {
             return Err(bad("autophase: give both sx1 and sxn, or neither".into()));
         }
-        if !is_3d && (self.xz || self.plane.is_some()) {
+        let nd = matches!(shape, Shape::ThreeD | Shape::FourD);
+        if !nd && self.plane.is_some() {
             return Err(bad(
-                "autophase: xz and plane apply to 3D scripts only".into()
+                "autophase.plane applies to 3D and 4D scripts only".into()
             ));
         }
-        if self.plane == Some(0) {
-            return Err(bad("autophase.plane counts from 1".into()));
+        if self.xz && shape != Shape::ThreeD {
+            return Err(bad("autophase.xz applies to 3D scripts only".into()));
+        }
+        if self.a_plane.is_some() && shape != Shape::FourD {
+            return Err(bad("autophase.aPlane applies to 4D scripts only".into()));
+        }
+        if self.plane == Some(0) || self.a_plane == Some(0) {
+            return Err(bad("autophase planes count from 1".into()));
+        }
+        if shape == Shape::OneD
+            && [&self.y1, &self.yn, &self.y_elb, &self.y_glb]
+                .iter()
+                .any(|v| v.is_some())
+        {
+            return Err(bad(
+                "autophase: the Y options apply to 2D and up, not 1D".into()
+            ));
         }
         Ok(())
     }
@@ -355,8 +446,8 @@ impl AutoPhaseArgs {
 /// Processing of one axis, in stage order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AxisProc {
-    /// `SOL` solvent filter (direct axis only).
-    pub sol: bool,
+    /// Solvent filter (direct axis only).
+    pub sol: Solvent,
     /// Linear prediction (indirect axes only).
     pub lp: Option<LinearPrediction>,
     pub apod: Apod,
@@ -368,27 +459,51 @@ pub struct AxisProc {
     pub p1: String,
     /// `EXT` (direct axis only).
     pub ext: Option<Extract>,
-    /// `POLY` baseline. On X it runs last, after the indirect axes.
+    /// `POLY` baseline. On X it runs after the indirect Y axis (last in
+    /// 2D, before Z in 4D); on 1D after `EXT`.
     pub baseline: Option<Baseline>,
 }
 
-/// A `basicFT2.com` (2D) or `basicFT3.com` (3D) processing script.
+/// The script's layout, from which axes [`ProcParams`] has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// `basicFT1.com`: X only.
+    OneD,
+    /// `basicFT2.com`: X and Y.
+    TwoD,
+    /// `basicFT2.com -pseudo3D`: X and Y of each plane of a 2D series.
+    Pseudo3D,
+    /// `basicFT3.com`: X, Y, Z.
+    ThreeD,
+    /// `basicFT4.com`: X, Y, Z, A.
+    FourD,
+}
+
+/// A `basicFT1.com` to `basicFT4.com` processing script.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcParams {
     /// FID path or `%03d` template, as written in the script.
     pub input: String,
-    /// Output file (2D) or `%03d` template (3D).
+    /// Output file (1D/2D) or `%03d` template (pseudo-3D, 3D, 4D).
     pub output: String,
     pub x: AxisProc,
-    pub y: AxisProc,
+    /// Second axis; `None` makes a 1D script.
+    pub y: Option<AxisProc>,
     /// Third axis; `Some` makes a 3D script.
     pub z: Option<AxisProc>,
-    /// 3D only: the template the XY pass writes and the Z pass reads
-    /// (`basicFT3.com -ft2`).
+    /// Fourth axis; `Some` (with `z`) makes a 4D script.
+    pub a: Option<AxisProc>,
+    /// 3D/4D only: the template the first pass writes and the last pass
+    /// reads (`basicFT3.com -ft2`, `basicFT4.com -ft3Dir`).
     pub intermediate: Option<String>,
-    /// 3D only: write the result with Y and Z exchanged (`basicFT3.com -yz`,
-    /// `pipe2xyz -y`).
+    /// 3D/4D only: write the result with Y and Z exchanged (`-yz`,
+    /// `pipe2xyz -y` in 3D).
     pub exchange_yz: bool,
+    /// 4D only: write the result with Y and A exchanged (`basicFT4.com -ya`).
+    pub exchange_ya: bool,
+    /// A series of 2D planes processed one by one (`basicFT2.com
+    /// -pseudo3D`): `input` and `output` are `%03d` templates.
+    pub pseudo3d: bool,
     /// `basicAutoPhase.com` options, used when `x.p0` is [`Phase::Auto`]
     /// (`None` there means all defaults) and ignored otherwise.
     pub autophase: Option<AutoPhaseArgs>,
@@ -403,12 +518,27 @@ pub struct FidInfo {
     pub x_label: String,
 }
 
+impl FidInfo {
+    /// `basicFT`'s test for 1H-detected data: the X label starts with `HN`.
+    pub fn is_hn(&self) -> bool {
+        self.x_label.starts_with("HN")
+    }
+}
+
+/// `basicFT1.com`'s default output.
+pub const DEFAULT_OUTPUT_1D: &str = "test.ft1";
 /// `basicFT2.com`'s default output.
 pub const DEFAULT_OUTPUT_2D: &str = "test.ft2";
+/// `basicFT2.com -pseudo3D`'s default output.
+pub const DEFAULT_OUTPUT_PSEUDO3D: &str = "ft/test%03d.ft2";
 /// `basicFT3.com`'s default output.
 pub const DEFAULT_OUTPUT_3D: &str = "ft/test%03d.ft3";
 /// `basicFT3.com`'s default intermediate (`-ft2`).
 pub const DEFAULT_INTERMEDIATE_3D: &str = "ft2/test%05d.ft2";
+/// `basicFT4.com`'s default output.
+pub const DEFAULT_OUTPUT_4D: &str = "ft/test%04d.ft4";
+/// `basicFT4.com`'s default intermediate (`-ft3Dir ft3`).
+pub const DEFAULT_INTERMEDIATE_4D: &str = "ft3/test%05d.ft3";
 
 const ZERO: &str = "0.0";
 const AUTO: &str = "Auto";
@@ -431,7 +561,7 @@ impl Apod {
 impl AxisProc {
     fn indirect(off: &str) -> Self {
         AxisProc {
-            sol: false,
+            sol: Solvent::None,
             lp: None,
             apod: Apod::sp(off, "0.95", "1"),
             zf: ZeroFill {
@@ -463,11 +593,13 @@ impl AxisProc {
 impl ProcParams {
     /// `basicFT`'s defaults for a FID: SOL, `EXT -x1 3% -xn 47%` and a final
     /// `POLY -auto` only when the direct axis is 1H-detected (`HN*` label),
-    /// `SP` power 2 on X and 1 on Y/Z, one zero fill with `-auto`, no phase.
+    /// `SP` power 2 on X and 1 on the other axes, one zero fill with
+    /// `-auto`, no phase. 1D (`basicFT1.com`) has its own window: `SP -off
+    /// 0.5 -end 0.5 -pow 1 -elb 1.0`.
     pub fn defaults(info: &FidInfo, input: &str) -> Result<Self, RunnerError> {
-        let hn = info.x_label.starts_with("HN");
-        let x = AxisProc {
-            sol: hn,
+        let hn = info.is_hn();
+        let mut x = AxisProc {
+            sol: if hn { Solvent::Sol } else { Solvent::None },
             lp: None,
             apod: Apod::sp("0.5", "0.95", "2"),
             zf: ZeroFill {
@@ -485,49 +617,108 @@ impl ProcParams {
             }),
             baseline: hn.then_some(Baseline::default()),
         };
+        let base = ProcParams {
+            input: input.into(),
+            output: DEFAULT_OUTPUT_2D.into(),
+            x: x.clone(),
+            y: None,
+            z: None,
+            a: None,
+            intermediate: None,
+            exchange_yz: false,
+            exchange_ya: false,
+            pseudo3d: false,
+            autophase: None,
+        };
+        // basicFT3/4.com write their indirect-axis offsets as `0.50`.
+        let nd = || Some(AxisProc::indirect("0.50"));
         match info.ndim {
+            1 => {
+                x.apod = Apod::sp("0.5", "0.5", "1");
+                x.apod.elb = "1.0".into();
+                Ok(ProcParams {
+                    output: DEFAULT_OUTPUT_1D.into(),
+                    x,
+                    ..base
+                })
+            }
             2 => Ok(ProcParams {
-                input: input.into(),
-                output: DEFAULT_OUTPUT_2D.into(),
-                x,
-                y: AxisProc::indirect("0.5"),
-                z: None,
-                intermediate: None,
-                exchange_yz: false,
-                autophase: None,
+                y: Some(AxisProc::indirect("0.5")),
+                ..base
             }),
-            // basicFT3.com writes its indirect-axis offsets as `0.50`.
             3 => Ok(ProcParams {
-                input: input.into(),
                 output: DEFAULT_OUTPUT_3D.into(),
-                x,
-                y: AxisProc::indirect("0.50"),
-                z: Some(AxisProc::indirect("0.50")),
+                y: nd(),
+                z: nd(),
                 intermediate: Some(DEFAULT_INTERMEDIATE_3D.into()),
-                exchange_yz: false,
-                autophase: None,
+                ..base
+            }),
+            4 => Ok(ProcParams {
+                output: DEFAULT_OUTPUT_4D.into(),
+                y: nd(),
+                z: nd(),
+                a: nd(),
+                intermediate: Some(DEFAULT_INTERMEDIATE_4D.into()),
+                ..base
             }),
             n => Err(RunnerError::Script(format!(
-                "processing scripts cover 2D and 3D data; this FID has {n} dimension(s)"
+                "processing scripts cover 1D to 4D data; this FID has {n} dimension(s)"
             ))),
         }
     }
 
+    /// `basicFT2.com -pseudo3D`'s defaults for a series of 2D FIDs (a 3D
+    /// FID template): the 2D defaults, with template input and output.
+    pub fn pseudo3d_defaults(info: &FidInfo, input: &str) -> Result<Self, RunnerError> {
+        let two = FidInfo {
+            ndim: 2,
+            x_label: info.x_label.clone(),
+        };
+        Ok(ProcParams {
+            output: DEFAULT_OUTPUT_PSEUDO3D.into(),
+            pseudo3d: true,
+            ..Self::defaults(&two, input)?
+        })
+    }
+
+    /// The layout, or why the axes do not make one.
+    pub fn shape(&self) -> Result<Shape, RunnerError> {
+        match (&self.y, &self.z, &self.a, self.pseudo3d) {
+            (None, None, None, false) => Ok(Shape::OneD),
+            (Some(_), None, None, false) => Ok(Shape::TwoD),
+            (Some(_), None, None, true) => Ok(Shape::Pseudo3D),
+            (Some(_), Some(_), None, false) => Ok(Shape::ThreeD),
+            (Some(_), Some(_), Some(_), false) => Ok(Shape::FourD),
+            (_, _, _, true) => Err(bad("pseudo3D applies to 2D processing only".into())),
+            _ => Err(bad("the axes must be X; X Y; X Y Z; or X Y Z A".into())),
+        }
+    }
+
     pub fn is_3d(&self) -> bool {
-        self.z.is_some()
+        self.z.is_some() && self.a.is_none()
+    }
+
+    /// The axes present, with their names, in order.
+    pub fn axes(&self) -> Vec<(&'static str, &AxisProc)> {
+        [
+            ("x", Some(&self.x)),
+            ("y", self.y.as_ref()),
+            ("z", self.z.as_ref()),
+            ("a", self.a.as_ref()),
+        ]
+        .into_iter()
+        .filter_map(|(n, a)| a.map(|a| (n, a)))
+        .collect()
     }
 
     /// Checks every value that reaches the script.
     pub fn validate(&self) -> Result<(), RunnerError> {
+        let shape = self.shape()?;
         check_path("input", &self.input)?;
         check_path("output", &self.output)?;
-        let axes: Vec<(&str, &AxisProc)> = [("x", &self.x), ("y", &self.y)]
-            .into_iter()
-            .chain(self.z.as_ref().map(|z| ("z", z)))
-            .collect();
-        for (name, a) in axes {
+        for (name, a) in self.axes() {
             let direct = name == "x";
-            if a.sol && !direct {
+            if a.sol != Solvent::None && !direct {
                 return Err(bad(format!("{name}: SOL applies to the direct axis only")));
             }
             if a.ext.is_some() && !direct {
@@ -565,33 +756,58 @@ impl ProcParams {
                 check_coord(name, "xn", &e.xn)?;
             }
         }
-        match (&self.z, &self.intermediate) {
-            (Some(_), Some(t)) => {
+        let nd = matches!(shape, Shape::ThreeD | Shape::FourD);
+        if self.exchange_yz && !nd {
+            return Err(bad("exchangeYz applies to 3D and 4D scripts only".into()));
+        }
+        if self.exchange_ya && shape != Shape::FourD {
+            return Err(bad("exchangeYa applies to 4D scripts only".into()));
+        }
+        if self.exchange_yz && self.exchange_ya {
+            return Err(bad("exchange Y with Z or with A, not both".into()));
+        }
+        match (nd, &self.intermediate) {
+            (true, Some(t)) => {
                 check_path("intermediate", t)?;
+                let example = if shape == Shape::FourD {
+                    "ft/test%04d.ft4"
+                } else {
+                    "ft/test%03d.ft3"
+                };
                 for (k, v) in [("intermediate", t), ("output", &self.output)] {
                     if !v.contains('%') {
                         return Err(bad(format!(
-                            "3D {k} must be a file template such as ft/test%03d.ft3"
+                            "{k} must be a file template such as {example}"
                         )));
                     }
                 }
                 if t == &self.output || t == &self.input {
                     return Err(bad(
-                        "3D intermediate must differ from input and output".into()
+                        "the intermediate must differ from input and output".into()
                     ));
                 }
             }
-            (Some(_), None) => return Err(bad("3D scripts need an intermediate template".into())),
-            (None, Some(_)) => return Err(bad("intermediate applies to 3D scripts only".into())),
-            (None, None) if self.exchange_yz => {
-                return Err(bad("exchangeYz applies to 3D scripts only".into()));
+            (true, None) => {
+                return Err(bad("3D and 4D scripts need an intermediate template".into()));
             }
-            (None, None) => {}
+            (false, Some(_)) => {
+                return Err(bad("intermediate applies to 3D and 4D scripts only".into()));
+            }
+            (false, None) => {}
+        }
+        if shape == Shape::Pseudo3D {
+            for (k, v) in [("input", &self.input), ("output", &self.output)] {
+                if !v.contains('%') {
+                    return Err(bad(format!(
+                        "pseudo-3D {k} must be a file template such as ft/test%03d.ft2"
+                    )));
+                }
+            }
         }
         if self.x.p0.is_auto()
             && let Some(ap) = &self.autophase
         {
-            ap.validate(self.is_3d())?;
+            ap.validate(shape)?;
         }
         Ok(())
     }
@@ -739,29 +955,36 @@ const XP0_VAR: &str = "$xP0";
 /// script (with csh's `\n`). The runner reports the second line's value.
 const AUTOPHASE_START: &str = "Auto-Phase ...\\n\\n";
 const AUTOPHASE_RESULT: &str = "Auto-Phase xP0: %.1f\\n\\n";
+/// `basicFT1.com`'s default `-apWindow`.
+const AP_WINDOW_1D: &str = "2%";
 
 /// The indirect axis whose phase and FT flags the interim processing uses:
-/// Z for `-apxz`, else Y.
-fn autophase_y_axis<'a>(p: &'a ProcParams, ap: &AutoPhaseArgs) -> &'a AxisProc {
+/// Z for `-apxz`, else Y. `None` in 1D.
+fn autophase_y_axis<'a>(p: &'a ProcParams, ap: &AutoPhaseArgs) -> Option<&'a AxisProc> {
     match (&p.z, ap.xz) {
-        (Some(z), true) => z,
-        _ => &p.y,
+        (Some(z), true) => Some(z),
+        _ => p.y.as_ref(),
     }
 }
 
-/// `basicAutoPhase.com` and its arguments, as `basicFT2/3.com -xP0 Auto`
-/// writes them.
+/// `basicAutoPhase.com` and its arguments, as `basicFT1/2/3/4.com -xP0
+/// Auto` writes them. `basicFT1.com` always writes `-apxELB` (default: the
+/// X axis's ELB) and `-apWindow` (default 2%), in its own places.
 fn autophase_words(p: &ProcParams) -> Vec<String> {
     let ap = p.autophase_args();
-    let mut w: Vec<String> = vec![
-        "basicAutoPhase.com".into(),
-        "-in".into(),
-        csh_quote(&p.input),
-    ];
+    let one_d = p.y.is_none();
+    let mut w: Vec<String> = vec!["basicAutoPhase.com".into()];
+    if p.pseudo3d {
+        w.push("-pseudo3D".into());
+    }
+    w.extend(["-in".into(), csh_quote(&p.input)]);
     if let Some(m) = ap.mode {
         w.extend(["-apMode".into(), m.name().into()]);
     }
     for (flag, v, _) in ap_options!(&ap) {
+        if one_d && (flag == "-apxELB" || flag == "-apWindow") {
+            continue;
+        }
         if let Some(v) = v {
             w.extend([flag.to_string(), v.clone()]);
         }
@@ -770,19 +993,33 @@ fn autophase_words(p: &ProcParams) -> Vec<String> {
         let flag = if ap.xz { "-apyPlane" } else { "-apzPlane" };
         w.extend([flag.to_string(), n.to_string()]);
     }
-    let y = autophase_y_axis(p, &ap);
-    w.extend([
-        "-apxP1".into(),
-        p.x.p1.clone(),
-        "-apyP0".into(),
-        y.p0.text().into(),
-        "-apyP1".into(),
-        y.p1.clone(),
-        "-apyFTARG".into(),
-        ft_arg(&y.ft),
-        "-apOrd".into(),
-        ap.ord.to_string(),
-    ]);
+    if let Some(n) = ap.a_plane {
+        w.extend(["-apaPlane".to_string(), n.to_string()]);
+    }
+    match autophase_y_axis(p, &ap) {
+        None => w.extend([
+            "-apxELB".into(),
+            ap.x_elb.clone().unwrap_or_else(|| p.x.apod.elb.clone()),
+            "-apxP1".into(),
+            p.x.p1.clone(),
+            "-apOrd".into(),
+            ap.ord.to_string(),
+            "-apWindow".into(),
+            ap.window.clone().unwrap_or_else(|| AP_WINDOW_1D.into()),
+        ]),
+        Some(y) => w.extend([
+            "-apxP1".into(),
+            p.x.p1.clone(),
+            "-apyP0".into(),
+            y.p0.text().into(),
+            "-apyP1".into(),
+            y.p1.clone(),
+            "-apyFTARG".into(),
+            ft_arg(&y.ft),
+            "-apOrd".into(),
+            ap.ord.to_string(),
+        ]),
+    }
     if ap.xz {
         w.push("-apxz".into());
     }
@@ -809,8 +1046,8 @@ fn poly_args(b: &Baseline) -> String {
 
 fn lp_args(lp: &LinearPrediction) -> String {
     let mut s = String::from("LP");
-    if lp.fb {
-        s.push_str(" -fb");
+    if let Some(m) = lp.mode {
+        s.push_str(&format!(" -{}", m.name()));
     }
     if let Some(n) = lp.pred {
         s.push_str(&format!(" -pred {n}"));
@@ -829,11 +1066,17 @@ impl Lines {
         self.0.push_str(&format!("| nmrPipe -fn {args} \\\n"));
     }
 
+    fn funs(&mut self, names: &[&str]) {
+        for n in names {
+            self.fun(n);
+        }
+    }
+
     /// `[SOL] window ZF FT PS [EXT]` of the direct axis, or
     /// `[LP] window ZF FT PS [POLY]` of an indirect one.
     fn axis(&mut self, a: &AxisProc, ft_verb: bool, direct: bool) {
-        if a.sol {
-            self.fun("SOL");
+        if let Some(s) = a.sol.stage() {
+            self.fun(s);
         }
         if let Some(lp) = &a.lp {
             self.fun(&lp_args(lp));
@@ -854,56 +1097,97 @@ impl Lines {
             self.fun(&poly_args(b));
         }
     }
+
+    /// X, TP, Y, TP and X's baseline: the XY part of 2D, 3D and 4D.
+    fn xy(&mut self, p: &ProcParams, y: &AxisProc, ft_verb: bool, poly_verb: bool) {
+        self.axis(&p.x, ft_verb, true);
+        self.fun("TP");
+        self.axis(y, ft_verb, false);
+        self.fun("TP");
+        if let Some(b) = &p.x.baseline {
+            let verb = if poly_verb { " -verb" } else { "" };
+            self.fun(&format!("{}{verb}", poly_args(b)));
+        }
+    }
 }
 
-/// Writes the script, with `basicFT2.com`'s (2D) or `basicFT3.com
-/// -noclean`'s (3D) stages and flags.
+/// Writes the script in `basicFT1.com`, `basicFT2.com` (also `-pseudo3D`),
+/// `basicFT3.com -noclean` or `basicFT4.com -noclean` form.
 pub fn emit(p: &ProcParams) -> Result<String, RunnerError> {
     p.validate()?;
-    let mut l = Lines(String::from("#!/bin/csh\n\n#\n"));
-    match (&p.z, &p.intermediate) {
-        (None, _) => {
-            l.0.push_str("# Generated by spex in basicFT2.com form.\n#\n\n");
-            if p.x.p0.is_auto() {
-                l.0.push_str(&autophase_block(p));
-            }
-            l.0.push_str(&format!("nmrPipe -in {} \\\n", csh_quote(&p.input)));
-            l.axis(&p.x, true, true);
-            l.fun("TP");
-            l.axis(&p.y, true, false);
-            l.fun("TP");
-            if let Some(b) = &p.x.baseline {
-                l.fun(&format!("{} -verb", poly_args(b)));
-            }
-            l.0.push_str(&format!("  -out {} -ov\n", csh_quote(&p.output)));
-        }
-        (Some(z), Some(mid)) => {
-            l.0.push_str("# Generated by spex in basicFT3.com -noclean form.\n#\n\n");
-            if p.x.p0.is_auto() {
-                l.0.push_str(&autophase_block(p));
-            }
-            l.0.push_str(&format!(
-                "xyz2pipe -in {} -x -verb \\\n",
-                csh_quote(&p.input)
-            ));
+    let shape = p.shape()?;
+    let generator = match shape {
+        Shape::OneD => "basicFT1.com",
+        Shape::TwoD => "basicFT2.com",
+        Shape::Pseudo3D => "basicFT2.com -pseudo3D",
+        Shape::ThreeD => "basicFT3.com -noclean",
+        Shape::FourD => "basicFT4.com -noclean",
+    };
+    let mut l = Lines(format!(
+        "#!/bin/csh\n\n#\n# Generated by spex in {generator} form.\n#\n\n"
+    ));
+    if p.x.p0.is_auto() {
+        l.0.push_str(&autophase_block(p));
+    }
+    let input = csh_quote(&p.input);
+    let output = csh_quote(&p.output);
+    match (shape, &p.y, &p.z, &p.a, &p.intermediate) {
+        (Shape::OneD, ..) => {
+            l.0.push_str(&format!("nmrPipe -in {input} \\\n"));
             l.axis(&p.x, false, true);
-            l.fun("TP");
-            l.axis(&p.y, false, false);
-            l.fun("TP");
             if let Some(b) = &p.x.baseline {
                 l.fun(&poly_args(b));
             }
+            l.0.push_str(&format!("  -out {output} -ov\n"));
+        }
+        (Shape::TwoD, Some(y), ..) => {
+            l.0.push_str(&format!("nmrPipe -in {input} \\\n"));
+            l.xy(p, y, true, true);
+            l.0.push_str(&format!("  -out {output} -ov\n"));
+        }
+        (Shape::Pseudo3D, Some(y), ..) => {
+            l.0.push_str(&format!("xyz2pipe -in {input} \\\n"));
+            l.xy(p, y, true, true);
+            l.0.push_str(&format!(
+                "| pipe2xyz -out {output} -ov\n\n#\n# spex leaves out basicFT2.com's copyTau.com header copy\n"
+            ));
+        }
+        (Shape::ThreeD, Some(y), Some(z), _, Some(mid)) => {
+            l.0.push_str(&format!("xyz2pipe -in {input} -x -verb \\\n"));
+            l.xy(p, y, false, false);
             l.0.push_str(&format!("| pipe2xyz -out {} -x -ov\n\n", csh_quote(mid)));
             l.0.push_str(&format!("xyz2pipe -in {} -z -verb \\\n", csh_quote(mid)));
             l.axis(z, false, false);
             let dim = if p.exchange_yz { "-y" } else { "-z" };
             l.0.push_str(&format!(
-                "| pipe2xyz -out {} {dim} -ov\n\n#\n# spex keeps the intermediate {}\n",
-                csh_quote(&p.output),
-                mid
+                "| pipe2xyz -out {output} {dim} -ov\n\n#\n# spex keeps the intermediate {mid}\n"
             ));
         }
-        (Some(_), None) => unreachable!("validated"),
+        (Shape::FourD, Some(y), Some(z), Some(a), Some(mid)) => {
+            l.0.push_str(&format!("xyz2pipe -in {input} -x -verb \\\n"));
+            l.xy(p, y, false, false);
+            l.fun("ZTP");
+            l.axis(z, false, false);
+            let mid_q = csh_quote(mid);
+            let (z_tail, mid_out, mid_in): (&[&str], &str, &str) =
+                match (p.exchange_yz, p.exchange_ya) {
+                    (true, _) => (&["TP"], "-a", "-z"),
+                    (_, true) => (&["TP", "ZTP"], "-x", "-a"),
+                    _ => (&["ZTP"], "-x", "-a"),
+                };
+            l.funs(z_tail);
+            l.0.push_str(&format!("| pipe2xyz -out {mid_q} {mid_out} -ov\n\n"));
+            l.0.push_str(&format!("xyz2pipe -in {mid_q} {mid_in} -verb \\\n"));
+            l.axis(a, false, false);
+            if p.exchange_yz {
+                l.funs(&["TP", "ZTP", "TP"]);
+            }
+            let dim = if p.exchange_ya { "-y" } else { "-a" };
+            l.0.push_str(&format!(
+                "| pipe2xyz -out {output} {dim} -ov\n\n#\n# spex keeps the intermediate {mid}\n"
+            ));
+        }
+        _ => unreachable!("validated"),
     }
     Ok(l.0)
 }
@@ -1013,13 +1297,6 @@ impl<'a> Cursor<'a> {
 
     fn bare(&mut self, name: &str) -> Option<()> {
         self.expect(name).filter(|f| f.args.is_empty()).map(|_| ())
-    }
-
-    fn optional_bare(&mut self, name: &str) -> Option<bool> {
-        match self.peek() {
-            Some(f) if f.name == name => self.bare(name).map(|_| true),
-            _ => Some(false),
-        }
     }
 
     fn apod(&mut self) -> Option<Apod> {
@@ -1133,16 +1410,42 @@ impl<'a> Cursor<'a> {
         let Some(f) = self.next_if("LP") else {
             return Some(None);
         };
-        let a = Args::new(&f.args, &["-pred", "-ord"], &["-fb"])?;
+        let flags: Vec<String> = LpMode::ALL
+            .iter()
+            .map(|m| format!("-{}", m.name()))
+            .collect();
+        let flags: Vec<&str> = flags.iter().map(String::as_str).collect();
+        let a = Args::new(&f.args, &["-pred", "-ord"], &flags)?;
+        let modes: Vec<LpMode> = LpMode::ALL
+            .into_iter()
+            .filter(|m| a.has(&format!("-{}", m.name())))
+            .collect();
+        let mode = match modes[..] {
+            [] => None,
+            [m] => Some(m),
+            _ => return None,
+        };
         Some(Some(LinearPrediction {
-            fb: a.has("-fb"),
+            mode,
             pred: a.uint("-pred")?,
             ord: a.uint("-ord")?,
         }))
     }
 
+    /// `SOL` or `POLY -time` at the start of the direct axis.
+    fn solvent(&mut self) -> Option<Solvent> {
+        match self.peek() {
+            Some(f) if f.name == "SOL" => self.bare("SOL").map(|_| Solvent::Sol),
+            Some(f) if f.name == "POLY" && f.args == ["-time"] => {
+                self.i += 1;
+                Some(Solvent::PolyTime)
+            }
+            _ => Some(Solvent::None),
+        }
+    }
+
     fn direct_axis(&mut self) -> Option<AxisProc> {
-        let sol = self.optional_bare("SOL")?;
+        let sol = self.solvent()?;
         let apod = self.apod()?;
         let zf = self.zf()?;
         let ft = self.ft()?;
@@ -1169,7 +1472,7 @@ impl<'a> Cursor<'a> {
         let (p0, p1) = self.ps(false)?;
         let baseline = self.poly()?;
         Some(AxisProc {
-            sol: false,
+            sol: Solvent::None,
             lp,
             apod,
             zf,
@@ -1196,29 +1499,38 @@ fn split_out<'a>(w: &[&'a str]) -> Option<(Vec<&'a str>, &'a str)> {
     }
 }
 
-/// `xyz2pipe -in PATH -x|-z [-verb]` → PATH.
+/// `xyz2pipe -in PATH -x|-z|-a [-verb]` → PATH; with `dim` empty,
+/// `xyz2pipe -in PATH` (pseudo-3D).
 fn xyz_in<'a>(stage: &'a Stage, dim: &str) -> Option<&'a str> {
     if stage.program_name() != "xyz2pipe" {
         return None;
     }
     let w = words(stage);
+    if dim.is_empty() {
+        let a = Args::new(&w, &["-in"], &[])?;
+        return a.val("-in");
+    }
     let a = Args::new(&w, &["-in"], &[dim, "-verb"])?;
     a.has(dim).then_some(())?;
     a.val("-in")
 }
 
-/// `pipe2xyz -out PATH -x|-y|-z [-ov]` → (PATH, dim flag).
+/// `pipe2xyz -out PATH [-x|-y|-z|-a] [-ov]` → (PATH, dim flag or "").
 fn xyz_out(stage: &Stage) -> Option<(&str, &str)> {
     if stage.program_name() != "pipe2xyz" {
         return None;
     }
     let w = words(stage);
-    let a = Args::new(&w, &["-out"], &["-x", "-y", "-z", "-ov"])?;
-    let dims: Vec<&str> = ["-x", "-y", "-z"]
+    let a = Args::new(&w, &["-out"], &["-x", "-y", "-z", "-a", "-ov"])?;
+    let dims: Vec<&str> = ["-x", "-y", "-z", "-a"]
         .into_iter()
         .filter(|d| a.has(d))
         .collect();
-    let [dim] = dims[..] else { return None };
+    let dim = match dims[..] {
+        [] => "",
+        [d] => d,
+        _ => return None,
+    };
     Some((a.val("-out")?, dim))
 }
 
@@ -1235,40 +1547,119 @@ fn cursor<'a>(stages: &'a [Stage], last_words: Option<Vec<&'a str>>) -> Option<C
     Some(Cursor { funs, i: 0 })
 }
 
+impl Cursor<'_> {
+    /// X, TP, Y, TP, then X's baseline.
+    fn xy(&mut self) -> Option<(AxisProc, AxisProc)> {
+        let mut x = self.direct_axis()?;
+        self.bare("TP")?;
+        let y = self.indirect_axis()?;
+        self.bare("TP")?;
+        x.baseline = self.poly()?;
+        Some((x, y))
+    }
+
+    fn bares(&mut self, names: &[&str]) -> Option<()> {
+        for n in names {
+            self.bare(n)?;
+        }
+        Some(())
+    }
+}
+
+/// `nmrPipe -in PATH` → PATH.
+fn nmrpipe_in(stage: &Stage) -> Option<String> {
+    if stage.program_name() != "nmrPipe" {
+        return None;
+    }
+    match &words(stage)[..] {
+        ["-in", path] => Some(path.to_string()),
+        _ => None,
+    }
+}
+
+fn params(input: &str, output: &str, x: AxisProc) -> ProcParams {
+    ProcParams {
+        input: input.into(),
+        output: output.into(),
+        x,
+        y: None,
+        z: None,
+        a: None,
+        intermediate: None,
+        exchange_yz: false,
+        exchange_ya: false,
+        pseudo3d: false,
+        autophase: None,
+    }
+}
+
+/// `basicFT1.com`: one pipeline, the direct axis and its baseline.
+fn parse_1d(pipes: &[Pipeline]) -> Option<ProcParams> {
+    let [p] = pipes else {
+        return None;
+    };
+    let (head, rest) = p.stages.split_first()?;
+    let input = nmrpipe_in(head)?;
+    let (last_words, output) = split_out(&words(rest.last()?))?;
+    let mut c = cursor(rest, Some(last_words))?;
+    let mut x = c.direct_axis()?;
+    x.baseline = c.poly()?;
+    c.done().then_some(())?;
+    Some(params(&input, output, x))
+}
+
 fn parse_2d(pipes: &[Pipeline]) -> Option<ProcParams> {
     let [p] = pipes else {
         return None;
     };
     let (head, rest) = p.stages.split_first()?;
-    if head.program_name() != "nmrPipe" {
-        return None;
-    }
-    let input = match &words(head)[..] {
-        ["-in", path] => path.to_string(),
-        _ => return None,
-    };
-    let last = rest.last()?;
-    let (last_words, output) = split_out(&words(last))?;
+    let input = nmrpipe_in(head)?;
+    let (last_words, output) = split_out(&words(rest.last()?))?;
     let mut c = cursor(rest, Some(last_words))?;
-    let mut x = c.direct_axis()?;
-    c.bare("TP")?;
-    let y = c.indirect_axis()?;
-    c.bare("TP")?;
-    x.baseline = c.poly()?;
+    let (x, y) = c.xy()?;
     c.done().then_some(())?;
     Some(ProcParams {
-        input,
-        output: output.to_string(),
-        x,
-        y,
-        z: None,
-        intermediate: None,
-        exchange_yz: false,
-        autophase: None,
+        y: Some(y),
+        ..params(&input, output, x)
     })
 }
 
-/// `/bin/rm -rf DIR` removing the intermediate's directory (`basicFT3.com`
+/// `copyTau.com IN OUT -noverb -all`, the header copy that follows
+/// `basicFT2.com -pseudo3D`'s pipeline.
+fn is_copy_tau(p: &Pipeline, input: &str, output: &str) -> bool {
+    let [s] = &p.stages[..] else { return false };
+    s.program_name() == "copyTau.com" && words(s) == [input, output, "-noverb", "-all"]
+}
+
+/// `basicFT2.com -pseudo3D`: `xyz2pipe -in IN | … | pipe2xyz -out OUT`,
+/// with or without the `copyTau.com` line after it.
+fn parse_pseudo3d(pipes: &[Pipeline]) -> Option<ProcParams> {
+    let p = match pipes {
+        [p] => p,
+        [p, tau] => {
+            let input = xyz_in(p.stages.first()?, "")?;
+            let output = xyz_out(p.stages.last()?)?.0;
+            is_copy_tau(tau, input, output).then_some(p)?
+        }
+        _ => return None,
+    };
+    let (head, rest) = p.stages.split_first()?;
+    let input = xyz_in(head, "")?;
+    let (tail, mid) = rest.split_last()?;
+    let (output, "") = xyz_out(tail)? else {
+        return None;
+    };
+    let mut c = cursor(mid, None)?;
+    let (x, y) = c.xy()?;
+    c.done().then_some(())?;
+    Some(ProcParams {
+        y: Some(y),
+        pseudo3d: true,
+        ..params(input, output, x)
+    })
+}
+
+/// `/bin/rm -rf DIR` removing the intermediate's directory (`basicFT3/4.com`
 /// without `-noclean`).
 fn is_cleanup(stages: &[Stage], intermediate: &str) -> bool {
     let [s] = stages else { return false };
@@ -1278,15 +1669,20 @@ fn is_cleanup(stages: &[Stage], intermediate: &str) -> bool {
         && words(s) == ["-rf", dir]
 }
 
-fn parse_3d(pipes: &[Pipeline]) -> Option<ProcParams> {
-    let (xy, z) = match pipes {
-        [a, b] => (a, b),
+/// The two passes of a 3D/4D script, with the clean-up line dropped.
+fn two_passes(pipes: &[Pipeline]) -> Option<(&Pipeline, &Pipeline)> {
+    match pipes {
+        [a, b] => Some((a, b)),
         [a, b, c] => {
             let mid = xyz_out(a.stages.last()?)?.0;
-            is_cleanup(&c.stages, mid).then_some((a, b))?
+            is_cleanup(&c.stages, mid).then_some((a, b))
         }
-        _ => return None,
-    };
+        _ => None,
+    }
+}
+
+fn parse_3d(pipes: &[Pipeline]) -> Option<ProcParams> {
+    let (xy, z) = two_passes(pipes)?;
 
     let (head, rest) = xy.stages.split_first()?;
     let input = xyz_in(head, "-x")?;
@@ -1295,11 +1691,7 @@ fn parse_3d(pipes: &[Pipeline]) -> Option<ProcParams> {
         return None;
     };
     let mut c = cursor(mid_stages, None)?;
-    let mut x = c.direct_axis()?;
-    c.bare("TP")?;
-    let y = c.indirect_axis()?;
-    c.bare("TP")?;
-    x.baseline = c.poly()?;
+    let (x, y) = c.xy()?;
     c.done().then_some(())?;
 
     let (head, rest) = z.stages.split_first()?;
@@ -1316,14 +1708,66 @@ fn parse_3d(pipes: &[Pipeline]) -> Option<ProcParams> {
     c.done().then_some(())?;
 
     Some(ProcParams {
-        input: input.into(),
-        output: output.into(),
-        x,
-        y,
+        y: Some(y),
         z: Some(zp),
         intermediate: Some(mid.into()),
         exchange_yz,
-        autophase: None,
+        ..params(input, output, x)
+    })
+}
+
+/// `basicFT4.com`: X, Y, Z in the first pass and A in the second, with
+/// `-yz` and `-ya` moving the transposes and the output axis.
+fn parse_4d(pipes: &[Pipeline]) -> Option<ProcParams> {
+    let (first, second) = two_passes(pipes)?;
+
+    let (head, rest) = first.stages.split_first()?;
+    let input = xyz_in(head, "-x")?;
+    let (tail, mid_stages) = rest.split_last()?;
+    let (mid, mid_out) = xyz_out(tail)?;
+    let mut c = cursor(mid_stages, None)?;
+    let (x, y) = c.xy()?;
+    c.bare("ZTP")?;
+    let z = c.indirect_axis()?;
+    let (exchange_yz, exchange_ya) = match (mid_out, c.peek()?.name) {
+        ("-a", "TP") => {
+            c.bare("TP")?;
+            (true, false)
+        }
+        ("-x", "ZTP") => {
+            c.bare("ZTP")?;
+            (false, false)
+        }
+        ("-x", "TP") => {
+            c.bares(&["TP", "ZTP"])?;
+            (false, true)
+        }
+        _ => return None,
+    };
+    c.done().then_some(())?;
+
+    let (head, rest) = second.stages.split_first()?;
+    let mid_in = if exchange_yz { "-z" } else { "-a" };
+    (xyz_in(head, mid_in)? == mid).then_some(())?;
+    let (tail, a_stages) = rest.split_last()?;
+    let (output, dim) = xyz_out(tail)?;
+    let want = if exchange_ya { "-y" } else { "-a" };
+    (dim == want).then_some(())?;
+    let mut c = cursor(a_stages, None)?;
+    let a = c.indirect_axis()?;
+    if exchange_yz {
+        c.bares(&["TP", "ZTP", "TP"])?;
+    }
+    c.done().then_some(())?;
+
+    Some(ProcParams {
+        y: Some(y),
+        z: Some(z),
+        a: Some(a),
+        intermediate: Some(mid.into()),
+        exchange_yz,
+        exchange_ya,
+        ..params(input, output, x)
     })
 }
 
@@ -1333,14 +1777,14 @@ fn is_printf(p: &Pipeline, text: &str, rest: &[&str]) -> bool {
     s.program_name() == "nmrPrintf" && words(s).split_first() == Some((&text, rest))
 }
 
-/// What the `set xP0 = (`basicAutoPhase.com …`)` line says.
+/// What the `set xP0 = (`basicAutoPhase.com …`)` line says. The Y values
+/// are absent in `basicFT1.com`'s form.
 struct AutoPhaseCall {
     input: String,
     args: AutoPhaseArgs,
+    pseudo3d: bool,
     x_p1: String,
-    y_p0: String,
-    y_p1: String,
-    y_ft: FtOptions,
+    y: Option<(String, String, FtOptions)>,
 }
 
 /// Reads `set xP0 = (`basicAutoPhase.com ARGS…`)`.
@@ -1369,6 +1813,7 @@ fn autophase_call(p: &Pipeline) -> Option<AutoPhaseCall> {
         "-apMode",
         "-apzPlane",
         "-apyPlane",
+        "-apaPlane",
         "-apxP1",
         "-apyP0",
         "-apyP1",
@@ -1376,35 +1821,43 @@ fn autophase_call(p: &Pipeline) -> Option<AutoPhaseCall> {
         "-apOrd",
     ];
     valued.extend(ap_options!(&args).map(|(f, _, _)| f));
-    let a = Args::new(rest, &valued, &["-apxz"])?;
+    let a = Args::new(rest, &valued, &["-apxz", "-pseudo3D"])?;
     args.ord = a.val("-apOrd")?.parse().ok()?;
     args.mode = match a.val("-apMode") {
         Some(m) => Some(AutoPhaseMode::from_name(m)?),
         None => None,
     };
     args.xz = a.has("-apxz");
+    let plane = |flag: &str| -> Option<Option<u32>> {
+        match a.val(flag) {
+            Some(v) => Some(Some(v.parse().ok()?)),
+            None => Some(None),
+        }
+    };
     let (plane_flag, other) = if args.xz {
         ("-apyPlane", "-apzPlane")
     } else {
         ("-apzPlane", "-apyPlane")
     };
     (!a.has(other)).then_some(())?;
-    args.plane = match a.val(plane_flag) {
-        Some(v) => Some(v.parse().ok()?),
-        None => None,
-    };
+    args.plane = plane(plane_flag)?;
+    args.a_plane = plane("-apaPlane")?;
     for (flag, field, kind) in ap_options!(&mut args) {
         if let Some(v) = a.val(flag) {
             kind.accepts(v).then_some(())?;
             *field = Some(v.to_string());
         }
     }
+    let y = match (a.val("-apyP0"), a.val("-apyP1"), a.val("-apyFTARG")) {
+        (Some(p0), Some(p1), Some(ft)) => Some((p0.into(), p1.into(), parse_ft_arg(ft)?)),
+        (None, None, None) => None,
+        _ => return None,
+    };
     Some(AutoPhaseCall {
         input: a.val("-in")?.into(),
+        pseudo3d: a.has("-pseudo3D"),
         x_p1: a.val("-apxP1")?.into(),
-        y_p0: a.val("-apyP0")?.into(),
-        y_p1: a.val("-apyP1")?.into(),
-        y_ft: parse_ft_arg(a.val("-apyFTARG")?)?,
+        y,
         args,
     })
 }
@@ -1437,17 +1890,33 @@ fn split_autophase(pipes: &[Pipeline]) -> Option<(Option<AutoPhaseCall>, &[Pipel
 /// the call go together, and the arguments `basicFT` copies from the axes
 /// must match them.
 fn attach_autophase(mut p: ProcParams, call: Option<AutoPhaseCall>) -> Option<ProcParams> {
-    let Some(call) = call else {
+    let Some(mut call) = call else {
         return (!p.x.p0.is_auto()).then_some(p);
     };
     p.x.p0.is_auto().then_some(())?;
-    let y = autophase_y_axis(&p, &call.args);
-    let matches = call.input == p.input
+    let shape = p.shape().ok()?;
+    let copied = match (autophase_y_axis(&p, &call.args), &call.y) {
+        (Some(y), Some((p0, p1, ft))) => *p0 == y.p0.text() && *p1 == y.p1 && *ft == y.ft,
+        (None, None) => {
+            // basicFT1.com writes -apxELB and -apWindow always: drop the defaults.
+            let ap = &mut call.args;
+            ap.x_elb.as_ref()?;
+            ap.window.as_ref()?;
+            if ap.x_elb.as_deref() == Some(p.x.apod.elb.as_str()) {
+                ap.x_elb = None;
+            }
+            if ap.window.as_deref() == Some(AP_WINDOW_1D) {
+                ap.window = None;
+            }
+            true
+        }
+        _ => false,
+    };
+    let matches = copied
+        && call.input == p.input
         && call.x_p1 == p.x.p1
-        && call.y_p0 == y.p0.text()
-        && call.y_p1 == y.p1
-        && call.y_ft == y.ft
-        && (!call.args.xz || p.is_3d());
+        && call.pseudo3d == p.pseudo3d
+        && call.args.validate(shape).is_ok();
     matches.then_some(())?;
     p.autophase = Some(call.args);
     Some(p)
@@ -1460,15 +1929,17 @@ pub fn autophase_result(line: &str) -> Option<f64> {
     v.parse::<f64>().ok().filter(|p| p.is_finite())
 }
 
-/// Reads a script of [`emit`]'s (or `basicFT2/3.com`'s) form back into its
-/// parameters; `None` for anything else.
+/// Reads a script of [`emit`]'s (or `basicFT1/2/3/4.com`'s) form back into
+/// its parameters; `None` for anything else.
 pub fn parse(text: &str) -> Option<ProcParams> {
     let script = ComScript::parse(text);
     let (call, pipes) = split_autophase(script.pipelines())?;
     let first = pipes.first()?.stages.first()?;
     let p = match first.program_name() {
-        "nmrPipe" => parse_2d(pipes)?,
-        "xyz2pipe" => parse_3d(pipes)?,
+        "nmrPipe" => parse_2d(pipes).or_else(|| parse_1d(pipes))?,
+        "xyz2pipe" => parse_3d(pipes)
+            .or_else(|| parse_4d(pipes))
+            .or_else(|| parse_pseudo3d(pipes))?,
         _ => return None,
     };
     let p = attach_autophase(p, call)?;
@@ -1494,11 +1965,11 @@ mod tests {
     #[test]
     fn defaults_follow_the_direct_axis_label() {
         let p = hn2d();
-        assert!(p.x.sol);
+        assert_eq!(p.x.sol, Solvent::Sol);
         assert_eq!(p.x.ext.as_ref().unwrap().x1, "3%");
         assert_eq!(p.x.baseline, Some(Baseline::default()));
         assert_eq!(p.x.apod.q3, "2");
-        assert_eq!(p.y.apod.q3, "1");
+        assert_eq!(p.y.as_ref().unwrap().apod.q3, "1");
 
         let h1 = ProcParams::defaults(
             &FidInfo {
@@ -1508,13 +1979,13 @@ mod tests {
             "fid/test%03d.fid",
         )
         .unwrap();
-        assert!(!h1.x.sol);
+        assert_eq!(h1.x.sol, Solvent::None);
         assert_eq!(h1.x.ext.as_ref().unwrap().xn, "100%");
         assert_eq!(h1.x.baseline, None);
         assert_eq!(h1.z.as_ref().unwrap().apod.q1, "0.50");
         assert_eq!(h1.output, DEFAULT_OUTPUT_3D);
 
-        for ndim in [1, 4] {
+        for ndim in [0, 5] {
             let info = FidInfo {
                 ndim,
                 x_label: "HN".into(),
@@ -1526,28 +1997,28 @@ mod tests {
     #[test]
     fn first_point_scale_auto_follows_p1() {
         let mut p = hn2d();
-        assert_eq!(p.y.first_point_scale(), "0.5");
-        p.y.p1 = "-180".into();
-        assert_eq!(p.y.first_point_scale(), "1.0");
-        p.y.apod.c = Some("0.7".into());
-        assert_eq!(p.y.first_point_scale(), "0.7");
+        assert_eq!(p.y.as_mut().unwrap().first_point_scale(), "0.5");
+        p.y.as_mut().unwrap().p1 = "-180".into();
+        assert_eq!(p.y.as_mut().unwrap().first_point_scale(), "1.0");
+        p.y.as_mut().unwrap().apod.c = Some("0.7".into());
+        assert_eq!(p.y.as_mut().unwrap().first_point_scale(), "0.7");
     }
 
     #[test]
     fn emit_parse_round_trip() {
         let mut p = hn2d();
-        p.y.lp = Some(LinearPrediction {
-            fb: true,
+        p.y.as_mut().unwrap().lp = Some(LinearPrediction {
+            mode: Some(LpMode::Fb),
             pred: Some(32),
             ord: Some(8),
         });
-        p.y.apod.window = Window::Em;
-        p.y.ft = FtOptions {
+        p.y.as_mut().unwrap().apod.window = Window::Em;
+        p.y.as_mut().unwrap().ft = FtOptions {
             neg: true,
             alt: true,
             auto: false,
         };
-        p.y.zf = ZeroFill {
+        p.y.as_mut().unwrap().zf = ZeroFill {
             mode: ZfMode::Size,
             count: 512,
             auto: false,
@@ -1558,7 +2029,7 @@ mod tests {
         let mut back = parse(&text).unwrap();
         // `Auto` first-point scales come back as the value written.
         assert_eq!(back.x.apod.c.take(), Some("0.5".into()));
-        assert_eq!(back.y.apod.c.take(), Some("0.5".into()));
+        assert_eq!(back.y.as_mut().unwrap().apod.c.take(), Some("0.5".into()));
         assert_eq!(back, p);
         assert_eq!(emit(&parse(&text).unwrap()).unwrap(), text);
     }
@@ -1572,7 +2043,7 @@ mod tests {
         p.x.ext.as_mut().unwrap().x1 = "3%`id`".into();
         assert!(emit(&p).is_err());
         let mut p = hn2d();
-        p.y.sol = true;
+        p.y.as_mut().unwrap().sol = Solvent::Sol;
         assert!(emit(&p).is_err());
         let mut p = hn2d();
         p.exchange_yz = true;
@@ -1624,7 +2095,7 @@ mod tests {
         );
 
         let mut y = hn2d();
-        y.y.p0 = Phase::Auto;
+        y.y.as_mut().unwrap().p0 = Phase::Auto;
         assert!(emit(&y).is_err());
         assert_eq!(Phase::from("auto"), Phase::Auto);
         assert_eq!(Phase::from("-98.0").text(), "-98.0");

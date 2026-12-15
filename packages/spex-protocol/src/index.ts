@@ -46,11 +46,20 @@ export type PatchPsResponse = Schemas["PatchPsResponse"];
 /** Editable `fid.com` conversion parameters (`conv.tcl` parity). */
 export type ConversionSpec = Schemas["ConversionSpec"];
 
-/** `basicFT2/3.com`-form processing parameters (`nmrproc.com`). Numbers are
- * the text written in the script; `z` set makes a 3D script. */
+/** `basicFT1–4.com`-form processing parameters (`nmrproc.com`). Numbers are
+ * the text written in the script; `y` null makes a 1D script, `z` a 3D and
+ * `a` a 4D one, `pseudo3d` a series of 2D planes. */
 export type ProcParams = Schemas["ProcParams"];
 export type ProcAxis = Schemas["ProcAxis"];
 export type ProcWindow = Schemas["ProcWindow"];
+export type ProcSolvent = Schemas["ProcSolvent"];
+export type ProcLp = Schemas["ProcLp"];
+export type ProcLpMode = Schemas["ProcLpMode"];
+/** nmrDraw's `procParm.txt` (Settings ▸ Read/Save Parameters). */
+export type ProcParmReadRequest = Schemas["ProcParmReadRequest"];
+export type ProcParmLoaded = Schemas["ProcParmLoaded"];
+export type ProcParmWriteRequest = Schemas["ProcParmWriteRequest"];
+export type ProcParmWritten = Schemas["ProcParmWritten"];
 /** Defaults for a FID, the suggested script path and notes. */
 export type ProcessingDefaults = Schemas["ProcessingDefaults"];
 
@@ -118,9 +127,17 @@ export interface SpectrumDataProvider {
   /**
    * basicFT's processing defaults for a FID (file or `%03d` template).
    * `script` is where `nmrproc.com` will be written; by default next to the
-   * FID, or above a `fid/` template directory.
+   * FID, or above a `fid/` template directory. `pseudo3d` reads a 3D FID
+   * template as a series of 2D planes (`basicFT2.com -pseudo3D`).
    */
-  processingDefaults(fid: string, script?: string): Promise<ProcessingDefaults>;
+  processingDefaults(fid: string, script?: string, pseudo3d?: boolean): Promise<ProcessingDefaults>;
+  /** Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values. */
+  readProcParm(req: ProcParmReadRequest): Promise<ProcParmLoaded>;
+  /**
+   * Settings ▸ Save Parameters: writes the panel as an nmrDraw
+   * `procParm.txt` (keys spex does not model are kept from the old file).
+   */
+  writeProcParm(req: ProcParmWriteRequest): Promise<ProcParmWritten>;
   /** The `nmrproc.com` text for processing parameters. */
   emitProcScript(params: ProcParams): Promise<string>;
   /** Parameters of a basicFT-form script; null when it was edited by hand. */

@@ -1,0 +1,1 @@
+basicFT3.com -in fid/test%03d.fid -out lp/test%03d.ft3 -yz -xEXTX1 3% -xEXTXN 47% -xP0 Auto -zLP fb,ord=8 -append -list -noexec

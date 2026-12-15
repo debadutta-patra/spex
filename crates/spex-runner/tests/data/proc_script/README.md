@@ -50,9 +50,45 @@ repository).
        -zFTARG alt -zP0 -90 -zP1 180 -xP1 10 -noclean -noexec -script hnco_auto_xz.com
    ```
 
+   and for `P1-23` (1D, 4D and pseudo-3D; the 1D FID is the HSQC's first
+   increment, `bruk2pipe … -ndim 1`; the 4D input is a header-only 4D made
+   from the HNCO `ser` with `-xN 1024 -yN 40 -zN 6 -aN 22` and labels
+   `HN 15N 13C CA`, read as `fid/test%03d%03d.fid`):
+
+   ```csh
+   basicFT1.com -in test.fid -out test.ft1 -noexec -script h1d_default.com
+   basicFT1.com -in test.fid -out test.ft1 -xP0 Auto -noexec -script h1d_auto.com
+   basicFT1.com -in test.fid -out test.ft1 -xSOL POLY,time -xBASEARG NULL -xFTARG neg \
+       -xC1 1.0 -xAPOD EM -xQ1 2 -noexec -script h1d_opts.com
+   basicFT1.com -in test.fid -out test.ft1 -xP0 Auto -apOrd 2 -apWindow 4% -apxELB 3 \
+       -apArgs apMode=rms,apx1=10ppm,apxn=6ppm -noexec -script h1d_auto_args.com
+   basicFT4.com -in fid/test%03d%03d.fid -noclean -noexec -script h4d_default.com
+   basicFT4.com -in fid/test%03d%03d.fid -noexec -script h4d_clean.com
+   basicFT4.com -in fid/test%03d%03d.fid -xP0 Auto -noclean -noexec -script h4d_auto.com
+   basicFT4.com -in fid/test%03d%03d.fid -yLP fb -zLP fb,ord=8 -aLP fb \
+       -noclean -noexec -script h4d_lp.com
+   basicFT4.com -in fid/test%03d%03d.fid -ya -yFTARG neg,alt -aP1 180 \
+       -noclean -noexec -script h4d_ya.com
+   basicFT4.com -in fid/test%03d%03d.fid -yz -noclean -noexec -script h4d_yz.com
+   basicFT4.com -in fid/test%03d%03d.fid -yBASEARG POLY,auto,ord=1 \
+       -zBASEARG POLY,auto,ord=0 -aBASEARG POLY,auto,ord=2 -xBASEARG NULL \
+       -noclean -noexec -script h4d_base.com
+   basicFT4.com -in fid/test%03d%03d.fid -xP0 Auto -apOrd 1 -zPlane 2 -aPlane 3 \
+       -apArgs apMode=rms -zLP fb -noclean -noexec -script h4d_auto_planes.com
+   # HNCO as a series of 2D planes (written as p2_pseudo*.com, then renamed)
+   basicFT2.com -in fid/test%03d.fid -pseudo3D -noexec -script hnco_pseudo3d.com
+   basicFT2.com -in fid/test%03d.fid -pseudo3D -xP0 Auto -noexec -script hnco_pseudo3d_auto.com
+   ```
+
+   spex leaves out the pseudo-3D script's `copyTau.com` line (a csh script
+   the runner does not run) and does not model `basicFT2.com`'s
+   `-xy/-xz/-xa` plane extraction (it calls `ext_xy.com`).
+
 3. The FID headers the defaults are derived from are the first 2048 bytes of
    each input: `head -c 2048 test.fid > hsqc_test.fid.hdr`, the same for
-   `h1.fid` (`hsqc_h1.fid.hdr`) and `fid/test001.fid` (`hnco_test001.fid.hdr`).
+   `h1.fid` (`hsqc_h1.fid.hdr`), `fid/test001.fid` (`hnco_test001.fid.hdr`),
+   the 1D `test.fid` (`h1d_test.fid.hdr`) and `fid/test001001.fid`
+   (`h4d_test001001.fid.hdr`).
 
 `tests/proc_script_fixtures.rs` checks that `emit` writes each script apart
 from comments, and that `parse` followed by `emit` gives it back.
@@ -69,3 +105,6 @@ by hand on a hidden X display (`nmrDraw -process -fid test.fid -rephase
   `hsqc_phased.com`.
 - `hsqc_nmrdraw_procParm.txt`: Settings ▸ **Save Parameters** with the
   panel's defaults (X P0 still `0.0`).
+
+The panel's other menus and fields, one nmrDraw parameter file and script
+per menu entry, are in `../proc_parm/` (ticket `P1-23`).

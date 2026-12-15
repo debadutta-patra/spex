@@ -7,6 +7,9 @@ import {
   type JobInfo,
   type JobUpdate,
   type ProcParams,
+  type ProcParmLoaded,
+  type ProcParmReadRequest,
+  type ProcParmWriteRequest,
   type ProcessingDefaults,
   type SpectrumMetadata,
 } from "./index";
@@ -70,6 +73,8 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
     spexProcessingDefaults: () => ({ params: { input: "test.fid" }, script: "nmrproc.com", notes: [] }),
     spexEmitProcScript: () => ({ text: "proc" }),
     spexParseProcScript: () => ({ params: null }),
+    spexReadProcParm: () => ({ params: { input: "test.fid" }, ftScript: null, notes: [], text: "t" }),
+    spexWriteProcParm: () => ({ text: "t", notes: ["n"] }),
     spexRunJob: () => JOB,
     spexCancelJob: () => ({ ...JOB, state: "cancelled" }),
     spexListJobs: () => [JOB],
@@ -202,11 +207,24 @@ describe("TauriDataProvider", () => {
     await expect(p.emitProcScript(d.params)).resolves.toBe("proc");
     await expect(p.parseProcScript("hand edited")).resolves.toBeNull();
     await p.processingDefaults("fid/test%03d.fid", "proc.com");
+    await p.processingDefaults("fid/test%03d.fid", undefined, true);
+    await expect(p.readProcParm({ path: "procParm.txt", fid: "test.fid", script: null })).resolves.toMatchObject({
+      ftScript: null,
+    });
+    await expect(
+      p.writeProcParm({ path: "procParm.txt", fid: "test.fid", params: d.params, ftScript: "nmrproc.com" }),
+    ).resolves.toEqual({ text: "t", notes: ["n"] });
     expect(calls).toEqual([
       ["spexProcessingDefaults", [{ fid: "test.fid", script: null }]],
       ["spexEmitProcScript", [{ input: "test.fid" }]],
       ["spexParseProcScript", ["hand edited"]],
       ["spexProcessingDefaults", [{ fid: "fid/test%03d.fid", script: "proc.com" }]],
+      ["spexProcessingDefaults", [{ fid: "fid/test%03d.fid", script: null, pseudo3d: true }]],
+      ["spexReadProcParm", [{ path: "procParm.txt", fid: "test.fid", script: null }]],
+      [
+        "spexWriteProcParm",
+        [{ path: "procParm.txt", fid: "test.fid", params: { input: "test.fid" }, ftScript: "nmrproc.com" }],
+      ],
     ]);
   });
 
@@ -307,6 +325,10 @@ describe("generated types", () => {
     expectTypeOf<ProcParams>().toExtend<Parameters<typeof commands.spexEmitProcScript>[0]>();
     type TauriParsed = Awaited<ReturnType<typeof commands.spexParseProcScript>>;
     expectTypeOf<TauriParsed["params"]>().toExtend<ProcParams | null>();
+    type TauriLoaded = Awaited<ReturnType<typeof commands.spexReadProcParm>>;
+    expectTypeOf<TauriLoaded>().toExtend<ProcParmLoaded>();
+    expectTypeOf<ProcParmWriteRequest>().toExtend<Parameters<typeof commands.spexWriteProcParm>[0]>();
+    expectTypeOf<ProcParmReadRequest>().toExtend<Parameters<typeof commands.spexReadProcParm>[0]>();
   });
 
   it("narrow job updates to the OpenAPI shape", () => {

@@ -1,0 +1,1 @@
+basicFT2.com -in test.fid -out lp.ft2 -xEXTX1 3% -xEXTXN 47% -yLP ps90-180,ord=8 -yP0 -45.0 -yP1 180.0 -append -list -noexec

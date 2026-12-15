@@ -18,6 +18,10 @@ import {
   type PatchPsResponse,
   type PlaneRequest,
   type ProcParams,
+  type ProcParmLoaded,
+  type ProcParmReadRequest,
+  type ProcParmWriteRequest,
+  type ProcParmWritten,
   type ProcessingDefaults,
   type ServiceEvent,
   type Slice1DFrame,
@@ -43,6 +47,8 @@ const P = {
   procDefaults: "/api/v1/processing/defaults",
   procEmit: "/api/v1/processing/emit",
   procParse: "/api/v1/processing/parse",
+  procParmRead: "/api/v1/processing/parm/read",
+  procParmWrite: "/api/v1/processing/parm/write",
   jobs: "/api/v1/jobs",
   job: "/api/v1/jobs/{id}",
   ws: "/api/v1/ws",
@@ -360,8 +366,18 @@ export class HttpDataProvider implements SpectrumDataProvider {
     return (await this.json<{ file: string }>(P.expandNus, { json: { dir, spec } })).file;
   }
 
-  async processingDefaults(fid: string, script?: string): Promise<ProcessingDefaults> {
-    return this.json(P.procDefaults, { json: { fid, script: script ?? null } });
+  async processingDefaults(fid: string, script?: string, pseudo3d?: boolean): Promise<ProcessingDefaults> {
+    return this.json(P.procDefaults, {
+      json: { fid, script: script ?? null, ...(pseudo3d ? { pseudo3d: true } : {}) },
+    });
+  }
+
+  async readProcParm(req: ProcParmReadRequest): Promise<ProcParmLoaded> {
+    return this.json(P.procParmRead, { json: req });
+  }
+
+  async writeProcParm(req: ProcParmWriteRequest): Promise<ProcParmWritten> {
+    return this.json(P.procParmWrite, { json: req });
   }
 
   async emitProcScript(params: ProcParams): Promise<string> {

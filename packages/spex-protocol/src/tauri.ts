@@ -27,6 +27,10 @@ import {
   type PatchPsResponse,
   type PlaneRequest,
   type ProcParams,
+  type ProcParmLoaded,
+  type ProcParmReadRequest,
+  type ProcParmWriteRequest,
+  type ProcParmWritten,
   type ProcessingDefaults,
   type Slice1DFrame,
   type Slice1DRequest,
@@ -56,6 +60,8 @@ export type TauriCommands = Pick<
   | "spexProcessingDefaults"
   | "spexEmitProcScript"
   | "spexParseProcScript"
+  | "spexReadProcParm"
+  | "spexWriteProcParm"
   | "spexRunJob"
   | "spexCancelJob"
   | "spexListJobs"
@@ -324,8 +330,20 @@ export class TauriDataProvider implements SpectrumDataProvider {
     return (await (await this.commands()).spexExpandNus(dir, spec)).file;
   }
 
-  async processingDefaults(fid: string, script?: string): Promise<ProcessingDefaults> {
-    return await (await this.commands()).spexProcessingDefaults({ fid, script: script ?? null });
+  async processingDefaults(fid: string, script?: string, pseudo3d?: boolean): Promise<ProcessingDefaults> {
+    return await (await this.commands()).spexProcessingDefaults({
+      fid,
+      script: script ?? null,
+      ...(pseudo3d ? { pseudo3d: true } : {}),
+    });
+  }
+
+  async readProcParm(req: ProcParmReadRequest): Promise<ProcParmLoaded> {
+    return await (await this.commands()).spexReadProcParm(req);
+  }
+
+  async writeProcParm(req: ProcParmWriteRequest): Promise<ProcParmWritten> {
+    return await (await this.commands()).spexWriteProcParm(req);
   }
 
   async emitProcScript(params: ProcParams): Promise<string> {

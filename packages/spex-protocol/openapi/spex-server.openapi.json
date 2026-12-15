@@ -649,7 +649,7 @@
             }
           },
           "400": {
-            "description": "Not a 2D or 3D FID, or the FID is outside the script's directory",
+            "description": "Not a 1D–4D FID, or the FID is outside the script's directory",
             "content": {
               "application/json": {
                 "schema": {
@@ -721,6 +721,138 @@
           },
           "400": {
             "description": "A value is not a number, or the axes do not fit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/processing/parm/read": {
+      "post": {
+        "tags": [
+          "processing"
+        ],
+        "summary": "Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values.",
+        "operationId": "read_proc_parm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcParmReadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The parameters the file gives",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcParmLoaded"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a parameter file, or its values do not fit the FID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "FID or parameter file not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The FID is not an NMRPipe file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/processing/parm/write": {
+      "post": {
+        "tags": [
+          "processing"
+        ],
+        "summary": "Settings ▸ Save Parameters: write the panel as an nmrDraw `procParm.txt`\n(atomically; keys spex does not model are kept from the old file).",
+        "operationId": "write_proc_parm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcParmWriteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The file as written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcParmWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value is not a number, or the FT Script is not a file name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "FID not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -2552,7 +2684,16 @@
               "null"
             ],
             "format": "int32",
-            "description": "3D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`); `null`\nis plane 1.",
+            "description": "3D/4D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`);\n`null` is plane 1.",
+            "minimum": 0
+          },
+          "aPlane": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "4D: the A coordinate of the plane (`-apaPlane`); `null` is 1.",
             "minimum": 0
           }
         }
@@ -2582,8 +2723,8 @@
         ],
         "properties": {
           "sol": {
-            "type": "boolean",
-            "description": "`SOL` (direct axis only)."
+            "$ref": "#/components/schemas/ProcSolvent",
+            "description": "Solvent filter (direct axis only)."
           },
           "lp": {
             "oneOf": [
@@ -2694,13 +2835,18 @@
       },
       "ProcLp": {
         "type": "object",
-        "description": "`LP [-fb] [-pred N] [-ord N]` (indirect axes).",
-        "required": [
-          "fb"
-        ],
+        "description": "`LP [-mode] [-pred N] [-ord N]` (indirect axes).",
         "properties": {
-          "fb": {
-            "type": "boolean"
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcLpMode",
+                "description": "Mode flag; `null` writes none (NMRPipe's forward prediction)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pred": {
             "type": [
@@ -2720,15 +2866,27 @@
           }
         }
       },
+      "ProcLpMode": {
+        "type": "string",
+        "description": "`LP` mode flag.",
+        "enum": [
+          "fb",
+          "f",
+          "b",
+          "ps90-180",
+          "ps0-0"
+        ]
+      },
       "ProcParams": {
         "type": "object",
-        "description": "A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script.",
+        "description": "A `basicFT1.com` (1D: `y` null), `basicFT2.com` (2D, or a pseudo-3D\nseries with `pseudo3d`), `basicFT3.com` (3D: `z` set) or `basicFT4.com`\n(4D: `z` and `a` set) processing script.",
         "required": [
           "input",
           "output",
           "x",
-          "y",
-          "exchangeYz"
+          "exchangeYz",
+          "exchangeYa",
+          "pseudo3d"
         ],
         "properties": {
           "input": {
@@ -2737,15 +2895,32 @@
           },
           "output": {
             "type": "string",
-            "description": "Output file (2D) or `%03d` template (3D)."
+            "description": "Output file (1D/2D) or `%03d` template (pseudo-3D, 3D, 4D)."
           },
           "x": {
             "$ref": "#/components/schemas/ProcAxis"
           },
           "y": {
-            "$ref": "#/components/schemas/ProcAxis"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcAxis"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "z": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcAxis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "a": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ProcAxis"
@@ -2760,11 +2935,19 @@
               "string",
               "null"
             ],
-            "description": "3D: template the XY pass writes and the Z pass reads (`ft2/…`)."
+            "description": "3D/4D: template the first pass writes and the last pass reads\n(`ft2/…`, `ft3/…`)."
           },
           "exchangeYz": {
             "type": "boolean",
-            "description": "3D: write the result with Y and Z exchanged (`basicFT3.com -yz`)."
+            "description": "3D/4D: write the result with Y and Z exchanged (`-yz`)."
+          },
+          "exchangeYa": {
+            "type": "boolean",
+            "description": "4D: write the result with Y and A exchanged (`basicFT4.com -ya`)."
+          },
+          "pseudo3d": {
+            "type": "boolean",
+            "description": "A series of 2D planes (`basicFT2.com -pseudo3D`)."
           },
           "autophase": {
             "oneOf": [
@@ -2779,6 +2962,118 @@
           }
         }
       },
+      "ProcParmLoaded": {
+        "type": "object",
+        "description": "The panel loaded from a parameter file.",
+        "required": [
+          "params",
+          "notes",
+          "text"
+        ],
+        "properties": {
+          "params": {
+            "$ref": "#/components/schemas/ProcParams",
+            "description": "basicFT's defaults with each field the file changes from nmrDraw's\npanel defaults (no auto-phase options: the file has none)."
+          },
+          "ftScript": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Settings ▸ FT Script in the file (nmrDraw writes `nmr_ft.com`)."
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the file asks for that the script will not do."
+          },
+          "text": {
+            "type": "string",
+            "description": "The file as read."
+          }
+        }
+      },
+      "ProcParmReadRequest": {
+        "type": "object",
+        "description": "Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read\nParameters.",
+        "required": [
+          "path",
+          "fid"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The parameter file (`procParm.txt`)."
+          },
+          "fid": {
+            "type": "string",
+            "description": "The FID the panel processes (file or `%03d` template)."
+          },
+          "script": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The panel's script path; the FID is relative to its directory\n(default as for `/processing/defaults`)."
+          },
+          "pseudo3d": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Load into a pseudo-3D panel (a 3D FID template as 2D planes)."
+          }
+        }
+      },
+      "ProcParmWriteRequest": {
+        "type": "object",
+        "description": "Body of `POST /processing/parm/write`: Settings ▸ Save Parameters.",
+        "required": [
+          "path",
+          "fid",
+          "params",
+          "ftScript"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The parameter file; keys spex does not model are kept from the file\nit replaces."
+          },
+          "fid": {
+            "type": "string",
+            "description": "The FID the parameters are for (its X label sets the menu defaults)."
+          },
+          "params": {
+            "$ref": "#/components/schemas/ProcParams"
+          },
+          "ftScript": {
+            "type": "string",
+            "description": "Settings ▸ FT Script (`ftScriptName`)."
+          }
+        }
+      },
+      "ProcParmWritten": {
+        "type": "object",
+        "description": "The parameter file as written.",
+        "required": [
+          "text",
+          "notes"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the file could not hold (another window, LP -pred, ...)."
+          }
+        }
+      },
       "ProcScriptText": {
         "type": "object",
         "description": "Script text: the result of emit, the body of parse.",
@@ -2790,6 +3085,15 @@
             "type": "string"
           }
         }
+      },
+      "ProcSolvent": {
+        "type": "string",
+        "description": "Direct-axis solvent filter (`basicFT -xSOL`).",
+        "enum": [
+          "none",
+          "sol",
+          "polyTime"
+        ]
       },
       "ProcWindow": {
         "type": "string",
@@ -2878,6 +3182,13 @@
               "null"
             ],
             "description": "Where the script will be written; default `nmrproc.com` next to the\nFID, or above a `fid/` or `data/` template directory."
+          },
+          "pseudo3d": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "A 3D FID template processed as a series of 2D planes\n(`basicFT2.com -pseudo3D`)."
           }
         }
       },
@@ -3149,7 +3460,7 @@
     },
     {
       "name": "processing",
-      "description": "basicFT2/3.com-form processing scripts"
+      "description": "basicFT-form processing scripts and nmrDraw parameter files"
     },
     {
       "name": "jobs",
