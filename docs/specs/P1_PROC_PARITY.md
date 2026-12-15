@@ -1,0 +1,193 @@
+# P1-PP: nmrDraw processing parity (auto-phase and native processing behaviour)
+
+Status: **planned** (2026-12-16). Tickets `P1-19` to `P1-26`. Nothing here is implemented yet. §0.1 records how the real nmrDraw behaved when it was run by hand; it overrides anything below that was read from the binary's strings.
+
+`P1_UI_REDESIGN.md` gave spex nmrDraw's layout and a `basicFT2/3.com` processing form. This spec closes the gaps that remain between spex and what the 64-bit nmrDraw actually does when you process data, starting with automatic phase correction of the direct dimension, which spex does not have.
+
+## 0. Sources, and what each one settles
+
+The NMRPipe web docs alone are not enough: the tutorial (https://spin.niddk.nih.gov/NMRPipe/doc1/) and the reference pages (`ref/nmrpipe/*.html`, `ref/prog/nmrdraw.html`, last updated 2011–2016) do not mention auto-phasing at all, and describe nmrDraw's panel only in outline. The facts below come from the local NMRPipe install at `/softwares/nmrpipe` (bin `linux239_64`, NMRPipe 2026), read without running `nmrDraw`:
+
+| Source | What it settles |
+|---|---|
+| Tutorial `doc1/` | Phasing On/Off, P0/P1 coarse and fine sliders, pivot set by a click on the border below a peak, `h`/`v` phasing of rows and columns, Proc menu (AutoProc, NMRPipe Command, Auto-Process 1D via `-proc proc1d.com`), Macro Edit + Execute, `SP -c` first-point rules (0.5 for no delay, 1.0 for half-dwell), `POLY -auto` usage. |
+| `ref/nmrpipe/{ps,em,gm,gmb,sp,zf,poly,base,ext,sol,lp}.html` | Argument lists and defaults for every stage the panel writes. `PS` has `-p0 -p1 -inv -hdr -noup -ht -zf -exp -tc -rs -ls -sw`; **no `-auto`**. There is no `APK` function (`nmrPipe -help -fn APK`: "unknown function APK"). |
+| `com/basicFT2.com -help` | Auto-phase exists only as **`-xP0 Auto`**: zero-order, direct axis only. `-apOrd` (default 0) and `-apArgs` (comma list passed to `basicAutoPhase.com`). In `-list` mode the script gets a line `set xP0 = (`` `basicAutoPhase.com -in … -apxP1 $xP1 -apyP0 $yP0 -apyP1 $yP1 -apyFTARG $yFTARG -apOrd $apOrd` ``)` and `PS -p0 $xP0`. |
+| `com/basicAutoPhase.com -help` and body | The algorithm (§1). |
+| `phaseNMR -help` | The search engine and its metrics (§1). |
+| `com/proj3D.tcl -help` | Projections: skyline by default, `-sum`, `-abs`, `-scale`; `-axis` names `projXY.dat` etc. |
+| `strings nmrdraw64.exe` | The panel's controls and the flags it passes to `basicFT%d.com … -append -list -noexec`; the phasing row's **Update Phase** and **Rephase** buttons; "Only Rephasing of 1D Data is Supported."; "Save Spectrum with New Phase?"; Proc parm file read/write ("Saved %d Entries to File %s"); `set XP0 = …; set INNAME = …` lines for the 1D macro; Show XY/XZ/XA/YZ/YA/ZA from `ftproj/proj*.dat`; Strips via `nmrDrawStrips.tcl`; the full menu letter list. |
+
+### 0.1 Observed in nmrDraw 12.6 (2026-12-16)
+
+nmrDraw 12.6 (Rev 2026.002.18.29, 64-bit) was run by hand on a hidden X display (Xvfb, driven by `xdotool`) on a copy of the `drb2d1` HSQC, as `nmrDraw -process -fid test.fid -rephase -in test.fid`. spex does not run it (invariant 1); this was a one-off check. Its outputs are fixtures in `crates/spex-runner/tests/data/proc_script/` (`hsqc_nmrdraw_auto.com`, `hsqc_nmrdraw_procParm.txt`).
+
+- **The panel appears only with `-process -fid <FID>`.** It is titled "Processing Script Generation". From the top: Update Script, Edit Script, Execute Script; Show FID, Show FT; Output; **Settings…**; then per axis: Solvent Filter menu (X), Sine Offset/Endpoint/Power, Exp Hz/Gauss Hz/Gauss Offset, Zero Fill + "Round to Power of 2", FT Reverse (`-neg`)/Rotate Halves (`-alt`) (Y), **P0, P1 and a ▷ preset menu**, Region Start/End + ▷ preset menu (X), Baseline Correction menu; then "Use Y-Axis Linear Prediction" with LP order and mode; then Special: NUS-Style Extrapolation and Other Options. No Show XY/XZ buttons appear for 2D data.
+- **Settings…** opens FID Name, NUS Mask, NUS Schedule (each with a file chooser), FT Script (default **`nmr_ft.com`**), NUS Script (`nmr_nus.com`), Read Parameters…, Save Parameters…, Done.
+- **Auto-phase is a preset, not a button.** The X ▷ menu lists P0/P1 pairs: `0.0 0.0`, **`Auto 0.0`**, `90 0`, `-90 0`, `-90 180`, `-45 180`, `-135 180`, `-180 360`. The Y menu has the same list **without Auto**. The phasing row has no Auto control.
+- The X Region ▷ menu starts `0%–100%`, `0%–50%`, `3%–47%`, `50%–100%`, `53%–97%`, `11.5ppm–5.5ppm`, `10.5ppm–5.5ppm`, `3.5ppm–0.0ppm`, `3.5ppm–-1.0ppm`, … (the rest was cut off on screen).
+- **Update Script** wrote `nmr_ft.com`: `basicFT2.com`'s header comment, then the auto-phase block (`set xP0 = (`` `basicAutoPhase.com -in test.fid -apxP1 0.0 -apyP0 0.0 -apyP1 0.0 -apyFTARG None -apOrd 0` ``)`, with `nmrPrintf "Auto-Phase ..."` before and `nmrPrintf "Auto-Phase xP0: %.1f"` after), then the pipeline with `PS -p0 $xP0 -p1 0.0 -di`. Its status line read "Created FT Script: nmr_ft.com Parameter Output: procParm.txt". Afterwards Update Script greys out and Edit/Execute become active.
+- **Execute Script** asks "Execute FT Script nmr_ft.com" (Continue/Cancel), runs it, then shows the output at once. Auto-phase found **P0 = -98.0** (the same value as the hand-phased `hsqc_phased.com`). **The panel's X P0 field changed from `Auto` to `-98.0`**: nmrDraw reads it back from the output header (`PS` records P0 there; `showhdr` gives -98.000). The script on disk keeps `Auto`.
+- **The phasing row is relative to the data.** With the spectrum open, `h` on a peak, Phasing On and row P0 = 300, the panel's X P0 became **202.0** (= -98 + 300) at once. There is no separate "copy to panel" step.
+- **Update Phase is the Rephase button.** `-rephase` adds one button, "Update Phase", to the right of the contour row. On 2D data it says "Only Rephasing of 1D Data is Supported." On a 1D spectrum (`1D File: ./one.ft1 (1024x2)`) it asks "Save Spectrum with New Phase?", then reports "Saved Spectrum ./one.ft1". **But the file's bytes and header were unchanged afterwards** (same md5; header P0 still -98), so either the save failed silently or it saves something other than the phased data. Unresolved, and out of scope: the user chose to skip Update Phase (2026-12-16).
+- **Save Parameters** writes `procParm.txt` (chooser default): one `KEY value` per line, keys `VERSION, NUS_FLAG, ftScriptName, nusScriptName, auxArgs, stripArgs, yzFlag, xSOL, xEXTX1, xEXTXN, xBASE_FT1_VAL, EXTRAP_VAL`, then for each of x, y, z, a: `Q1 Q2 Q3 ELB GLB GOFF ZF ZF_AUTO P0 P1 LP_FLAG_VAL LP_VAL LP_ORD BASE_VAL FT_VAL`. Menu values are written as `<index> <text>` (`xSOL 1 SOL`, `xBASE_VAL 5 ord=4`, `xLP_VAL 0 fb`, `xFT_VAL 0 None`). nmrDraw crashed (core dump) once on this button and worked on the next try.
+- **Phase Settings (`$`)** is not about phasing values: it sets the slider ranges (P0/P1 coarse -360…360, fine ×10 -100…100).
+- **Proc menu:** N) NMRPipe Command, p) Auto-Process 1D, $) Phase Settings, w) Write, o) Close Pipe, 6/7/8) Convert Bruker/Varian/Other. **File menu:** r) Read, S) Select File, R) Read Only, B) Previous Data, q) Parameters, C) Calibrate Axis, m) Macro Edit, P) Hard Copy Plot, I) Info Window, `,`) Raise Panel, !) Shell Command, Q) Quit.
+
+### 0.2 The rest of nmrDraw
+
+A second session mapped nmrDraw's menus, mouse modes, windows and actions: [`docs/reference/NMRDRAW_BEHAVIOR.md`](../reference/NMRDRAW_BEHAVIOR.md). Gaps G8–G12, the additions to `P1-25` and ticket `P1-26` come from it.
+
+### The user's decisions (2026-12-16)
+
+- **Engine: both.** A Rust port of `phaseNMR` in `spex-core` (and WASM) drives a live Auto button. The processing panel also writes nmrDraw's own `-xP0 Auto` script form, which runs `basicAutoPhase.com` → `phaseNMR` at execute time. Parity tests tie the two together.
+- **Scope: match nmrDraw.** Auto-phase is X-axis P0 only, with all of `basicAutoPhase.com`'s settings. No P1 or indirect-axis auto-phase.
+- **Also in scope:** proc parm files and the remaining panel fields; projections (and the Strips button); the missing 1D/menu commands.
+
+## 1. How nmrDraw auto-phases (the behaviour to reproduce)
+
+`basicAutoPhase.com` (version 2023.047.16.19), given the time-domain input:
+
+1. **Pick the analysis plane.** 2D: the whole XY plane. 3D/4D: the XY plane at `-apzPlane`/`-apaPlane` (default 1), or XZ/XA with `-apxz`/`-apxa`. Pseudo-3D with `-pseudo3D`. 1D: the single FID.
+2. **Interim processing** with the same `basicFT1/2.com` arguments as the real run (`-apProcArgs`), except: `-xEXTX1 0% -xEXTXN 100%` (no extract), X P0 = 0, `-xP1 $xP1`, Y P0/P1/FT from the real run, optional extra broadening `-apxELB/-apxGLB/-apyELB/-apyGLB` (default 0), and, if a solvent band is given (`-apsx1/-apsxn`), `-xPOSTFT SET,c=0.0,x1=…,xn=…` to zero it.
+3. **Rebuild imaginaries:** `nmrPipe -fn HT` (2D+); the 1D path keeps them (`-nodi`).
+4. **Search:** `phaseNMR -ix1 x1 -ixn xn -iy1 y1 -iyn yn -bx1 -bxn -xP0First -200 -xP0Last 200 -xP0Step 1 -ord apOrd -window 8 -<mode> -bdx 0.1ppm`, and print the best P0.
+   - Region defaults: X 15%–45% when the X label starts with `HN`, else 55%–95%; Y 33%–66%.
+   - Metrics (`-apMode`): `sumNeg` (default: minimise the sum of negative values), `sum` (maximise), `min` (maximise the minimum), `max` (maximise the maximum), `rms` (minimise RMS; sets `-adj180`), `balance` (minimise the left/right edge difference over `-bdx`; sets `-adj180`). `-adj180`: add 180° to P0 if the sum comes out negative.
+   - Temporary baseline at every trial phase: `-apOrd` ≥ 0 applies a polynomial of that order, found automatically with `-apWindow` (default 8 points) like `POLY -auto`; or, when `-apbx1/-apbxn` name a signal-free region, subtracts that region's mean. `-1` turns it off.
+5. The printed value becomes `$xP0` for the script's `PS -p0 $xP0`. `-store name` also writes it to a file.
+
+What `phaseNMR` does inside steps 4's metrics and baseline is not documented beyond its help text. `P1-19` pins it down by black-box tests against the binary (§3).
+
+## 2. Gap list
+
+| # | nmrDraw does | spex today | Ticket |
+|---|---|---|---|
+| G1 | `phaseNMR` grid search with six metrics, region, temporary baseline | No auto-phase anywhere (`proc_script.rs` lists `basicAutoPhase.com` as not modelled) | `P1-19` |
+| G2 | Panel X P0 accepts `Auto`; script gets the `basicAutoPhase.com` block; `-apOrd`, `-apArgs` | P0 is a number only; runner refuses `basicAutoPhase.com` and `phaseNMR` | `P1-20` |
+| G3 | (spex addition, per the user's "both") a live Auto button on the phasing row | — | `P1-21` |
+| G4 | Phasing row adds to the data's phase and the panel follows live | PS sync from the row to the macro editor, absolute values | `P1-22` |
+| G5 | Panel fields: SOL mode (`SOL`, `POLY,time`, `NULL`), `-xC1 Auto`, LP mirror modes (`ps90-180`, `ps0-0`), FT `neg`/`alt`/`neg,alt`, per-axis `BASEARG`, 1D (`basicFT1.com`) and 4D (`basicFT4.com`), pseudo-3D; proc parm file Read/Write | 2D/3D only, SOL on/off, no C1 Auto, no mirror LP, no parm files | `P1-23` |
+| G6 | Script appends `proj%dD.tcl -in … -axis -outDir ftproj`; Show XZ/YZ/XA/YA/ZA read `ftproj/proj*.dat`; Strips button | Show XY/XZ/YZ pick reader planes; no projections; no Strips | `P1-24` |
+| G7 | Menu commands N, a, Z, A, C, I, q, w, B, ! ; `p` Auto-Process 1D passes `set XP0 …; set INNAME …` to `proc1d.com`. nmrDraw's own `j` Adjust and `n` Choose answer "This command is not installed", so spex leaves them out | Most are listed in the keymap but do nothing; `p` runs spex's 1D trial without the phase variables | `P1-25` |
+| G8 | Mouse wheel over the plot steps Z planes on 3D/4D data; over an axis it multiplies or divides First by Factor; a 3D series opens at the middle plane | Wheel zooms; series open at plane 1 | `P1-26` |
+| G9 | Mouse modes (`h v b @ l . z %`, `e` exits) give each button a role inside the plot and on its border, named in the title bar; with no mode, left-drag does nothing | Fixed bindings (drag zooms); no mode line | `P1-26` |
+| G10 | Estimate Noise sets First = 6 × the noise estimate and nothing else | Resets all levels from spex's own rule | `P1-26` |
+| G11 | Extract 2D HZ/VZ/HA/VA/ZA write `ext.dat` in the working folder and open it | Not present | `P1-25` |
+| G12 | Settings windows (`t` 2D, `s` 1D, `k` colours, `L` limits) with nmrDraw's options and defaults; `q` prints a `showhdr` block into the Information window | Colours/limits exist in another form; no `q` text | `P1-26` |
+| G13 | Phasing before FT: pick a FID row, Auto-Process 1D it, phase it, and the panel's X P0/P1 take the values; the phase stays when another row is processed | Phasing acts on slices of the open data; the 1D trial result is not phased from the row and does not feed the panel | `P1-22`, `P1-25` |
+| G14 | Phasing after FT on rows or columns, with the row naming the axis (`H-Axis`/`V-Axis`) and writing that axis's panel P0/P1; **Append 1D** keeps several slices that are all phased together | One slice per axis (`SliceOverlay`); no append | `P1-22` |
+
+## 3. Tickets
+
+### `P1-19`: native `phaseNMR` port (`spex-core`, `spex-dsp-wasm`)
+
+- **Targets:** `crates/spex-core` (new `dsp/autophase.rs`), `packages/spex-dsp-wasm`.
+- **Deliverables:**
+  - `autophase(rows: &[ComplexRow], opts: &AutoPhaseOpts) -> AutoPhaseResult` where `AutoPhaseOpts` mirrors `phaseNMR`'s flags one for one: `x1, xn, y1, yn` (points, resolved from Hz/ppm/% by the caller with invariant 3's axis math), `p0_first, p0_last, p0_step`, fixed `p1`, `metric: SumNeg | Sum | Min | Max | Rms | Balance`, `adj180: Option<bool>` (default per metric), `bdx`, `baseline: None | Auto { ord, window } | Region { bx1, bxn }`. The result holds P0, the metric curve (for a plot) and the chosen baseline.
+  - Region-string parsing (`15%`, `8.5ppm`, `120Hz`, `42pts`/bare points) shared with `EXT`, in `spex-core::axis`.
+  - Missing imaginaries come from `hilbert_imag` (with the existing `-zfht` choice), as `nmrPipe -fn HT` does in step 3.
+  - WASM: `autophase(re, im|undefined, nRows, opts)` in `@spex/dsp-wasm`.
+  - **Parity:** a script under `fixtures/golden/autophase/` (run once by hand with NMRPipe, outputs committed) runs `phaseNMR` on HT'd planes from the HSQC and HNCO fixtures and on synthetic 1D lines with known phase, for every metric, with and without `-ord`/`-bx1`. Tests require the Rust result within one `-xP0Step` of `phaseNMR`'s. `SPEX_NMRPIPE=1` reruns `phaseNMR` live. Where the two disagree, the binary wins and the difference is written into the module's doc comment.
+- **Gate:** §4 gates of `AGENTS.md` including the WASM check. Searching 401 steps over a 1024×128 region takes under 50 ms native (logged).
+
+### `P1-20`: `-xP0 Auto` in the script model and runner (`spex-runner`, service, protocol)
+
+- **Targets:** `crates/spex-runner` (`proc_script.rs`, `env.rs`), `spex-service`, `spex-server`, `src-tauri`, `@spex/protocol`, `AGENTS.md`.
+- **Deliverables:**
+  - `AxisProc.p0` becomes `Phase::Value(String) | Phase::Auto` (X only; validation refuses Auto elsewhere), plus `ProcParams.autophase: Option<AutoPhaseArgs>` holding `apOrd` and every `basicAutoPhase.com` option the panel exposes (mode, regions, P0 range/step, window, `bx1/bxn`, solvent band, interim ELB/GLB, plane for 3D/4D).
+  - `emit` writes the auto-phase block exactly as `basicFT2.com -list -noexec -xP0 Auto …` and `basicFT3.com …` do (comment lines, `set xP0 = (`…`)`, `PS -p0 $xP0`), and `parse` reads it back. `emit` must match nmrDraw's own `hsqc_nmrdraw_auto.com` (§0.1) apart from comments; a 3D reference is generated once with `basicFT3.com -xP0 Auto -noexec` and stored next to it.
+  - **Allowlist (invariant 1 change, approved by the user):** add `phaseNMR` to `ALLOWED_TOOLS`, and a second list of NMRPipe *script* tools that a generated script may call: `basicAutoPhase.com`, `basicFT1.com`, `basicFT2.com`. They resolve only under `$NMRBASE/com` (never `PATH`), and the toolchain check confirms `phaseNMR` is 64-bit. Update `AGENTS.md` §1 rule 1 to name them. `nmrDraw`/`nmrWish` stay forbidden, and a check fails the job if the resolved scripts reference either on the path the auto-phase run takes (they do not today; `prettyPrintCmnd.tcl` is reached only by IST NUS, which spex keeps disabled).
+  - Atomic output (invariant 4) is unchanged: the auto-phase temp files (`tmp_ps$$*`) go in the job's staging directory.
+  - The job log picks up `Auto-Phase xP0: %.1f` (written in `-verb` mode) and reports the value as a structured job event, so the UI can show it.
+- **Gate:** §4 gates. Emit/parse round-trip for the new fixtures. `SPEX_NMRPIPE=1`: Execute an `-xP0 Auto` HSQC script; the reported P0 is -98.0 as in nmrDraw's run, and the result opens.
+
+### `P1-21`: Auto in the phasing row and the processing panel (`spex-ui`)
+
+- **Targets:** `PhasingRow.tsx`, `ProcPanel.tsx`, `proc-form.ts`, `slice-overlay.ts`, `state/nmrdraw`.
+- **Deliverables:**
+  - **Panel:** the X-axis P0 field takes `Auto`, chosen from the P0/P1 preset menu as in nmrDraw (`Auto 0.0`, §0.1). After Execute, the field shows the P0 found, read from the output header, while the script keeps `Auto`. spex adds an "Auto-phase" subsection (nmrDraw has none; it exposes these only through `-apArgs`) with the `P1-20` options, defaulted from the X label as in §1. Y/Z P0 never offer Auto.
+  - **Phasing row:** an **Auto** button (a spex addition: nmrDraw's row has no auto control), enabled when the phased slice is frequency-domain and the H-axis is X. It runs `@spex/dsp-wasm` `autophase` on the current row, or on the rows of the Y analysis region when a 2D plane is shown (matching step 1 of §1 for the data on screen), with the panel's auto-phase settings and the row's current P1. It sets P0 once (a cold action), then the row behaves as if the user had dragged there. A small popover shows the metric curve.
+  - **Run with NMRPipe:** next to Auto, "Auto (NMRPipe)" runs `basicAutoPhase.com` on the script's input through the runner (a job) and puts the returned value into P0. This is the answer the script will get at execute time.
+  - Hot/cold (invariant 5): only the button press and the result commit to the store; the curve popover is drawn imperatively.
+- **Gate:** §4 gates. e2e: on the HSQC trial slice, Auto lands within 2° of the `P1-19` fixture value and causes one React commit. `SPEX_NMRPIPE=1`: "Auto (NMRPipe)" and Auto agree within one step.
+
+### `P1-22`: nmrDraw's phasing workflows (`spex-ui`, `spex-canvas`)
+
+Both workflows are in [`NMRDRAW_BEHAVIOR.md` §6a](../reference/NMRDRAW_BEHAVIOR.md); this ticket reproduces them.
+
+- **Targets:** `PhasingRow.tsx`, `ProcPanel.tsx`, `slice-overlay.ts`, `TrialPanel.tsx` (the 1D trial path), `state/nmrdraw`.
+- **Deliverables:**
+  - **Before FT (FID row → Auto-Process 1D → phase):** on a FID, `h` + left click picks a row and shows it raw; `p` runs Auto-Process 1D on that row (`P1-25`) and shows the unphased spectrum in its place. With Phasing On, P0/P1 phase it live and **write the panel's X-axis P0/P1**, so Update Script carries the phase into the script. Picking another row and pressing `p` again keeps P0/P1 and the pivot.
+  - **After FT (rows and columns):** `h`/`v` + click take a row or a column of the spectrum; the row's end label reads `H-Axis: <label>` or `V-Axis: <label>`, and phase changes go to that axis's panel P0/P1 as header phase + row correction (−98 + 300 → 202). A file written with `-di` is phased through `hilbert_imag`, as today.
+  - **Pivot:** left click on the border below the plot (or beside it for a column) in a slice mode sets the pivot, shown as arrows at both edges, as nmrDraw does (`P1-26` adds the mouse modes).
+  - **Append (`a`):** keeps the current slice drawn in the inactive colour (green by default, from 1D Settings) and makes the next picked slice the active one (yellow). Any number of slices of the same axis can be kept; **all of them are phased together** by the one P0/P1/pivot, each through its own buffers in the hot path (invariant 5). `#` Delete 1D removes them. spex does not copy nmrDraw's quirk of needing Phasing Off/On after an append: appended slices follow at once.
+  - A panel field holding `Auto` is replaced by the header value once the script has run (§0.1).
+  - nmrDraw's **Update Phase** button (`-rephase`) is **out of scope** (the user's decision, 2026-12-16).
+- **Gate:** §4 gates. e2e (`SPEX_NMRPIPE=1` for the FID part): pick FID row 17, `p`, set P0 −98: panel X P0 = −98; pick row 34, `p`: P0 still −98. On `test.ft2`: `v` at a column, P0 180: panel Y P0 = 180 and the label reads `V-Axis: 15N`. Append three columns, drag P0: all three re-phase in the same frame, with no React commit per frame.
+
+### `P1-23`: full panel and proc parm files (`spex-runner`, `spex-ui`)
+
+- **Targets:** `proc_script.rs`, `ProcPanel.tsx`, `proc-form.ts`, service and protocol for parm files.
+- **Deliverables:**
+  - `ProcParams` and `emit/parse` gain: SOL mode `SOL | POLY,time | NULL` (`-xSOL`); first-point scale `Auto` (`-xC1 Auto`, which `basicFT` resolves from the delay); LP mirror modes `ps90-180`/`ps0-0` and order; FT `neg`/`alt`/both on every axis; `BASEARG POLY,auto,ord=N | NULL` per axis; 1D scripts (`basicFT1.com` form) and 4D (`basicFT4.com` form, `-xy/-xz/-xa` planes); pseudo-3D. Each with a reference script from NMRPipe, as in `P1-16`.
+  - **Settings window** as nmrDraw's (§0.1): FID, NUS mask/schedule, FT and NUS script names (nmrDraw's default is `nmr_ft.com`; spex keeps `nmrproc.com` unless §5.6 decides otherwise), Read Parameters, Save Parameters.
+  - **P0/P1 and Region preset menus** with nmrDraw's lists (§0.1); `Auto` appears only in the X list.
+  - **Proc parm files:** nmrDraw's `procParm.txt` format, read and written (§0.1, fixture `hsqc_nmrdraw_procParm.txt`). Update Script also writes it, as nmrDraw reports. Round-trip test against the fixture.
+  - Panel order and labels follow nmrDraw's extra panel (`Update Script, Edit FT, Edit Script, Execute FT, Execute Script, Show FID, Show FT, Show XY…`).
+- **Gate:** §4 gates; round-trip for every new fixture.
+
+### `P1-24`: projections and the Strips button (`spex-core`, service, `spex-ui`)
+
+- **Targets:** `spex-core` (new `project.rs`), `spex-service`, `ProcPanel.tsx`; `P2-04` reuses the code.
+- **Deliverables:**
+  - `proj3D.tcl` is an `nmrWish` script, so spex computes the same files itself: after a 3D/4D Execute succeeds, the service writes `ftproj/projXY.dat`, `projXZ.dat`, `projYZ.dat` (and the A pairs for 4D) in NMRPipe format: skyline by default, `-sum`, `-abs`, `-scale` as options, headers set the way `proj3D.tcl` sets them, each file written to staging and renamed (invariant 4).
+  - Show XY/XZ/YZ/XA/YA/ZA open those projections, as nmrDraw does; the current behaviour (choose the plane axes of the cube) moves to Draw ▸ plane axes.
+  - **Strips** is shown and disabled with the tooltip "Phase 2 (`P2-03`)".
+- **Gate:** §4 gates. Each projection of the HNCO cut equals `proj3D.tcl`'s output (generated once by hand and committed).
+
+### `P1-25`: missing 1D and menu commands (`spex-ui`, service)
+
+- **Targets:** `keymap/`, `shell/MenuBar`, `slice-overlay.ts`, service.
+- **Deliverables**, one per nmrDraw letter (the Classic keymap already uses these letters):
+  - `p` **Auto-Process 1D**: runs the `-proc` macro (`proc1d.com`, from the dataset folder, then NMRPipe's text directory, as nmrDraw looks) with nmrDraw's header lines `set XP0 = …; set YP0 = …; … set INNAME = …; set OUTNAME = …` filled from the phasing row. It processes the FID row picked with `h` + click and shows the result in its place, as the slice that `P1-22` phases. spex's form-based 1D trial stays, under its own menu item.
+  - `N` **NMRPipe Command**: one `nmrPipe -fn …` stage on the current slice, through the 1D trial endpoint (functions limited to the trial list in `script_ast.rs`).
+  - `a` **Append 1D** (keep the slice and overlay the next), `#` Delete 1D (exists), `Z`/`A` **1D along Z/A** (vectors through the cube at the cursor).
+  - `H`/`V`/`G`/`U`/`Y` **Extract 2D** (HZ, VZ, HA, VA, ZA): write the plane through the cursor to `ext.dat` in the dataset folder (staged and renamed, invariant 4) and open it, as nmrDraw does (§0.2).
+  - `C` **Calibrate Axis**: moved to `P2-01`, which owns calibration; the menu item links there.
+  - `I` **Info** and `q` **Parameters**: one Information window (text, Clear, Done). `q` appends the `showhdr`-style block nmrDraw prints (CWD, Input, FILE/DIM/QUAD/2DMODE, BYTES/MIN/MAX, ORDER/FILES, then per axis DATA SIZE, APOD SIZE, SW Hz, OBS MHz, ORIG Hz, DOMAIN, MODE, NAME); `I` only shows the window.
+  - `N` **Functions** menu with nmrDraw's ten presets: `SOL`, `POLY -time`, `SP -off 0.5 -end 1.0 -pow 1`, `ZF -auto`, `FT -auto`, `EXT -left -sw`, `LP -fb`, `PS -p0 0.0 -p1 0.0`, `HT`, `POLY -auto -ord 1`.
+  - `w` **Write**: save the current 1D slice or 2D plane as an NMRPipe file.
+  - `B` **Previous Data**: reopen the previous file.
+  - `!` **Shell Command**: see §5.4.
+- **Gate:** §4 gates; e2e per command.
+
+### `P1-26`: mouse modes, wheel, noise and settings windows (`spex-ui`, `spex-canvas`)
+
+- **Targets:** `plane-controller.ts`, `keymap/`, `shell/` (status line), command row, new settings windows.
+- **Deliverables** (all as observed, §0.2):
+  - **Mouse modes** in the Classic keymap: `h`, `v`, `b`, `@`, `l`, `.`, `z`, `%` set a mode and `e` exits. The status line shows the mode's text in nmrDraw's form (`Horizontal 1D. Inside: [Select] [Pan] [Zoom] Outside: [Phase Pivot] [Scale] [Offset]`), and the three buttons do what it says, inside the plot and on its border. With no mode, a left-drag does nothing. The Modern keymap keeps today's drag-to-zoom.
+  - **Wheel** in Classic mode: over the plot it steps Z planes on 3D/4D data; over an axis strip it multiplies First by Factor (up) or divides it (down), leaving Plus, Minus and Factor alone. Zoom moves to Ctrl+wheel in Classic; Modern is unchanged. A 3D/4D series opens at the middle plane (nmrDraw showed plane 4 of 8). Each wheel step is one level change or one plane change, applied through the existing hot paths (contour uniforms, `PlaneStepper`), with no React render per step (invariant 5).
+  - **Estimate Noise** (`T`): estimate the noise, then set only First = 6 × noise; Plus, Minus and Factor are kept.
+  - **Settings windows:** 2D Settings (Auto Read/Clear/Draw, Grid, Transpose, Auto Scale, Freeze Zoom/Levels, per-axis units), 1D Settings (vertical 1D, relative scaling, cursor bars, zero line, phase pivot bar, compression, and the twelve 1D colours with nmrDraw's defaults), 2D Colors (HSV origin and endpoint for positive and negative levels, nmrDraw's defaults), 2D Limits (horizontal and vertical ranges with a unit menu, Z, A, Draw, Reset). Options spex cannot honour are shown disabled with a tooltip, not left out.
+  - Everything here is cold state except the drag and wheel paths (invariant 5).
+- **Gate:** §4 gates. e2e: each mode's status text; the wheel on the cube changes Z, and on an axis it changes First by ×1.3 per step; `T` changes only First, to 6 × the reported noise.
+
+## 4. Order and parallel work
+
+| Wave | Tickets | Notes |
+|---|---|---|
+| 1 | `P1-19`, `P1-20`, `P1-23` | Core, runner model, more runner model. `P1-20` and `P1-23` both edit `proc_script.rs`: run them one after the other, or give `P1-23` the file after `P1-20` merges. |
+| 2 | `P1-21`, `P1-24` | `P1-21` needs `P1-19` and `P1-20`. `P1-24` is independent. |
+| 3 | `P1-25`, then `P1-26`, then `P1-22` | All touch the shell, keymap and slice overlay; one after the other. `P1-22` needs `p` from `P1-25` and the slice modes and pivot click from `P1-26`. |
+
+Afterwards, extend `docs/MANUAL_TEST_PROCESSING.md` with: phase a FID row through Auto-Process 1D and Update Script; phase appended columns of the spectrum; Auto P0 on the HSQC, Execute an `-xP0 Auto` script, Show XZ projection.
+
+## 5. Open questions and hand checks
+
+1. ~~Update Phase's result~~: settled, Update Phase is skipped (2026-12-16).
+2. **`phaseNMR` internals:** the metric definitions (per row or summed over rows, normalisation) and the automatic baseline are known only from black-box tests. If parity within one step cannot be reached for some metric, keep that metric NMRPipe-only (Auto (NMRPipe)) rather than ship a different answer.
+3. **Proc parm file format:** settled (§0.1). Still unknown: the index numbers of menu entries other than those in the fixture (`xSOL`, `xBASE_VAL`, `LP_VAL`, `FT_VAL`); save one file per menu choice before `P1-23` fixes them.
+4. **`!) Shell Command`** runs any shell line, which would let a user run `nmrDraw`/`nmrWish` or any 32-bit tool and so break invariant 1. Options: leave it disabled with an explanation, or offer it on desktop only, outside the runner's guarantees. The spec leaves it disabled until decided.
+5. **NUS** (`P1_UI_REDESIGN.md` question 1) is still open; auto-phase with NUS (`istP0 = $xP0` path in `basicFT2.com`) waits on it.
+6. **Script name:** nmrDraw's panel writes `nmr_ft.com`; spex writes `nmrproc.com`. Keep spex's name, or switch to nmrDraw's so the two tools share one script?

@@ -1,0 +1,114 @@
+# nmrDraw 12.6: observed behaviour
+
+What the 64-bit nmrDraw (12.6, Rev 2026.002.18.29, `nmrdraw64.exe` from `/softwares/nmrpipe/nmrbin.linux239_64`) does, recorded on 2026-12-16 by running it by hand on a hidden X display (Xvfb `:99`, driven with `xdotool`, screenshots with ImageMagick `import`). The data were copies of the `drb2d1` HSQC (`test.fid`, `test.ft2`) and the `fixtures/golden/cube3d` cube. spex itself never runs nmrDraw (invariant 1); this file is the reference spex is compared against.
+
+How to read it: **Observed** means seen on screen or on disk. **From files** means read from NMRPipe's own scripts or text tables, not seen running. **Not checked** is said where it applies.
+
+Processing-panel and auto-phase findings are in [`P1_PROC_PARITY.md` §0.1](../specs/P1_PROC_PARITY.md); they are not repeated here.
+
+## 1. Start-up
+
+- `nmrDraw` is a csh wrapper that runs `nmrdraw64.exe` with fixed flags: `-frp 1 -peak -nozfht -text $NMRTXT -func proc.tab -nosvri -XOR always -lw1d 1 -labMode overlay -file "*.fid *.ft* *.dat *.DAT" -useTitle -nogrid -read -draw -zero -cursor -vert -clear -extranus`, then the user's arguments.
+- Main window title (no mode active): `NMRDraw Version 12.6 … Mouse Wheel Enabled. Use the Right Mouse Button for Pull-Down Menus. Use 'Q' to quit the program.`
+- The file title line reads `2D File: ./test.fid (512x2)(256x2)` (sizes as points × 2 for complex), `2D File: ./test.ft2 (451x1)(512x1)`, `1D File: ./one.ft1 (1024x2)`, `3D, Plane Series: ./test004.ft3 (64x1)(32x1)(8x1) N15=119.800ppm`.
+- **A 3D series opens at the middle plane** (Z = 4 of 8), not plane 1.
+- A FID opens with axes in points (`HN Pts X`, `15N Pts Y`) and a 2D draw; a spectrum opens in ppm.
+- Extra windows exist from start-up but stay hidden until used: "NMRDraw Information", "Help Text", "Auxillary Frame".
+
+## 2. Command rows
+
+- Row 1: File, Draw, 1D, Mouse, Peak, Proc menu buttons (right button opens; left click runs the first entry), then the file title.
+- Row 2: X, Y, Z, A fields with ▲▼ spinners; Plus, Minus (contour counts, default 10 each) with spinners; First (lowest level); Factor (default 1.30); (+) and (−) buttons.
+- Row 3: P0 coarse slider, P0 fine slider, P1 coarse, P1 fine, P0/P1 fields, Pivot field with spinner, Phasing On/Off (default Off), H-Axis label.
+- With `-rephase`, an "Update Phase" button sits at the end of row 2 (out of scope for spex).
+
+## 3. Menus (observed, with key letters)
+
+| Menu | Entries |
+|---|---|
+| File | r) Read, S) Select File, R) Read Only, B) Previous Data, q) Parameters, C) Calibrate Axis, m) Macro Edit, P) Hard Copy Plot, I) Info Window, `,`) Raise Panel, !) Shell Command, Q) Quit the Program |
+| Draw | d) Contours, i) PixMap, D) Dot Plot, c) Clear Graphics, x) Erase Screen, f) 2D Full, O) Draw All Planes, 2) 2D Toggle, k) 2D Colors, T) Estimate Noise, L) 2D Limits, t) 2D Settings |
+| 1D | a) Append 1D, j) Adjust, n) Choose, #) Delete 1D, H) Extract 2D HZ, V) Extract 2D VZ, G) Extract 2D HA (4D), U) Extract 2D VA (4D), Y) Extract 2D ZA (4D), F) 1D Full, 1) 1D Toggle, /) Axis Toggle, s) 1D Settings |
+| Mouse | h) 1D Horizontal, v) 1D Vertical, b) 1D Both, Z) 1D Z-Axis, A) 1D A-Axis, @) 1D Location, l) 2D Location, .) 1D Zoom, z) 2D Zoom, e) Exit Mode |
+| Peak | K) Peak Detection, [) Draw Labels, ]) Erase Labels, %) Peak Edit, T) Estimate Noise |
+| Proc | N) NMRPipe Command, p) Auto-Process 1D, $) Phase Settings, w) Write, o) Close Pipe, 6) Convert Bruker, 7) Convert Varian, 8) Convert Other |
+
+- **`j` Adjust and `n` Choose answer "This command is not installed."** They do nothing in this build.
+- Keys work with the pointer in the graphics area.
+
+## 4. Mouse modes
+
+The title bar names the three mouse buttons for the active mode, inside the plot and on the border ("outside"). `e` exits a mode.
+
+| Mode (key) | Inside: left / middle / right | Outside: left / middle / right |
+|---|---|---|
+| Horizontal 1D (`h`), Vertical 1D (`v`), Both (`b`) | Select / Pan / Zoom | Phase Pivot / Scale / Offset |
+| 1D Location (`@`, needs a 1D shown) | Move Point 1 / Move Both / Move Point 2 | Select Plane 1 / None / Select Plane 2 |
+| 2D Location (`l`) | Select / Select / Save as Info | — |
+| 1D Zoom (`.`, needs a 1D) | Corner/Edge / Center / Click to Zoom | Exit / Click for Statistics / Click for Full 1D |
+| 2D Zoom (`z`) | Corner/Edge / Center / Click to Zoom | Exit / Click for Statistics / Click for Full 2D |
+| Peak Editing (`%`) | Insert Peak / Modify Peak / Delete Peak | Exit / 2D Zoom / Change Edit Mode |
+
+- **With no mode active, a left-drag in the plot does nothing** (no zoom box).
+- **Mouse wheel over the plot** steps planes: on a 3D series wheel up shows the next Z plane and wheel down the previous one (4 → 5, then 5 → 3 after two steps down). On 2D data a step changed the Z field from 1 to 2 with no visible effect (a quirk, not to copy).
+- **Mouse wheel over an axis** (the right Y-axis strip or the bottom X-axis strip) changes the threshold: wheel up multiplies First by Factor, wheel down divides it (1.681e+07 → 2.1853e+07 → 2.84089e+07 → back to 2.1853e+07 with Factor 1.30). Plus, Minus and Factor stay the same. (Pointed out by the user; confirmed on the hidden display.)
+- `h` on a FID draws the row under the pointer in yellow across the plot (the Y field follows), with a magenta cursor line.
+
+## 5. Windows
+
+- **2D Settings (`t`, "2D Drawing"):** On/Off for Auto Read (On), Auto Clear (On), Auto Draw (On), Grid Lines (Off), Transpose (Off), Auto Scale (Off); Freeze Zoom and Freeze Levels menus (Sometimes); X/Y/Z/A-Axis Units menus (ppm).
+- **1D Settings (`s`, "1D Drawing"):** Vertical 1D Plots (On), Relative Scaling (Off), Cursor Bars (On), Zero Line (On), Phase Pivot Bar (Off), 1D Compression (Off). Colours: Cursor Bar magenta, Active 1D yellow, Zero Line orange, X-Axis 1D green, Grid Line dimGrey, Y-Axis 1D green, Axis Label yellow, Z-Axis 1D violet, Erase black, A-Axis 1D magenta, Peak Label 1D white, Peak Label 2D white.
+- **2D Colors (`k`):** hue/saturation/value sliders for the positive colour origin (H 50, S 100, V 80) and endpoint (H 69, S 100, V 100), and the negative origin (H 0, S 100, V 80) and endpoint (H 20, S 100, V 100).
+- **2D Limits (`L`, "Display Limits H(1->451) V(1->512)"):** Horiz and Vert first/last with a unit menu (Hz shown), Z and A fields, Draw, Reset, Done.
+- **Parameters (`q`):** prints a header summary into the Information window (yellow text area with Clear and Done): `CWD`, `Input`, then a `showhdr`-style block: file, DIM, QUAD, 2DMODE, bytes, MIN/MAX, ORDER, FILES, then per axis DATA SIZE, APOD SIZE, SW Hz, OBS MHz, ORIG Hz, DOMAIN, MODE, NAME.
+- **Info Window (`I`):** the same Information window, empty until a command writes to it (for example 2D Location's "Save as Info").
+- **Help (`?`):** the Help Text window opened empty in this install.
+- **Phase Settings (`$`):** slider ranges only (P0/P1 coarse −360…360, fine ×10 −100…100).
+- **Calibrate Axis (`C`, "Spectral Calibration"):** shows `Center: 4.74 ppm Origin: 3072.17 Hz`; Calibrate Axis checkboxes X (on), Y, Z, A; Axis Label, Frequency Size, Point Location, New ppm Value (10.609 at point 1), Spectral Width Hz, Observe Freq MHz; Apply, Save, Done. Not run.
+- **Hard Copy (`P`):** Paper Type (A, 8.50 × 11.00 in), Tray, Page Width/Height, Portrait/Landscape, Black/White, Grayscale (on), Color, Plot X1/Y1/X3/Y3 (0.25, 1.00, 9.50, 8.25), Plot File `nmrDraw.ps`, Font Helvetica, Plot Command `echo`, Plot Title (file name); Execute, Done. Not run.
+- **Select File (`S`):** a file chooser titled with the current folder.
+- **Write (`w`):** opened no window in this test (with no 1D shown). Not explored further.
+- **Macro Edit (`m`):** buttons Save, Execute, Kill, Clear, Done; Command Prefix `nmrTerm -e csh`; **Macro Name `nmrproc.com`** (loaded and shown); Wait Yes/No; Help. On the left, insert menus from `$NMRTXT/proc.tab` (from files): Macro Header, Script Headers (C-Shell, NMRWish, NMRWish no graphics), Bruker/Varian/Other Conversions, 2D/3D(/4D) Input/Output (Read/Write FID, FT1, FT2, X, Y, Z, A), Process 2D (XY/XZ planes of 3D, XY/XZ/XA planes of 4D, Basic 2D, 2D with 1D MEM, 2D MEM of Extract, DQCOSY, 2DNOE), Process 3D (HN Detected, HN In-Place, HN with LP, Parallel, LP Parallel, with 2D MEM), Process 4D (HCCH, Convert/FT), Transforms (Null, FT, Bruker FT, Inverse, Real, Hilbert, Phase Correction, Modulus, Transpose, Z-Transpose, Extract, Zero Fill, LP, MEM, Reverse, gradient shuffles), Windows (Sinusoid, Exponential, Gaussian, Trapezoid, Triangle), Corrections (SOL, POLY solvent, DC, Linear/Polynomial/Median Baseline, Smooth), Shifting (Freq, Circular, Right, Left, Time-Domain), Other (Execute Macro, Set/Add/Multiply Constant, Zero Diagonal, Mirror Image, Derivative, Integral, Shuffle, Sign Changes, Co-Addition, Data Mixing, Save as 1D, shuffles). Each entry inserts a template from a file in `$NMRTXT` and has a `?` help file.
+- **NMRPipe Command (`N`):** a Command field, a Functions menu, Execute, Done. Functions insert (texts from the binary): Solvent Filter SOL → `SOL`, Solvent Filter POLY → `POLY -time`, Cosine Bell → `SP -off 0.5 -end 1.0 -pow 1`, Zero Fill → `ZF -auto`, Fourier Transform → `FT -auto`, Extract Left → `EXT -left -sw`, Linear Prediction → `LP -fb`, Phase Correction → `PS -p0 0.0 -p1 0.0`, Hilbert Transform → `HT`, Baseline Correction → `POLY -auto -ord 1`. Execute on a slice was not checked.
+- **Peak Detection (`K`):** Peak Table `test.tab` (…), Labels `INDEX` with a Variables menu and Reset; Read, Save, Clear, Edit, Draw, UnDraw; "Current settings require 3.5 Mb of memory."; Dimensions 2; Settings…, Detect, Done. **Detect** ran the built-in ROI detector ("PkROI") and wrote `test.tab` (86 peaks, GDB columns `INDEX X_AXIS Y_AXIS DX DY X_PPM Y_PPM X_HZ Y_HZ XW YW XW_HZ YW_HZ X1 X3 Y1 Y3 HEIGHT DHEIGHT VOL PCHI2 TYPE ASS CLUSTID MEMCNT`, REMARK lines with the settings).
+- **Peak Detection Settings:** Filter Command (None), Other Flags (None), Noise (381162, the estimate), Chi2 Threshold 0.0001, High/Low (±1.681e+07, ± First), Contour 1; DDX/DDY/DDZ/DDA and IDX/IDY/IDZ/IDA = 1; IncX…IncA = 0 (full region); Local Noise X/Y/Z/A (off); Sinc Detect (on), Reject Noise Peaks (off); X/Y/Z/A Adj 1.20/1.80/1.80/1.80, Tol 2.00 each, LW 15.00/0.00/5.00/5.00; Save Script, Done.
+
+## 6. Actions
+
+- **Estimate Noise (`T`):** sets First to 6 × the noise estimate (1.681e+07 → 2.28697e+06 on `test.ft2`, noise 381162). No window opens.
+- **Auto-Process 1D (`p`):** with a FID row shown (`h`), replaces the yellow trace with the processed row, drawn on the same point axis. It pipes the slice through `$NMRTXT/proc1d.com axisName quadMode domain` (or a local `proc1d.com`, or `-proc`), which for a time-domain HN axis runs `SOL | SP -off 0.5 -end 0.98 -pow 2 -c 0.5 | ZF -auto | FT -auto | PS -hdr | EXT -x1 11ppm -xn 5.5ppm -sw`; for other time-domain axes `SP … -c 1.0 | ZF -auto | FT -auto | PS -hdr`; for frequency-domain data the inverse (`HT -auto | PS -inv -hdr | FT -inv | ZF -inv | APOD -inv -hdr`). The log printed `EXT 1 HN`.
+- **Extract 2D HZ (`H`) on a 3D series:** writes the X–Z plane at the current Y to **`ext.dat` in the working folder** (`64x8`, real) and opens it ("2D File: ./ext.dat (64x1)(8x1)"). VZ/HA/VA/ZA are the same for other axis pairs (not run).
+- **Peak Detect:** see §5.
+
+## 6a. Phasing workflows (observed)
+
+The user pointed out the two ways nmrDraw is used for phasing; both were then run on the hidden display with `nmrDraw -process -fid test.fid -in …`.
+
+**Before FT: one FID row through Auto-Process 1D**
+
+1. Open the FID (`-in test.fid`). Press `h` (Horizontal 1D) and **left-click a row** of the interferogram: the Y field shows the row (Y = 17) and the raw FID row is drawn in yellow.
+2. Press `p` (Auto-Process 1D). The row is replaced by its spectrum from `proc1d.com` (for HN: SOL, SP, ZF, FT, `PS -hdr`, EXT 11–5.5 ppm), still drawn on the plot's point axis. It is unphased.
+3. Click **Phasing On**. Set the **pivot** with a left click on the border below the plot (the "Outside: [Phase Pivot]" button): the Pivot field showed 377 (a point of the processed row), and arrows mark the pivot at the top and bottom of the plot.
+4. Change P0/P1 with the sliders or fields. The trace re-phases at once, and **the panel's X-axis P0 follows** (row P0 −98 → panel X P0 −98.0). Update Script then writes it into `nmr_ft.com`.
+5. Picking another row (left click) shows that row's raw FID; `p` again processes it, and it comes out **with the same P0/P1 and pivot**, so a phase can be checked on several increments.
+
+**After FT: horizontal and vertical slices of the spectrum**
+
+- On the processed 2D (`-in test.ft2`, real data written with `-di`), `h` + click takes a row and `v` + click takes a column. A column is drawn vertically at the right of the plot ("Vertical 1D Plots" is on by default).
+- The label at the end of the phasing row names the axis being phased: `H-Axis: HN` for a row, **`V-Axis: 15N`** for a column.
+- Phase changes go to **that axis's panel P0/P1**: a column at X = 281 with row P0 = 900 set the panel's **Y-axis** P0 to 900.0 (the peaks flipped, 900 ≡ 180°). A row on the same data set X P0 to header P0 + row P0 (−98 + 300 = 202, §0.1 of the spec).
+- The imaginary part is missing in this file (`-di`), yet phasing worked, so nmrDraw rebuilds it for the slice (the wrapper runs with `-nozfht`, so without the temporary zero fill).
+
+**Several slices at once: Append 1D (`a`)**
+
+- `a` keeps the current slice on screen in **green** (the "X-Axis 1D" / "Y-Axis 1D" colour) and the next row or column picked becomes the active **yellow** slice. Worked for FID rows after Auto-Process 1D and for spectrum columns.
+- All shown slices share one P0/P1 and pivot: after a change, the green and yellow slices were both re-phased (FID rows at P0 −98 → −88; columns at P0 45).
+- **Quirk:** right after an append, P0/P1 changes re-phased neither slice until **Phasing was switched Off and On again**; from then on both followed every change. Seen in both workflows.
+
+## 7. Related NMRPipe files (from files, not nmrDraw features)
+
+- `$NMRTXT/aph.M`, `aph1D.M`, `autoP0.M`, `aph1DRMS.M`, `aphP1_1D.M`, … are nmrPipe `MAC` macros for per-slice auto-phase (P0 grid search maximising sum or minimum). They are used by `ezProc1D.tcl`, `autoProc.tcl` and other Tcl tools, **not by nmrDraw**.
+
+## 8. Not checked
+
+1D Location and 2D Location output, P1 with a pivot on a vertical slice, `#` Delete 1D with appended slices, 1D/2D Toggle, Axis Toggle, Dot Plot, Draw All Planes, Write with a 1D shown, Close Pipe, Shell Command, Calibrate Apply/Save, Hard Copy Execute, Peak Edit, Read Only, Previous Data, Raise Panel, mouse buttons on the border in 1D modes (scale, offset, pivot), and 4D data.

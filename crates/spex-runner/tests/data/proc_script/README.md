@@ -39,3 +39,16 @@ repository).
 
 `tests/proc_script_fixtures.rs` checks that `emit` writes each script apart
 from comments, and that `parse` followed by `emit` gives it back.
+
+## nmrDraw's own output (for `P1-20` and `P1-23`)
+
+Written on 2026-12-16 by the 64-bit nmrDraw 12.6 (Rev 2026.002.18.29), run
+by hand on a hidden X display (`nmrDraw -process -fid test.fid -rephase
+-in test.fid`) in a copy of the same HSQC directory. spex never runs nmrDraw.
+
+- `hsqc_nmrdraw_auto.com`: the panel's defaults with X P0 set to `Auto` from
+  the P0/P1 preset menu, then **Update Script** (nmrDraw names it
+  `nmr_ft.com`). Executing it gave `xP0 = -98.0`, the value in
+  `hsqc_phased.com`.
+- `hsqc_nmrdraw_procParm.txt`: Settings ▸ **Save Parameters** with the
+  panel's defaults (X P0 still `0.0`).
