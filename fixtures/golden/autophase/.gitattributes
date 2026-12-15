@@ -1,0 +1,5 @@
+# NMRPipe inputs: never convert line endings.
+*.ft1 binary
+*.ft2 binary
+*.csh text eol=lf
+*.tsv text eol=lf

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { type Dsp, loadDsp } from "../src/index";
+import { type AutoPhaseOptions, type Dsp, loadDsp } from "../src/index";
 import cases from "./ps-flags-cases.json";
 import { maxRelativeError, readPipe1D } from "./pipe-file";
 
@@ -81,6 +81,79 @@ describe("phase1d matches NMRPipe HT + PS", () => {
     expect(() => dsp.phase1d(re, new Float32Array(7), 0, 0, undefined, false)).toThrow(/length/);
     expect(() => dsp.phase1d(re, undefined, Number.NaN, 0, undefined, false)).toThrow(/finite/);
     expect(() => dsp.psFlags(0, Infinity)).toThrow(/finite/);
+  });
+});
+
+describe("autophase matches phaseNMR", () => {
+  const autophaseDir = new URL("autophase/", golden);
+  // fixtures/golden/autophase/results.tsv: file, phaseNMR flags, -verb line.
+  // Replayed here: the synthetic lines, every case whose window and
+  // signal-free region are in points (balance needs bdx in ppm: Rust only).
+  const rows = readFileSync(new URL("results.tsv", autophaseDir), "utf8")
+    .trim()
+    .split("\n")
+    .map((l) => l.split("\t") as [string, string, string]);
+  const simple = rows.filter(([file, flags]) => {
+    const t = flags.split(/\s+/);
+    const once = new Set(t.filter((f) => f.startsWith("-"))).size === t.filter((f) => f.startsWith("-")).length;
+    return file.startsWith("syn_") && once && !t.includes("-balance") && !/(ppm|Hz|%)$/.test(flagValue(t, "-window") ?? "");
+  });
+
+  function flagValue(t: string[], flag: string): string | undefined {
+    const i = t.indexOf(flag);
+    return i < 0 ? undefined : t[i + 1];
+  }
+
+  it("covers enough cases", () => {
+    expect(simple.length).toBeGreaterThanOrEqual(60);
+  });
+
+  it("gives phaseNMR's P0 (within one step, modulo 360)", () => {
+    for (const [file, flags, verb] of simple) {
+      const t = flags.split(/\s+/);
+      const v = verb.split(/\s+/);
+      const at = (k: string) => Number(v[v.indexOf(k) + 1]);
+      const ord = Number(flagValue(t, "-ord") ?? -1);
+      const bx1 = flagValue(t, "-bx1");
+      const step = Number(flagValue(t, "-xP0Step") ?? 1);
+      const metric = t.find((f) => ["-sumNeg", "-sum", "-min", "-max", "-rms"].includes(f))!.slice(1);
+      const opts: AutoPhaseOptions = {
+        x1: at("ix1"),
+        xn: at("ixn"),
+        y1: at("iy1"),
+        yn: at("iyn"),
+        p0First: Number(flagValue(t, "-xP0First")),
+        p0Last: Number(flagValue(t, "-xP0Last")),
+        p0Step: step,
+        metric: metric as NonNullable<AutoPhaseOptions["metric"]>,
+        adj180: t.includes("-adj180") ? true : t.includes("-noadj180") ? false : null,
+        baseline:
+          ord < 0
+            ? { kind: "none" }
+            : bx1 !== undefined
+              ? { kind: "region", bx1: Number(bx1), bxn: Number(flagValue(t, "-bxn")) }
+              : { kind: "auto", ord, window: Number(flagValue(t, "-window") ?? 8) },
+      };
+      const { re } = readPipe1D(new URL(file, autophaseDir));
+      const got = dsp.autophase(re, undefined, 1, opts);
+      const d = Math.abs(got.p0 - Number(v[0]));
+      expect(Math.min(d, Math.abs(d - 360)), `${file} ${flags}: ${got.p0} vs ${v[0]}`).toBeLessThanOrEqual(step + 0.005);
+      expect(got.region).toEqual([opts.x1, opts.xn, 1, 1]);
+      expect(got.curveP0.length).toBe(got.curveScore.length);
+    }
+  });
+
+  it("splits a plane into rows and defaults like basicAutoPhase.com", () => {
+    const { re } = readPipe1D(new URL("syn_a.ft1", autophaseDir));
+    const plane = new Float32Array(re.length * 2);
+    plane.set(re);
+    plane.set(re, re.length);
+    const r = dsp.autophase(plane, undefined, 2, {});
+    expect(r.region).toEqual([1, re.length, 1, 2]);
+    expect(r.curveP0.length).toBe(401);
+    expect(r.baseline).toEqual({ kind: "auto", ord: 0, window: 8 });
+    expect(() => dsp.autophase(plane, undefined, 3, {})).toThrow(/rows/);
+    expect(() => dsp.autophase(re, undefined, 1, { p0Step: 0 })).toThrow(/positive/);
   });
 });
 

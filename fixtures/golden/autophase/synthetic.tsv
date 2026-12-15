@@ -1,0 +1,4 @@
+file	ps_p0	notes
+syn_a.ft1	37.0	five positive lines, flat baseline
+syn_b.ft1	-120.0	baseline offset 3 and tilt 8 across the line
+syn_c.ft1	160.0	one negative line

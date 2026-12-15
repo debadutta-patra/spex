@@ -7,7 +7,14 @@
 //! - [`nmr_ft`] / [`nmr_ift`]: `nmrPipe -fn FT` / `FT -inv` on complex data.
 //! - [`hilbert_imag`]: `nmrPipe -fn HT -ps0-0`, with `-zf` when `zero_fill`.
 //! - [`phase_correct`]: `nmrPipe -fn PS -p0 .. -p1 ..` (and `-inv`).
+//! - [`autophase()`]: `phaseNMR`, the P0 search behind `basicAutoPhase.com`
+//!   (parity in `tests/autophase_parity.rs`).
 
+pub mod autophase;
+
+pub use autophase::{
+    AutoPhaseMetric, AutoPhaseOpts, AutoPhaseResult, ComplexRow, TempBaseline, autophase,
+};
 use rustfft::FftPlanner;
 pub use rustfft::num_complex::Complex64;
 
