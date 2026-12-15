@@ -8,7 +8,7 @@ import { type CSSProperties, useState } from "react";
 import { TRIAL_FUNCTIONS, type TrialFunction, type TrialStep } from "../../state/nmrdraw";
 import { useSpexStore } from "../../state/react";
 import { buildTrialScript, dirname, joinPath, scriptInput, trialChainFromScript, type TrialInputQuad } from "./com-script";
-import { drawerStyles } from "./PhasingDrawer";
+import { drawerStyles } from "./drawer-styles";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 
 /** Where trial results are written, next to the `.com` script. */

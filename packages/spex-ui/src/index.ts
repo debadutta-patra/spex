@@ -29,7 +29,7 @@ export {
 } from "./workspaces/nmrdraw/com-script";
 export { comLanguage } from "./workspaces/nmrdraw/com-language";
 export { MacroEditor, type MacroEditorProps } from "./workspaces/nmrdraw/MacroEditor";
-export { PhasingDrawer, type PhasingDrawerProps } from "./workspaces/nmrdraw/PhasingDrawer";
+export { PhasingRow, type PhasingRowProps } from "./workspaces/nmrdraw/PhasingRow";
 export { NmrDrawPane } from "./workspaces/nmrdraw/plane-pane";
 export { LruCache, PLANE_CACHE_SIZE, planeRequest, PlaneStepper } from "./workspaces/nmrdraw/plane-stepper";
 export { psFromPivot, type Slice, SliceOverlay } from "./workspaces/nmrdraw/slice-overlay";

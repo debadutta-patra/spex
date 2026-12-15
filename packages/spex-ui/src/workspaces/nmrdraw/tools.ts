@@ -35,7 +35,7 @@ export interface NmrDrawTools {
   log: JobLog;
   /** The open macro editor, if any. */
   editor: Slot<EditorBridge>;
-  /** The phasing drawer's handler for pivot drags on the plot. */
+  /** The phasing row's handler for pivot drags on the plot. */
   pivotListener: Slot<(ppm: number, settled: boolean) => void>;
   /** Shows a short message in the status bar. */
   flash(text: string): void;

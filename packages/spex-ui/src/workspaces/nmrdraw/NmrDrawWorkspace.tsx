@@ -35,7 +35,7 @@ import { dirname, joinPath } from "./com-script";
 import { ContourPanel } from "./ContourPanel";
 import { JobLog } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
-import { PhasingDrawer } from "./PhasingDrawer";
+import { PhasingRow } from "./PhasingRow";
 import { type MouseMode, PLOT_MARGINS, PlaneController } from "./plane-controller";
 import { clampSelection, PlaneStepper } from "./plane-stepper";
 import { errorText, LatestQueue, type NmrDrawTools, Slot } from "./tools";
@@ -128,7 +128,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
   const jobLog = useMemo(() => new JobLog(), []);
 
   const [status, setStatus] = useState<Status>(initialPath ? { kind: "loading" } : { kind: "idle" });
-  /** The phasing row (P1-15 replaces the drawer shown there). */
+  /** The phasing row ($): mounted on first open, kept while collapsed. */
   const [phaseOpen, setPhaseOpen] = useState(false);
   const [mounted, setMounted] = useState<Record<DockTool, boolean>>({ script: false, trial: false });
   const [openDialog, setOpenDialog] = useState(false);
@@ -593,6 +593,11 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       planeNextA: () => stepPlane(0, 1),
       planePrevA: () => stepPlane(0, -1),
       phaseSettings: () => setPhaseOpen((o) => !o),
+      // The pivot line is dragged on the plot while the row phases a slice.
+      phasePivot: () => {
+        setPhaseOpen(true);
+        flash("Phase pivot: drag the pivot line on the plot");
+      },
       autoProcess1D: () => toggleTool("trial"),
       macroEdit: () => toggleTool("script"),
       cancel: () => controllerRef.current?.cancelDrag(),
@@ -616,7 +621,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       table.quit = () => void provider.quit?.();
     }
     return table;
-  }, [store, provider, reload, stepPlane, toggleTool, executeScript, onConvert, setMouseMode]);
+  }, [store, provider, reload, stepPlane, toggleTool, executeScript, onConvert, setMouseMode, flash]);
 
   /** Runs a command; one without a handler reports that it is not available yet. */
   const dispatch = useCallback(
@@ -684,6 +689,8 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         return drawMode === "both";
       case "toggleAspectLock":
         return aspectLock;
+      case "phaseSettings":
+        return phaseOpen;
       case "mouseZoom2D":
         return mode === "zoom";
       case "mouseLocation2D":
@@ -737,11 +744,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         <ContourPanel store={store} controller={getController} layout="row" colorsOpen={colorsOpen} onColorsOpenChange={setColorsOpen} />
       </CommandRow>
 
-      {phaseOpen && (
-        <section aria-label="Phasing row" data-testid="spex-phasing-row" style={styles.phasingRow}>
-          <PhasingDrawer tools={tools} onClose={() => setPhaseOpen(false)} />
-        </section>
-      )}
+      <PhasingRow tools={tools} open={phaseOpen} onClose={() => setPhaseOpen(false)} />
 
       <div style={styles.middle}>
         <LeftPanel layout={layout.leftPanel} setLayout={actions.setLayout} />
@@ -830,7 +833,6 @@ const styles = {
     color: color.text,
     fontFamily: font.ui,
   },
-  phasingRow: { display: "flex", flexShrink: 0, padding: space.sm, borderBottom: `1px solid ${color.border}` },
   // The plot keeps at least 240px: a tall dock or phasing row makes the page scroll rather than overlap it.
   middle: { display: "flex", flex: "1 0 240px", minHeight: 240 },
   plotArea: { position: "relative", display: "flex", flex: 1, minWidth: 0 },
