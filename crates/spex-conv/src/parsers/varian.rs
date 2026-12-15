@@ -344,6 +344,7 @@ impl VarianDataset {
             aq2d: Aq2D::Complex,
             options: VendorOptions::Varian(VarianOptions { aq_order }),
             nus: None,
+            scale: None,
             notes,
         })
     }

@@ -100,6 +100,11 @@ export function changedFields(original: ConversionSpec | null, edited: Conversio
 
 export type ConversionMessageLevel = "error" | "warning" | "info";
 
+/** True when the script reads `ser_full`, which spex writes from `ser` + `nuslist`. */
+export function needsNusExpansion(spec: ConversionSpec): boolean {
+  return spec.nus != null && spec.input.replace(/^\.\//, "") === "ser_full";
+}
+
 export interface ConversionMessage {
   level: ConversionMessageLevel;
   text: string;
@@ -114,12 +119,22 @@ export function conversionMessages(spec: ConversionSpec): ConversionMessage[] {
   const out: ConversionMessage[] = [];
   if (spec.nus) {
     const rows = spec.nus.rows.length;
-    out.push({
-      level: "warning",
-      text:
-        `NUS data (${rows} sampled increments): spex converts it unexpanded. ` +
-        "NMRPipe's NUS expansion (conv.tcl) needs nmrWish, a 32-bit tool spex never runs, so expand and reconstruct the data outside spex.",
-    });
+    out.push(
+      needsNusExpansion(spec)
+        ? {
+            level: "info",
+            text:
+              `NUS data (${rows} sampled increments): Write and run first expands ser into ser_full, ` +
+              "with zeros where nothing was sampled, as conv.tcl does with nusExpand.tcl. " +
+              "Reconstruct the spectrum afterwards with NUS processing (SMILE or IST).",
+          }
+        : {
+            level: "warning",
+            text:
+              `NUS data (${rows} sampled increments): spex converts it unexpanded, ` +
+              "because the schedule does not match the indirect dimensions.",
+          },
+    );
   }
   if (spec.vendor === "delta") {
     out.push({

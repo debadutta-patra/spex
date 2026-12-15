@@ -49,6 +49,7 @@ export type TauriCommands = Pick<
   | "spexPatchComPs"
   | "spexInspectConversion"
   | "spexEmitFidCom"
+  | "spexExpandNus"
   | "spexRunJob"
   | "spexCancelJob"
   | "spexListJobs"
@@ -287,6 +288,10 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async emitFidCom(spec: ConversionSpec): Promise<string> {
     return (await (await this.commands()).spexEmitFidCom(spec)).text;
+  }
+
+  async expandNus(dir: string, spec: ConversionSpec): Promise<string> {
+    return (await (await this.commands()).spexExpandNus(dir, spec)).file;
   }
 
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void {

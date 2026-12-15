@@ -45,12 +45,18 @@ describe("conversionMessages", () => {
     expect(conversionMessages(bruker2dSpec())).toEqual([]);
   });
 
-  it("warns that NUS data is converted unexpanded", () => {
-    const msgs = conversionMessages({ ...bruker2dSpec(), nus: { rows: [[0], [3], [5]] } });
+  it("says NUS data is expanded into ser_full before conversion", () => {
+    const msgs = conversionMessages({ ...bruker2dSpec(), input: "./ser_full", nus: { rows: [[0], [3], [5]] } });
     expect(msgs).toHaveLength(1);
+    expect(msgs[0]!.level).toBe("info");
+    expect(msgs[0]!.text).toMatch(/NUS.*3 sampled.*expands ser into ser_full/);
+    expect(canRun(msgs)).toBe(true);
+  });
+
+  it("warns when NUS data is converted unexpanded", () => {
+    const msgs = conversionMessages({ ...bruker2dSpec(), nus: { rows: [[0], [3], [5]] } });
     expect(msgs[0]!.level).toBe("warning");
     expect(msgs[0]!.text).toMatch(/NUS.*3 sampled.*unexpanded/);
-    expect(canRun(msgs)).toBe(true);
   });
 
   it("labels JEOL Delta conversion unverified", () => {

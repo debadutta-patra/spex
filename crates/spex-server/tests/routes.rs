@@ -496,6 +496,49 @@ async fn conversion_inspects_and_emits() {
 }
 
 #[tokio::test]
+async fn conversion_expands_nus_into_ser_full() {
+    let f = Fixture::new("nus");
+    let dir = f.root.join("bruker_2d");
+    // 4 sampled increments of 16: keep 8 FIDs (re, im per sample) of 1 KiB.
+    let ser = std::fs::read(dir.join("ser")).unwrap();
+    std::fs::write(dir.join("ser"), &ser[..8 * 1024]).unwrap();
+    std::fs::write(dir.join("nuslist"), "0\n3\n5\n9\n").unwrap();
+    let (status, spec) = f
+        .json(
+            Method::POST,
+            "/api/v1/conversion/inspect",
+            Some(json!({"dir": "bruker_2d"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{spec}");
+    assert_eq!(spec["input"], "./ser_full");
+    assert_eq!(spec["dims"][1]["n"], 20);
+    let (status, out) = f
+        .json(
+            Method::POST,
+            "/api/v1/conversion/expand-nus",
+            Some(json!({"dir": "bruker_2d", "spec": spec})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out, json!({"file": "ser_full"}));
+    let full = std::fs::read(dir.join("ser_full")).unwrap();
+    assert_eq!(full.len(), 20 * 1024);
+    // Increment 3 (records 6, 7) holds sample 1 (records 2, 3); 1 is zero.
+    assert_eq!(full[6 * 1024..8 * 1024], ser[2 * 1024..4 * 1024]);
+    assert!(full[2 * 1024..4 * 1024].iter().all(|b| *b == 0));
+
+    let (status, _) = f
+        .json(
+            Method::POST,
+            "/api/v1/conversion/expand-nus",
+            Some(json!({"dir": "../..", "spec": spec})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn jobs_report_missing_nmrpipe_and_unknown_ids() {
     let f = Fixture::new("jobs");
     let (status, body) = f

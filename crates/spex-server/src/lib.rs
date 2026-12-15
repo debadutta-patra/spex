@@ -116,6 +116,7 @@ fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
                 .routes(routes!(files::patch_ps))
                 .routes(routes!(files::inspect_conversion))
                 .routes(routes!(files::emit_fid_com))
+                .routes(routes!(files::expand_nus))
                 .routes(routes!(jobs::start_job, jobs::list_jobs))
                 .routes(routes!(jobs::cancel_job))
                 .routes(routes!(jobs::ws)),

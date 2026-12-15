@@ -180,8 +180,32 @@ pub struct ConversionSpec {
     pub aq2d: Aq2D,
     pub options: VendorOptions,
     pub nus: Option<NusSchedule>,
+    /// Intensity scale applied after conversion (`| nmrPipe -fn MULT -c`);
+    /// `None` writes no `MULT` stage.
+    pub scale: Option<f64>,
     /// Human-readable notes about defaults or fallbacks the parser applied.
     pub notes: Vec<String>,
+}
+
+/// How a parser fills in the values `conv.tcl` derives rather than reads.
+/// The default matches `conv.tcl`'s own default mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConvOptions {
+    /// `conv.tcl -topspin`: carriers from `O1/BF1` of each dimension instead
+    /// of the water shift at the sample temperature (`-nouseH2O`).
+    pub topspin: bool,
+    /// Scale intensities by `1000 * 2^NC / NS` (Bruker), as `conv.tcl` does
+    /// unless given `-noscale`.
+    pub scale: bool,
+}
+
+impl Default for ConvOptions {
+    fn default() -> Self {
+        ConvOptions {
+            topspin: false,
+            scale: true,
+        }
+    }
 }
 
 impl ConversionSpec {

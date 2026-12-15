@@ -27,9 +27,14 @@ pub fn emit_fid_com(spec: &ConversionSpec) -> String {
     let mut out = String::from("#!/bin/csh\n\n");
 
     if let Some(nus) = &spec.nus {
+        let how = if spec.input.ends_with("ser_full") {
+            "spex expands ./ser into ./ser_full (zeros where not sampled) before this script runs"
+        } else {
+            "data is converted unexpanded"
+        };
         let _ = writeln!(
             out,
-            "# NUS: {} sampled increments over {} indirect dimension(s); data is converted unexpanded.\n",
+            "# NUS: {} sampled increments over {} indirect dimension(s); {how}.\n",
             nus.sample_count(),
             nus.dim_count()
         );
@@ -97,14 +102,40 @@ pub fn emit_fid_com(spec: &ConversionSpec) -> String {
     }
     row(&mut out, &last);
 
-    let _ = writeln!(out, "  -out {} -ov\n", spec.output);
+    if let Some(scale) = spec.scale {
+        let _ = writeln!(out, "| nmrPipe -fn MULT -c {} \\", c_exp(scale));
+    }
+    // As conv.tcl: 3D output goes through pipe2xyz once a pipeline stage
+    // follows the converter, 4D output always does.
+    if dims.len() == 4 || (dims.len() == 3 && spec.scale.is_some()) {
+        let _ = writeln!(out, "| pipe2xyz -x -out {} -ov\n", spec.output);
+    } else {
+        let _ = writeln!(out, "  -out {} -ov\n", spec.output);
+    }
     out
+}
+
+/// C `printf("%.5e")`: five decimals and a signed two-digit exponent.
+fn c_exp(v: f64) -> String {
+    let s = format!("{v:.5e}");
+    let (mantissa, exp) = s.split_once('e').unwrap_or((&s, "0"));
+    let exp: i32 = exp.parse().unwrap_or(0);
+    let sign = if exp < 0 { '-' } else { '+' };
+    format!("{mantissa}e{sign}{:02}", exp.abs())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::*;
+
+    #[test]
+    fn c_exp_matches_printf() {
+        assert_eq!(c_exp(1000.0 / 1024.0), "9.76562e-01");
+        assert_eq!(c_exp(1000.0 * 2f64.powi(-13) / 48.0), "2.54313e-03");
+        assert_eq!(c_exp(15.625), "1.56250e+01");
+        assert_eq!(c_exp(1000.0), "1.00000e+03");
+    }
 
     #[test]
     fn cells_are_21_wide() {
@@ -132,6 +163,7 @@ mod tests {
                 digital_filter: true,
             }),
             nus: None,
+            scale: None,
             notes: vec![],
         };
         assert_eq!(emit_fid_com(&spec), emit_fid_com(&spec.clone()));

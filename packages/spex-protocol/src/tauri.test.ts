@@ -62,6 +62,7 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
     spexPatchComPs: () => ({ text: "z", diff: [], stagesPatched: 1 }),
     spexInspectConversion: () => ({ dims: [{ n: 2, t: 1, mode: "DQD", swHz: 1, obsMhz: 2, carPpm: 3, label: "H" }] }),
     spexEmitFidCom: () => ({ text: "fid" }),
+    spexExpandNus: () => ({ file: "ser_full" }),
     spexRunJob: () => JOB,
     spexCancelJob: () => ({ ...JOB, state: "cancelled" }),
     spexListJobs: () => [JOB],
@@ -155,6 +156,7 @@ describe("TauriDataProvider", () => {
     const spec = await p.inspectConversionDir("bruker");
     expect(spec.dims[0]!.carPpm).toBe(3);
     await expect(p.emitFidCom(spec)).resolves.toBe("fid");
+    await expect(p.expandNus("nus", spec)).resolves.toBe("ser_full");
     await expect(p.listJobs()).resolves.toEqual([JOB]);
     await expect(p.pickPath({ directory: true })).resolves.toBe("/picked");
     expect(calls.map(([name]) => name)).toEqual([
@@ -166,11 +168,13 @@ describe("TauriDataProvider", () => {
       "spexPatchComPs",
       "spexInspectConversion",
       "spexEmitFidCom",
+      "spexExpandNus",
       "spexListJobs",
       "spexPickPath",
     ]);
     expect(calls[4]![1]).toEqual(["x.com", "text"]);
-    expect(calls[9]![1]).toEqual([true]);
+    expect(calls[8]![1]).toEqual(["nus", spec]);
+    expect(calls[10]![1]).toEqual([true]);
   });
 
   it("runs a job, delivering events emitted before the command returned", async () => {

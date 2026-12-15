@@ -102,6 +102,11 @@ export interface SpectrumDataProvider {
   inspectConversionDir(dir: string): Promise<ConversionSpec>;
   /** The `fid.com` text for a spec. */
   emitFidCom(spec: ConversionSpec): Promise<string>;
+  /**
+   * Expands Bruker NUS data in `dir` (`ser` + `nuslist`) into `ser_full`, the
+   * file a NUS spec's `fid.com` reads. Resolves to the file name written.
+   */
+  expandNus(dir: string, spec: ConversionSpec): Promise<string>;
   /** Calls `onChange` for every replaced file; returns an unsubscribe function. */
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void;
   /** Native "Open…" dialog (desktop only); null when cancelled. */

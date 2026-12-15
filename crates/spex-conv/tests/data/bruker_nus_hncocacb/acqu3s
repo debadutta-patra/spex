@@ -1,0 +1,24 @@
+##TITLE= Parameter file, TopSpin 4.1.1
+##JCAMPDX= 5.0
+##DATATYPE= Parameter Values
+##NPOINTS= 2	$$ modification sequence number
+##ORIGIN= Bruker BioSpin GmbH
+##OWNER= mvdlab
+$$ 2022-02-05 18:06:32.261 +0530  mvdlab@CZC8137NR1
+$$ /opt/nmrdata/DRB2/DRB2D1D2/52/acqu3s
+$$ process /opt/topspin4.1.1/prog/mod/acqdataserver
+##$ACQT0= 0
+##$BF1= 150.935497052
+##$FnILOOP= 1
+##$FnMODE= 5
+##$NUC1= <13C>
+##$NusJSP= 0
+##$NusT2= 1
+##$NusTD= 220
+##$O1= 6490.226373236
+##$ProjAngle= 0
+##$SFO1= 150.941987278373
+##$SW= 64.9993803305116
+##$SW_h= 9811.24879470886
+##$TD= 1
+##END=

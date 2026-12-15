@@ -43,6 +43,8 @@ export const commands = {
 	spexInspectConversion: (dir: string, options?: InvokeOptions) => __TAURI_INVOKE<ConversionSpec_Serialize>("spex_inspect_conversion", { dir }, options),
 	/** Renders `fid.com` for a conversion spec. */
 	spexEmitFidCom: (spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<FidComText>("spex_emit_fid_com", { spec }, options),
+	/** Expands a Bruker NUS `ser` into `ser_full` before its `fid.com` runs. */
+	spexExpandNus: (dir: string, spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ExpandedNus>("spex_expand_nus", { dir, spec }, options),
 	/** Starts a `.com` job; progress arrives as `spexJobEvent` events. */
 	spexRunJob: (req: JobRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobInfo_Serialize>("spex_run_job", { req }, options),
 	/** Cancels a running job. */
@@ -208,8 +210,13 @@ export type ConversionSpec_Deserialize = {
 	dims: ConversionDim[],
 	aq2d: ConversionAq2D,
 	options: ConversionOptions_Deserialize,
-	/**  NUS schedule; NUS data is converted unexpanded. */
+	/**
+	 *  NUS schedule. Bruker NUS data is expanded into `ser_full` (see
+	 *  [`expand_nus`]) and converted with the full sizes.
+	 */
 	nus?: NusSchedule | null,
+	/**  Intensity scale (`| nmrPipe -fn MULT -c`); `null` writes no stage. */
+	scale?: number | null,
 	/**  Notes about defaults or fallbacks the parser applied. */
 	notes: string[],
 };
@@ -225,8 +232,13 @@ export type ConversionSpec_Serialize = {
 	dims: ConversionDim[],
 	aq2d: ConversionAq2D,
 	options: ConversionOptions_Serialize,
-	/**  NUS schedule; NUS data is converted unexpanded. */
+	/**
+	 *  NUS schedule. Bruker NUS data is expanded into `ser_full` (see
+	 *  [`expand_nus`]) and converted with the full sizes.
+	 */
 	nus: NusSchedule | null,
+	/**  Intensity scale (`| nmrPipe -fn MULT -c`); `null` writes no stage. */
+	scale: number | null,
 	/**  Notes about defaults or fallbacks the parser applied. */
 	notes: string[],
 };
@@ -257,6 +269,12 @@ export type DigitalFilter = {
 	decim: string,
 	dspfvs: string,
 	grpdly: string,
+};
+
+/**  Result of a NUS expansion. */
+export type ExpandedNus = {
+	/**  The file written, relative to the directory (`ser_full`). */
+	file: string,
 };
 
 /**  A rendered `fid.com`. */

@@ -1,4 +1,4 @@
-# Phase 1 Follow-ups (`P1-09`–`P1-11`)
+# Phase 1 Follow-ups (`P1-09`–`P1-12`)
 
 Wave B (`P1-07b`, `P1-07c`) is merged on `main` and every gate passes. Its sessions found problems outside their tickets. This spec turns them into tickets. Read `AGENTS.md`, `docs/architecture/SYSTEM_ARCHITECTURE.md`, `docs/reference/NMRPIPE_FORMAT_SPEC.md` and `P1_COMPLETION.md` §2 (standing rules and gates) first. Those gates apply to every ticket here.
 
@@ -42,6 +42,20 @@ When X is real and Y is complex, NMRPipe writes **complex Y points** to `FDSPECN
 
 `spex-conv` maps `FnMODE=6` to `Echo-AntiEcho`. That matches `conv.tcl` for the 2D references in `crates/spex-conv/tests/data/bruker_2d*_ref`. An earlier session reported a mismatch for 3D. Nothing in the repository records the details, and there is no 3D Bruker fixture to reproduce it with.
 
+**Resolved: there is no mismatch.** On a real TopSpin 2.1 HNCO (`drb2d1`, `FnMODE=6` in 15N) spex writes the same `-yMODE Echo-AntiEcho` as NMRPipe's `bruker` GUI, and every other flag matches once F6 is fixed (`bruker_drb2d1_hnco` in `conv_reference.rs`).
+
+### F6. Carriers and scaling followed `conv.tcl -topspin -noscale`, not its default
+
+`spex-conv` took every carrier from `O1/BF1` and wrote no intensity scaling. NMRPipe's `bruker` GUI, in its default mode, references the 1H carrier to water at the sample temperature (`5.011718 - 0.009552·(TE - 273)` ppm), derives the indirect carriers from it by frequency ratio, and appends `| nmrPipe -fn MULT -c 1000·2^NC/NS`. On the `drb2d1` protein data the 13C carriers differed by 2.667 ppm, the usual TMS/DSS offset.
+
+**Resolved by `P1-12`.**
+
+### F7. NUS data was converted unexpanded
+
+`conv.tcl` expands Bruker NUS data with `nusExpand.tcl`, an `nmrWish` script spex never runs, so spex converted the sampled `ser` with wrong sizes (`-yN 3696 -zN 1` for a 924-sample 3D).
+
+**Resolved by `P1-12`:** spex expands the data natively.
+
 ### F5. e2e NMRPipe runs fail confusingly without `SPEX_NMRBASE`
 
 The NMRPipe-only Playwright tests are gated on `SPEX_NMRPIPE=1` alone. If `SPEX_NMRBASE` is not set, the servers start without NMRPipe and the tests fail inside the run step, not with a clear message.
@@ -81,6 +95,8 @@ The NMRPipe-only Playwright tests are gated on `SPEX_NMRPIPE=1` alone. If `SPEX_
 
 ### `P1-11`: Bruker 3D `FnMODE=6` (F4)
 
+**Done with `P1-12`:** the `drb2d1` HNCO is the 3D reference (`bruker_drb2d1_hnco`), and its NMRPipe-gated conversion reads back with the expected sizes. The original plan follows.
+
 * **Blocked on a human step:** a real 3D Bruker dataset with `FnMODE=6` in an indirect dimension (an HNCO or HSQC-NOESY-HSQC is fine; truncate the `ser` to a few planes), plus the `fid.com` that NMRPipe's `bruker` / `conv.tcl` GUI writes for it. That GUI needs `nmrWish`, so generate the script once, on a machine where NMRPipe's own GUI runs, outside spex. spex itself never calls it (invariant 1).
 * **Checked and not suitable:** the NMRPipe demo sets `gb3` (2D, `FnMODE=5`) and `cbcaconh` (3D, XWIN-NMR, no `FnMODE`, parameter files describe a pseudo-2D). Both are now conversion fixtures (`bruker_2d_gb3`, `bruker_3d_cbcaconh`), but neither covers `FnMODE=6` in 3D.
 * **Targets:** `crates/spex-conv` (Bruker parser and emitter), `crates/spex-conv/tests/data/bruker_3d_ref/`.
@@ -89,6 +105,15 @@ The NMRPipe-only Playwright tests are gated on `SPEX_NMRPIPE=1` alone. If `SPEX_
   - Find where spex's emitted script differs. Decide which is correct by converting both with `bruk2pipe` (`SPEX_NMRPIPE=1`), processing with a standard 3D script, and checking that the peaks land at the same ppm in every dimension.
   - Fix the emitter, or document why `conv.tcl` is wrong, in the test and in `P1_COMPLETION.md` §6.
 * **Gate:** §2 gates. `conv_reference.rs` matches the 3D reference (or the documented exception), and the `SPEX_NMRPIPE=1` conversion of the fixture reads in spex with the expected sizes.
+
+### `P1-12`: `conv.tcl` default carriers, scaling and native NUS expansion (F6, F7)
+
+**Done.**
+
+* **Carriers:** in the default mode the direct 1H carrier is the water shift at `TE` (273 K when absent), and each indirect carrier is `(1e6·SFO − (SFOx·1e6 − SFOx·CARx)·Ξ/Ξx) / SFO`. Indirect dimensions with `FnMODE = 0` keep `O1/BF1`. `ConvOptions { topspin: true, .. }` restores `O1/BF1` everywhere.
+* **Scaling:** `ConversionSpec.scale` is `1000·2^NC/NS` (written `%.5e`), or none when it is 1 or `ConvOptions.scale` is off. A 3D script then writes through `pipe2xyz -x`, and a 4D script always does, as `conv.tcl` does.
+* **NUS:** `spex_conv::nus::expand_bruker` writes `ser_full` (staged, then renamed): zeros where not sampled, repeated increments averaged. Sizes come from `NusTD`, or from the schedule when `NusTD` is missing. The script reads `./ser_full`, and the UI's "Write and run" calls the new `expandNus` (`POST /conversion/expand-nus`, Tauri `spex_expand_nus`) before running it. On the real 3D NUS data the output equals `nusExpand.tcl`'s byte for byte. spex does not write `nusExpand.tcl`'s `mask/` planes, which only `nmrDraw` uses.
+* **References:** the `drb2d1` HSQC, HNCO, HNCACB, HN(CO)CACB and HN(CA)CO scripts, and the gb3 demo script, match the GUI's output exactly apart from its trailing `nmrDraw` comment and `sleep`. The NUS HN(CO)CACB script matches apart from the two `nusExpand.tcl` steps.
 
 ### Small fix on `main` (F5)
 
@@ -104,6 +129,7 @@ The NMRPipe-only Playwright tests are gated on `SPEX_NMRPIPE=1` alone. If `SPEX_
 | 2 | `P1-09` | `crates/spex-core`, format spec | its own session |
 | 2 | `P1-11` | `crates/spex-conv` | its own session, once the human step is done |
 | 3 | `P1-10` | `spex-ui/src/workspaces/nmrdraw/`, trial chain | after `P1-09` merges |
+| 4 | `P1-12` (closes `P1-11`) | `crates/spex-conv`, conversion service, routes and UI run step | here, on `main` |
 
 `P1-09` and `P1-11` touch different crates and can run in parallel. `P1-10` needs `P1-09`'s reader.
 

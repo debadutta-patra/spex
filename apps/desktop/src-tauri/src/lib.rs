@@ -13,7 +13,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use specta_typescript::Typescript;
 use spex_core::wire::{PlaneFrameHeader, StripFrameHeader, encode_plane_frame, encode_strip_batch};
-use spex_service::conversion::{self, ConversionSpec, FidComText};
+use spex_service::conversion::{self, ConversionSpec, ExpandedNus, FidComText};
 use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
 use spex_service::{
     FileUpdated, HealthResponse, JobInfo, JobRequest, JobUpdate, NmrPipeConfig, PlaneData,
@@ -259,6 +259,12 @@ async fn spex_inspect_conversion(dir: String) -> Result<ConversionSpec, String> 
     blocking(move || conversion::inspect(&data_root().join(dir)).map_err(err)).await
 }
 
+/// Expands a Bruker NUS `ser` into `ser_full` before its `fid.com` runs.
+#[tauri::command]
+async fn spex_expand_nus(dir: String, spec: ConversionSpec) -> Result<ExpandedNus, String> {
+    blocking(move || conversion::expand_nus(&data_root().join(dir), &spec).map_err(err)).await
+}
+
 /// Renders `fid.com` for a conversion spec.
 #[tauri::command]
 fn spex_emit_fid_com(spec: ConversionSpec) -> Result<FidComText, String> {
@@ -321,6 +327,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_patch_com_ps,
             spex_inspect_conversion,
             spex_emit_fid_com,
+            spex_expand_nus,
             spex_run_job,
             spex_cancel_job,
             spex_list_jobs,

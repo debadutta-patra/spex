@@ -1,10 +1,15 @@
 // "Write and run": render fid.com, write it next to the data (the backend
-// stages and renames), run it as a job, and report the converted file.
+// stages and renames), expand NUS data into ser_full when the script reads it
+// (conv.tcl does that with nusExpand.tcl), run the script as a job, and report
+// the converted file.
 // Transport-neutral: everything goes through the SpectrumDataProvider.
 
 import type { ConversionSpec, JobEvent, JobHandle, SpectrumDataProvider } from "@spex/protocol";
 
 import { joinPath } from "./paths";
+import { needsNusExpansion } from "./spec-edit";
+
+export { needsNusExpansion };
 
 export interface ConversionRunPaths {
   /** Where the script is written: `dir/scriptName`. */
@@ -55,6 +60,9 @@ export async function writeAndRun(
   try {
     scriptText = await provider.emitFidCom(spec);
     scriptText = (await provider.writeComScript(scriptPath, scriptText)).text;
+    if (needsNusExpansion(spec)) {
+      await provider.expandNus(dir, spec);
+    }
     const handle = await provider.runJob({ scriptPath }, (ev) => onEvent?.(ev));
     onStarted?.(handle);
     const last = await handle.done;

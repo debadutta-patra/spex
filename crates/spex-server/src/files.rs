@@ -4,7 +4,9 @@ use axum::Json;
 use axum::extract::{Query, State};
 use serde::Deserialize;
 use spex_service::WriteComRequest;
-use spex_service::conversion::{self, ConversionSpec, FidComText, InspectConversionRequest};
+use spex_service::conversion::{
+    self, ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, InspectConversionRequest,
+};
 use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
 use utoipa::IntoParams;
 
@@ -150,6 +152,29 @@ pub async fn inspect_conversion(
 ) -> Result<Json<ConversionSpec>, ApiError> {
     let dir = state.sandbox.resolve(&req.dir)?;
     Ok(Json(blocking(move || conversion::inspect(&dir)).await?))
+}
+
+/// Expand a Bruker NUS `ser` into `ser_full` before its `fid.com` runs.
+#[utoipa::path(
+    post,
+    path = "/conversion/expand-nus",
+    tag = "conversion",
+    request_body = ExpandNusRequest,
+    responses(
+        (status = 200, description = "The expanded file", body = ExpandedNus),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "ser not found", body = ErrorResponse),
+        (status = 422, description = "Not expandable NUS data", body = ErrorResponse),
+    )
+)]
+pub async fn expand_nus(
+    State(state): State<AppState>,
+    Json(req): Json<ExpandNusRequest>,
+) -> Result<Json<ExpandedNus>, ApiError> {
+    let dir = state.sandbox.resolve(&req.dir)?;
+    Ok(Json(
+        blocking(move || conversion::expand_nus(&dir, &req.spec)).await?,
+    ))
 }
 
 /// Render `fid.com` for an (edited) spec.

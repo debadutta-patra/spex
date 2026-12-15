@@ -146,10 +146,33 @@ pub struct ConversionSpec {
     pub dims: Vec<ConversionDim>,
     pub aq2d: ConversionAq2D,
     pub options: ConversionOptions,
-    /// NUS schedule; NUS data is converted unexpanded.
+    /// NUS schedule. Bruker NUS data is expanded into `ser_full` (see
+    /// [`expand_nus`]) and converted with the full sizes.
     pub nus: Option<NusSchedule>,
+    /// Intensity scale (`| nmrPipe -fn MULT -c`); `null` writes no stage.
+    pub scale: Option<f64>,
     /// Notes about defaults or fallbacks the parser applied.
     pub notes: Vec<String>,
+}
+
+/// Body of `POST /conversion/expand-nus`.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ExpandNusRequest {
+    /// Spectrometer directory holding `ser` and `nuslist`.
+    pub dir: String,
+    /// The spec the script is rendered from (its `nus` and sizes).
+    pub spec: ConversionSpec,
+}
+
+/// Result of a NUS expansion.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ExpandedNus {
+    /// The file written, relative to the directory (`ser_full`).
+    pub file: String,
 }
 
 /// Body of `POST /conversion/inspect`.
@@ -244,6 +267,7 @@ impl From<conv::ConversionSpec> for ConversionSpec {
                 }),
             },
             nus: s.nus.map(|n| NusSchedule { rows: n.rows }),
+            scale: s.scale,
             notes: s.notes,
         }
     }
@@ -287,6 +311,7 @@ impl From<ConversionSpec> for conv::ConversionSpec {
                 }),
             },
             nus: s.nus.map(|n| conv::NusSchedule { rows: n.rows }),
+            scale: s.scale,
             notes: s.notes,
         }
     }
@@ -295,6 +320,19 @@ impl From<ConversionSpec> for conv::ConversionSpec {
 /// Parses a spectrometer directory (or `.jdf` file). Blocking.
 pub fn inspect(dir: &Path) -> Result<ConversionSpec, ServiceError> {
     Ok(spex_conv::spec_from_path(dir)?.into())
+}
+
+/// Expands a Bruker NUS `ser` into `ser_full` next to it, the step `conv.tcl`
+/// runs with `nusExpand.tcl` (an `nmrWish` script spex never calls).
+/// Run it before the `fid.com` that reads `./ser_full`. Blocking.
+pub fn expand_nus(dir: &Path, spec: &ConversionSpec) -> Result<ExpandedNus, ServiceError> {
+    let path = spex_conv::nus::expand_bruker(dir, &spec.clone().into())?;
+    Ok(ExpandedNus {
+        file: path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    })
 }
 
 /// Renders `fid.com` for an (edited) spec.

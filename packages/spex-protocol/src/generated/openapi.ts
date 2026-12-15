@@ -20,6 +20,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conversion/expand-nus": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Expand a Bruker NUS `ser` into `ser_full` before its `fid.com` runs. */
+        post: operations["expand_nus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/conversion/inspect": {
         parameters: {
             query?: never;
@@ -378,6 +395,11 @@ export interface components {
             aq2d: components["schemas"]["ConversionAq2D"];
             options: components["schemas"]["ConversionOptions"];
             nus?: components["schemas"]["NusSchedule"] | null;
+            /**
+             * Format: double
+             * @description Intensity scale (`| nmrPipe -fn MULT -c`); `null` writes no stage.
+             */
+            scale?: number | null;
             /** @description Notes about defaults or fallbacks the parser applied. */
             notes: string[];
         };
@@ -413,6 +435,18 @@ export interface components {
         /** @description JSON error body. */
         ErrorResponse: {
             error: string;
+        };
+        /** @description Body of `POST /conversion/expand-nus`. */
+        ExpandNusRequest: {
+            /** @description Spectrometer directory holding `ser` and `nuslist`. */
+            dir: string;
+            /** @description The spec the script is rendered from (its `nus` and sizes). */
+            spec: components["schemas"]["ConversionSpec"];
+        };
+        /** @description Result of a NUS expansion. */
+        ExpandedNus: {
+            /** @description The file written, relative to the directory (`ser_full`). */
+            file: string;
         };
         /** @description A rendered `fid.com`. */
         FidComText: {
@@ -729,6 +763,57 @@ export interface operations {
             };
             /** @description Inconsistent spec */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    expand_nus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExpandNusRequest"];
+            };
+        };
+        responses: {
+            /** @description The expanded file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpandedNus"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description ser not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not expandable NUS data */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

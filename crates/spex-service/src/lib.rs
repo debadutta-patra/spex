@@ -24,7 +24,9 @@ use spex_core::CoreError;
 use tokio::sync::broadcast;
 
 pub use config::NmrPipeConfig;
-pub use conversion::{ConversionSpec, FidComText, InspectConversionRequest};
+pub use conversion::{
+    ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, InspectConversionRequest,
+};
 pub use events::{FileUpdated, JobEvent, JobUpdate, LogStream, ServiceEvent};
 pub use files::{
     ComScriptDoc, DiffLine, GdbCell, GdbTableDoc, PatchPsRequest, PatchPsResponse, PsStage,

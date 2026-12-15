@@ -51,6 +51,67 @@
         }
       }
     },
+    "/api/v1/conversion/expand-nus": {
+      "post": {
+        "tags": [
+          "conversion"
+        ],
+        "summary": "Expand a Bruker NUS `ser` into `ser_full` before its `fid.com` runs.",
+        "operationId": "expand_nus",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpandNusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The expanded file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpandedNus"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "ser not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not expandable NUS data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/conversion/inspect": {
       "post": {
         "tags": [
@@ -1419,12 +1480,20 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/NusSchedule",
-                "description": "NUS schedule; NUS data is converted unexpanded."
+                "description": "NUS schedule. Bruker NUS data is expanded into `ser_full` (see\n[`expand_nus`]) and converted with the full sizes."
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "scale": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Intensity scale (`| nmrPipe -fn MULT -c`); `null` writes no stage."
           },
           "notes": {
             "type": "array",
@@ -1525,6 +1594,37 @@
         "properties": {
           "error": {
             "type": "string"
+          }
+        }
+      },
+      "ExpandNusRequest": {
+        "type": "object",
+        "description": "Body of `POST /conversion/expand-nus`.",
+        "required": [
+          "dir",
+          "spec"
+        ],
+        "properties": {
+          "dir": {
+            "type": "string",
+            "description": "Spectrometer directory holding `ser` and `nuslist`."
+          },
+          "spec": {
+            "$ref": "#/components/schemas/ConversionSpec",
+            "description": "The spec the script is rendered from (its `nus` and sizes)."
+          }
+        }
+      },
+      "ExpandedNus": {
+        "type": "object",
+        "description": "Result of a NUS expansion.",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "The file written, relative to the directory (`ser_full`)."
           }
         }
       },

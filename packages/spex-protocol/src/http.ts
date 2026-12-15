@@ -37,6 +37,7 @@ const P = {
   patchPs: "/api/v1/files/com/patch-ps",
   inspect: "/api/v1/conversion/inspect",
   emit: "/api/v1/conversion/emit",
+  expandNus: "/api/v1/conversion/expand-nus",
   jobs: "/api/v1/jobs",
   job: "/api/v1/jobs/{id}",
   ws: "/api/v1/ws",
@@ -346,6 +347,10 @@ export class HttpDataProvider implements SpectrumDataProvider {
 
   async emitFidCom(spec: ConversionSpec): Promise<string> {
     return (await this.json<FidComText>(P.emit, { json: spec })).text;
+  }
+
+  async expandNus(dir: string, spec: ConversionSpec): Promise<string> {
+    return (await this.json<{ file: string }>(P.expandNus, { json: { dir, spec } })).file;
   }
 
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void {

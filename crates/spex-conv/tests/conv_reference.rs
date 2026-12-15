@@ -1,6 +1,9 @@
-//! `fid.com` generation checked against scripts written by NMRPipe 12.6's own
-//! `conv.tcl` (`bruker|varian -notk -auto -nosleep -topspin|-nouseH2O
-//! -noscale`) for the parameter files stored in `tests/data/*_ref`.
+//! `fid.com` generation checked against scripts written by NMRPipe's own
+//! `conv.tcl`:
+//! - `tests/data/*_ref`: NMRPipe 12.6, `bruker|varian -notk -auto -nosleep
+//!   -topspin|-nouseH2O -noscale` (tested with [`TOPSPIN_NOSCALE`]);
+//! - `bruker_2d_gb3`, `bruker_drb2d1_*`, `bruker_nus_hncocacb`: the `bruker`
+//!   GUI in its default mode (water carriers, `MULT` scaling), spex's default.
 //!
 //! Tests that run NMRPipe need `SPEX_NMRPIPE=1` (and `NMRBASE`, default
 //! `/softwares/nmrpipe`).
@@ -9,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use spex_conv::parsers::bruker::BrukerDataset;
-use spex_conv::{emit_fid_com, spec_from_path};
+use spex_conv::{ConvOptions, emit_fid_com, spec_from_path, spec_from_path_with};
 use spex_core::FdataHeader;
 use spex_core::fdata::PhysicalAxis;
 use spex_core::reader::{PlaneRequest, SpectrumReader};
@@ -71,6 +74,16 @@ fn varian_fid(path: &Path, records: i32, np: i32) {
     std::fs::write(path, b).unwrap();
 }
 
+/// The `conv.tcl -topspin -noscale` mode the `*_ref` scripts were written in.
+const TOPSPIN_NOSCALE: ConvOptions = ConvOptions {
+    topspin: true,
+    scale: false,
+};
+
+fn topspin_spec(dir: &Path) -> spex_conv::ConversionSpec {
+    spec_from_path_with(dir, &TOPSPIN_NOSCALE).unwrap()
+}
+
 fn reference(name: &str) -> String {
     std::fs::read_to_string(data(name).join("fid.com")).unwrap()
 }
@@ -79,7 +92,7 @@ fn reference(name: &str) -> String {
 fn bruker_2d_matches_conv_tcl() {
     let t = stage_ref("bruker_2d_ref");
     std::fs::copy(golden().join("bruker_2d/ser"), t.0.join("ser")).unwrap();
-    let spec = spec_from_path(&t.0).unwrap();
+    let spec = topspin_spec(&t.0);
     assert!(spec.notes.is_empty(), "{:?}", spec.notes);
     assert_eq!(emit_fid_com(&spec), reference("bruker_2d_ref"));
 }
@@ -88,7 +101,7 @@ fn bruker_2d_matches_conv_tcl() {
 fn bruker_2d_big_endian_float64_matches_conv_tcl() {
     let t = stage_ref("bruker_2d_be_f64_ref");
     std::fs::write(t.0.join("ser"), vec![0u8; 256 * 8 * 32]).unwrap();
-    let spec = spec_from_path(&t.0).unwrap();
+    let spec = topspin_spec(&t.0);
     assert_eq!(emit_fid_com(&spec), reference("bruker_2d_be_f64_ref"));
 }
 
@@ -96,7 +109,7 @@ fn bruker_2d_big_endian_float64_matches_conv_tcl() {
 fn bruker_1d_matches_conv_tcl() {
     let t = stage_ref("bruker_1d_ref");
     std::fs::write(t.0.join("fid"), vec![0u8; 1024]).unwrap();
-    let spec = spec_from_path(&t.0).unwrap();
+    let spec = topspin_spec(&t.0);
     assert_eq!(emit_fid_com(&spec), reference("bruker_1d_ref"));
 }
 
@@ -138,7 +151,7 @@ fn golden_bruker_2d_fixture() {
     assert_eq!(ds.dims[1].td, 32);
     assert_eq!(ds.bytorda, 0);
     assert_eq!(ds.grpdly.as_deref(), Some("67.9841766357422"));
-    let spec = ds.to_spec().unwrap();
+    let spec = ds.to_spec_with(&TOPSPIN_NOSCALE).unwrap();
     assert!(spec.notes.is_empty(), "{:?}", spec.notes);
     // No BF1 in the fixture: BF1 = SFO1 - O1·1e-6.
     let expected = "#!/bin/csh
@@ -168,15 +181,20 @@ fn bruker_nus_schedule_is_parsed() {
     let nus = spec.nus.as_ref().unwrap();
     assert_eq!(nus.sample_count(), 5);
     assert_eq!(nus.extent(0), 13);
-    assert_eq!(spec.dims[1].n, 10);
-    assert!(emit_fid_com(&spec).starts_with("#!/bin/csh\n\n# NUS: 5 sampled"));
+    // No NusTD in this acqu2s: the full size comes from the schedule.
+    assert_eq!((spec.dims[1].n, spec.dims[1].t), (26, 13));
+    assert_eq!(spec.input, "./ser_full");
+    let script = emit_fid_com(&spec);
+    assert!(
+        script.starts_with("#!/bin/csh\n\n# NUS: 5 sampled"),
+        "{script}"
+    );
+    assert!(script.contains("-in ./ser_full"), "{script}");
 }
 
-/// NMRPipe demo `gb3` (2D 1H-15N, `FnMODE=5`, TopSpin, `GRPDLY=-1`). Its
-/// `fid.com` was written by `conv.tcl` in its default mode, which differs from
-/// the `-topspin -nouseH2O -noscale` mode spex follows in two ways only: the
-/// carriers come from the water shift at `TE`, and a `MULT` stage scales the
-/// data. The stored `ser` keeps the first 8 of 340 records.
+/// NMRPipe demo `gb3` (2D 1H-15N, `FnMODE=5`, TopSpin, `GRPDLY=-1`), whose
+/// `fid.com` `conv.tcl` wrote in its default mode: water-referenced carriers
+/// and a `MULT` stage. The stored `ser` keeps the first 8 of 340 records.
 #[test]
 fn bruker_2d_gb3_matches_demo_script() {
     let t = stage_ref("bruker_2d_gb3");
@@ -185,11 +203,7 @@ fn bruker_2d_gb3_matches_demo_script() {
         spec.notes,
         ["ser is 114688 bytes, expected 4874240 from TD values"]
     );
-    let expected = reference("bruker_2d_gb3")
-        .replace("-xCAR           4.773", "-xCAR           4.720")
-        .replace("-yCAR         118.562", "-yCAR         118.500")
-        .replace("| nmrPipe -fn MULT -c 1.56250e+01 \\\n", "");
-    assert_eq!(emit_fid_com(&spec), expected);
+    assert_eq!(emit_fid_com(&spec), reference("bruker_2d_gb3"));
 }
 
 /// NMRPipe demo `cbcaconh`: a 3D HN/CACB/N experiment saved by XWIN-NMR as a
@@ -296,7 +310,7 @@ fn nmrpipe_bruker_byte_order_roundtrip() {
             })
             .collect();
         std::fs::write(t.0.join("fid"), samples).unwrap();
-        let spec = spec_from_path(&t.0).unwrap();
+        let spec = topspin_spec(&t.0);
         let script = emit_fid_com(&spec);
         assert!(!script.contains("-AMX"), "analog data has no filter flags");
         run_fid_com(&t.0, &script);
@@ -333,8 +347,8 @@ fn copy_ref(name: &str, tag: &str) -> TempDir {
     t
 }
 
-/// Converts the cut `gb3` with spex's script and with the demo's: the data
-/// agree once the demo's `MULT -c 15.625` is divided out.
+/// Converts the cut `gb3`: spex's script equals the demo's (with the cut
+/// sizes), runs, and reads back.
 #[test]
 fn nmrpipe_converts_gb3_like_the_demo_script() {
     if !nmrpipe_enabled() {
@@ -350,22 +364,17 @@ fn nmrpipe_converts_gb3_like_the_demo_script() {
     .unwrap();
     let spec = spec_from_path(&ours.0).unwrap();
     assert!(spec.notes.is_empty(), "{:?}", spec.notes);
-    run_fid_com(&ours.0, &emit_fid_com(&spec));
-
-    let demo = copy_ref("bruker_2d_gb3", "gb3-demo");
-    let script = set_flag(&reference("bruker_2d_gb3"), "-yN", "8");
-    run_fid_com(&demo.0, &set_flag(&script, "-yT", "4"));
+    let script = emit_fid_com(&spec);
+    let demo_script = set_flag(
+        &set_flag(&reference("bruker_2d_gb3"), "-yN", "8"),
+        "-yT",
+        "4",
+    );
+    assert_eq!(script, demo_script);
+    run_fid_com(&ours.0, &script);
 
     let (h, a) = read_pipe(&ours.0.join("test.fid"));
-    let (_, b) = read_pipe(&demo.0.join("test.fid"));
-    assert_eq!(a.len(), b.len());
     assert!(a.iter().any(|v| *v != 0.0));
-    for (i, (x, y)) in a.iter().zip(&b).enumerate() {
-        assert!(
-            (x * 15.625 - y).abs() <= 1e-5 * y.abs().max(1.0),
-            "{i}: {x} {y}"
-        );
-    }
     let s = spex_core::storage::Spectrum::open(ours.0.join("test.fid")).unwrap();
     let (x, y) = (s.x_axis().unwrap(), s.y_axis().unwrap());
     assert_eq!(
@@ -409,4 +418,229 @@ fn nmrpipe_converts_cbcaconh_with_the_demo_script() {
     );
     let plane = s.read_plane_le(&PlaneRequest::new(0, 1)).unwrap();
     assert!(plane.data.iter().any(|v| *v != 0.0));
+}
+
+// ---------------------------------------------------------------------------
+// drb2d1 (TopSpin 2.1 and 4.1) and a 3D NUS HN(CO)CACB: real lab data whose
+// fid.com files NMRPipe's `bruker` GUI wrote in conv.tcl's default mode.
+
+/// The GUI script without its trailing `nmrDraw` comment and `sleep`.
+fn gui_script(name: &str) -> String {
+    let text = reference(name);
+    match text.find("#\n# nmrDraw") {
+        Some(i) => text[..i].to_string(),
+        None => text,
+    }
+}
+
+/// Stages a reference dir with a sparse `ser` of the original size.
+fn stage_with_ser_size(name: &str, bytes: u64) -> TempDir {
+    let t = stage_ref(name);
+    let ser = std::fs::File::create(t.0.join("ser")).unwrap();
+    ser.set_len(bytes).unwrap();
+    t
+}
+
+#[test]
+fn drb2d1_scripts_match_the_bruker_gui() {
+    for (name, ser_bytes) in [
+        ("bruker_drb2d1_hsqc", 2_097_152),
+        ("bruker_drb2d1_hnco", 21_626_880),
+        ("bruker_drb2d1_hncacb", 28_835_840),
+        ("bruker_drb2d1_hncocacb", 26_214_400),
+        ("bruker_drb2d1_hncaco", 21_626_880),
+    ] {
+        let t = stage_with_ser_size(name, ser_bytes);
+        let spec = spec_from_path(&t.0).unwrap();
+        assert!(spec.notes.is_empty(), "{name}: {:?}", spec.notes);
+        assert_eq!(emit_fid_com(&spec), gui_script(name), "{name}");
+    }
+}
+
+/// `FnMODE=6` in the 15N dimension of a 3D (P1-11): spex writes the same
+/// `-yMODE Echo-AntiEcho` as the GUI.
+#[test]
+fn drb2d1_hnco_echo_antiecho_in_3d() {
+    let t = stage_with_ser_size("bruker_drb2d1_hnco", 21_626_880);
+    let spec = spec_from_path(&t.0).unwrap();
+    let modes: Vec<_> = spec.dims.iter().map(|d| d.mode).collect();
+    assert_eq!(
+        modes,
+        [
+            spex_conv::AxisMode::Dqd,
+            spex_conv::AxisMode::EchoAntiEcho,
+            spex_conv::AxisMode::Complex
+        ]
+    );
+}
+
+/// The GUI's NUS script, with the two `nusExpand.tcl` steps (an `nmrWish`
+/// script spex never runs) replaced by spex's own expansion note.
+#[test]
+fn nus_hncocacb_script_matches_the_gui_without_nusexpand() {
+    let t = stage_with_ser_size("bruker_nus_hncocacb", 30_277_632);
+    let spec = spec_from_path(&t.0).unwrap();
+    assert!(spec.notes.is_empty(), "{:?}", spec.notes);
+    let sizes: Vec<_> = spec.dims.iter().map(|d| (d.n, d.t)).collect();
+    assert_eq!(sizes, [(2048, 1024), (48, 24), (220, 110)]);
+    let gui = gui_script("bruker_nus_hncocacb")
+        .replace(
+            "nusExpand.tcl -mode bruker -sampleCount 924 -avg -off 0 \\\n -in ./ser -out ./ser_full -sample ./nuslist\n",
+            "# NUS: 924 sampled increments over 2 indirect dimension(s); spex expands ./ser into ./ser_full (zeros where not sampled) before this script runs.\n",
+        )
+        .replace(
+            "\nxyz2pipe -in ./fid/test%03d.fid -noWr \\\n| nusExpand.tcl -mask -noexpand -mode pipe -sampleCount 924 -avg -off 0 \\\n  -in stdin -out ./mask/test%03d.fid -sample ./nuslist\n\n",
+            "\n",
+        );
+    assert_eq!(emit_fid_com(&spec), gui);
+}
+
+/// Byte-for-byte parity with `nusExpand.tcl` on the full data set. The data
+/// is too large to commit; the test runs where `test-data/` holds it.
+#[test]
+fn nus_expansion_matches_nusexpand_on_real_data() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/NUS/HNcocaCB");
+    let reference = src.join("ser_full");
+    if !reference.is_file() {
+        eprintln!("skipped: no {}", reference.display());
+        return;
+    }
+    let t = stage_ref("bruker_nus_hncocacb");
+    std::fs::copy(src.join("ser"), t.0.join("ser")).unwrap();
+    let spec = spec_from_path(&t.0).unwrap();
+    let out = spex_conv::nus::expand_bruker(&t.0, &spec).unwrap();
+    assert!(
+        std::fs::read(out).unwrap() == std::fs::read(reference).unwrap(),
+        "ser_full differs from nusExpand.tcl's"
+    );
+}
+
+/// Cuts the NUS 3D to its first `zt` 13C increments: keeps the schedule rows
+/// inside, sets `NusTD`, and writes a synthetic sampled `ser` whose FIDs are
+/// constant `loc * 4 + q + 1`.
+fn cut_nus(zt: u32) -> (TempDir, Vec<Vec<u32>>) {
+    let t = stage_ref("bruker_nus_hncocacb");
+    let rows: Vec<Vec<u32>> = std::fs::read_to_string(t.0.join("nuslist"))
+        .unwrap()
+        .lines()
+        .map(|l| l.split_whitespace().map(|v| v.parse().unwrap()).collect())
+        .filter(|r: &Vec<u32>| r[1] < zt)
+        .collect();
+    let list: String = rows
+        .iter()
+        .map(|r| format!("{} {}\n", r[0], r[1]))
+        .collect();
+    std::fs::write(t.0.join("nuslist"), list).unwrap();
+    let acqu3s = std::fs::read_to_string(t.0.join("acqu3s")).unwrap();
+    std::fs::write(
+        t.0.join("acqu3s"),
+        acqu3s.replace("##$NusTD= 220", &format!("##$NusTD= {}", 2 * zt)),
+    )
+    .unwrap();
+    let mut ser = Vec::new();
+    for loc in 0..rows.len() {
+        for q in 0..4 {
+            let v = (loc * 4 + q + 1) as i32;
+            for _ in 0..2048 {
+                ser.extend(v.to_le_bytes());
+            }
+        }
+    }
+    std::fs::write(t.0.join("ser"), ser).unwrap();
+    (t, rows)
+}
+
+#[test]
+fn nus_expansion_places_each_sample() {
+    let (t, rows) = cut_nus(4);
+    let spec = spec_from_path(&t.0).unwrap();
+    assert!(spec.notes.is_empty(), "{:?}", spec.notes);
+    let full = std::fs::read(spex_conv::nus::expand_bruker(&t.0, &spec).unwrap()).unwrap();
+    let records: Vec<i32> = full
+        .as_chunks::<{ 2048 * 4 }>()
+        .0
+        .iter()
+        .map(|r| i32::from_le_bytes(r[..4].try_into().unwrap()))
+        .collect();
+    assert_eq!(records.len(), 48 * 8);
+    let mut expected = vec![0; 48 * 8];
+    for (loc, r) in rows.iter().enumerate() {
+        let (y, z) = (r[0] as usize, r[1] as usize);
+        for (yq, zq) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            expected[yq + 2 * y + 48 * (zq + 2 * z)] = (loc * 4 + yq + 2 * zq + 1) as i32;
+        }
+    }
+    assert_eq!(records, expected);
+}
+
+/// Runs the cut HNCO through the GUI script (cut sizes) and reads it back.
+#[test]
+fn nmrpipe_converts_drb2d1_hnco() {
+    if !nmrpipe_enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let t = stage_ref("bruker_drb2d1_hnco");
+    for (file, from, to) in [
+        ("acqu2s", "##$TD= 40", "##$TD= 8"),
+        ("acqu3s", "##$TD= 132", "##$TD= 4"),
+    ] {
+        let text = std::fs::read_to_string(t.0.join(file)).unwrap();
+        std::fs::write(t.0.join(file), text.replace(from, to)).unwrap();
+    }
+    let spec = spec_from_path(&t.0).unwrap();
+    assert!(spec.notes.is_empty(), "{:?}", spec.notes);
+    let script = emit_fid_com(&spec);
+    let mut gui = gui_script("bruker_drb2d1_hnco");
+    for (flag, v) in [("-yN", "8"), ("-yT", "4"), ("-zN", "4"), ("-zT", "2")] {
+        gui = set_flag(&gui, flag, v);
+    }
+    assert_eq!(script, gui);
+    run_fid_com(&t.0, &script);
+    let s = spex_core::storage::Spectrum::open(t.0.join("fid/test%03d.fid")).unwrap();
+    let axes: Vec<_> = [PhysicalAxis::X, PhysicalAxis::Y, PhysicalAxis::Z]
+        .into_iter()
+        .map(|a| {
+            let c = s.axis(a).unwrap();
+            (c.size, c.complex, c.label)
+        })
+        .collect();
+    assert_eq!(
+        axes,
+        [
+            (512, true, "HN".to_string()),
+            (4, true, "15N".to_string()),
+            (2, true, "13C".to_string()),
+        ]
+    );
+    let plane = s.read_plane_le(&PlaneRequest::new(0, 1)).unwrap();
+    assert!(plane.data.iter().any(|v| *v != 0.0));
+}
+
+/// Expands a cut NUS 3D natively, converts it with NMRPipe, and checks that
+/// unsampled increments come out as zero FIDs and sampled ones do not.
+#[test]
+fn nmrpipe_converts_expanded_nus() {
+    if !nmrpipe_enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let (t, rows) = cut_nus(2);
+    let spec = spec_from_path(&t.0).unwrap();
+    spex_conv::nus::expand_bruker(&t.0, &spec).unwrap();
+    run_fid_com(&t.0, &emit_fid_com(&spec));
+    let s = spex_core::storage::Spectrum::open(t.0.join("fid/test%03d.fid")).unwrap();
+    let sizes: Vec<_> = [PhysicalAxis::Y, PhysicalAxis::Z]
+        .into_iter()
+        .map(|a| s.axis(a).unwrap().size)
+        .collect();
+    assert_eq!(sizes, [24, 2]);
+    // Z increment 0 (real part): the plane holds Y rows (re, im) x 24.
+    let (_, plane) = read_pipe(&t.0.join("fid/test001.fid"));
+    let width = plane.len() / 48;
+    for y in 0..24u32 {
+        let sampled = rows.iter().any(|r| r[0] == y && r[1] == 0);
+        let row = &plane[2 * y as usize * width..(2 * y as usize + 1) * width];
+        assert_eq!(row.iter().any(|v| *v != 0.0), sampled, "y {y}");
+    }
 }

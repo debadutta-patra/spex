@@ -146,6 +146,9 @@ describe("HttpDataProvider requests", () => {
       if (init?.method === "DELETE" && String(url).includes("spectra")) {
         return new Response(null, { status: 204 });
       }
+      if (String(url).includes("expand-nus")) {
+        return Response.json({ file: "ser_full" });
+      }
       return Response.json(String(url).includes("emit") ? { text: "fid" } : {});
     };
     const p = new HttpDataProvider({ fetch: fetchMock });
@@ -157,6 +160,7 @@ describe("HttpDataProvider requests", () => {
     await p.patchComPs({ path: "x.com", p0: 1, p1: 2, dim: 0 });
     await p.inspectConversionDir("bruker_2d");
     await expect(p.emitFidCom({} as never)).resolves.toBe("fid");
+    await expect(p.expandNus("nus", { input: "./ser_full" } as never)).resolves.toBe("ser_full");
     expect(calls.map(([u, m]) => `${m ?? "GET"} ${u}`)).toEqual([
       "DELETE /api/v1/spectra/s%201",
       "GET /api/v1/files/tab?path=a+b.tab",
@@ -166,7 +170,9 @@ describe("HttpDataProvider requests", () => {
       "POST /api/v1/files/com/patch-ps",
       "POST /api/v1/conversion/inspect",
       "POST /api/v1/conversion/emit",
+      "POST /api/v1/conversion/expand-nus",
     ]);
+    expect(calls[8]![2]).toEqual({ dir: "nus", spec: { input: "./ser_full" } });
     expect(calls[4]![2]).toEqual({ text: "text" });
     expect(calls[6]![2]).toEqual({ dir: "bruker_2d" });
   });

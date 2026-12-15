@@ -2,7 +2,7 @@ import type { ComScript, ConversionSpec, JobEvent, JobHandle, JobRequest, Spectr
 import { describe, expect, it } from "vitest";
 
 import { bruker2dSpec } from "./fixtures.test-util";
-import { conversionRunPaths, readScriptOnDisk, writeAndRun } from "./run";
+import { conversionRunPaths, needsNusExpansion, readScriptOnDisk, writeAndRun } from "./run";
 
 /** A provider that records conversion calls and replays `events` for every job. */
 function fakeProvider(events: JobEvent[], opts: { writeFails?: boolean } = {}) {
@@ -12,6 +12,10 @@ function fakeProvider(events: JobEvent[], opts: { writeFails?: boolean } = {}) {
     async emitFidCom(spec: ConversionSpec) {
       calls.push(`emit ${spec.output}`);
       return `fid.com for ${spec.output}\n`;
+    },
+    async expandNus(dir: string, spec: ConversionSpec) {
+      calls.push(`expand ${dir} ${spec.input}`);
+      return "ser_full";
     },
     async writeComScript(path: string, text: string): Promise<ComScript> {
       calls.push(`write ${path}`);
@@ -80,6 +84,16 @@ describe("writeAndRun", () => {
     expect(seen).toEqual(["started", "log", "finished"]);
     expect(handle).not.toBeNull();
     expect(await readScriptOnDisk(provider, "bruker_2d/fid.com")).toBe(files.get("bruker_2d/fid.com"));
+  });
+
+  it("expands NUS data into ser_full before running", async () => {
+    const { provider, calls } = fakeProvider([{ kind: "started" }, { kind: "finished", exitCode: 0 }]);
+    const spec = { ...bruker2dSpec(), input: "./ser_full", nus: { rows: [[0], [3]] } };
+    expect(needsNusExpansion(spec)).toBe(true);
+    expect(needsNusExpansion({ ...spec, input: "./ser" })).toBe(false);
+    expect(needsNusExpansion(bruker2dSpec())).toBe(false);
+    await writeAndRun(provider, { dir: "nus", scriptName: "fid.com", spec });
+    expect(calls).toEqual(["emit ./test.fid", "write nus/fid.com", "expand nus ./ser_full", "run nus/fid.com"]);
   });
 
   it("reports non-zero exits, failures and cancellation", async () => {

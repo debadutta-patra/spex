@@ -25,7 +25,8 @@ Read first, as always: `AGENTS.md`, `docs/architecture/SYSTEM_ARCHITECTURE.md`, 
 - `FDF3SIZE`/`FDF4SIZE` are the sizes of **physical** Z/A, and like `FDSPECNUM` they count imaginary vectors too. In 4D `%02d%03d` masks the first field is A and the second is Z.
 - `PS` applies `z · exp(+i(p0 + p1·i/N))` in degrees. `PsFlags` prints `PS -p0 37.5 -p1 -112.0`, rounded to 4 decimals. `spex-runner`'s `fmt_phase` uses the same text.
 - `HT -ps0-0` matches the analytic-signal convention; `-zf` pads to the next power of two. `HT -ps90-180` is **not** implemented.
-- `conv.tcl`'s NUS path needs `nmrWish`, so spex converts NUS data unexpanded (invariant 1).
+- `conv.tcl`'s NUS path needs `nmrWish`, so spex expands Bruker NUS data itself (`spex_conv::nus`, byte-identical to `nusExpand.tcl`) and never calls it (invariant 1). See `P1_FOLLOWUPS.md` `P1-12`.
+- `spex-conv` follows `conv.tcl`'s default mode: water-referenced carriers and `MULT` scaling. `ConvOptions` selects `-topspin` carriers or no scaling.
 - Old memory mappings stay valid across `spex-runner`'s atomic swap. This is tested.
 
 ---
@@ -208,7 +209,7 @@ SPEX_WEBGL=gpu pnpm test:e2e && SPEX_WEBGL=swiftshader pnpm test:e2e
   - An editable dimension table bound to `ConversionSpec`: sizes, modes, SW, OBS, CAR, labels, byte order and the filter flags.
   - A live `fid.com` preview through `emitFidCom`, read-only and diffable against the file on disk.
   - "Write and run" (staged write, then `runJob`) and "Open result", which opens the output in `NmrDrawWorkspace`.
-  - Messages for the cases the converter cannot handle: NUS data is converted unexpanded, and JEOL Delta output has not been checked against `delta2pipe`.
+  - Messages for the cases the converter cannot handle: JEOL Delta output has not been checked against `delta2pipe`. (NUS data was converted unexpanded until `P1-12`; it is now expanded before the script runs.)
 * **Gate:**
   - Playwright on `fixtures/golden/bruker_2d`: scan, edit one field, and confirm the preview equals the service's emitter output.
   - With `SPEX_NMRPIPE=1`, write and run, then open the result and check its header against `bruk2pipe` expectations.
@@ -263,7 +264,7 @@ Use the same prompt with `P1-07b` or `P1-07c`.
 | D2 | Commit WASM build outputs, or build them? | Build them (`pnpm build:wasm`, with a pinned `wasm-bindgen-cli`) and git-ignore them. Committed `.wasm` files are not byte-reproducible across machines, so a drift check would be noisy. |
 | D3 | WebSocket message format | JSON with a `type` tag, one shared socket per client, no binary frames (invariant 2). |
 | D4 | Delta converter validation | Get one real JEOL `.jdf` dataset and run the emitted script through `delta2pipe`, under `SPEX_NMRPIPE=1`. Until then, the UI labels Delta conversion "unverified". |
-| D5 | Bruker 3D `FnMODE=6` mismatch | Add a 3D Bruker fixture with an NMRPipe `conv.tcl` reference script, decide which output is correct, and fix the emitter in `P1-07c` or a small follow-up. |
+| D5 | Bruker 3D `FnMODE=6` mismatch | **Resolved:** no mismatch on a real 3D HNCO; see `P1_FOLLOWUPS.md` F4 and `P1-12`. |
 
 ## 7. Phase 1 Exit Criteria
 

@@ -1,0 +1,18 @@
+##TITLE= Parameter file, TopSpin 4.1.4
+##JCAMPDX= 5.0
+##DATATYPE= Parameter Values
+##NPOINTS= 163	$$ modification sequence number
+##ORIGIN= Bruker BioSpin GmbH
+##OWNER= mvdesh
+$$ 2022-04-06 17:17:09.964 +0530  debadutta@localhost.localdomain
+$$ /media/sf_raw_data/DRB2.UR/DRB2_1_72/35/acqu3s
+$$ process /opt/topspin4.1.4/prog/mod/dataserver
+##$BF1= 150.928959
+##$FnMODE= 5
+##$NUC1= <13C>
+##$O1= 6339.016278
+##$SFO1= 150.935298016278
+##$SW= 64
+##$SW_h= 9659.859
+##$TD= 160
+##END=

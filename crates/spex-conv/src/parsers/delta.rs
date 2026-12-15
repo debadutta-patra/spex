@@ -359,6 +359,7 @@ impl DeltaFile {
                 digital_filter: true,
             }),
             nus: None,
+            scale: None,
             notes,
         })
     }

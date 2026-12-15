@@ -1,0 +1,18 @@
+##TITLE= Parameter file, TOPSPIN		Version 2.1
+##JCAMPDX= 5.0
+##DATATYPE= Parameter Values
+##NPOINTS= 177	$$ modification sequence number
+##ORIGIN= Bruker BioSpin GmbH
+##OWNER= mvdesh
+$$ 2015-03-03 11:23:56.768 +0530  mvdesh@CZC9031G3N
+$$ /opt/topspin/data/mvdesh/nmr/DRB2_1_72/32/acqu3s
+$$ process /opt/ts2p1pl6/prog/mod/go
+##$BF1= 150.928959
+##$FnMODE= 5
+##$NUC1= <13C>
+##$O1= 6339
+##$SFO1= 150.935298
+##$SW= 64
+##$SW_h= 9659.859072
+##$TD= 160
+##END=
