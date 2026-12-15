@@ -28,6 +28,8 @@ export function LeftPanel({ layout, setLayout, children }: LeftPanelProps) {
         >
           ▸
         </button>
+        {/* Collapsed, the panel keeps its form (and unsaved edits) mounted but hidden. */}
+        {children && <div hidden>{children}</div>}
       </aside>
     );
   }

@@ -1,0 +1,208 @@
+// P1-17: the processing panel. A FID with no nmrproc.com starts from
+// basicFT's defaults; Update writes the script (showing a diff first when the
+// file was edited outside the panel), Edit opens the Script tab, the phase
+// fields follow the phasing row's settled phase. With SPEX_NMRPIPE=1:
+// change a setting, Update, Execute, Show FT, and the spectrum is in ppm with
+// the size the script asks for.
+//
+//   SPEX_NMRPIPE=1 SPEX_NMRBASE=/softwares/nmrpipe CI=1 pnpm test:e2e
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import { expect, type Page, test } from "@playwright/test";
+
+import type { SpexStore } from "../packages/spex-ui/src/state/store";
+
+type W = { spexNmrDraw: { store: SpexStore; comText(): string | null } };
+
+const NMRPIPE = process.env.SPEX_NMRPIPE === "1";
+const golden = path.join(__dirname, "../fixtures/golden");
+const SCRATCH = "e2e-p117";
+const scratch = path.join(golden, SCRATCH);
+const FID = `${SCRATCH}/2d_hypercomplex.fid`;
+const script = path.join(scratch, "nmrproc.com");
+
+async function openWorkspace(page: Page, file: string): Promise<string[]> {
+  const problems: string[] = [];
+  page.on("console", (msg) => {
+    // Looking for a script that does not exist yet is a 404 the panel expects.
+    const missingScript = msg.text().includes("404") && /\/com\?path=[^&]*nmrproc\.com/.test(msg.location().url);
+    if (msg.type() === "error" && !missingScript) {
+      problems.push(`console: ${msg.text()}`);
+    }
+  });
+  page.on("pageerror", (err) => problems.push(`pageerror: ${err.message}`));
+  await page.goto(`/?file=${encodeURIComponent(file)}`);
+  const canvas = page.getByTestId("spex-plane-canvas");
+  await expect(canvas).toHaveAttribute("data-state", /ready|error/, { timeout: 30_000 });
+  await expect(canvas, (await page.getByTestId("spex-status-bar").getByRole("status").textContent()) ?? "").toHaveAttribute("data-state", "ready");
+  await page.waitForFunction(() => !!(window as unknown as Partial<W>).spexNmrDraw);
+  return problems;
+}
+
+const panel = (page: Page) => page.getByTestId("spex-proc-panel");
+
+/** Waits until the panel has loaded (not busy) and shows a form. */
+async function panelReady(page: Page) {
+  await expect(panel(page)).toHaveAttribute("data-busy", "");
+  await expect(panel(page).getByLabel("Output", { exact: true })).toBeVisible();
+}
+
+function freshScratch() {
+  rmSync(scratch, { recursive: true, force: true });
+  mkdirSync(scratch, { recursive: true });
+  cpSync(path.join(golden, "2d_hypercomplex.fid"), path.join(scratch, "2d_hypercomplex.fid"));
+}
+
+test.describe("processing panel", () => {
+  test.beforeEach(freshScratch);
+  test.afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+  test("a FID with no script starts from defaults; Update writes it, and a hand edit shows a diff first", async ({ page }) => {
+    const problems = await openWorkspace(page, FID);
+    await panelReady(page);
+    const p = panel(page);
+
+    // Defaults, not a "not found" error.
+    await expect(p.getByTestId("spex-proc-script")).toContainText(`${SCRATCH}/nmrproc.com (new)`);
+    await expect(p.getByRole("alert")).toHaveCount(0);
+    await expect(p.getByLabel("Output", { exact: true })).toHaveValue("test.ft2");
+    await expect(p.getByTestId("spex-proc-axis-x")).toBeVisible();
+    await expect(p.getByTestId("spex-proc-axis-y")).toBeVisible();
+    await expect(p.getByTestId("spex-proc-axis-z")).toHaveCount(0);
+    await expect(p.getByLabel("X window")).toHaveValue("SP");
+    await expect(p.getByLabel("X pow")).toHaveValue("2");
+    await expect(p.getByLabel("Y pow")).toHaveValue("1");
+    // 2D data: XY only; NUS shown but disabled.
+    await expect(p.getByRole("button", { name: "Show XY" })).toBeEnabled();
+    await expect(p.getByRole("button", { name: "Show XZ" })).toBeDisabled();
+    await expect(p.getByRole("button", { name: "Show YZ" })).toBeDisabled();
+    await expect(p.getByLabel("NUS reconstruction")).toBeDisabled();
+    await expect(p.getByLabel("Exchange Y/Z")).toBeDisabled();
+    // The store's script is the panel's.
+    expect(await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().nmrdraw.comPath)).toBe(
+      `${SCRATCH}/nmrproc.com`,
+    );
+
+    // Update writes the script; no diff for a new file.
+    await expect(p).toHaveAttribute("data-dirty", "true");
+    await p.getByRole("button", { name: /^Update/ }).click();
+    await expect(p.getByTestId("spex-proc-message")).toHaveText(`Wrote ${SCRATCH}/nmrproc.com`);
+    await expect(p).toHaveAttribute("data-dirty", "false");
+    const written = readFileSync(script, "utf8");
+    expect(written).toContain("nmrPipe -in 2d_hypercomplex.fid");
+    expect(written).toMatch(/-out test\.ft2/);
+
+    // A second Update with a change and no edit on disk: no diff either.
+    await p.getByLabel("Y zero fill", { exact: true }).fill("2");
+    await expect(p).toHaveAttribute("data-dirty", "true");
+    await p.getByRole("button", { name: /^Update/ }).click();
+    await expect(p).toHaveAttribute("data-dirty", "false");
+    await expect(p.getByTestId("spex-proc-message")).toHaveText(`Wrote ${SCRATCH}/nmrproc.com`);
+    expect(readFileSync(script, "utf8")).toMatch(/ZF -zf 2 -auto/);
+
+    // Edited by hand outside the panel (a stage basicFT does not write): reload says so.
+    const hand = readFileSync(script, "utf8").replace("| nmrPipe -fn TP", "| nmrPipe -fn MC \\\n| nmrPipe -fn TP");
+    writeFileSync(script, hand);
+    await p.getByRole("button", { name: "Reload script" }).click();
+    await expect(p.getByTestId("spex-proc-hand-edited")).toBeVisible();
+
+    // Update shows the diff; Cancel leaves the file alone, Replace writes it.
+    await p.getByRole("button", { name: /^Update/ }).click();
+    const dialog = page.getByRole("dialog", { name: "Replace processing script" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('[data-op="del"]').filter({ hasText: "MC" })).toHaveCount(1);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(readFileSync(script, "utf8")).toBe(hand);
+    await p.getByRole("button", { name: /^Update/ }).click();
+    await dialog.getByRole("button", { name: "Replace script" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(p.getByTestId("spex-proc-hand-edited")).toHaveCount(0);
+    expect(readFileSync(script, "utf8")).not.toContain("-fn MC");
+
+    // Edit Script opens the dock's Script tab on the same file.
+    await p.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(page.getByTestId("spex-macro-editor")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.comText())).toBe(readFileSync(script, "utf8"));
+    expect(problems).toEqual([]);
+  });
+
+  test("the phase fields follow the phasing row, and typed phase settles into it", async ({ page }) => {
+    const problems = await openWorkspace(page, FID);
+    await panelReady(page);
+    const p = panel(page);
+    await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().actions.setPhase({ p0: 45, p1: -12.5, axis: 0 }));
+    await expect(p.getByLabel("X P0")).toHaveValue("45.0");
+    await expect(p.getByLabel("X P1")).toHaveValue("-12.5");
+    await expect(p.getByLabel("Y P0")).toHaveValue("0.0");
+
+    await p.getByLabel("X P0").fill("30");
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().nmrdraw.phase.p0))
+      .toBeCloseTo(30, 4);
+    // Another axis' phase does not move the phasing row (it phases X).
+    await p.getByLabel("Y P0").fill("90");
+    await page.waitForTimeout(400);
+    expect(await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().nmrdraw.phase.p0)).toBeCloseTo(30, 4);
+    expect(problems).toEqual([]);
+  });
+
+  test("processed data reads the script on request; a hand-written one says so", async ({ page }) => {
+    // fixtures/golden/nmrproc.com is a one-line script, not basicFT's form. Read only.
+    const problems = await openWorkspace(page, "2d_real.ft2");
+    const p = panel(page);
+    const read = p.getByRole("button", { name: "Read script" });
+    await expect(read).toBeEnabled();
+    await expect(p.getByLabel("Output", { exact: true })).toHaveCount(0);
+    await read.click();
+    await expect(p.getByTestId("spex-proc-hand-edited")).toBeVisible();
+    await expect(p.getByTestId("spex-proc-script")).toContainText("nmrproc.com");
+    expect(problems).toEqual([]);
+  });
+
+  test("with NMRPipe: change a setting, Update, Execute, Show FT: the spectrum is in ppm at the script's size", async ({ page }) => {
+    test.skip(!NMRPIPE, "needs a local 64-bit NMRPipe: set SPEX_NMRPIPE=1 (and SPEX_NMRBASE)");
+    const problems = await openWorkspace(page, FID);
+    await panelReady(page);
+    const p = panel(page);
+    await expect(page.getByTestId("spex-viewer")).toHaveAttribute("data-units", "pts,pts");
+    const fid = await page.evaluate(() => {
+      const s = (window as unknown as W).spexNmrDraw.store.getState();
+      return s.spectra[s.activeId!]!.axes.map((a) => a.size);
+    });
+
+    // One setting: zero fill X twice (-zf 2) instead of once.
+    await p.getByLabel("X zero fill", { exact: true }).fill("2");
+    await p.getByRole("button", { name: /^Update/ }).click();
+    await expect(p.getByTestId("spex-proc-message")).toHaveText(`Wrote ${SCRATCH}/nmrproc.com`);
+    expect(readFileSync(script, "utf8")).toMatch(/ZF -zf 2 -auto/);
+
+    await p.getByRole("button", { name: "Execute", exact: true }).click();
+    await expect(page.getByTestId("spex-job-status")).toHaveAttribute("data-state", "finished", { timeout: 60_000 });
+    await expect(p.getByTestId("spex-proc-message")).toContainText("Script finished");
+
+    await p.getByRole("button", { name: "FT", exact: true }).click();
+    await expect(page.getByTestId("spex-status-bar").getByRole("status")).toContainText(`${SCRATCH}/test.ft2`);
+    await expect(page.getByTestId("spex-plane-canvas")).toHaveAttribute("data-state", "ready");
+    await expect(page.getByTestId("spex-viewer")).toHaveAttribute("data-units", "ppm,ppm");
+    const ft = await page.evaluate(() => {
+      const s = (window as unknown as W).spexNmrDraw.store.getState();
+      const m = s.spectra[s.activeId!]!;
+      return { path: m.path, sizes: m.axes.map((a) => a.size), domains: m.axes.map((a) => a.domain) };
+    });
+    expect(ft.domains).toEqual(["freq", "freq"]);
+    // X: complex points ×4 (-zf 2), to a power of two (-auto), real after PS -di, EXT 0%–100%.
+    // Y: ×2 (-zf 1), the same rounding.
+    const pow2 = (n: number) => 2 ** Math.ceil(Math.log2(n));
+    expect(ft.sizes).toEqual([pow2(fid[0]! * 4), pow2(fid[1]! * 2)]);
+    // The panel keeps the script it showed (the output is the script's own).
+    await expect(p.getByTestId("spex-proc-script")).toContainText(`${SCRATCH}/nmrproc.com`);
+    await expect(p.getByLabel("X zero fill", { exact: true })).toHaveValue("2");
+
+    // Show FID goes back to the input.
+    await p.getByRole("button", { name: "FID", exact: true }).click();
+    await expect(page.getByTestId("spex-viewer")).toHaveAttribute("data-units", "pts,pts");
+    expect(problems).toEqual([]);
+  });
+});
