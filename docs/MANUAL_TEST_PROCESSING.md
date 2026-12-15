@@ -5,9 +5,18 @@ the `drb2d1` HSQC and HNCO and the NUS HN(CO)CACB in `test-data/`. Each step say
 what you should see.
 
 spex drives NMRPipe: conversion and processing run the 64-bit `bruk2pipe`,
-`nmrPipe`, `xyz2pipe` and `pipe2xyz`. spex writes the conversion script. It does
-not yet build processing scripts (there is no `basicFT2`/`basicFT3` form), so you
-write or paste those in the macro editor.
+`nmrPipe`, `xyz2pipe` and `pipe2xyz`. spex writes both scripts: `fid.com` from
+the Conversion view and `nmrproc.com` from the processing panel, in the forms
+NMRPipe's `bruker` GUI and `basicFT2.com` / `basicFT3.com` write.
+
+## The screen
+
+- **Menu bar:** File, Draw, 1D, Mouse, Peak, Proc. Each item shows its nmrDraw key.
+- **Command row:** X/Y/Z/A positions with a unit menu (pts, Hz, ppm), then Plus, Minus, First, Factor.
+- **Phasing row:** `$` or Proc ▸ Phasing row.
+- **Processing panel:** on the left.
+- **Dock:** at the bottom, with Script, 1D trial and Job log tabs.
+- **Status bar:** the cursor readout, mouse mode and job status.
 
 ## 0. Set up a working copy
 
@@ -44,114 +53,70 @@ relative to `~/spex-try`.
    - The table shows X `HN` DQD, 1024 / 512, and Y `15N` Complex, 512 / 256.
    - CAR is 4.740 for X and 116.541 for Y (water at 301.46 K).
    - The preview ends with `| nmrPipe -fn MULT -c 9.76562e-01` and `-out ./test.fid -ov`.
-2. Click **Write and run**. The job log streams `bruk2pipe` output and finishes with exit status 0.
-3. Click **Open result**. The nmrDraw tab shows `hsqc/test.fid`, the time-domain data.
+2. Click **Write and run**. The Job log streams `bruk2pipe` output and finishes with exit status 0.
+3. Click **Open result**. You are back at the spectrum, with `hsqc/test.fid` open.
+   - The axes are in points, and the FID is a greyscale raster.
+   - The title reads `2D, Plane: ./hsqc/test.fid (512x2)(256x2)`.
 
 **Process**
 
-4. In the nmrDraw tab, open the macro editor (**Macro Edit** button or `m`).
-   Script path: `hsqc/nmrproc.com`, then **Load**. A file that does not exist
-   yet gives an error; that is fine.
-5. Paste this script (the one NMRPipe's `basicFT2.com` wrote for this data),
-   then **Save**:
-
-   ```csh
-   #!/bin/csh
-
-   nmrPipe -in test.fid \
-   | nmrPipe -fn SOL \
-   | nmrPipe -fn SP -off 0.5 -end 0.95 -pow 2 -elb 0.0 -glb 0.0 -c 0.5 \
-   | nmrPipe -fn ZF -zf 2 -auto \
-   | nmrPipe -fn FT -verb \
-   | nmrPipe -fn PS -p0 -98.0 -p1 0.0 -di \
-   | nmrPipe -fn EXT -x1 3% -xn 47% -sw \
-   | nmrPipe -fn TP \
-   | nmrPipe -fn SP -off 0.5 -end 0.95 -pow 1 -elb 0.0 -glb 0.0 -c 0.5 \
-   | nmrPipe -fn ZF -zf 2 -auto \
-   | nmrPipe -fn FT -alt -verb \
-   | nmrPipe -fn PS -p0 0.0 -p1 0.0 -di \
-   | nmrPipe -fn TP \
-   | nmrPipe -fn POLY -auto -verb \
-     -out test.ft2 -ov
-   ```
-
-   If **Save** refuses a new file, create `~/spex-try/hsqc/nmrproc.com` with a
-   text editor, then **Load** it.
-6. **Run**. The job log streams `nmrPipe` output and ends with exit 0.
-7. Type `hsqc/test.ft2` in the toolbar's spectrum path and press Enter.
-   - You see the HSQC.
-   - High ppm is on the left (1H) and at the bottom (15N).
-   - The cursor readout shows ppm values that match the BMRB shifts.
+4. The processing panel on the left starts from defaults, because there is no
+   `nmrproc.com` yet ("Not written yet: press Update").
+   - X axis: SOL on, SP 0.5 / 0.95 / 2, EXT 3% to 47%, baseline on.
+   - Y axis: SP 0.5 / 0.95 / 1.
+5. Set the values your own `basicFT2` script used: X Phase P0 `-98.0`, and Y FT `-alt`.
+6. Click **Update**. `nmrproc.com` is written; **Edit** shows it in the Script tab.
+7. Click **Execute**. The dock switches to the Job log, which ends with exit 0.
+8. Click **FT**. `test.ft2` opens.
+   - The axes are in ppm. High ppm is on the left (1H) and at the bottom (15N).
+   - The cursor readout matches the BMRB shifts.
 
 **Phase and rerun**
 
-8. Open **Phase Settings** (`$`), choose the X slice, and drag P0 and P1.
-   - The trace updates live, without lag.
-   - The macro editor's first `PS` line follows the sliders.
-9. **Save** and **Run** again. The view reloads on its own when `test.ft2` is replaced.
-10. Optional: open **Auto-Process 1D** (`p`) on `test.fid`, pick a row, and try
-    processing stages on that one row. It runs as a job with no `TP` stages.
+9. Press `$` (or Proc ▸ Phasing row), set H-axis to X, and drag P0 and P1.
+   - The trace updates live, without lag. The fine sliders move in steps of up to ±10° and ±20°.
+   - The panel's X phase follows the sliders.
+10. **Update** and **Execute** again. The view reloads on its own when `test.ft2` is replaced.
+11. Optional: open the **1D trial** tab on `test.fid`, click **From script**, change
+    one field (for example SP `pow`) and **Run trial**. Only that row is processed.
 
 ## 2. 3D HNCO
 
 **Convert**
 
-1. Conversion tab, Directory: `hnco`, then **Scan**.
+1. File ▸ Convert spectrometer data…, Directory: `hnco`, then **Scan**.
    - X `HN` 1024, Y `15N` 40 with **Echo-AntiEcho**, Z `13C` 132.
    - CAR is 4.740 / 116.541 / 176.167.
    - The preview ends with `| nmrPipe -fn MULT ...` and `| pipe2xyz -x -out ./fid/test%03d.fid -ov`.
 2. Click **Write and run**. The job writes 132 planes, `fid/test001.fid` to `fid/test132.fid`.
+3. Click **Open result**.
+   - The title reads `3D, Plane Series: ./hnco/fid/test001.fid (512x2)(20x2)(66x2) 13C=1`.
+   - Z steps through the planes. Use PageUp / PageDown, or type a number in Z and press Enter.
 
 **Process**
 
-3. In the macro editor, use script path `hnco/nmrproc.com` and paste this script
-   (checked with NMRPipe on this data; the X phase comes from your own
-   `nmr_ft.com`):
-
-   ```csh
-   #!/bin/csh
-
-   xyz2pipe -in fid/test%03d.fid -x -verb \
-   | nmrPipe -fn SOL \
-   | nmrPipe -fn SP -off 0.5 -end 0.95 -pow 2 -c 0.5 \
-   | nmrPipe -fn ZF -zf 2 -auto \
-   | nmrPipe -fn FT \
-   | nmrPipe -fn PS -p0 92.0 -p1 0.0 -di \
-   | nmrPipe -fn EXT -x1 3% -xn 47% -sw \
-   | nmrPipe -fn TP \
-   | nmrPipe -fn SP -off 0.5 -end 0.95 -pow 1 -c 0.5 \
-   | nmrPipe -fn ZF -zf 2 -auto \
-   | nmrPipe -fn FT \
-   | nmrPipe -fn PS -p0 0.0 -p1 0.0 -di \
-   | nmrPipe -fn TP \
-   | nmrPipe -fn ZTP \
-   | nmrPipe -fn SP -off 0.5 -end 0.95 -pow 1 -c 0.5 \
-   | nmrPipe -fn ZF -zf 2 -auto \
-   | nmrPipe -fn FT -alt \
-   | nmrPipe -fn PS -p0 0.0 -p1 0.0 -di \
-   | nmrPipe -fn ZTP \
-   | pipe2xyz -out ft/test%03d.ft3 -x -ov
-   ```
-
-4. **Save** and **Run**. This takes about a minute and writes 512 planes, `ft/test001.ft3` and up.
-5. Open `hnco/ft/test%03d.ft3`.
-   - Sizes are HN 902 × 15N 128 × 13C 512. The Z slider and PageUp / PageDown step through the 13C planes.
-   - Each plane shows HN/15N peaks that appear and fade as you step.
-   - The CO shifts in the readout are near 170–180 ppm.
-   - If the 15N or 13C axis looks reversed or folded, try `FT -neg` or remove `-alt` in that dimension, and rerun.
+4. The panel shows X, Y and Z sections, Output `ft/test%03d.ft3` and Interm. `ft2/test%05d.ft2`.
+5. Set X Phase P0 `92.0` (from your own `nmr_ft.com`). Leave the rest at the defaults.
+6. Click **Update**, then **Execute**. This takes about a minute, and the Job log ends with exit 0.
+7. Click **FT**. The processed planes open.
+   - Axes are in ppm, and the Z planes step through 13C.
+   - Each plane shows HN/15N peaks that appear and fade as you step. The CO shifts are near 170–180 ppm.
+   - **XZ** and **YZ** draw the other plane orientations.
+   - If the 15N or 13C axis looks reversed or folded, tick `-neg` or `-alt` for that axis in the panel, then **Update** and **Execute** again.
 
 ## 3. 3D NUS HN(CO)CACB: conversion only
 
-1. Conversion tab, Directory: `nus`, then **Scan**.
+1. File ▸ Convert spectrometer data…, Directory: `nus`, then **Scan**.
    - Sizes are 2048 / 48 / 220. The input is `./ser_full`.
    - An info message says that **Write and run** expands `ser` into `ser_full` first.
    - The preview has no `nusExpand.tcl` line.
 2. Click **Write and run**.
    - `ser_full` appears next to `ser`, 86,507,520 bytes.
    - The job then writes `fid/test001.fid` to `fid/test220.fid`.
-3. Reconstruction (SMILE or IST) is not part of spex yet. Run it with NMRPipe
-   outside spex (for example your `nmr_nus.com`), then open the result in
-   spex to view it.
+3. Reconstruction (SMILE or IST) is not part of spex yet: the panel's NUS
+   option is disabled, because `nusPipe` is not on the list of tools spex may
+   run. Run it with NMRPipe outside spex (for example your `nmr_nus.com`),
+   then open the result with File ▸ Open.
 
 ## 4. Desktop app
 
@@ -167,3 +132,4 @@ SPEX_DATA_ROOT=$HOME/spex-try SPEX_NMRBASE=/softwares/nmrpipe pnpm --filter @spe
 - Any step where the result differs from what is described here.
 - The job log of any run that exits with a status other than 0.
 - Screenshots of the HSQC and of one HNCO plane, compared with what nmrDraw shows for the same file.
+- Anything in the menus, panel or dock that an nmrDraw user would look for somewhere else.

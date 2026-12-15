@@ -1,6 +1,14 @@
 # P1-UI: nmrDraw-style shell redesign and processing form
 
-Status: **plan, not started.** Tickets `P1-13` to `P1-18`.
+Status: **done.** Tickets `P1-13` to `P1-18` are merged on `main` (2026-12-15).
+
+Choices the tickets made that differ from, or go beyond, this plan:
+- Phasing is a row under the command row, not a dock tab (`P1-13`, `P1-15`).
+- A FID opens as a greyscale PixMap of absolute values on a log scale (`P1-14`).
+- Typing in Z or A shows the plane at once, and saves it on Enter or blur (`P1-14`).
+- `nmrproc.com` is written in `basicFT3.com -noclean` form: the `rm -rf ft2` cleanup is not written, because `rm` is not an allowed tool (`P1-16`).
+- On processed data, the panel reads the script only when you press "Read script" (`P1-17`).
+- Open question 1 (`nusPipe`) is still open: the panel's NUS option is disabled.
 
 The user's decisions (2026-12-15):
 
