@@ -3,6 +3,8 @@
 //! `NMRBASE` is supplied by spex configuration, never looked up on `PATH`.
 //! Tools are resolved by absolute path under `$NMRBASE/nmrbin.<bintype>` and
 //! every binary is checked to be a 64-bit ELF or Mach-O image before use.
+//! The few NMRPipe csh scripts a generated script may call
+//! ([`SCRIPT_TOOLS`]) resolve under `$NMRBASE/com` only.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -23,7 +25,21 @@ pub const ALLOWED_TOOLS: &[&str] = &[
     "addNMR",
     "nlinLS",
     "modelXY",
+    // `basicAutoPhase.com`'s phase search (P1-20).
+    "phaseNMR",
 ];
+
+/// NMRPipe csh scripts a processing script may call, resolved only under
+/// `$NMRBASE/com` (never `PATH`): `basicFT`'s `-xP0 Auto` block runs
+/// `basicAutoPhase.com`, which runs `basicFT2.com` (2D–4D) or `basicFT1.com`
+/// (1D), `nmrPipe -fn HT` and [`ALLOWED_TOOLS`]' `phaseNMR`.
+pub const SCRIPT_TOOLS: &[&str] = &["basicAutoPhase.com", "basicFT1.com", "basicFT2.com"];
+
+/// NMRPipe's own helper programs in `nmrbin` that the generated auto-phase
+/// block (`nmrPrintf`) and [`SCRIPT_TOOLS`] call; checked to be 64-bit
+/// before such a script runs. (The other helpers they call, `getArgD`,
+/// `flagLoc` and so on, are csh scripts in `$NMRBASE/com`.)
+pub const SCRIPT_HELPERS: &[&str] = &["nmrPrintf", "getParm", "string"];
 
 /// Programs that must never be executed, directly or from a `.com` script.
 pub const FORBIDDEN_TOOLS: &[&str] = &["nmrDraw", "nmrWish"];
@@ -209,6 +225,40 @@ impl Toolchain {
         &self.csh
     }
 
+    /// `$NMRBASE/com`.
+    pub fn com_dir(&self) -> PathBuf {
+        self.nmrbase.join("com")
+    }
+
+    /// Absolute path of an NMRPipe script on [`SCRIPT_TOOLS`], under
+    /// `$NMRBASE/com` only. It must be a `#!` script, and `phaseNMR`,
+    /// `nmrPipe` and every [`SCRIPT_HELPERS`] program present must be 64-bit.
+    pub fn script_tool(&self, name: &str) -> Result<PathBuf, RunnerError> {
+        if !SCRIPT_TOOLS.contains(&name) {
+            return Err(RunnerError::ForbiddenTool(name.to_string()));
+        }
+        let p = self.com_dir().join(name);
+        if !p.is_file() {
+            return Err(RunnerError::Toolchain(format!("missing {}", p.display())));
+        }
+        let class = classify_file(&p)?;
+        if class != BinaryClass::Script {
+            return Err(RunnerError::Toolchain(format!(
+                "{} is not a script ({class:?})",
+                p.display()
+            )));
+        }
+        self.tool("phaseNMR")?;
+        self.tool("nmrPipe")?;
+        for helper in SCRIPT_HELPERS {
+            let h = self.nmrbin.join(helper);
+            if h.is_file() {
+                require_64bit(&h)?;
+            }
+        }
+        Ok(p)
+    }
+
     /// Absolute path of an allowed tool, rejecting anything not on the
     /// allow-list (in particular `nmrDraw`/`nmrWish`).
     pub fn tool(&self, name: &str) -> Result<PathBuf, RunnerError> {
@@ -268,6 +318,43 @@ mod tests {
             classify_bytes(&fat(&[7, 0x0100_0007])),
             BinaryClass::MachOFat { has_64: true }
         );
+    }
+
+    #[test]
+    fn script_tools_resolve_under_com_only() {
+        if !CSH_CANDIDATES.iter().any(|p| Path::new(p).is_file()) {
+            return; // discover needs a C shell
+        }
+        let base = std::env::temp_dir().join(format!("spex-env-test-{}", std::process::id()));
+        let bin = base.join(format!("nmrbin.{DEFAULT_BINTYPE}"));
+        let com = base.join("com");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&com).unwrap();
+        std::fs::write(com.join(format!("nmrInit.{DEFAULT_BINTYPE}.com")), "#\n").unwrap();
+        for t in ["nmrPipe", "phaseNMR", "nmrPrintf"] {
+            std::fs::write(bin.join(t), elf(2)).unwrap();
+        }
+        std::fs::write(com.join("basicAutoPhase.com"), "#!/bin/csh\n").unwrap();
+        std::fs::write(com.join("basicFT2.com"), elf(2)).unwrap();
+        let tc = Toolchain::discover(&base, DEFAULT_BINTYPE).unwrap();
+
+        assert_eq!(
+            tc.script_tool("basicAutoPhase.com").unwrap(),
+            com.join("basicAutoPhase.com")
+        );
+        // Not a script; missing; not on the list.
+        assert!(tc.script_tool("basicFT2.com").is_err());
+        assert!(tc.script_tool("basicFT1.com").is_err());
+        for name in ["basicFT3.com", "nmrDraw", "prettyPrintCmnd.tcl"] {
+            assert!(matches!(
+                tc.script_tool(name),
+                Err(RunnerError::ForbiddenTool(_))
+            ));
+        }
+        // A 32-bit helper is refused.
+        std::fs::write(bin.join("nmrPrintf"), elf(1)).unwrap();
+        assert!(tc.script_tool("basicAutoPhase.com").is_err());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

@@ -12,16 +12,19 @@
 //! is unchanged. Every number is checked before it reaches a script.
 //!
 //! The script runs only allowed 64-bit tools: `nmrPipe` for 2D, and
-//! `xyz2pipe … | pipe2xyz` for 3D (invariant 1). Not modelled, because they
-//! need programs spex does not run or a different script shape:
-//! NUS reconstruction (`nusPipe` SMILE, IST, NESTA, hmsIST), auto-phasing
-//! (`basicAutoPhase.com`), `-inv` LP mode, pseudo-3D, magnitude mode
+//! `xyz2pipe … | pipe2xyz` for 3D (invariant 1). An X-axis P0 of
+//! [`Phase::Auto`] adds `basicFT`'s `-xP0 Auto` block: `set xP0 =
+//! (`basicAutoPhase.com …`)` between two `nmrPrintf` lines, and `PS -p0
+//! $xP0` (ticket `P1-20`; the runner resolves the NMRPipe scripts it calls,
+//! see `env::SCRIPT_TOOLS`). Not modelled, because they need programs spex
+//! does not run or a different script shape:
+//! NUS reconstruction (`nusPipe` SMILE, IST, NESTA, hmsIST), `-inv` LP mode, pseudo-3D, magnitude mode
 //! (`MC`), the `-xPREFT`/`-xPOSTFT`/extra-baseline hooks, `rescale.com`,
 //! `sethdr.com` titles and the `/bin/rm` clean-up of the 3D intermediate
 //! (spex writes `basicFT3.com -noclean`'s form and keeps it).
 
 use crate::RunnerError;
-use crate::script_ast::{ComScript, Stage, csh_quote};
+use crate::script_ast::{ComScript, Pipeline, Stage, csh_quote};
 
 /// Window function: `SP` (sine bell) or an `APOD -qName` window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +146,212 @@ pub struct LinearPrediction {
     pub ord: Option<u32>,
 }
 
+/// Zero-order phase: a value, or `Auto` (`basicFT`'s `-xP0 Auto`, X only).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Phase {
+    /// Degrees, as written.
+    Value(String),
+    /// Found by `basicAutoPhase.com` when the script runs (`PS -p0 $xP0`).
+    Auto,
+}
+
+impl Phase {
+    /// The panel's text: the value, or `Auto`.
+    pub fn text(&self) -> &str {
+        match self {
+            Phase::Value(v) => v,
+            Phase::Auto => AUTO,
+        }
+    }
+
+    /// `Auto` (any case) is [`Phase::Auto`]; anything else is a value.
+    pub fn from_text(s: &str) -> Self {
+        if s.eq_ignore_ascii_case(AUTO) {
+            Phase::Auto
+        } else {
+            Phase::Value(s.to_string())
+        }
+    }
+
+    pub fn is_auto(&self) -> bool {
+        matches!(self, Phase::Auto)
+    }
+}
+
+impl From<&str> for Phase {
+    fn from(s: &str) -> Self {
+        Phase::from_text(s)
+    }
+}
+
+impl From<String> for Phase {
+    fn from(s: String) -> Self {
+        Phase::from_text(&s)
+    }
+}
+
+/// `basicAutoPhase.com -apMode`: the phase metric `phaseNMR` optimises.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoPhaseMode {
+    /// Minimise the sum of negative values (the default).
+    SumNeg,
+    Sum,
+    Min,
+    Max,
+    Rms,
+    Balance,
+}
+
+impl AutoPhaseMode {
+    pub const ALL: [AutoPhaseMode; 6] = [
+        AutoPhaseMode::SumNeg,
+        AutoPhaseMode::Sum,
+        AutoPhaseMode::Min,
+        AutoPhaseMode::Max,
+        AutoPhaseMode::Rms,
+        AutoPhaseMode::Balance,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            AutoPhaseMode::SumNeg => "sumNeg",
+            AutoPhaseMode::Sum => "sum",
+            AutoPhaseMode::Min => "min",
+            AutoPhaseMode::Max => "max",
+            AutoPhaseMode::Rms => "rms",
+            AutoPhaseMode::Balance => "balance",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.name() == name)
+    }
+}
+
+/// The `basicAutoPhase.com` options of an `-xP0 Auto` script. `None`
+/// leaves an option at `basicAutoPhase.com`'s default and out of the
+/// script. Coordinates take `pts`, `Hz`, `ppm` or `%`.
+///
+/// `basicFT` writes the `-apArgs` options in the order given; spex writes
+/// them in this struct's order (that of `basicAutoPhase.com -help`), then
+/// the 3D plane, then `-apxP1 -apyP0 -apyP1 -apyFTARG` (from the axes) and
+/// `-apOrd`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AutoPhaseArgs {
+    /// `-apOrd`: temporary baseline order at each trial phase, `-1` for none
+    /// (`basicFT`'s `-apOrd None`). Always written; default 0.
+    pub ord: i32,
+    /// `-apMode` (default `sumNeg`).
+    pub mode: Option<AutoPhaseMode>,
+    /// `-apx1`/`-apxn`: X analysis region (default 15%–45% for `HN*` X
+    /// labels, else 55%–95%).
+    pub x1: Option<String>,
+    pub xn: Option<String>,
+    /// `-apy1`/`-apyn`: Y analysis region (default 33%–66%).
+    pub y1: Option<String>,
+    pub yn: Option<String>,
+    /// `-apBDX`: edge width for `balance` (default 0.1ppm).
+    pub bdx: Option<String>,
+    /// `-apxELB -apxGLB -apyELB -apyGLB`: extra interim broadening, Hz.
+    pub x_elb: Option<String>,
+    pub x_glb: Option<String>,
+    pub y_elb: Option<String>,
+    pub y_glb: Option<String>,
+    /// `-apWindow`: automatic baseline window (default 8 points).
+    pub window: Option<String>,
+    /// `-apbx1`/`-apbxn`: a signal-free region; the baseline becomes its mean.
+    pub bx1: Option<String>,
+    pub bxn: Option<String>,
+    /// `-apsx1`/`-apsxn`: a solvent band zeroed before the search.
+    pub sx1: Option<String>,
+    pub sxn: Option<String>,
+    /// `-apxP0First -apxP0Last -apxP0Step` (default -200, 200, 1).
+    pub p0_first: Option<String>,
+    pub p0_last: Option<String>,
+    pub p0_step: Option<String>,
+    /// 3D only: phase on the XZ plane (`basicFT3.com -apxz`), with the Z
+    /// axis's phase and FT flags, instead of the XY plane.
+    pub xz: bool,
+    /// 3D only: the plane to analyse, `-apzPlane` (XY) or `-apyPlane` (XZ);
+    /// `None` is plane 1.
+    pub plane: Option<u32>,
+}
+
+/// `(flag, field, kind)` of every optional `basicAutoPhase.com` option, in
+/// the order spex writes them: `ap_options!(&self)` or `ap_options!(&mut self)`.
+macro_rules! ap_options {
+    ($($r:tt)+) => {
+        [
+            ("-apx1", $($r)+.x1, ApKind::Coord),
+            ("-apxn", $($r)+.xn, ApKind::Coord),
+            ("-apy1", $($r)+.y1, ApKind::Coord),
+            ("-apyn", $($r)+.yn, ApKind::Coord),
+            ("-apBDX", $($r)+.bdx, ApKind::Coord),
+            ("-apxELB", $($r)+.x_elb, ApKind::Num),
+            ("-apxGLB", $($r)+.x_glb, ApKind::Num),
+            ("-apyELB", $($r)+.y_elb, ApKind::Num),
+            ("-apyGLB", $($r)+.y_glb, ApKind::Num),
+            ("-apWindow", $($r)+.window, ApKind::Coord),
+            ("-apbx1", $($r)+.bx1, ApKind::Coord),
+            ("-apbxn", $($r)+.bxn, ApKind::Coord),
+            ("-apsx1", $($r)+.sx1, ApKind::Coord),
+            ("-apsxn", $($r)+.sxn, ApKind::Coord),
+            ("-apxP0First", $($r)+.p0_first, ApKind::Num),
+            ("-apxP0Last", $($r)+.p0_last, ApKind::Num),
+            ("-apxP0Step", $($r)+.p0_step, ApKind::Num),
+        ]
+    };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApKind {
+    Num,
+    Coord,
+}
+
+impl ApKind {
+    fn accepts(self, v: &str) -> bool {
+        match self {
+            ApKind::Num => is_num(v),
+            ApKind::Coord => is_coord(v),
+        }
+    }
+}
+
+impl AutoPhaseArgs {
+    fn validate(&self, is_3d: bool) -> Result<(), RunnerError> {
+        if self.ord < -1 {
+            return Err(bad(format!(
+                "autophase.ord: {} (use -1 for no baseline, or an order of 0 or more)",
+                self.ord
+            )));
+        }
+        for (flag, v, kind) in ap_options!(&self) {
+            let Some(v) = v else { continue };
+            let key = format!("autophase {flag}");
+            match kind {
+                ApKind::Num => check_num("x", &key, v)?,
+                ApKind::Coord => check_coord("x", &key, v)?,
+            }
+        }
+        if self.bx1.is_some() != self.bxn.is_some() {
+            return Err(bad("autophase: give both bx1 and bxn, or neither".into()));
+        }
+        if self.sx1.is_some() != self.sxn.is_some() {
+            return Err(bad("autophase: give both sx1 and sxn, or neither".into()));
+        }
+        if !is_3d && (self.xz || self.plane.is_some()) {
+            return Err(bad(
+                "autophase: xz and plane apply to 3D scripts only".into()
+            ));
+        }
+        if self.plane == Some(0) {
+            return Err(bad("autophase.plane counts from 1".into()));
+        }
+        Ok(())
+    }
+}
+
 /// Processing of one axis, in stage order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AxisProc {
@@ -153,8 +362,8 @@ pub struct AxisProc {
     pub apod: Apod,
     pub zf: ZeroFill,
     pub ft: FtOptions,
-    /// `PS -p0` (degrees, as written).
-    pub p0: String,
+    /// `PS -p0`: degrees as written, or `Auto` (X only).
+    pub p0: Phase,
     /// `PS -p1`.
     pub p1: String,
     /// `EXT` (direct axis only).
@@ -180,6 +389,9 @@ pub struct ProcParams {
     /// 3D only: write the result with Y and Z exchanged (`basicFT3.com -yz`,
     /// `pipe2xyz -y`).
     pub exchange_yz: bool,
+    /// `basicAutoPhase.com` options, used when `x.p0` is [`Phase::Auto`]
+    /// (`None` there means all defaults) and ignored otherwise.
+    pub autophase: Option<AutoPhaseArgs>,
 }
 
 /// What the defaults need from the FID header.
@@ -199,6 +411,7 @@ pub const DEFAULT_OUTPUT_3D: &str = "ft/test%03d.ft3";
 pub const DEFAULT_INTERMEDIATE_3D: &str = "ft2/test%05d.ft2";
 
 const ZERO: &str = "0.0";
+const AUTO: &str = "Auto";
 
 impl Apod {
     fn sp(off: &str, end: &str, pow: &str) -> Self {
@@ -227,7 +440,7 @@ impl AxisProc {
                 auto: true,
             },
             ft: FtOptions::default(),
-            p0: ZERO.into(),
+            p0: Phase::Value(ZERO.into()),
             p1: ZERO.into(),
             ext: None,
             baseline: None,
@@ -263,7 +476,7 @@ impl ProcParams {
                 auto: true,
             },
             ft: FtOptions::default(),
-            p0: ZERO.into(),
+            p0: Phase::Value(ZERO.into()),
             p1: ZERO.into(),
             ext: Some(Extract {
                 x1: if hn { "3%" } else { "0%" }.into(),
@@ -281,6 +494,7 @@ impl ProcParams {
                 z: None,
                 intermediate: None,
                 exchange_yz: false,
+                autophase: None,
             }),
             // basicFT3.com writes its indirect-axis offsets as `0.50`.
             3 => Ok(ProcParams {
@@ -291,6 +505,7 @@ impl ProcParams {
                 z: Some(AxisProc::indirect("0.50")),
                 intermediate: Some(DEFAULT_INTERMEDIATE_3D.into()),
                 exchange_yz: false,
+                autophase: None,
             }),
             n => Err(RunnerError::Script(format!(
                 "processing scripts cover 2D and 3D data; this FID has {n} dimension(s)"
@@ -321,6 +536,15 @@ impl ProcParams {
             if a.lp.is_some() && direct {
                 return Err(bad("x: LP applies to indirect axes only".into()));
             }
+            match &a.p0 {
+                Phase::Value(v) => check_num(name, "p0", v)?,
+                Phase::Auto if direct => {}
+                Phase::Auto => {
+                    return Err(bad(format!(
+                        "{name}.p0: Auto applies to the direct (X) axis only"
+                    )));
+                }
+            }
             let ap = &a.apod;
             for (k, v) in [
                 ("q1", &ap.q1),
@@ -329,7 +553,6 @@ impl ProcParams {
                 ("elb", &ap.elb),
                 ("glb", &ap.glb),
                 ("goff", &ap.goff),
-                ("p0", &a.p0),
                 ("p1", &a.p1),
             ] {
                 check_num(name, k, v)?;
@@ -365,7 +588,17 @@ impl ProcParams {
             }
             (None, None) => {}
         }
+        if self.x.p0.is_auto()
+            && let Some(ap) = &self.autophase
+        {
+            ap.validate(self.is_3d())?;
+        }
         Ok(())
+    }
+
+    /// The `basicAutoPhase.com` options in effect (defaults when unset).
+    pub fn autophase_args(&self) -> AutoPhaseArgs {
+        self.autophase.clone().unwrap_or_default()
     }
 }
 
@@ -466,6 +699,107 @@ fn ft_args(f: &FtOptions, verb: bool) -> String {
     s
 }
 
+/// `basicFT`'s `-yFTARG` text for `basicAutoPhase.com -apyFTARG`: `None`,
+/// or the flags joined by commas (`neg,alt`).
+fn ft_arg(f: &FtOptions) -> String {
+    let on: Vec<&str> = [(f.neg, "neg"), (f.alt, "alt"), (f.auto, "auto")]
+        .into_iter()
+        .filter_map(|(on, n)| on.then_some(n))
+        .collect();
+    if on.is_empty() {
+        "None".into()
+    } else {
+        on.join(",")
+    }
+}
+
+fn parse_ft_arg(s: &str) -> Option<FtOptions> {
+    let mut f = FtOptions::default();
+    if s == "None" {
+        return Some(f);
+    }
+    for part in s.split(',') {
+        let flag = match part {
+            "neg" => &mut f.neg,
+            "alt" => &mut f.alt,
+            "auto" => &mut f.auto,
+            _ => return None,
+        };
+        if *flag {
+            return None;
+        }
+        *flag = true;
+    }
+    Some(f)
+}
+
+/// The shell variable `basicFT` sets to the auto-phase result.
+const XP0_VAR: &str = "$xP0";
+/// `nmrPrintf` text before and after the auto-phase run, as written in the
+/// script (with csh's `\n`). The runner reports the second line's value.
+const AUTOPHASE_START: &str = "Auto-Phase ...\\n\\n";
+const AUTOPHASE_RESULT: &str = "Auto-Phase xP0: %.1f\\n\\n";
+
+/// The indirect axis whose phase and FT flags the interim processing uses:
+/// Z for `-apxz`, else Y.
+fn autophase_y_axis<'a>(p: &'a ProcParams, ap: &AutoPhaseArgs) -> &'a AxisProc {
+    match (&p.z, ap.xz) {
+        (Some(z), true) => z,
+        _ => &p.y,
+    }
+}
+
+/// `basicAutoPhase.com` and its arguments, as `basicFT2/3.com -xP0 Auto`
+/// writes them.
+fn autophase_words(p: &ProcParams) -> Vec<String> {
+    let ap = p.autophase_args();
+    let mut w: Vec<String> = vec![
+        "basicAutoPhase.com".into(),
+        "-in".into(),
+        csh_quote(&p.input),
+    ];
+    if let Some(m) = ap.mode {
+        w.extend(["-apMode".into(), m.name().into()]);
+    }
+    for (flag, v, _) in ap_options!(&ap) {
+        if let Some(v) = v {
+            w.extend([flag.to_string(), v.clone()]);
+        }
+    }
+    if let Some(n) = ap.plane {
+        let flag = if ap.xz { "-apyPlane" } else { "-apzPlane" };
+        w.extend([flag.to_string(), n.to_string()]);
+    }
+    let y = autophase_y_axis(p, &ap);
+    w.extend([
+        "-apxP1".into(),
+        p.x.p1.clone(),
+        "-apyP0".into(),
+        y.p0.text().into(),
+        "-apyP1".into(),
+        y.p1.clone(),
+        "-apyFTARG".into(),
+        ft_arg(&y.ft),
+        "-apOrd".into(),
+        ap.ord.to_string(),
+    ]);
+    if ap.xz {
+        w.push("-apxz".into());
+    }
+    w
+}
+
+fn autophase_block(p: &ProcParams) -> String {
+    format!(
+        "#\n# Auto-phase determination; arguments duplicated later on the\n\
+         # basicAutoPhase.com command line ignored:\n\n\
+         nmrPrintf \"{AUTOPHASE_START}\"\n\n\
+         set xP0 = (`{}`)\n\n\
+         nmrPrintf \"{AUTOPHASE_RESULT}\" {XP0_VAR}\n\n",
+        autophase_words(p).join(" ")
+    )
+}
+
 fn poly_args(b: &Baseline) -> String {
     match b.ord {
         Some(n) => format!("POLY -auto -ord {n}"),
@@ -507,7 +841,11 @@ impl Lines {
         self.fun(&apod_args(a));
         self.fun(&zf_args(&a.zf));
         self.fun(&ft_args(&a.ft, ft_verb));
-        self.fun(&format!("PS -p0 {} -p1 {} -di", a.p0, a.p1));
+        let p0 = match &a.p0 {
+            Phase::Value(v) => v.as_str(),
+            Phase::Auto => XP0_VAR,
+        };
+        self.fun(&format!("PS -p0 {p0} -p1 {} -di", a.p1));
         if let Some(e) = &a.ext {
             let sw = if e.sw { " -sw" } else { "" };
             self.fun(&format!("EXT -x1 {} -xn {}{sw}", e.x1, e.xn));
@@ -526,6 +864,9 @@ pub fn emit(p: &ProcParams) -> Result<String, RunnerError> {
     match (&p.z, &p.intermediate) {
         (None, _) => {
             l.0.push_str("# Generated by spex in basicFT2.com form.\n#\n\n");
+            if p.x.p0.is_auto() {
+                l.0.push_str(&autophase_block(p));
+            }
             l.0.push_str(&format!("nmrPipe -in {} \\\n", csh_quote(&p.input)));
             l.axis(&p.x, true, true);
             l.fun("TP");
@@ -538,6 +879,9 @@ pub fn emit(p: &ProcParams) -> Result<String, RunnerError> {
         }
         (Some(z), Some(mid)) => {
             l.0.push_str("# Generated by spex in basicFT3.com -noclean form.\n#\n\n");
+            if p.x.p0.is_auto() {
+                l.0.push_str(&autophase_block(p));
+            }
             l.0.push_str(&format!(
                 "xyz2pipe -in {} -x -verb \\\n",
                 csh_quote(&p.input)
@@ -748,11 +1092,16 @@ impl<'a> Cursor<'a> {
         })
     }
 
-    fn ps(&mut self) -> Option<(String, String)> {
+    /// `PS -p0 P0 -p1 P1 -di`; `-p0 $xP0` is `Auto`, on the direct axis only.
+    fn ps(&mut self, direct: bool) -> Option<(Phase, String)> {
         let f = self.expect("PS")?;
         let a = Args::new(&f.args, &["-p0", "-p1"], &["-di"])?;
         a.has("-di").then_some(())?;
-        Some((a.num("-p0")?, a.num("-p1")?))
+        let p0 = match a.val("-p0")? {
+            XP0_VAR if direct => Phase::Auto,
+            _ => Phase::Value(a.num("-p0")?),
+        };
+        Some((p0, a.num("-p1")?))
     }
 
     fn ext(&mut self) -> Option<Option<Extract>> {
@@ -797,7 +1146,7 @@ impl<'a> Cursor<'a> {
         let apod = self.apod()?;
         let zf = self.zf()?;
         let ft = self.ft()?;
-        let (p0, p1) = self.ps()?;
+        let (p0, p1) = self.ps(true)?;
         let ext = self.ext()?;
         Some(AxisProc {
             sol,
@@ -817,7 +1166,7 @@ impl<'a> Cursor<'a> {
         let apod = self.apod()?;
         let zf = self.zf()?;
         let ft = self.ft()?;
-        let (p0, p1) = self.ps()?;
+        let (p0, p1) = self.ps(false)?;
         let baseline = self.poly()?;
         Some(AxisProc {
             sol: false,
@@ -886,8 +1235,8 @@ fn cursor<'a>(stages: &'a [Stage], last_words: Option<Vec<&'a str>>) -> Option<C
     Some(Cursor { funs, i: 0 })
 }
 
-fn parse_2d(script: &ComScript) -> Option<ProcParams> {
-    let [p] = script.pipelines() else {
+fn parse_2d(pipes: &[Pipeline]) -> Option<ProcParams> {
+    let [p] = pipes else {
         return None;
     };
     let (head, rest) = p.stages.split_first()?;
@@ -915,6 +1264,7 @@ fn parse_2d(script: &ComScript) -> Option<ProcParams> {
         z: None,
         intermediate: None,
         exchange_yz: false,
+        autophase: None,
     })
 }
 
@@ -928,8 +1278,7 @@ fn is_cleanup(stages: &[Stage], intermediate: &str) -> bool {
         && words(s) == ["-rf", dir]
 }
 
-fn parse_3d(script: &ComScript) -> Option<ProcParams> {
-    let pipes = script.pipelines();
+fn parse_3d(pipes: &[Pipeline]) -> Option<ProcParams> {
     let (xy, z) = match pipes {
         [a, b] => (a, b),
         [a, b, c] => {
@@ -974,19 +1323,155 @@ fn parse_3d(script: &ComScript) -> Option<ProcParams> {
         z: Some(zp),
         intermediate: Some(mid.into()),
         exchange_yz,
+        autophase: None,
     })
+}
+
+/// A one-stage `nmrPrintf "TEXT" [ARGS…]` command.
+fn is_printf(p: &Pipeline, text: &str, rest: &[&str]) -> bool {
+    let [s] = &p.stages[..] else { return false };
+    s.program_name() == "nmrPrintf" && words(s).split_first() == Some((&text, rest))
+}
+
+/// What the `set xP0 = (`basicAutoPhase.com …`)` line says.
+struct AutoPhaseCall {
+    input: String,
+    args: AutoPhaseArgs,
+    x_p1: String,
+    y_p0: String,
+    y_p1: String,
+    y_ft: FtOptions,
+}
+
+/// Reads `set xP0 = (`basicAutoPhase.com ARGS…`)`.
+fn autophase_call(p: &Pipeline) -> Option<AutoPhaseCall> {
+    let [s] = &p.stages[..] else { return None };
+    if s.program.value != "set" {
+        return None;
+    }
+    let w = words(s);
+    let ["xP0", "=", inner @ ..] = &w[..] else {
+        return None;
+    };
+    let mut inner: Vec<&str> = inner.to_vec();
+    let first = inner.first_mut()?;
+    *first = first.strip_prefix("(`")?;
+    let last = inner.last_mut()?;
+    *last = last.strip_suffix("`)")?;
+    let inner: Vec<&str> = inner.into_iter().filter(|w| !w.is_empty()).collect();
+    let ["basicAutoPhase.com", rest @ ..] = &inner[..] else {
+        return None;
+    };
+
+    let mut args = AutoPhaseArgs::default();
+    let mut valued = vec![
+        "-in",
+        "-apMode",
+        "-apzPlane",
+        "-apyPlane",
+        "-apxP1",
+        "-apyP0",
+        "-apyP1",
+        "-apyFTARG",
+        "-apOrd",
+    ];
+    valued.extend(ap_options!(&args).map(|(f, _, _)| f));
+    let a = Args::new(rest, &valued, &["-apxz"])?;
+    args.ord = a.val("-apOrd")?.parse().ok()?;
+    args.mode = match a.val("-apMode") {
+        Some(m) => Some(AutoPhaseMode::from_name(m)?),
+        None => None,
+    };
+    args.xz = a.has("-apxz");
+    let (plane_flag, other) = if args.xz {
+        ("-apyPlane", "-apzPlane")
+    } else {
+        ("-apzPlane", "-apyPlane")
+    };
+    (!a.has(other)).then_some(())?;
+    args.plane = match a.val(plane_flag) {
+        Some(v) => Some(v.parse().ok()?),
+        None => None,
+    };
+    for (flag, field, kind) in ap_options!(&mut args) {
+        if let Some(v) = a.val(flag) {
+            kind.accepts(v).then_some(())?;
+            *field = Some(v.to_string());
+        }
+    }
+    Some(AutoPhaseCall {
+        input: a.val("-in")?.into(),
+        x_p1: a.val("-apxP1")?.into(),
+        y_p0: a.val("-apyP0")?.into(),
+        y_p1: a.val("-apyP1")?.into(),
+        y_ft: parse_ft_arg(a.val("-apyFTARG")?)?,
+        args,
+    })
+}
+
+/// Splits `basicFT`'s auto-phase block off the front of a script: the
+/// `set xP0` line, with or without its two `nmrPrintf` lines.
+fn split_autophase(pipes: &[Pipeline]) -> Option<(Option<AutoPhaseCall>, &[Pipeline])> {
+    let mut rest = pipes;
+    let started = rest
+        .first()
+        .is_some_and(|p| is_printf(p, AUTOPHASE_START, &[]));
+    if started {
+        rest = &rest[1..];
+    }
+    let Some(call) = rest.first().and_then(autophase_call) else {
+        return (!started).then_some((None, pipes));
+    };
+    rest = &rest[1..];
+    let reported = rest
+        .first()
+        .is_some_and(|p| is_printf(p, AUTOPHASE_RESULT, &[XP0_VAR]));
+    if reported {
+        rest = &rest[1..];
+    }
+    // Both lines or neither (`basicFT -noverb` writes neither).
+    (started == reported).then_some((Some(call), rest))
+}
+
+/// Ties the `basicAutoPhase.com` call to the parsed pipeline: `$xP0` and
+/// the call go together, and the arguments `basicFT` copies from the axes
+/// must match them.
+fn attach_autophase(mut p: ProcParams, call: Option<AutoPhaseCall>) -> Option<ProcParams> {
+    let Some(call) = call else {
+        return (!p.x.p0.is_auto()).then_some(p);
+    };
+    p.x.p0.is_auto().then_some(())?;
+    let y = autophase_y_axis(&p, &call.args);
+    let matches = call.input == p.input
+        && call.x_p1 == p.x.p1
+        && call.y_p0 == y.p0.text()
+        && call.y_p1 == y.p1
+        && call.y_ft == y.ft
+        && (!call.args.xz || p.is_3d());
+    matches.then_some(())?;
+    p.autophase = Some(call.args);
+    Some(p)
+}
+
+/// The P0 in a job log line `Auto-Phase xP0: -98.0`, the auto-phase
+/// block's second `nmrPrintf` (written when the script runs).
+pub fn autophase_result(line: &str) -> Option<f64> {
+    let v = line.trim().strip_prefix("Auto-Phase xP0:")?.trim();
+    v.parse::<f64>().ok().filter(|p| p.is_finite())
 }
 
 /// Reads a script of [`emit`]'s (or `basicFT2/3.com`'s) form back into its
 /// parameters; `None` for anything else.
 pub fn parse(text: &str) -> Option<ProcParams> {
     let script = ComScript::parse(text);
-    let first = script.pipelines().first()?.stages.first()?;
+    let (call, pipes) = split_autophase(script.pipelines())?;
+    let first = pipes.first()?.stages.first()?;
     let p = match first.program_name() {
-        "nmrPipe" => parse_2d(&script)?,
-        "xyz2pipe" => parse_3d(&script)?,
+        "nmrPipe" => parse_2d(pipes)?,
+        "xyz2pipe" => parse_3d(pipes)?,
         _ => return None,
     };
+    let p = attach_autophase(p, call)?;
     p.validate().ok()?;
     Some(p)
 }
@@ -1120,5 +1605,99 @@ mod tests {
         }
         assert_eq!(parse(""), None);
         assert_eq!(parse("ls -l\n"), None);
+    }
+
+    #[test]
+    fn auto_p0_is_x_only_and_checked() {
+        let mut p = hn2d();
+        p.x.p0 = Phase::Auto;
+        let text = emit(&p).unwrap();
+        assert!(text.contains("PS -p0 $xP0 -p1 0.0 -di"));
+        assert!(text.contains(
+            "set xP0 = (`basicAutoPhase.com -in test.fid -apxP1 0.0 -apyP0 0.0 -apyP1 0.0 \
+             -apyFTARG None -apOrd 0`)"
+        ));
+        assert!(text.contains("nmrPrintf \"Auto-Phase xP0: %.1f\\n\\n\" $xP0"));
+        assert_eq!(
+            parse(&text).unwrap().autophase,
+            Some(AutoPhaseArgs::default())
+        );
+
+        let mut y = hn2d();
+        y.y.p0 = Phase::Auto;
+        assert!(emit(&y).is_err());
+        assert_eq!(Phase::from("auto"), Phase::Auto);
+        assert_eq!(Phase::from("-98.0").text(), "-98.0");
+
+        for bad in [
+            AutoPhaseArgs {
+                ord: -2,
+                ..Default::default()
+            },
+            AutoPhaseArgs {
+                xz: true,
+                ..Default::default()
+            },
+            AutoPhaseArgs {
+                plane: Some(2),
+                ..Default::default()
+            },
+            AutoPhaseArgs {
+                bx1: Some("9ppm".into()),
+                ..Default::default()
+            },
+            AutoPhaseArgs {
+                x1: Some("15%`id`".into()),
+                ..Default::default()
+            },
+            AutoPhaseArgs {
+                p0_step: Some("1%".into()),
+                ..Default::default()
+            },
+        ] {
+            let mut q = p.clone();
+            q.autophase = Some(bad.clone());
+            assert!(emit(&q).is_err(), "{bad:?}");
+            // Ignored while P0 is a value.
+            q.x.p0 = Phase::Value("0.0".into());
+            assert!(emit(&q).is_ok());
+        }
+    }
+
+    #[test]
+    fn parse_refuses_auto_blocks_that_disagree() {
+        let mut p = hn2d();
+        p.x.p0 = Phase::Auto;
+        let text = emit(&p).unwrap();
+        for (from, to) in [
+            // The copied axis values must match the pipeline.
+            ("-apxP1 0.0", "-apxP1 5.0"),
+            ("-apyFTARG None", "-apyFTARG alt"),
+            ("-in test.fid -apxP1", "-in other.fid -apxP1"),
+            // Unknown or repeated options, a bad mode, a 3D option in 2D.
+            ("-apOrd 0", "-apOrd 0 -apFoo 1"),
+            ("-apOrd 0", "-apOrd 0 -apOrd 1"),
+            ("-apxP1", "-apMode best -apxP1"),
+            ("-apxP1", "-apzPlane 2 -apxP1"),
+            ("-apxP1", "-apx1 1;2 -apxP1"),
+            // `$xP0` without the block, or on Y.
+            ("set xP0", "set yP0"),
+            ("-p0 0.0 -p1 0.0 -di", "-p0 $xP0 -p1 0.0 -di"),
+        ] {
+            assert!(text.contains(from), "{from}");
+            assert_eq!(parse(&text.replacen(from, to, 1)), None, "{to}");
+        }
+        // The block with a value P0 is not basicFT's form either.
+        let value = text.replace("PS -p0 $xP0", "PS -p0 1.0");
+        assert_eq!(parse(&value), None);
+    }
+
+    #[test]
+    fn autophase_result_reads_the_log_line() {
+        assert_eq!(autophase_result("Auto-Phase xP0: -98.0"), Some(-98.0));
+        assert_eq!(autophase_result("  Auto-Phase xP0: 12.5 "), Some(12.5));
+        assert_eq!(autophase_result("Auto-Phase ..."), None);
+        assert_eq!(autophase_result("Auto-Phase xP0: "), None);
+        assert_eq!(autophase_result("Auto-Phase xP0: nan"), None);
     }
 }

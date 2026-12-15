@@ -147,3 +147,119 @@ fn golden_2d_processes_with_the_emitted_script() {
     assert_eq!(ft.header().dim_count(), 2);
     assert!(!ft.header().is_complex(PhysicalAxis::X));
 }
+
+/// The `drb2d1` HSQC FID (not in the repository): `SPEX_HSQC_FID`, else
+/// `~/spex-try/hsqc/test.fid`.
+fn hsqc_fid() -> Option<PathBuf> {
+    let p = std::env::var_os("SPEX_HSQC_FID")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| Path::new(&h).join("spex-try/hsqc/test.fid"))
+        })?;
+    p.is_file().then_some(p)
+}
+
+/// P1-20: an `-xP0 Auto` script for the HSQC runs as a job; the job reports
+/// `basicAutoPhase.com`'s P0 as an `autoPhase` event, -98.0 as in nmrDraw
+/// 12.6's own run, and the output opens with that phase in its header.
+#[test]
+fn hsqc_auto_phase_job_reports_p0() {
+    use spex_service::jobs::ResolvedJob;
+    use spex_service::{JobEvent, NmrPipeConfig, ServiceEvent, SpexService};
+
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let Some(fid) = hsqc_fid() else {
+        eprintln!("skipped: no HSQC test.fid (set SPEX_HSQC_FID)");
+        return;
+    };
+    let t = TempDir::new("hsqc-auto");
+    std::fs::copy(&fid, t.0.join("test.fid")).unwrap();
+
+    let req = ProcessingDefaultsRequest {
+        fid: "test.fid".into(),
+        script: None,
+    };
+    let mut params = processing::defaults(&t.0.join("test.fid"), &req)
+        .unwrap()
+        .params;
+    params.x.p0 = "Auto".into();
+    let text = processing::emit(&params).unwrap().text;
+    assert_eq!(
+        processing::parse(&text).params.unwrap().x.p0,
+        "Auto",
+        "{text}"
+    );
+    std::fs::write(t.0.join("nmrproc.com"), &text).unwrap();
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let events = rt.block_on(async {
+        let service = SpexService::new(Some(NmrPipeConfig::new(nmrbase())));
+        let mut rx = service.subscribe();
+        let job = service
+            .jobs()
+            .prepare(ResolvedJob::Script(t.0.join("nmrproc.com")))
+            .unwrap();
+        let info = service.jobs().start(job).unwrap();
+        let mut events = Vec::new();
+        loop {
+            let ev = tokio::time::timeout(std::time::Duration::from_secs(120), rx.recv())
+                .await
+                .expect("job events arrive")
+                .expect("channel open");
+            if let ServiceEvent::Job(u) = ev
+                && u.job_id == info.id
+            {
+                let done = u.event.is_terminal();
+                events.push(u.event);
+                if done {
+                    return events;
+                }
+            }
+        }
+    });
+    let log: Vec<String> = events
+        .iter()
+        .filter_map(|e| match e {
+            JobEvent::Log { line, .. } => Some(line.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        events.last(),
+        Some(&JobEvent::Finished { exit_code: 0 }),
+        "{log:#?}"
+    );
+    let auto: Vec<f64> = events
+        .iter()
+        .filter_map(|e| match e {
+            JobEvent::AutoPhase { p0 } => Some(*p0),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(auto, vec![-98.0], "{log:#?}");
+
+    // The output opens; PS recorded the phase in the header: NDP0 of the
+    // X axis's dimension, F2 (float 109; NMRPIPE_FORMAT_SPEC.md §3).
+    let ft = Spectrum::open(t.0.join("test.ft2")).unwrap();
+    let h = ft.header();
+    assert_eq!(h.dim_count(), 2);
+    assert!(!h.is_complex(PhysicalAxis::X));
+    assert_eq!(h.dim_code(PhysicalAxis::X).unwrap(), 2);
+    let p0 = h.get(109);
+    assert!((p0 + 98.0).abs() < 1e-3, "header P0 {p0}");
+
+    // Nothing is left behind: no job directory, staging, or tmp_ps files.
+    let mut names: Vec<String> = std::fs::read_dir(&t.0)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["nmrproc.com", "test.fid", "test.ft2"]);
+}

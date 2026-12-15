@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use spex_runner::{CancelHandle, ComRunner, ComScript, LogLine, RunnerError, Toolchain};
+use spex_runner::{
+    CancelHandle, ComRunner, ComScript, LogLine, RunnerError, Toolchain, proc_script,
+};
 use tokio::sync::broadcast;
 
 use crate::events::{FileUpdated, JobEvent, JobUpdate, LogStream, ServiceEvent};
@@ -307,7 +309,14 @@ impl JobService {
                                     LogLine::Stdout(l) => (LogStream::Stdout, l),
                                     LogLine::Stderr(l) => (LogStream::Stderr, l),
                                 };
+                                let auto_p0 = match stream {
+                                    LogStream::Stdout => proc_script::autophase_result(&line),
+                                    LogStream::Stderr => None,
+                                };
                                 this.emit(&id, JobEvent::Log { stream, line });
+                                if let Some(p0) = auto_p0 {
+                                    this.emit(&id, JobEvent::AutoPhase { p0 });
+                                }
                             }
                             Err(broadcast::error::RecvError::Lagged(n)) => this.emit(
                                 &id,
@@ -529,7 +538,7 @@ mod tests {
         let mut rx = service.subscribe();
 
         let text = format!(
-            "#!/bin/csh\necho converting\n/bin/sh -c 'cp {} \"$2\"' sh -out out.ft2\n",
+            "#!/bin/csh\necho converting\necho 'Auto-Phase xP0: -98.0'\n/bin/sh -c 'cp {} \"$2\"' sh -out out.ft2\n",
             golden("2d_real_be.ft2").display()
         );
         let job = service
@@ -556,6 +565,18 @@ mod tests {
             stream: LogStream::Stdout,
             line: "converting".into()
         }));
+        // The auto-phase result follows its log line as its own event.
+        let auto = job_events
+            .iter()
+            .position(|e| **e == JobEvent::AutoPhase { p0: -98.0 })
+            .expect("autoPhase event");
+        assert_eq!(
+            job_events[auto - 1],
+            &JobEvent::Log {
+                stream: LogStream::Stdout,
+                line: "Auto-Phase xP0: -98.0".into()
+            }
+        );
         assert_eq!(
             job_events.last(),
             Some(&&JobEvent::Finished { exit_code: 0 })

@@ -1,6 +1,21 @@
 //! End-to-end `.com` execution: forbid legacy tools, stage every `-out`,
 //! run under `csh -f` with the NMRPipe environment, then commit atomically
 //! and publish [`FileUpdatedEvent`]s.
+//!
+//! A script that calls one of NMRPipe's own scripts ([`SCRIPT_TOOLS`](crate::env::SCRIPT_TOOLS):
+//! `basicFT`'s `-xP0 Auto` block runs `basicAutoPhase.com`) also gets a job
+//! directory next to its outputs, removed when it ends:
+//!
+//! - the tools resolve to `$NMRBASE/com` (the copy that runs names the
+//!   absolute path; nested calls find symlinks to the same files first on
+//!   `PATH`, ahead of the `.` that `nmrInit` puts there);
+//! - `basicAutoPhase.com -prefix` puts its `tmp_ps*` files there;
+//! - `HOME` is an empty directory there, so the nested `#!/bin/csh` scripts
+//!   do not source the user's `~/.cshrc` (which may reorder `PATH`);
+//! - `basicFT2.com -list` pretty-prints its command line into a comment with
+//!   `prettyPrintCmnd.tcl`, which runs under `nmrWish`. A stand-in writes the
+//!   comment instead, and `nmrWish`/`nmrDraw` are tripwires: if anything
+//!   reaches them the job fails and its outputs are discarded (invariant 1).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -10,7 +25,7 @@ use tokio::sync::broadcast;
 
 use crate::RunnerError;
 use crate::atomic_io::{self, FileUpdatedEvent, StagedTarget};
-use crate::env::Toolchain;
+use crate::env::{ALLOWED_TOOLS, FORBIDDEN_TOOLS, SCRIPT_HELPERS, Toolchain};
 use crate::executor::{CancelHandle, CommandSpec, LOG_CHANNEL_CAPACITY, LogLine, RunningProcess};
 use crate::script_ast::ComScript;
 
@@ -18,6 +33,117 @@ use crate::script_ast::ComScript;
 /// fresh `csh -f` that inherits it. Paths travel in environment variables,
 /// so no path is ever spliced into shell text.
 const CSH_DRIVER: &str = "source \"$SPEX_NMRINIT\" && exec \"$SPEX_CSH\" -f \"$SPEX_SCRIPT\"";
+
+/// [`CSH_DRIVER`] with the job directory's shims first on `PATH`.
+const CSH_DRIVER_SHIMS: &str = "source \"$SPEX_NMRINIT\" && setenv PATH \"${SPEX_SHIMS}:${PATH}\" \
+     && exec \"$SPEX_CSH\" -f \"$SPEX_SCRIPT\"";
+
+/// Stand-in for NMRPipe's `prettyPrintCmnd.tcl` (an `nmrWish` script):
+/// writes the command line as one comment. `-nocomment` (IST NUS) would
+/// print a command to run, so it trips instead.
+const PRETTY_PRINT_SHIM: &str = r#"#!/bin/sh
+# spex: stands in for NMRPipe's prettyPrintCmnd.tcl, which runs under nmrWish.
+if [ "$1" = "-nocomment" ]; then
+   echo "prettyPrintCmnd.tcl $*" >> "$SPEX_TRIPWIRE_LOG"
+   echo "spex: prettyPrintCmnd.tcl -nocomment needs nmrWish, which spex never runs" >&2
+   exit 126
+fi
+printf '# %s\n' "$*"
+"#;
+
+/// A tripwire standing in for a forbidden program.
+fn tripwire(name: &str) -> String {
+    format!(
+        "#!/bin/sh\n\
+         # spex: {name} is never run (AGENTS.md invariant 1).\n\
+         echo \"{name} $*\" >> \"$SPEX_TRIPWIRE_LOG\"\n\
+         echo \"spex: refused to run {name}\" >&2\n\
+         exit 126\n"
+    )
+}
+
+/// `-prefix` for `basicAutoPhase.com`'s temporary files, in the job dir.
+const AUTOPHASE_PREFIX: &str = "tmp_ps";
+
+/// Per-job directory for scripts that call [`SCRIPT_TOOLS`](crate::env::SCRIPT_TOOLS).
+#[derive(Debug)]
+struct JobDir {
+    root: PathBuf,
+}
+
+impl JobDir {
+    fn shims(&self) -> PathBuf {
+        self.root.join("bin")
+    }
+
+    fn home(&self) -> PathBuf {
+        self.root.join("home")
+    }
+
+    fn tripwire_log(&self) -> PathBuf {
+        self.root.join("forbidden.log")
+    }
+
+    /// Creates the directory in `cwd`: shims, symlinks to the resolved
+    /// tools, an empty home.
+    fn create(
+        cwd: &Path,
+        tc: &Toolchain,
+        tools: &[(String, PathBuf)],
+    ) -> Result<Self, RunnerError> {
+        let root = cwd.join(format!(".spex-job-{}", atomic_io::unique_tag()));
+        std::fs::create_dir(&root).map_err(|e| RunnerError::io(&root, e))?;
+        let dir = JobDir { root };
+        let build = || -> Result<(), RunnerError> {
+            let bin = dir.shims();
+            for d in [bin.clone(), dir.home()] {
+                std::fs::create_dir(&d).map_err(|e| RunnerError::io(&d, e))?;
+            }
+            let write_exe = |name: &str, text: &str| -> Result<(), RunnerError> {
+                use std::os::unix::fs::PermissionsExt;
+                let p = bin.join(name);
+                std::fs::write(&p, text).map_err(|e| RunnerError::io(&p, e))?;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755))
+                    .map_err(|e| RunnerError::io(&p, e))
+            };
+            write_exe("prettyPrintCmnd.tcl", PRETTY_PRINT_SHIM)?;
+            for name in FORBIDDEN_TOOLS {
+                write_exe(name, &tripwire(name))?;
+            }
+            let mut links: Vec<(String, PathBuf)> = tools.to_vec();
+            for name in ALLOWED_TOOLS.iter().chain(SCRIPT_HELPERS) {
+                let p = tc.nmrbin().join(name);
+                if p.is_file() {
+                    links.push((name.to_string(), p));
+                }
+            }
+            for (name, target) in links {
+                let link = bin.join(&name);
+                std::os::unix::fs::symlink(&target, &link)
+                    .map_err(|e| RunnerError::io(&link, e))?;
+            }
+            Ok(())
+        };
+        match build() {
+            Ok(()) => Ok(dir),
+            Err(e) => {
+                dir.remove();
+                Err(e)
+            }
+        }
+    }
+
+    /// What reached a tripwire, if anything.
+    fn tripped(&self) -> Option<String> {
+        let text = std::fs::read_to_string(self.tripwire_log()).ok()?;
+        let first = text.lines().next()?.split_whitespace().next()?.to_string();
+        Some(first)
+    }
+
+    fn remove(&self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
 
 /// Runs `.com` scripts against a verified [`Toolchain`].
 #[derive(Debug, Clone)]
@@ -33,6 +159,7 @@ pub struct ScriptJob {
     process: RunningProcess,
     staged: Vec<StagedTarget>,
     temp_script: PathBuf,
+    job_dir: Option<JobDir>,
     events: broadcast::Sender<FileUpdatedEvent>,
 }
 
@@ -76,6 +203,18 @@ impl ComRunner {
         }
     }
 
+    /// [`csh_command`](Self::csh_command) for a script with a job directory.
+    fn csh_command_in(&self, script_path: &Path, cwd: &Path, dir: &JobDir) -> CommandSpec {
+        let mut spec = self.csh_command(script_path, cwd);
+        spec.args[2] = CSH_DRIVER_SHIMS.into();
+        spec.env.extend([
+            ("SPEX_SHIMS".into(), dir.shims().into()),
+            ("SPEX_TRIPWIRE_LOG".into(), dir.tripwire_log().into()),
+            (OsString::from("HOME"), dir.home().into()),
+        ]);
+        spec
+    }
+
     /// Validates and stages `script`, writes the patched copy next to the
     /// data in `cwd`, and starts it.
     pub fn start_script(&self, script: &ComScript, cwd: &Path) -> Result<ScriptJob, RunnerError> {
@@ -116,6 +255,17 @@ impl ComRunner {
                 }
             }
         };
+        // NMRPipe scripts, resolved under $NMRBASE/com before anything is
+        // staged.
+        let mut tools: Vec<(String, PathBuf)> = Vec::new();
+        for call in script.script_tool_calls() {
+            let name = call.program_name().to_string();
+            if !tools.iter().any(|(n, _)| *n == name) {
+                let path = self.toolchain.script_tool(&name)?;
+                tools.push((name, path));
+            }
+        }
+
         let mut patched = script.clone();
         patched.redirect_chained_inputs(&mut stage);
         patched.redirect_outputs(&mut stage);
@@ -124,6 +274,37 @@ impl ComRunner {
             staged.iter().for_each(atomic_io::discard);
             return Err(e);
         }
+
+        let job_dir = if tools.is_empty() {
+            None
+        } else {
+            match JobDir::create(cwd, &self.toolchain, &tools) {
+                Ok(d) => {
+                    let prefix = d.root.join(AUTOPHASE_PREFIX).to_string_lossy().into_owned();
+                    patched.resolve_script_tools(
+                        |name| {
+                            let (_, p) = tools.iter().find(|(n, _)| n == name).expect("resolved");
+                            p.to_string_lossy().into_owned()
+                        },
+                        |name| match name {
+                            "basicAutoPhase.com" => vec!["-prefix".into(), prefix.clone()],
+                            _ => Vec::new(),
+                        },
+                    );
+                    Some(d)
+                }
+                Err(e) => {
+                    staged.iter().for_each(atomic_io::discard);
+                    return Err(e);
+                }
+            }
+        };
+        let cleanup = |staged: &[StagedTarget]| {
+            staged.iter().for_each(atomic_io::discard);
+            if let Some(d) = &job_dir {
+                d.remove();
+            }
+        };
 
         let temp_script = cwd.join(format!(
             ".spex-run-{}-{}.com",
@@ -135,17 +316,18 @@ impl ComRunner {
                 .unwrap_or_default()
         ));
         if let Err(e) = std::fs::write(&temp_script, patched.text()) {
-            staged.iter().for_each(atomic_io::discard);
+            cleanup(&staged);
             return Err(RunnerError::io(&temp_script, e));
         }
 
-        let process = match RunningProcess::spawn_with_logs(
-            self.csh_command(&temp_script, cwd),
-            self.logs.clone(),
-        ) {
+        let command = match &job_dir {
+            Some(d) => self.csh_command_in(&temp_script, cwd, d),
+            None => self.csh_command(&temp_script, cwd),
+        };
+        let process = match RunningProcess::spawn_with_logs(command, self.logs.clone()) {
             Ok(p) => p,
             Err(e) => {
-                staged.iter().for_each(atomic_io::discard);
+                cleanup(&staged);
                 let _ = std::fs::remove_file(&temp_script);
                 return Err(e);
             }
@@ -155,6 +337,7 @@ impl ComRunner {
             process,
             staged,
             temp_script,
+            job_dir,
             events: self.events.clone(),
         })
     }
@@ -202,6 +385,10 @@ impl ScriptJob {
     pub async fn finish(self) -> Result<Vec<FileUpdatedEvent>, RunnerError> {
         let outcome = self.process.wait().await;
         let _ = std::fs::remove_file(&self.temp_script);
+        let tripped = self.job_dir.as_ref().and_then(JobDir::tripped);
+        if let Some(d) = &self.job_dir {
+            d.remove();
+        }
         let outcome = match outcome {
             Ok(o) => o,
             Err(e) => {
@@ -209,6 +396,11 @@ impl ScriptJob {
                 return Err(e);
             }
         };
+        if let Some(name) = tripped {
+            tracing::warn!(%name, "script reached a forbidden program; outputs discarded");
+            self.staged.iter().for_each(atomic_io::discard);
+            return Err(RunnerError::ForbiddenTool(name));
+        }
         tracing::debug!(status = ?outcome.status, cancelled = outcome.cancelled, "script exited");
         let events = atomic_io::finish(&self.staged, &outcome)?;
         for ev in &events {

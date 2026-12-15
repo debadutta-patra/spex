@@ -5,6 +5,7 @@ import {
   type ConversionSpec,
   type HealthResponse,
   type JobInfo,
+  type JobUpdate,
   type ProcParams,
   type ProcessingDefaults,
   type SpectrumMetadata,
@@ -14,6 +15,7 @@ import {
   TauriCommandError,
   TauriDataProvider,
   toConversionSpec,
+  toJobUpdate,
   toSpectrumMetadata,
   type TauriCommands,
   type TauriEvents,
@@ -220,9 +222,14 @@ describe("TauriDataProvider", () => {
     const seen = vi.fn();
     const handle = await p.runJob({ scriptPath: "nmrproc.com" }, seen);
     ev.emit("job", { jobId: "other", event: { kind: "started" } });
+    ev.emit("job", { jobId: "j1", event: { kind: "autoPhase", p0: -98 } });
     ev.emit("job", { jobId: "j1", event: { kind: "cancelled" } });
     await expect(handle.done).resolves.toEqual({ kind: "cancelled" });
-    expect(seen.mock.calls.map((c) => c[0])).toEqual([{ kind: "started" }, { kind: "cancelled" }]);
+    expect(seen.mock.calls.map((c) => c[0])).toEqual([
+      { kind: "started" },
+      { kind: "autoPhase", p0: -98 },
+      { kind: "cancelled" },
+    ]);
     await expect(handle.cancel()).resolves.toMatchObject({ state: "cancelled" });
     await Promise.resolve();
     expect(ev.count("job")).toBe(0);
@@ -300,6 +307,11 @@ describe("generated types", () => {
     expectTypeOf<ProcParams>().toExtend<Parameters<typeof commands.spexEmitProcScript>[0]>();
     type TauriParsed = Awaited<ReturnType<typeof commands.spexParseProcScript>>;
     expectTypeOf<TauriParsed["params"]>().toExtend<ProcParams | null>();
+  });
+
+  it("narrow job updates to the OpenAPI shape", () => {
+    expectTypeOf(toJobUpdate).returns.toEqualTypeOf<JobUpdate>();
+    expect(() => toJobUpdate({ jobId: "j1", event: { kind: "autoPhase", p0: null } })).toThrow(/not finite/);
   });
 
   it("narrow conversion specs to the OpenAPI shape", () => {

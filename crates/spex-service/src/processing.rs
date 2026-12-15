@@ -4,6 +4,8 @@
 //! `spex_runner::proc_script::ProcParams` is plain data without schema
 //! derives, so the API mirrors it here with camelCase fields and converts
 //! both ways without loss. Numbers stay the text written in the script.
+//! A P0 of `Auto` (X only) is the panel's text for `Phase::Auto`, as in
+//! nmrDraw's field.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -137,7 +139,8 @@ pub struct ProcAxis {
     pub apod: ProcApod,
     pub zf: ProcZeroFill,
     pub ft: ProcFt,
-    /// `PS -p0`, degrees as written.
+    /// `PS -p0`, degrees as written, or `Auto` (X only: `basicFT`'s
+    /// `-xP0 Auto`, found by `basicAutoPhase.com` when the script runs).
     pub p0: String,
     /// `PS -p1`.
     pub p1: String,
@@ -145,6 +148,71 @@ pub struct ProcAxis {
     pub ext: Option<ProcExtract>,
     /// `POLY` baseline; on X it runs after the indirect axes.
     pub baseline: Option<ProcBaseline>,
+}
+
+/// `basicAutoPhase.com -apMode`: the metric `phaseNMR` optimises.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum ProcAutoPhaseMode {
+    /// Minimise the sum of negative values (default).
+    SumNeg,
+    /// Maximise the sum.
+    Sum,
+    /// Maximise the minimum.
+    Min,
+    /// Maximise the maximum.
+    Max,
+    /// Minimise the RMS (adds 180° when the sum is negative).
+    Rms,
+    /// Minimise the left/right edge difference over `bdx`.
+    Balance,
+}
+
+/// `basicAutoPhase.com` options for an X P0 of `Auto`. `null` leaves an
+/// option at its default and out of the script. Coordinates take `pts`,
+/// `Hz`, `ppm` or `%`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ProcAutoPhase {
+    /// `-apOrd`: temporary baseline order, -1 for none (default 0).
+    pub ord: i32,
+    /// `-apMode` (default `sumNeg`).
+    pub mode: Option<ProcAutoPhaseMode>,
+    /// `-apx1`/`-apxn`: X analysis region (default 15%–45% for `HN*`
+    /// labels, else 55%–95%).
+    pub x1: Option<String>,
+    pub xn: Option<String>,
+    /// `-apy1`/`-apyn`: Y analysis region (default 33%–66%).
+    pub y1: Option<String>,
+    pub yn: Option<String>,
+    /// `-apBDX`: edge width for `balance` (default 0.1ppm).
+    pub bdx: Option<String>,
+    /// `-apxELB`/`-apxGLB`/`-apyELB`/`-apyGLB`: extra interim broadening, Hz.
+    pub x_elb: Option<String>,
+    pub x_glb: Option<String>,
+    pub y_elb: Option<String>,
+    pub y_glb: Option<String>,
+    /// `-apWindow`: automatic baseline window (default 8 points).
+    pub window: Option<String>,
+    /// `-apbx1`/`-apbxn`: signal-free region for the baseline (both or none).
+    pub bx1: Option<String>,
+    pub bxn: Option<String>,
+    /// `-apsx1`/`-apsxn`: solvent band zeroed before the search (both or none).
+    pub sx1: Option<String>,
+    pub sxn: Option<String>,
+    /// `-apxP0First`/`-apxP0Last`/`-apxP0Step` (default -200, 200, 1).
+    pub p0_first: Option<String>,
+    pub p0_last: Option<String>,
+    pub p0_step: Option<String>,
+    /// 3D: phase on the XZ plane (`-apxz`, with Z's phase and FT flags).
+    pub xz: bool,
+    /// 3D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`); `null`
+    /// is plane 1.
+    pub plane: Option<u32>,
 }
 
 /// A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script.
@@ -164,6 +232,11 @@ pub struct ProcParams {
     pub intermediate: Option<String>,
     /// 3D: write the result with Y and Z exchanged (`basicFT3.com -yz`).
     pub exchange_yz: bool,
+    /// `basicAutoPhase.com` options, used while `x.p0` is `Auto` (absent:
+    /// all defaults) and ignored otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub autophase: Option<ProcAutoPhase>,
 }
 
 /// Body of `POST /processing/defaults`.
@@ -226,6 +299,54 @@ macro_rules! mirror_enum {
 
 mirror_enum!(ps::Window, ProcWindow, [Sp, Em, Gm, Gmb, Tm, Tri, Jmod]);
 mirror_enum!(ps::ZfMode, ProcZfMode, [Zf, Size, Pad]);
+mirror_enum!(
+    ps::AutoPhaseMode,
+    ProcAutoPhaseMode,
+    [SumNeg, Sum, Min, Max, Rms, Balance]
+);
+
+/// Field-for-field copy between the two auto-phase structs.
+macro_rules! mirror_autophase {
+    ($from:expr, $to:ident) => {{
+        let a = $from;
+        $to {
+            ord: a.ord,
+            mode: a.mode.map(Into::into),
+            x1: a.x1,
+            xn: a.xn,
+            y1: a.y1,
+            yn: a.yn,
+            bdx: a.bdx,
+            x_elb: a.x_elb,
+            x_glb: a.x_glb,
+            y_elb: a.y_elb,
+            y_glb: a.y_glb,
+            window: a.window,
+            bx1: a.bx1,
+            bxn: a.bxn,
+            sx1: a.sx1,
+            sxn: a.sxn,
+            p0_first: a.p0_first,
+            p0_last: a.p0_last,
+            p0_step: a.p0_step,
+            xz: a.xz,
+            plane: a.plane,
+        }
+    }};
+}
+
+impl From<ps::AutoPhaseArgs> for ProcAutoPhase {
+    fn from(a: ps::AutoPhaseArgs) -> Self {
+        mirror_autophase!(a, ProcAutoPhase)
+    }
+}
+
+impl From<ProcAutoPhase> for ps::AutoPhaseArgs {
+    fn from(a: ProcAutoPhase) -> Self {
+        use ps::AutoPhaseArgs;
+        mirror_autophase!(a, AutoPhaseArgs)
+    }
+}
 
 impl From<ps::AxisProc> for ProcAxis {
     fn from(a: ps::AxisProc) -> Self {
@@ -256,7 +377,7 @@ impl From<ps::AxisProc> for ProcAxis {
                 alt: a.ft.alt,
                 auto: a.ft.auto,
             },
-            p0: a.p0,
+            p0: a.p0.text().to_string(),
             p1: a.p1,
             ext: a.ext.map(|e| ProcExtract {
                 x1: e.x1,
@@ -297,7 +418,7 @@ impl From<ProcAxis> for ps::AxisProc {
                 alt: a.ft.alt,
                 auto: a.ft.auto,
             },
-            p0: a.p0,
+            p0: ps::Phase::from_text(&a.p0),
             p1: a.p1,
             ext: a.ext.map(|e| ps::Extract {
                 x1: e.x1,
@@ -319,6 +440,7 @@ impl From<ps::ProcParams> for ProcParams {
             z: p.z.map(Into::into),
             intermediate: p.intermediate,
             exchange_yz: p.exchange_yz,
+            autophase: p.autophase.map(Into::into),
         }
     }
 }
@@ -333,6 +455,7 @@ impl From<ProcParams> for ps::ProcParams {
             z: p.z.map(Into::into),
             intermediate: p.intermediate,
             exchange_yz: p.exchange_yz,
+            autophase: p.autophase.map(Into::into),
         }
     }
 }
@@ -501,9 +624,36 @@ mod tests {
         assert!(json["params"]["exchangeYz"].is_boolean());
         assert!(json["params"]["x"]["apod"]["c"].is_null());
 
+        assert!(json["params"].get("autophase").is_none());
+
         let mut edited = d.params.clone();
         edited.x.p0 = "not a number".into();
         assert!(matches!(emit(&edited), Err(ServiceError::BadRequest(_))));
+
+        // X P0 `Auto` writes basicFT's -xP0 Auto block and reads back with
+        // its options; Auto on Y is refused.
+        let mut auto = d.params.clone();
+        auto.x.p0 = "Auto".into();
+        auto.autophase = Some(ProcAutoPhase {
+            mode: Some(ProcAutoPhaseMode::Rms),
+            x1: Some("10%".into()),
+            ..Default::default()
+        });
+        let text = emit(&auto).unwrap().text;
+        assert!(text.contains("PS -p0 $xP0"));
+        assert!(text.contains("basicAutoPhase.com -in 2d_hypercomplex.fid -apMode rms -apx1 10%"));
+        let back = parse(&text).params.unwrap();
+        assert_eq!(back.x.p0, "Auto");
+        assert_eq!(back.autophase, auto.autophase);
+        let json = serde_json::to_value(&back).unwrap();
+        assert_eq!(json["autophase"]["mode"], "rms");
+        assert_eq!(json["autophase"]["x1"], "10%");
+        assert!(json["autophase"]["p0First"].is_null());
+        let from_json: ProcParams = serde_json::from_value(json).unwrap();
+        assert_eq!(from_json, back);
+        let mut y_auto = d.params.clone();
+        y_auto.y.p0 = "Auto".into();
+        assert!(matches!(emit(&y_auto), Err(ServiceError::BadRequest(_))));
         assert_eq!(parse("nmrPipe -in a -out b\n").params, None);
     }
 

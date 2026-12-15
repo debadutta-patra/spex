@@ -248,6 +248,10 @@ mod tests {
             log,
             serde_json::json!({"kind": "log", "stream": "stderr", "line": "x"})
         );
+        assert_eq!(
+            serde_json::to_value(JobEvent::AutoPhase { p0: -98.0 }).unwrap(),
+            serde_json::json!({"kind": "autoPhase", "p0": -98.0})
+        );
     }
 
     #[test]

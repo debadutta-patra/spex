@@ -50,7 +50,7 @@ pub struct StagedTarget {
 
 static NONCE: AtomicU64 = AtomicU64::new(0);
 
-fn unique_tag() -> String {
+pub(crate) fn unique_tag() -> String {
     format!(
         "spex-stage-{}-{}",
         std::process::id(),

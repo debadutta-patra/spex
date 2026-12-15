@@ -22,6 +22,7 @@ import {
   type JobHandle,
   type JobRequest,
   type JobInfo,
+  type JobUpdate,
   type PatchPsRequest,
   type PatchPsResponse,
   type PlaneRequest,
@@ -123,6 +124,15 @@ export function toSpectrumMetadata(meta: TauriSpectrumMetadata): SpectrumMetadat
       max: finite(meta.dataRange.max, "dataRange.max"),
     },
   };
+}
+
+/** Narrows specta's nullable float in an `autoPhase` job event (see {@link toSpectrumMetadata}). */
+export function toJobUpdate(update: TauriJobUpdate): JobUpdate {
+  const { event } = update;
+  if (event.kind !== "autoPhase") {
+    return { ...update, event };
+  }
+  return { ...update, event: { ...event, p0: finite(event.p0, "Auto-phase P0") } };
 }
 
 /** Narrows specta's nullable floats in a conversion spec (see {@link toSpectrumMetadata}). */
@@ -244,7 +254,7 @@ export class TauriDataProvider implements SpectrumDataProvider {
   }
 
   private ensureJobListener(): Promise<() => void> {
-    this.jobListener ??= this.events().then((e) => e.spexJobEvent.listen((ev) => this.jobs.push(ev.payload)));
+    this.jobListener ??= this.events().then((e) => e.spexJobEvent.listen((ev) => this.jobs.push(toJobUpdate(ev.payload))));
     return this.jobListener;
   }
 

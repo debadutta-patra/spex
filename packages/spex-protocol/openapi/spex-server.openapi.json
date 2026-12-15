@@ -1957,6 +1957,27 @@
           },
           {
             "type": "object",
+            "description": "`basicAutoPhase.com` chose the X-axis P0 of an `-xP0 Auto` script\n(its `Auto-Phase xP0: %.1f` line, which also comes as a `log`).",
+            "required": [
+              "p0",
+              "kind"
+            ],
+            "properties": {
+              "p0": {
+                "type": "number",
+                "format": "double",
+                "description": "Degrees, as printed (one decimal)."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "autoPhase"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The script ran to completion. Outputs are committed only when\n`exitCode` is 0.",
             "required": [
               "exitCode",
@@ -2387,6 +2408,167 @@
           }
         }
       },
+      "ProcAutoPhase": {
+        "type": "object",
+        "description": "`basicAutoPhase.com` options for an X P0 of `Auto`. `null` leaves an\noption at its default and out of the script. Coordinates take `pts`,\n`Hz`, `ppm` or `%`.",
+        "required": [
+          "ord",
+          "xz"
+        ],
+        "properties": {
+          "ord": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`-apOrd`: temporary baseline order, -1 for none (default 0)."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcAutoPhaseMode",
+                "description": "`-apMode` (default `sumNeg`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "x1": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`-apx1`/`-apxn`: X analysis region (default 15%–45% for `HN*`\nlabels, else 55%–95%)."
+          },
+          "xn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "y1": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`-apy1`/`-apyn`: Y analysis region (default 33%–66%)."
+          },
+          "yn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bdx": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`-apBDX`: edge width for `balance` (default 0.1ppm)."
+          },
+          "xElb": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`-apxELB`/`-apxGLB`/`-apyELB`/`-apyGLB`: extra interim broadening, Hz."
+          },
+          "xGlb": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "yElb": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "yGlb": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "window": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`-apWindow`: automatic baseline window (default 8 points)."
+          },
+          "bx1": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`-apbx1`/`-apbxn`: signal-free region for the baseline (both or none)."
+          },
+          "bxn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sx1": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`-apsx1`/`-apsxn`: solvent band zeroed before the search (both or none)."
+          },
+          "sxn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "p0First": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`-apxP0First`/`-apxP0Last`/`-apxP0Step` (default -200, 200, 1)."
+          },
+          "p0Last": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "p0Step": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "xz": {
+            "type": "boolean",
+            "description": "3D: phase on the XZ plane (`-apxz`, with Z's phase and FT flags)."
+          },
+          "plane": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "3D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`); `null`\nis plane 1.",
+            "minimum": 0
+          }
+        }
+      },
+      "ProcAutoPhaseMode": {
+        "type": "string",
+        "description": "`basicAutoPhase.com -apMode`: the metric `phaseNMR` optimises.",
+        "enum": [
+          "sumNeg",
+          "sum",
+          "min",
+          "max",
+          "rms",
+          "balance"
+        ]
+      },
       "ProcAxis": {
         "type": "object",
         "description": "Processing of one axis, in stage order.",
@@ -2425,7 +2607,7 @@
           },
           "p0": {
             "type": "string",
-            "description": "`PS -p0`, degrees as written."
+            "description": "`PS -p0`, degrees as written, or `Auto` (X only: `basicFT`'s\n`-xP0 Auto`, found by `basicAutoPhase.com` when the script runs)."
           },
           "p1": {
             "type": "string",
@@ -2583,6 +2765,17 @@
           "exchangeYz": {
             "type": "boolean",
             "description": "3D: write the result with Y and Z exchanged (`basicFT3.com -yz`)."
+          },
+          "autophase": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcAutoPhase",
+                "description": "`basicAutoPhase.com` options, used while `x.p0` is `Auto` (absent:\nall defaults) and ignored otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
