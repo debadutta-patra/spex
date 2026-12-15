@@ -1,0 +1,161 @@
+// P1-14: the command row's X/Y/Z/A fields and axis units. A time-domain file
+// reads in points and opens as an absolute-value PixMap, a processed one in
+// ppm as contours; the unit menus and Draw ▸ Units change the ticks and the
+// cursor readout. With SPEX_NMRPIPE=1, the FID is processed with
+// fixtures/golden/nmrproc.com (on a scratch copy) and the output is in ppm.
+//
+//   SPEX_NMRPIPE=1 SPEX_NMRBASE=/softwares/nmrpipe CI=1 pnpm test:e2e
+import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import path from "node:path";
+
+import { expect, type Page, test } from "@playwright/test";
+
+import type { SpexStore } from "../packages/spex-ui/src/state/store";
+
+type W = { spexNmrDraw: { store: SpexStore }; __SPEX_DEV__: { commits: number } };
+
+const NMRPIPE = process.env.SPEX_NMRPIPE === "1";
+const golden = path.join(__dirname, "../fixtures/golden");
+const SCRATCH = "e2e-p114";
+const scratch = path.join(golden, SCRATCH);
+
+async function openWorkspace(page: Page, file: string): Promise<string[]> {
+  const problems: string[] = [];
+  page.on("console", (msg) => {
+    if (msg.type() === "error") {
+      problems.push(`console: ${msg.text()}`);
+    }
+  });
+  page.on("pageerror", (err) => problems.push(`pageerror: ${err.message}`));
+  await page.goto(`/?file=${encodeURIComponent(file)}`);
+  const canvas = page.getByTestId("spex-plane-canvas");
+  await expect(canvas).toHaveAttribute("data-state", /ready|error/, { timeout: 30_000 });
+  await expect(canvas, (await page.getByRole("status").textContent()) ?? "").toHaveAttribute("data-state", "ready");
+  await expect(canvas).toHaveAttribute("data-gl-errors", "0");
+  await page.waitForFunction(() => !!(window as unknown as Partial<W>).spexNmrDraw && !!(window as unknown as Partial<W>).__SPEX_DEV__);
+  return problems;
+}
+
+async function openFile(page: Page, file: string) {
+  await page.getByRole("menubar", { name: "Menu bar" }).getByRole("menuitem", { name: "File", exact: true }).click();
+  await page.getByRole("menuitem", { name: /Open…/ }).click();
+  await page.getByLabel("Spectrum path").fill(file);
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText(file);
+  await expect(page.getByTestId("spex-plane-canvas")).toHaveAttribute("data-state", "ready");
+}
+
+async function hoverPlot(page: Page, fx: number, fy: number) {
+  const box = (await page.getByTestId("spex-plane-canvas").boundingBox())!;
+  await page.mouse.move(box.x + box.width * fx, box.y + box.height * fy);
+}
+
+const viewer = (page: Page) => page.getByTestId("spex-viewer");
+const readout = (page: Page) => page.getByTestId("spex-cursor-readout");
+const commits = (page: Page) => page.evaluate(() => (window as unknown as W).__SPEX_DEV__.commits);
+
+test("a FID reads in points as a PixMap; units switch per axis and from Draw ▸ Units", async ({ page }) => {
+  const problems = await openWorkspace(page, "2d_hypercomplex.fid");
+  const root = page.getByTestId("spex-nmrdraw");
+
+  // Time-domain defaults: points on both axes, a greyscale |v| PixMap.
+  await expect(viewer(page)).toHaveAttribute("data-units", "pts,pts");
+  await expect(root).toHaveAttribute("data-draw-mode", "pixmap");
+  const pixmap = await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().pixmap);
+  expect(pixmap).toMatchObject({ abs: true, lut: "grayscale" });
+  await expect(page.getByTestId("spex-title")).toHaveText(/^2D, Plane: \.\/2d_hypercomplex\.fid \(\d+x2\)\(\d+x2\)$/);
+  await expect(page.getByLabel("X unit")).toHaveValue("pts");
+  await expect(page.getByLabel("Y unit")).toHaveValue("pts");
+
+  // X/Y follow the cursor without React commits; the readout is in points.
+  const commits0 = await commits(page);
+  await hoverPlot(page, 0.25, 0.75);
+  await expect(readout(page)).toHaveText(/^\d+ pts, \d+ pts$/);
+  const [px, py] = ((await readout(page).textContent()) ?? "").match(/\d+/g)!;
+  await expect(page.getByTestId("spex-x-point")).toHaveValue(px!);
+  await expect(page.getByTestId("spex-y-point")).toHaveValue(py!);
+  await hoverPlot(page, 0.6, 0.3);
+  await expect(page.getByTestId("spex-x-point")).not.toHaveValue(px!);
+  expect(await commits(page)).toBe(commits0);
+
+  // Typing a position places the crosshair there.
+  await page.getByLabel("X point").fill("10");
+  await page.getByLabel("Y point").fill("5");
+  await expect(readout(page)).toHaveText("10 pts, 5 pts");
+
+  // The X unit menu: Hz on X only.
+  await page.getByLabel("X unit").selectOption("hz");
+  await expect(viewer(page)).toHaveAttribute("data-units", "hz,pts");
+  await hoverPlot(page, 0.5, 0.5);
+  await expect(readout(page)).toHaveText(/^-?\d+\.\d Hz, \d+ pts$/);
+
+  // Draw ▸ Units: each shown axis to its next unit (Hz → ppm, pts → Hz).
+  await page.getByRole("menubar", { name: "Menu bar" }).getByRole("menuitem", { name: "Draw", exact: true }).click();
+  await page.getByRole("menuitem", { name: /Units/ }).click();
+  await expect(viewer(page)).toHaveAttribute("data-units", "ppm,hz");
+  await expect(page.getByLabel("X unit")).toHaveValue("ppm");
+  await expect(page.getByLabel("Y unit")).toHaveValue("hz");
+  await hoverPlot(page, 0.5, 0.5);
+  await expect(readout(page)).toHaveText(/^-?\d+\.\d{3} ppm, -?\d+\.\d Hz$/);
+
+  // A frequency-domain spectrum after it: ppm and contours again.
+  await openFile(page, "2d_real.ft2");
+  await expect(viewer(page)).toHaveAttribute("data-units", "ppm,ppm");
+  await expect(root).toHaveAttribute("data-draw-mode", "contour");
+  await hoverPlot(page, 0.5, 0.5);
+  await expect(readout(page)).toHaveText(/^\d+\.\d{3} ppm, \d+\.\d{2} ppm$/);
+  await expect(page.getByTestId("spex-z-plane")).toBeDisabled();
+  expect(problems).toEqual([]);
+});
+
+test("Z and A fields step planes of a 3D series and name the plane in the title", async ({ page }) => {
+  const problems = await openWorkspace(page, "cube3d/test%03d.ft3");
+  const z = page.getByLabel("Z plane");
+  await expect(z).toHaveValue("1");
+  await expect(page.getByLabel("A plane")).toBeDisabled();
+  const title = page.getByTestId("spex-title");
+  await expect(title).toHaveText(/^3D, Plane Series: \.\/cube3d\/test001\.ft3 \(\d+\)\(\d+\)\(\d+\) \S+=1$/);
+  const commits0 = await commits(page);
+  await z.fill("3");
+  await z.press("Enter");
+  await expect(page.getByTestId("spex-plane-canvas")).toHaveAttribute("data-plane", "2,0");
+  await expect(title).toHaveText(/test003\.ft3 .*=3$/);
+  // A value past the last plane clamps to it.
+  await z.fill("999");
+  await z.press("Enter");
+  await expect(z).toHaveValue(await z.getAttribute("max").then((m) => m!));
+  expect(await commits(page)).toBe(commits0);
+  expect(problems).toEqual([]);
+});
+
+test.describe("with NMRPipe", () => {
+  test.beforeAll(() => {
+    rmSync(scratch, { recursive: true, force: true });
+    mkdirSync(scratch, { recursive: true });
+    for (const f of ["nmrproc.com", "2d_hypercomplex.fid"]) {
+      cpSync(path.join(golden, f), path.join(scratch, f));
+    }
+  });
+
+  test.afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+  test("the FID is in points; after processing, the spectrum is in ppm", async ({ page }) => {
+    test.skip(!NMRPIPE, "needs a local 64-bit NMRPipe: set SPEX_NMRPIPE=1 (and SPEX_NMRBASE)");
+    const problems = await openWorkspace(page, `${SCRATCH}/2d_hypercomplex.fid`);
+    await expect(viewer(page)).toHaveAttribute("data-units", "pts,pts");
+
+    // Proc ▸ Execute script runs nmrproc.com beside the data.
+    await page.getByRole("menubar", { name: "Menu bar" }).getByRole("menuitem", { name: "Proc", exact: true }).click();
+    await page.getByRole("menuitem", { name: /Execute script/ }).click();
+    await expect(page.getByTestId("spex-job-status")).toHaveAttribute("data-state", "finished", { timeout: 60_000 });
+    expect(existsSync(path.join(scratch, "2d_processed.ft2"))).toBe(true);
+
+    await openFile(page, `${SCRATCH}/2d_processed.ft2`);
+    await expect(viewer(page)).toHaveAttribute("data-units", "ppm,ppm");
+    await expect(page.getByTestId("spex-nmrdraw")).toHaveAttribute("data-draw-mode", "contour");
+    await hoverPlot(page, 0.5, 0.5);
+    await expect(readout(page)).toHaveText(/^-?\d+\.\d{3} ppm, -?\d+\.\d{2} ppm$/);
+    await expect(page.getByTestId("spex-title")).toHaveText(/^2D, Plane: \.\/e2e-p114\/2d_processed\.ft2 \(\d+\)\(\d+\)$/);
+    expect(problems).toEqual([]);
+  });
+});

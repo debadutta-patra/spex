@@ -3,9 +3,8 @@
 // processing panel (left), plot, dock (script, 1D trial, job log) and status
 // bar. This file owns the engine and the commands; the regions only render.
 //
-// Mount points for later tickets: the command row's contents (P1-14), the
-// phasing row (P1-15), the left panel's `children` (P1-17) and the dock's
-// panels (P1-18).
+// Mount points for later tickets: the phasing row (P1-15), the left
+// panel's `children` (P1-17) and the dock's panels (P1-18).
 //
 // Cold state (Zustand): open spectra, plane selection, display settings,
 // keymap mode, recent files, settled phasing and the `.com` path. Hot state
@@ -19,12 +18,13 @@ import type { JobHandle, SpectrumDataProvider, SpectrumMetadata } from "@spex/pr
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isEditableTarget, KeymapEngine } from "../../keymap/engine";
-import { CommandRow } from "../../shell/CommandRow";
+import { CommandRow, type CursorListener } from "../../shell/CommandRow";
 import { Dock } from "../../shell/Dock";
 import { LeftPanel } from "../../shell/LeftPanel";
 import { MenuBar } from "../../shell/MenuBar";
 import type { MenuCommand } from "../../shell/menu-table";
 import { OpenDialog } from "../../shell/OpenDialog";
+import { SpectrumTitle } from "../../shell/SpectrumTitle";
 import { StatusBar } from "../../shell/StatusBar";
 import { color, font, SHELL_CSS, space } from "../../shell/tokens";
 import type { DockTab } from "../../state/layout";
@@ -111,10 +111,8 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
   const messageRef = useRef<HTMLSpanElement>(null);
   const jobStatusRef = useRef<HTMLSpanElement>(null);
   const logRef = useRef<HTMLPreElement>(null);
-  const zSliderRef = useRef<HTMLInputElement>(null);
-  const zLabelRef = useRef<HTMLSpanElement>(null);
-  const aSliderRef = useRef<HTMLInputElement>(null);
-  const aLabelRef = useRef<HTMLSpanElement>(null);
+  /** The command row's X/Y fields follow the plot's cursor through this. */
+  const cursorSlot = useMemo(() => new Slot<CursorListener>(), []);
   const controllerRef = useRef<PlaneController | null>(null);
   const stepperRef = useRef<PlaneStepper | null>(null);
   const requestRef = useRef(0);
@@ -324,6 +322,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         modeHint: hintRef.current,
         onSlicePick: (point, axes) => pickSlices(point, axes),
         onPivotDrag: (ppm, settled) => tools.pivotListener.get()?.(ppm, settled),
+        onCursor: (point) => cursorSlot.get()?.(point),
       });
     } catch (e) {
       glCanvas.dataset.state = "error";
@@ -359,29 +358,10 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         delete window.spexNmrDraw;
       }
     };
-  }, [store, provider, debugHandle, tools, pickSlices]);
+  }, [store, provider, debugHandle, tools, pickSlices, cursorSlot]);
 
   // Keep the keymap engine's mode in step with the store.
   useEffect(() => keymap.setMode(keymapMode), [keymap, keymapMode]);
-
-  /** Writes the Z/A controls from a selection (DOM only). */
-  const showPlaneControls = useCallback((meta: SpectrumMetadata | null, sel: PlaneSelection) => {
-    const pairs: [HTMLInputElement | null, HTMLSpanElement | null, number, number][] = [
-      [zSliderRef.current, zLabelRef.current, 2, sel.z],
-      [aSliderRef.current, aLabelRef.current, 3, sel.a],
-    ];
-    for (const [slider, label, axis, index] of pairs) {
-      const size = meta?.axes[axis]?.size ?? 1;
-      if (slider) {
-        slider.max = String(Math.max(0, size - 1));
-        slider.value = String(index);
-        slider.disabled = size <= 1;
-      }
-      if (label) {
-        label.textContent = size > 1 ? `${index + 1}/${size}` : "–";
-      }
-    }
-  }, []);
 
   /** Shows `sel` of the active spectrum (cached texture, or fetched), keeping the view. */
   const showSelection = useCallback(
@@ -447,7 +427,6 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         controller.showPlane(meta, entry.frame, entry.texture, { resetView: !(keepView && sameSpectrum) });
         shownRef.current = { id: meta.id, sel };
         stepper.dropStale();
-        showPlaneControls(meta, sel);
         const errors = controller.renderNow();
         canvas.dataset.glErrors = String(errors.length);
         if (errors.length) {
@@ -469,7 +448,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         return { kind: "error", message: errorText(e) };
       }
     },
-    [provider, store, showPlaneControls, refreshSlices],
+    [provider, store, refreshSlices],
   );
 
   const apply = useCallback((next: Status | null) => {
@@ -513,46 +492,13 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         if (!shown || shown.id !== s.activeId || prev.activeId !== s.activeId) {
           return;
         }
-        showPlaneControls(activeSpectrum(s), s.plane);
         const same = shown.sel;
         if (same.z !== s.plane.z || same.a !== s.plane.a || same.xAxis !== s.plane.xAxis || same.yAxis !== s.plane.yAxis) {
           void showSelection(s.plane);
         }
       }),
-    [store, showSelection, showPlaneControls],
+    [store, showSelection],
   );
-
-  // Z/A sliders: scrubbing is hot (shows planes, no store writes); release commits.
-  useEffect(() => {
-    const sliders: [HTMLInputElement | null, "z" | "a"][] = [
-      [zSliderRef.current, "z"],
-      [aSliderRef.current, "a"],
-    ];
-    const cleanups: (() => void)[] = [];
-    for (const [slider, field] of sliders) {
-      if (!slider) {
-        continue;
-      }
-      const label = field === "z" ? zLabelRef.current : aLabelRef.current;
-      const selection = (): PlaneSelection => ({ ...store.getState().plane, [field]: Number(slider.value) });
-      const onInput = () => {
-        const meta = activeSpectrum(store.getState());
-        const size = meta?.axes[field === "z" ? 2 : 3]?.size ?? 1;
-        if (label) {
-          label.textContent = `${Number(slider.value) + 1}/${size}`;
-        }
-        void showSelection(selection());
-      };
-      const onChange = () => store.getState().actions.selectPlane({ [field]: Number(slider.value) });
-      slider.addEventListener("input", onInput);
-      slider.addEventListener("change", onChange);
-      cleanups.push(() => {
-        slider.removeEventListener("input", onInput);
-        slider.removeEventListener("change", onChange);
-      });
-    }
-    return () => cleanups.forEach((c) => c());
-  }, [store, showSelection]);
 
   /** Steps the plane by whole points along Z and A (one store write). */
   const stepPlane = useCallback(
@@ -611,6 +557,8 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
   }, [store, tools, flash, openTool]);
 
   const setMouseMode = useCallback((mode: MouseMode) => controllerRef.current?.setMouseMode(mode), []);
+  const previewPlane = useCallback((sel: PlaneSelection) => void showSelection(sel), [showSelection]);
+  const placeCursor = useCallback((x: number, y: number) => controllerRef.current?.placeCursor(x, y), []);
 
   const commands = useMemo(() => {
     const table: Partial<Record<MenuCommand, () => void>> = {
@@ -622,6 +570,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       contourUp: () => controllerRef.current?.stepContour(1),
       contourDown: () => controllerRef.current?.stepContour(-1),
       estimateNoise: () => controllerRef.current?.estimateNoise(),
+      units: () => store.getState().actions.cycleAxisUnits(),
       updateDisplay: () => controllerRef.current?.requestRender(),
       toggleAspectLock: () => store.getState().actions.setAspectLock(!store.getState().aspectLock),
       panLeft: () => controllerRef.current?.panByFraction(-0.1, 0),
@@ -762,8 +711,6 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
   };
 
   const meta = status.kind === "ready" ? status.meta : null;
-  const hasZ = (meta?.axes[2]?.size ?? 1) > 1;
-  const hasA = (meta?.axes[3]?.size ?? 1) > 1;
   const describe = (m: SpectrumMetadata) => `${m.path}: ${m.axes.map((a) => `${a.label} ${a.size}`).join(" × ")}`;
 
   return (
@@ -783,20 +730,10 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         dispatch={runMenuCommand}
         recentFiles={recentFiles}
         onOpenRecent={openFile}
-        title={meta ? describe(meta) : "spex"}
+        title={<SpectrumTitle store={store} />}
       />
 
-      <CommandRow>
-        <label style={{ ...styles.label, ...(hasZ ? {} : styles.hidden) }} title="Z plane (PageUp / PageDown)">
-          Z
-          <input ref={zSliderRef} type="range" aria-label="Z plane" min={0} max={0} step={1} defaultValue={0} style={styles.planeSlider} />
-          <span ref={zLabelRef} data-testid="spex-z-plane" style={styles.planeLabel} />
-        </label>
-        <label style={{ ...styles.label, ...(hasA ? {} : styles.hidden) }} title="A plane (Shift+PageUp / Shift+PageDown)">
-          A
-          <input ref={aSliderRef} type="range" aria-label="A plane" min={0} max={0} step={1} defaultValue={0} style={styles.planeSlider} />
-          <span ref={aLabelRef} data-testid="spex-a-plane" style={styles.planeLabel} />
-        </label>
+      <CommandRow store={store} previewPlane={previewPlane} placeCursor={placeCursor} cursorSink={cursorSlot}>
         <ContourPanel store={store} controller={getController} layout="row" colorsOpen={colorsOpen} onColorsOpenChange={setColorsOpen} />
       </CommandRow>
 
@@ -893,10 +830,6 @@ const styles = {
     color: color.text,
     fontFamily: font.ui,
   },
-  label: { display: "flex", alignItems: "center", gap: space.sm + 2 },
-  hidden: { display: "none" },
-  planeSlider: { width: 140 },
-  planeLabel: { fontFamily: font.mono, minWidth: "3.5rem" },
   phasingRow: { display: "flex", flexShrink: 0, padding: space.sm, borderBottom: `1px solid ${color.border}` },
   // The plot keeps at least 240px: a tall dock or phasing row makes the page scroll rather than overlap it.
   middle: { display: "flex", flex: "1 0 240px", minHeight: 240 },

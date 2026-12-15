@@ -104,7 +104,8 @@ void main() {
 
 /**
  * Pixmap (-pix) raster: |v| between threshold and maximum maps (log or
- * linearly) onto a LUT texture, row 0 for positive and row 1 for negative.
+ * linearly) onto a LUT texture, row 0 for positive and row 1 for negative
+ * (row 0 for both on an absolute-value scale).
  */
 export const PIXMAP_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
@@ -114,6 +115,7 @@ uniform sampler2D u_lut;    // RGBA8, size x 2, LINEAR
 uniform float u_threshold;  // |v| below this is background
 uniform float u_maxAbs;     // |v| at the LUT's end
 uniform int u_logScale;     // 1: log between threshold and max; 0: linear
+uniform int u_abs;          // 1: absolute-value scale, both signs use the positive row
 uniform vec4 u_background;
 
 in vec2 v_point;
@@ -131,7 +133,7 @@ void main() {
     : (a - u_threshold) / (u_maxAbs - u_threshold);
   t = clamp(t, 0.0, 1.0);
   float n = float(textureSize(u_lut, 0).x);
-  vec2 uv = vec2((t * (n - 1.0) + 0.5) / n, v >= 0.0 ? 0.25 : 0.75);
+  vec2 uv = vec2((t * (n - 1.0) + 0.5) / n, v >= 0.0 || u_abs == 1 ? 0.25 : 0.75);
   outColor = vec4(textureLod(u_lut, uv, 0.0).rgb, 1.0);
 }
 `;

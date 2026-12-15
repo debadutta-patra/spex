@@ -260,10 +260,10 @@ describe("axisTicksInRange", () => {
       expect(t.fraction).toBeGreaterThanOrEqual(0);
       expect(t.fraction).toBeLessThanOrEqual(1);
       // The tick's screen position maps back to its ppm.
-      expect(camera.screenToPpm(t.fraction * 400, 0).x).toBeCloseTo(t.ppm, 6);
+      expect(camera.screenToPpm(t.fraction * 400, 0).x).toBeCloseTo(t.value, 6);
     }
     for (let i = 1; i < ticks.length; i++) {
-      expect(ticks[i]!.ppm).toBeGreaterThan(ticks[i - 1]!.ppm);
+      expect(ticks[i]!.value).toBeGreaterThan(ticks[i - 1]!.value);
       expect(ticks[i]!.fraction).toBeLessThan(ticks[i - 1]!.fraction);
     }
   });

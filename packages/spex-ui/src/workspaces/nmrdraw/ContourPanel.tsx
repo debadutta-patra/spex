@@ -72,6 +72,7 @@ function writeFields(form: HTMLFormElement, s: SpexData, prev: SpexData | null):
   if (!prev || s.pixmap !== prev.pixmap) {
     setField(form, "lut", s.pixmap.lut);
     setField(form, "log", s.pixmap.log);
+    setField(form, "abs", s.pixmap.abs);
     setField(form, "maxAbs", s.pixmap.maxAbs === null ? "" : formatLevel(s.pixmap.maxAbs));
   }
 }
@@ -152,6 +153,8 @@ export function ContourPanel({ store, controller, layout = "panel", colorsOpen =
         actions.setPixmap({ lut: el.value as PixmapLutName });
       } else if (el.name === "log" && el instanceof HTMLInputElement) {
         actions.setPixmap({ log: el.checked });
+      } else if (el.name === "abs" && el instanceof HTMLInputElement) {
+        actions.setPixmap({ abs: el.checked });
       } else if (el.name === "maxAbs") {
         const v = Number(el.value);
         actions.setPixmap({ maxAbs: el.value.trim() !== "" && v > 0 ? v : null });
@@ -210,6 +213,10 @@ export function ContourPanel({ store, controller, layout = "panel", colorsOpen =
           Log scale
           <input name="log" aria-label="Pixmap log scale" type="checkbox" />
         </label>
+        <label style={styles.row} title="Both signs in the positive colours (the default for time-domain data)">
+          Absolute value
+          <input name="abs" aria-label="Pixmap absolute value" type="checkbox" />
+        </label>
         <label style={styles.row}>
           Max
           <input name="maxAbs" aria-label="Pixmap maximum" inputMode="decimal" placeholder="auto" style={styles.num} />
@@ -222,14 +229,6 @@ export function ContourPanel({ store, controller, layout = "panel", colorsOpen =
     <form ref={formRef} style={st.panel} aria-label="Contour settings" onSubmit={(e) => e.preventDefault()}>
       <fieldset style={st.fieldset}>
         <legend style={row ? rowStyles.legend : undefined}>Contours</legend>
-        <label style={st.row} title="First (lowest) contour level">
-          First
-          <input name="fhi" aria-label="First contour" inputMode="decimal" style={st.num} />
-        </label>
-        <label style={st.row} title="Factor between contour levels">
-          Factor
-          <input name="mult" aria-label="Contour factor" type="number" step="0.05" min="1.01" style={st.small} />
-        </label>
         <label style={st.row} title="Number of positive levels">
           Plus
           <input name="plev" aria-label="Positive levels" type="number" step="1" min="0" max="64" style={st.small} />
@@ -237,6 +236,14 @@ export function ContourPanel({ store, controller, layout = "panel", colorsOpen =
         <label style={st.row} title="Number of negative levels">
           Minus
           <input name="nlev" aria-label="Negative levels" type="number" step="1" min="0" max="64" style={st.small} />
+        </label>
+        <label style={st.row} title="First (lowest) contour level">
+          First
+          <input name="fhi" aria-label="First contour" inputMode="decimal" style={st.num} />
+        </label>
+        <label style={st.row} title="Factor between contour levels">
+          Factor
+          <input name="mult" aria-label="Contour factor" type="number" step="0.05" min="1.01" style={st.small} />
         </label>
         <div style={st.buttons}>
           <button type="button" onClick={() => step(1)} title="Increment Contour (+)">
@@ -300,11 +307,11 @@ const styles = {
 /** The one-line layout of the command row. */
 const rowStyles = {
   panel: { display: "flex", alignItems: "center", fontSize: 12, minWidth: 0 },
-  fieldset: { border: "none", margin: 0, padding: 0, display: "flex", alignItems: "center", gap: 10 },
+  fieldset: { border: "none", margin: 0, padding: 0, display: "flex", alignItems: "center", gap: 8 },
   legend: { position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" },
   row: { display: "flex", alignItems: "center", gap: 4 },
-  num: { width: 88, fontFamily: "monospace" },
-  small: { width: 52, fontFamily: "monospace" },
+  num: { width: 80, fontFamily: "monospace" },
+  small: { width: 46, fontFamily: "monospace" },
   buttons: { display: "flex", gap: 4 },
   popover: {
     position: "absolute",
