@@ -29,6 +29,7 @@ import {
   type ConversionState,
   initialConversionState,
 } from "../workspaces/conversion/slice";
+import { initialLayout, type LayoutPatch, type LayoutSettings, layoutSet } from "./layout";
 import {
   comPathSet,
   initialNmrDrawSettings,
@@ -85,6 +86,8 @@ export interface SpexData {
   nmrdraw: NmrDrawSettings;
   /** The conversion workspace's slice (`workspaces/conversion/slice.ts`). */
   conversion: ConversionState;
+  /** Shell panels: sizes and open state (`state/layout.ts`). */
+  layout: LayoutSettings;
 }
 
 export const MAX_RECENT_FILES = 10;
@@ -106,6 +109,7 @@ export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
     recentFiles: [],
     nmrdraw: initialNmrDrawSettings(),
     conversion: initialConversionState(),
+    layout: initialLayout(),
     ...overrides,
   };
 }
@@ -230,6 +234,8 @@ export interface SpexActions {
   setPhase(phase: Partial<PhaseSettings>): void;
   setComPath(path: string | null): void;
   setTrial(trial: Partial<TrialSettings>): void;
+  /** Resizes, opens or closes the left panel and the dock. */
+  setLayout(patch: LayoutPatch): void;
   conversion: ConversionActions;
 }
 
@@ -260,6 +266,7 @@ export function createSpexStore(initial: Partial<SpexData> = {}): SpexStore {
         setPhase: apply(phaseSet),
         setComPath: apply(comPathSet),
         setTrial: apply(trialSet),
+        setLayout: apply(layoutSet),
         conversion: bindConversionActions((reducer) =>
           set((s) => ({ conversion: { ...s.conversion, ...reducer(s.conversion) } })),
         ),

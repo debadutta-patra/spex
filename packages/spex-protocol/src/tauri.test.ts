@@ -144,6 +144,16 @@ describe("TauriDataProvider", () => {
     ]);
   });
 
+  it("sets the window title and quits through the native window", async () => {
+    const { commands } = fakeCommands();
+    const window = { setTitle: vi.fn(async () => undefined), close: vi.fn(async () => undefined) };
+    const p = new TauriDataProvider({ commands, window });
+    await p.setWindowTitle("2d_real.ft2 — spex");
+    await p.quit();
+    expect(window.setTitle).toHaveBeenCalledWith("2d_real.ft2 — spex");
+    expect(window.close).toHaveBeenCalledOnce();
+  });
+
   it("maps files, conversion, jobs and the dialog onto commands", async () => {
     const { commands, calls } = fakeCommands();
     const p = new TauriDataProvider({ commands });

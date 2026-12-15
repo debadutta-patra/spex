@@ -77,7 +77,9 @@ test("rubber-band zoom then history back restores the image", async ({ page }) =
   // The settled view went to the store on release.
   expect(await page.evaluate(() => window.spexNmrDraw!.store.getState().view)).toEqual(zoomed);
 
-  await page.getByRole("button", { name: "Back" }).click();
+  // Draw ▸ Back (the toolbar button moved into the menu bar, P1-13).
+  await page.getByRole("menuitem", { name: "Draw" }).click();
+  await page.getByRole("menu", { name: "Draw" }).getByRole("menuitem", { name: /Back/ }).click();
   await settle(page);
   expect(await view(page)).toEqual(fullView);
   expect(await pixels(page)).toBe(before);

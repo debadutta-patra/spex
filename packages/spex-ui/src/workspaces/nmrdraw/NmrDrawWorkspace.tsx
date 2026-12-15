@@ -1,5 +1,11 @@
-// NmrDrawWorkspace: the nmrDraw shell (toolbar, plane view, side panel,
-// drawers, status bar) on the @spex/canvas engine.
+// NmrDrawWorkspace: the nmrDraw window on the @spex/canvas engine, laid out
+// in the shell regions of `../../shell`: menu bar, command row, phasing row,
+// processing panel (left), plot, dock (script, 1D trial, job log) and status
+// bar. This file owns the engine and the commands; the regions only render.
+//
+// Mount points for later tickets: the command row's contents (P1-14), the
+// phasing row (P1-15), the left panel's `children` (P1-17) and the dock's
+// panels (P1-18).
 //
 // Cold state (Zustand): open spectra, plane selection, display settings,
 // keymap mode, recent files, settled phasing and the `.com` path. Hot state
@@ -8,13 +14,20 @@
 // through the KeymapEngine in a native listener and call the controller
 // directly.
 
-import type { PlaneDrawMode } from "@spex/canvas";
 import { type Dsp, loadDsp } from "@spex/dsp-wasm";
-import type { SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
-import { type CSSProperties, type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { JobHandle, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { KeyAction, KeymapMode } from "../../keymap/bindings";
 import { isEditableTarget, KeymapEngine } from "../../keymap/engine";
+import { CommandRow } from "../../shell/CommandRow";
+import { Dock } from "../../shell/Dock";
+import { LeftPanel } from "../../shell/LeftPanel";
+import { MenuBar } from "../../shell/MenuBar";
+import type { MenuCommand } from "../../shell/menu-table";
+import { OpenDialog } from "../../shell/OpenDialog";
+import { StatusBar } from "../../shell/StatusBar";
+import { color, font, SHELL_CSS, space } from "../../shell/tokens";
+import type { DockTab } from "../../state/layout";
 import type { PhaseAxis } from "../../state/nmrdraw";
 import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
 import { activeSpectrum, DEFAULT_PLANE, type PlaneSelection, type SpexStore } from "../../state/store";
@@ -36,6 +49,8 @@ export interface NmrDrawWorkspaceProps {
   store?: SpexStore;
   /** Dev/test only: exposes `window.spexNmrDraw` (pixels, view, store). */
   debugHandle?: boolean;
+  /** File ▸ Convert spectrometer data…: the host shows its conversion view. Hidden without it. */
+  onConvert?: () => void;
 }
 
 type Status =
@@ -82,9 +97,10 @@ declare global {
   }
 }
 
-type Drawer = "phase" | "trial" | "macro";
+/** Dock panels mounted on demand (the job log always is). */
+type DockTool = Exclude<DockTab, "log">;
 
-function Shell({ provider, initialPath, debugHandle }: NmrDrawWorkspaceProps) {
+function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspaceProps) {
   const store = useSpexStoreApi();
   const rootRef = useRef<HTMLElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
@@ -93,7 +109,8 @@ function Shell({ provider, initialPath, debugHandle }: NmrDrawWorkspaceProps) {
   const readoutRef = useRef<HTMLSpanElement>(null);
   const hintRef = useRef<HTMLSpanElement>(null);
   const messageRef = useRef<HTMLSpanElement>(null);
-  const pathRef = useRef<HTMLInputElement>(null);
+  const jobStatusRef = useRef<HTMLSpanElement>(null);
+  const logRef = useRef<HTMLPreElement>(null);
   const zSliderRef = useRef<HTMLInputElement>(null);
   const zLabelRef = useRef<HTMLSpanElement>(null);
   const aSliderRef = useRef<HTMLInputElement>(null);
@@ -107,17 +124,23 @@ function Shell({ provider, initialPath, debugHandle }: NmrDrawWorkspaceProps) {
   /** Where the last slices were taken (plane points). */
   const slicePointRef = useRef<{ x: number; y: number } | null>(null);
   const dspRef = useRef<Promise<Dsp | null> | null>(null);
+  /** The running job, for Proc ▸ Cancel job. */
+  const jobRef = useRef<JobHandle | null>(null);
   const keymap = useMemo(() => new KeymapEngine(store.getState().keymapMode), [store]);
   const jobLog = useMemo(() => new JobLog(), []);
 
-  const [path, setPath] = useState(initialPath ?? "");
   const [status, setStatus] = useState<Status>(initialPath ? { kind: "loading" } : { kind: "idle" });
-  const [drawers, setDrawers] = useState<Record<Drawer, boolean>>({ phase: false, trial: false, macro: false });
+  /** The phasing row (P1-15 replaces the drawer shown there). */
+  const [phaseOpen, setPhaseOpen] = useState(false);
+  const [mounted, setMounted] = useState<Record<DockTool, boolean>>({ script: false, trial: false });
+  const [openDialog, setOpenDialog] = useState(false);
+  const [colorsOpen, setColorsOpen] = useState(false);
 
   const drawMode = useSpexStore((s) => s.drawMode);
   const keymapMode = useSpexStore((s) => s.keymapMode);
   const aspectLock = useSpexStore((s) => s.aspectLock);
   const recentFiles = useSpexStore((s) => s.recentFiles);
+  const layout = useSpexStore((s) => s.layout);
   const actions = useSpexStore((s) => s.actions);
 
   const getController = useCallback(() => controllerRef.current, []);
@@ -128,9 +151,40 @@ function Shell({ provider, initialPath, debugHandle }: NmrDrawWorkspaceProps) {
     }
   }, []);
 
-  const toggleDrawer = useCallback((d: Drawer, open?: boolean) => {
-    setDrawers((prev) => ({ ...prev, [d]: open ?? !prev[d] }));
-  }, []);
+  /** Shows a dock tab, mounting its panel. */
+  const openTool = useCallback(
+    (tab: DockTab) => {
+      if (tab !== "log") {
+        setMounted((m) => (m[tab] ? m : { ...m, [tab]: true }));
+      }
+      store.getState().actions.setLayout({ dock: { open: true, tab } });
+    },
+    [store],
+  );
+
+  /** A key or menu item for a dock tab: shows it, or collapses the dock when it is showing. */
+  const toggleTool = useCallback(
+    (tab: DockTab) => {
+      const { dock } = store.getState().layout;
+      if (dock.open && dock.tab === tab) {
+        store.getState().actions.setLayout({ dock: { open: false } });
+      } else {
+        openTool(tab);
+      }
+    },
+    [store, openTool],
+  );
+
+  /** A panel's close button: unmounts it; the dock shows the job log instead. */
+  const closeTool = useCallback(
+    (tab: DockTool) => {
+      setMounted((m) => ({ ...m, [tab]: false }));
+      if (store.getState().layout.dock.tab === tab) {
+        store.getState().actions.setLayout({ dock: { tab: "log" } });
+      }
+    },
+    [store],
+  );
 
   // ---- slices ----
 
@@ -228,12 +282,18 @@ function Shell({ provider, initialPath, debugHandle }: NmrDrawWorkspaceProps) {
       },
       runJob: async (title, req) => {
         jobLog.start(title);
+        let handle: JobHandle | null = null;
         try {
-          const handle = await provider.runJob(req, (ev) => jobLog.event(title, ev));
+          handle = await provider.runJob(req, (ev) => jobLog.event(title, ev));
+          jobRef.current = handle;
           return await handle.done;
         } catch (e) {
           jobLog.error(title, errorText(e));
           return null;
+        } finally {
+          if (handle && jobRef.current === handle) {
+            jobRef.current = null;
+          }
         }
       },
       log: jobLog,
@@ -524,14 +584,36 @@ function Shell({ provider, initialPath, debugHandle }: NmrDrawWorkspaceProps) {
     [provider, store, reload],
   );
 
-  // Keyboard: one native listener on the workspace root.
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) {
+  // ---- commands: one table for the keymap and the menu bar ----
+
+  const openFile = useCallback(
+    (target: string) => {
+      setOpenDialog(false);
+      open(target);
+    },
+    [open],
+  );
+
+  /** Proc ▸ Execute script: runs the `.com` script phasing and the editor use. */
+  const executeScript = useCallback(() => {
+    const path = store.getState().nmrdraw.comPath;
+    if (!path) {
+      flash("No script chosen: open one in the Script tab");
       return;
     }
-    const mouse = (mode: MouseMode) => () => controllerRef.current?.setMouseMode(mode);
-    const handlers: Partial<Record<KeyAction, () => void>> = {
+    const editor = tools.editor.get();
+    if (editor && editor.path() === path && editor.dirty()) {
+      flash(`${path} has unsaved edits: save or run it from the Script tab`);
+      openTool("script");
+      return;
+    }
+    void tools.runJob(path, { scriptPath: path });
+  }, [store, tools, flash, openTool]);
+
+  const setMouseMode = useCallback((mode: MouseMode) => controllerRef.current?.setMouseMode(mode), []);
+
+  const commands = useMemo(() => {
+    const table: Partial<Record<MenuCommand, () => void>> = {
       drawContours: () => store.getState().actions.setDrawMode("contour"),
       drawPixmap: () => store.getState().actions.setDrawMode("pixmap"),
       drawBoth: () => store.getState().actions.setDrawMode("both"),
@@ -546,12 +628,12 @@ function Shell({ provider, initialPath, debugHandle }: NmrDrawWorkspaceProps) {
       panRight: () => controllerRef.current?.panByFraction(0.1, 0),
       panUp: () => controllerRef.current?.panByFraction(0, 0.1),
       panDown: () => controllerRef.current?.panByFraction(0, -0.1),
-      mouseZoom2D: mouse("zoom"),
-      mouseLocation2D: mouse("location"),
-      mouseExit: mouse("none"),
-      slice1DHorizontal: mouse("sliceH"),
-      slice1DVertical: mouse("sliceV"),
-      slice1DBoth: mouse("sliceBoth"),
+      mouseZoom2D: () => setMouseMode("zoom"),
+      mouseLocation2D: () => setMouseMode("location"),
+      mouseExit: () => setMouseMode("none"),
+      slice1DHorizontal: () => setMouseMode("sliceH"),
+      slice1DVertical: () => setMouseMode("sliceV"),
+      slice1DBoth: () => setMouseMode("sliceBoth"),
       delete1D: () => {
         controllerRef.current?.slices.clearSlices();
         controllerRef.current?.slices.clearTrial();
@@ -561,14 +643,55 @@ function Shell({ provider, initialPath, debugHandle }: NmrDrawWorkspaceProps) {
       planePrevZ: () => stepPlane(-1, 0),
       planeNextA: () => stepPlane(0, 1),
       planePrevA: () => stepPlane(0, -1),
-      phaseSettings: () => toggleDrawer("phase"),
-      autoProcess1D: () => toggleDrawer("trial"),
-      macroEdit: () => toggleDrawer("macro"),
+      phaseSettings: () => setPhaseOpen((o) => !o),
+      autoProcess1D: () => toggleTool("trial"),
+      macroEdit: () => toggleTool("script"),
       cancel: () => controllerRef.current?.cancelDrag(),
       read: reload,
-      selectFile: () => pathRef.current?.focus(),
-      colors2D: () => rootRef.current?.querySelector<HTMLElement>('[name="positive.hueStart"]')?.focus(),
+      selectFile: () => setOpenDialog(true),
+      colors2D: () => {
+        setColorsOpen(true);
+        requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>('[name="positive.hueStart"]')?.focus());
+      },
+      procPanel: () => {
+        const { leftPanel } = store.getState().layout;
+        store.getState().actions.setLayout({ leftPanel: { open: !leftPanel.open } });
+      },
+      executeScript,
+      cancelJob: () => void jobRef.current?.cancel(),
     };
+    if (onConvert) {
+      table.convert = onConvert;
+    }
+    if (provider.quit) {
+      table.quit = () => void provider.quit?.();
+    }
+    return table;
+  }, [store, provider, reload, stepPlane, toggleTool, executeScript, onConvert, setMouseMode]);
+
+  /** Runs a command; one without a handler reports that it is not available yet. */
+  const dispatch = useCallback(
+    (command: MenuCommand, label: string) => {
+      const run = commands[command];
+      if (rootRef.current) {
+        rootRef.current.dataset.lastCommand = command;
+      }
+      if (run) {
+        flash("");
+        run();
+      } else {
+        flash(`${label}: not available yet`);
+      }
+    },
+    [commands, flash],
+  );
+
+  // Keyboard: one native listener on the workspace root.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) {
+      return;
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || isEditableTarget(event.target)) {
         return;
@@ -578,183 +701,207 @@ function Shell({ provider, initialPath, debugHandle }: NmrDrawWorkspaceProps) {
         return;
       }
       event.preventDefault();
-      const handler = handlers[binding.action];
-      if (handler) {
-        flash("");
-        handler();
-      } else {
-        flash(`${binding.label}: not available yet`);
-      }
+      dispatch(binding.action, binding.label);
     };
     root.addEventListener("keydown", onKeyDown);
     return () => root.removeEventListener("keydown", onKeyDown);
-  }, [keymap, store, reload, flash, stepPlane, toggleDrawer]);
+  }, [keymap, dispatch]);
 
-  // nmrDraw takes keys while the pointer is over the graphics area.
-  const focusViewer = () => {
-    if (!isEditableTarget(document.activeElement) && !document.activeElement?.closest(".cm-editor")) {
-      viewerRef.current?.focus({ preventScroll: true });
+  // The job log's elements live in the dock and the status bar.
+  useEffect(() => {
+    jobLog.attach(logRef.current, jobStatusRef.current);
+    return () => jobLog.attach(null, null);
+  }, [jobLog]);
+
+  /** Menu state, read when a menu opens (not per frame). */
+  const available = (command: MenuCommand): boolean => {
+    switch (command) {
+      case "executeScript":
+        return !!store.getState().nmrdraw.comPath;
+      case "cancelJob":
+        return jobRef.current !== null;
+      default:
+        return command in commands;
+    }
+  };
+  const checked = (command: MenuCommand): boolean => {
+    const mode = controllerRef.current?.mouseMode;
+    switch (command) {
+      case "drawContours":
+        return drawMode === "contour";
+      case "drawPixmap":
+        return drawMode === "pixmap";
+      case "drawBoth":
+        return drawMode === "both";
+      case "toggleAspectLock":
+        return aspectLock;
+      case "mouseZoom2D":
+        return mode === "zoom";
+      case "mouseLocation2D":
+        return mode === "location";
+      case "mouseExit":
+        return mode === "none";
+      default:
+        return false;
     }
   };
 
-  const onSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    open(path);
+  const runMenuCommand = (command: MenuCommand) => {
+    // Keys go to the plot again, unless the command focuses something of its own.
+    viewerRef.current?.focus({ preventScroll: true });
+    dispatch(command, command);
+  };
+
+  // nmrDraw takes keys while the pointer is over the graphics area.
+  const focusViewer = () => {
+    const active = document.activeElement;
+    if (isEditableTarget(active) || active?.closest('.cm-editor, [role="menu"], [role="dialog"], [role="separator"]')) {
+      return;
+    }
+    viewerRef.current?.focus({ preventScroll: true });
   };
 
   const meta = status.kind === "ready" ? status.meta : null;
   const hasZ = (meta?.axes[2]?.size ?? 1) > 1;
   const hasA = (meta?.axes[3]?.size ?? 1) > 1;
-  const anyDrawer = drawers.phase || drawers.trial || drawers.macro;
-  const attachLog = useCallback(
-    (pre: HTMLPreElement | null) => jobLog.attach(pre, pre?.parentElement?.querySelector("[data-job-status]") ?? null),
-    [jobLog],
-  );
+  const describe = (m: SpectrumMetadata) => `${m.path}: ${m.axes.map((a) => `${a.label} ${a.size}`).join(" × ")}`;
 
   return (
-    <section ref={rootRef} style={styles.root} data-testid="spex-nmrdraw" data-keymap={keymapMode} data-draw-mode={drawMode}>
-      <form onSubmit={onSubmit} style={styles.toolbar} aria-label="Toolbar">
-        <label style={styles.label}>
-          File
-          <input
-            ref={pathRef}
-            aria-label="Spectrum path"
-            value={path}
-            list="spex-recent-files"
-            onChange={(e) => setPath(e.target.value)}
-            placeholder="path/to/spectrum.ft2"
-            style={styles.input}
-          />
-          <datalist id="spex-recent-files">
-            {recentFiles.map((f) => (
-              <option key={f} value={f} />
-            ))}
-          </datalist>
-        </label>
-        <button type="submit" disabled={!path || status.kind === "loading"}>
-          Open
-        </button>
-        <span style={styles.sep} />
-        <label style={styles.label}>
-          Draw
-          <select
-            aria-label="Draw mode"
-            value={drawMode}
-            onChange={(e) => actions.setDrawMode(e.target.value as PlaneDrawMode)}
-          >
-            <option value="contour">Contours</option>
-            <option value="pixmap">PixMap</option>
-            <option value="both">Both</option>
-          </select>
-        </label>
-        <button type="button" onClick={() => controllerRef.current?.fullView()} title="2D Full (f)">
-          Full
-        </button>
-        <button type="button" onClick={() => controllerRef.current?.back()} title="Previous view (Backspace)">
-          Back
-        </button>
-        <label style={styles.label} title="Same ppm per pixel on both axes">
-          <input type="checkbox" checked={aspectLock} onChange={(e) => actions.setAspectLock(e.target.checked)} />
-          Aspect
-        </label>
-        <span style={styles.sep} />
-        <label style={styles.label}>
-          Keys
-          <select
-            aria-label="Keymap mode"
-            value={keymapMode}
-            onChange={(e) => actions.setKeymapMode(e.target.value as KeymapMode)}
-          >
-            <option value="classic">Classic nmrDraw</option>
-            <option value="modern">Modern</option>
-          </select>
-        </label>
-      </form>
+    <section
+      ref={rootRef}
+      style={styles.root}
+      data-spex-shell=""
+      data-testid="spex-nmrdraw"
+      data-keymap={keymapMode}
+      data-draw-mode={drawMode}
+    >
+      <style>{SHELL_CSS}</style>
+      <MenuBar
+        keymapMode={keymapMode}
+        available={available}
+        checked={checked}
+        dispatch={runMenuCommand}
+        recentFiles={recentFiles}
+        onOpenRecent={openFile}
+        title={meta ? describe(meta) : "spex"}
+      />
 
-      <div style={styles.body}>
-        <div
-          ref={viewerRef}
-          style={styles.viewer}
-          tabIndex={0}
-          aria-label="Spectrum view"
-          data-testid="spex-viewer"
-          onPointerEnter={focusViewer}
-          onPointerDown={focusViewer}
-        >
-          <canvas ref={glRef} data-testid="spex-plane-canvas" data-state="idle" style={styles.gl} />
-          <canvas ref={hudRef} data-testid="spex-hud-canvas" style={styles.hud} />
-        </div>
-        <div style={styles.side}>
-          <section style={styles.tools} aria-label="Planes and tools">
-            <label style={{ ...styles.label, ...(hasZ ? {} : styles.hidden) }} title="Z plane (PageUp / PageDown)">
-              Z
-              <input ref={zSliderRef} type="range" aria-label="Z plane" min={0} max={0} step={1} defaultValue={0} style={styles.planeSlider} />
-              <span ref={zLabelRef} data-testid="spex-z-plane" style={styles.planeLabel} />
-            </label>
-            <label style={{ ...styles.label, ...(hasA ? {} : styles.hidden) }} title="A plane (Shift+PageUp / Shift+PageDown)">
-              A
-              <input ref={aSliderRef} type="range" aria-label="A plane" min={0} max={0} step={1} defaultValue={0} style={styles.planeSlider} />
-              <span ref={aLabelRef} data-testid="spex-a-plane" style={styles.planeLabel} />
-            </label>
-            <div style={styles.toggles}>
-              <button type="button" aria-pressed={drawers.phase} onClick={() => toggleDrawer("phase")} title="Phase Settings ($)">
-                Phase
-              </button>
-              <button type="button" aria-pressed={drawers.trial} onClick={() => toggleDrawer("trial")} title="Auto-Process 1D (p)">
-                Proc
-              </button>
-              <button type="button" aria-pressed={drawers.macro} onClick={() => toggleDrawer("macro")} title="Macro Edit (m)">
-                Macro
-              </button>
-            </div>
-          </section>
-          <ContourPanel store={store} controller={getController} />
+      <CommandRow>
+        <label style={{ ...styles.label, ...(hasZ ? {} : styles.hidden) }} title="Z plane (PageUp / PageDown)">
+          Z
+          <input ref={zSliderRef} type="range" aria-label="Z plane" min={0} max={0} step={1} defaultValue={0} style={styles.planeSlider} />
+          <span ref={zLabelRef} data-testid="spex-z-plane" style={styles.planeLabel} />
+        </label>
+        <label style={{ ...styles.label, ...(hasA ? {} : styles.hidden) }} title="A plane (Shift+PageUp / Shift+PageDown)">
+          A
+          <input ref={aSliderRef} type="range" aria-label="A plane" min={0} max={0} step={1} defaultValue={0} style={styles.planeSlider} />
+          <span ref={aLabelRef} data-testid="spex-a-plane" style={styles.planeLabel} />
+        </label>
+        <ContourPanel store={store} controller={getController} layout="row" colorsOpen={colorsOpen} onColorsOpenChange={setColorsOpen} />
+      </CommandRow>
+
+      {phaseOpen && (
+        <section aria-label="Phasing row" data-testid="spex-phasing-row" style={styles.phasingRow}>
+          <PhasingDrawer tools={tools} onClose={() => setPhaseOpen(false)} />
+        </section>
+      )}
+
+      <div style={styles.middle}>
+        <LeftPanel layout={layout.leftPanel} setLayout={actions.setLayout} />
+        <div style={styles.plotArea}>
+          {openDialog && (
+            <OpenDialog
+              initialPath={meta?.path ?? initialPath ?? ""}
+              recentFiles={recentFiles}
+              busy={status.kind === "loading"}
+              pickPath={provider.pickPath ? () => provider.pickPath!({ directory: false }) : undefined}
+              onOpen={openFile}
+              onClose={() => {
+                setOpenDialog(false);
+                viewerRef.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
+          <div
+            ref={viewerRef}
+            style={styles.viewer}
+            tabIndex={0}
+            aria-label="Spectrum view"
+            data-testid="spex-viewer"
+            onPointerEnter={focusViewer}
+            onPointerDown={focusViewer}
+          >
+            <canvas ref={glRef} data-testid="spex-plane-canvas" data-state="idle" style={styles.gl} />
+            <canvas ref={hudRef} data-testid="spex-hud-canvas" style={styles.hud} />
+          </div>
         </div>
       </div>
 
-      {anyDrawer && (
-        <div style={styles.drawers}>
-          {drawers.phase && <PhasingDrawer tools={tools} onClose={() => toggleDrawer("phase", false)} />}
-          {drawers.trial && <TrialPanel tools={tools} onClose={() => toggleDrawer("trial", false)} />}
-          {drawers.macro && <MacroEditor tools={tools} onClose={() => toggleDrawer("macro", false)} />}
-          <section style={styles.log} aria-label="Job log">
-            <span data-job-status="" data-testid="spex-job-status" style={styles.jobStatus}>
-              No job yet
-            </span>
-            <pre ref={attachLog} data-testid="spex-job-log" style={styles.logText} />
-          </section>
-        </div>
-      )}
+      <Dock
+        layout={layout.dock}
+        setLayout={actions.setLayout}
+        onSelect={openTool}
+        panels={[
+          {
+            id: "script",
+            label: "Script",
+            title: "Macro Edit (m)",
+            content: mounted.script ? <MacroEditor tools={tools} onClose={() => closeTool("script")} /> : null,
+          },
+          {
+            id: "trial",
+            label: "1D trial",
+            title: "Auto-Process 1D (p)",
+            content: mounted.trial ? <TrialPanel tools={tools} onClose={() => closeTool("trial")} /> : null,
+          },
+          {
+            id: "log",
+            label: "Job log",
+            title: "Output of the last job",
+            content: <pre ref={logRef} data-testid="spex-job-log" aria-label="Job log" style={styles.logText} />,
+          },
+        ]}
+      />
 
-      <footer style={styles.statusBar}>
-        <span role="status" style={styles.status}>
-          {status.kind === "loading" && "Loading…"}
-          {status.kind === "error" && status.message}
-          {meta && `${meta.path}: ${meta.axes.map((a) => `${a.label} ${a.size}`).join(" × ")}`}
-        </span>
-        <span ref={messageRef} style={styles.message} data-testid="spex-message" />
-        <span ref={hintRef} style={styles.hint} data-testid="spex-mouse-mode" />
-        <span ref={readoutRef} style={styles.readout} data-testid="spex-cursor-readout" />
-      </footer>
+      <StatusBar
+        status={
+          <>
+            {status.kind === "loading" && "Loading…"}
+            {status.kind === "error" && status.message}
+            {meta && describe(meta)}
+          </>
+        }
+        messageRef={messageRef}
+        jobStatusRef={jobStatusRef}
+        modeHintRef={hintRef}
+        readoutRef={readoutRef}
+        keymapMode={keymapMode}
+        onKeymapMode={actions.setKeymapMode}
+      />
     </section>
   );
 }
 
 const styles = {
-  root: { display: "flex", flexDirection: "column", height: "100%", minHeight: 0, gap: 6 },
-  toolbar: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" },
-  label: { display: "flex", alignItems: "center", gap: 6 },
+  root: {
+    display: "flex",
+    flexDirection: "column",
+    height: "100%",
+    minHeight: 0,
+    overflow: "auto",
+    background: color.bg,
+    color: color.text,
+    fontFamily: font.ui,
+  },
+  label: { display: "flex", alignItems: "center", gap: space.sm + 2 },
   hidden: { display: "none" },
-  input: { width: "20rem", maxWidth: "50vw", fontFamily: "monospace" },
-  planeSlider: { flex: 1, minWidth: 0 },
-  side: { display: "flex", flexDirection: "column", gap: 8, width: 220, flexShrink: 0, minHeight: 0, overflowY: "auto" },
-  tools: { display: "flex", flexDirection: "column", gap: 6, fontSize: 12 },
-  toggles: { display: "flex", gap: 6 },
-  planeLabel: { fontFamily: "monospace", minWidth: "3.5rem" },
-  sep: { width: 1, alignSelf: "stretch", background: "#2d333b" },
-  // The plot keeps at least 320px: open drawers make the page scroll rather than overlap it.
-  body: { display: "flex", flex: "1 0 320px", minHeight: 320, gap: 8 },
-  viewer: { position: "relative", flex: 1, minWidth: 0, minHeight: 240, outline: "none", cursor: "crosshair" },
+  planeSlider: { width: 140 },
+  planeLabel: { fontFamily: font.mono, minWidth: "3.5rem" },
+  phasingRow: { display: "flex", flexShrink: 0, padding: space.sm, borderBottom: `1px solid ${color.border}` },
+  // The plot keeps at least 240px: a tall dock or phasing row makes the page scroll rather than overlap it.
+  middle: { display: "flex", flex: "1 0 240px", minHeight: 240 },
+  plotArea: { position: "relative", display: "flex", flex: 1, minWidth: 0 },
+  viewer: { position: "relative", flex: 1, minWidth: 0, minHeight: 200, outline: "none", cursor: "crosshair" },
   gl: {
     position: "absolute",
     left: PLOT_MARGINS.left,
@@ -763,22 +910,15 @@ const styles = {
     height: `calc(100% - ${PLOT_MARGINS.top + PLOT_MARGINS.bottom}px)`,
   },
   hud: { position: "absolute", inset: 0, width: "100%", height: "100%" },
-  drawers: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "stretch", flexShrink: 0 },
-  log: { display: "flex", flexDirection: "column", gap: 4, flex: "1 1 16rem", minWidth: 0, fontSize: 12 },
-  jobStatus: { opacity: 0.85 },
   logText: {
+    flex: 1,
     margin: 0,
-    height: "8rem",
+    minHeight: "4rem",
     overflow: "auto",
-    background: "#0d1117",
-    border: "1px solid #2d333b",
+    background: color.inset,
+    border: `1px solid ${color.border}`,
     borderRadius: 4,
-    padding: 4,
-    fontSize: 11,
+    padding: space.sm,
+    fontSize: font.size.sm,
   },
-  statusBar: { display: "flex", alignItems: "center", gap: 12, fontSize: 13, minHeight: 20 },
-  status: { opacity: 0.85 },
-  message: { color: "#d29922" },
-  hint: { marginLeft: "auto", opacity: 0.7 },
-  readout: { fontFamily: "monospace", minWidth: "16rem", textAlign: "right" },
 } satisfies Record<string, CSSProperties>;

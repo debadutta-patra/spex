@@ -16,6 +16,14 @@ import type { PlaneController } from "./plane-controller";
 export interface ContourPanelProps {
   store: SpexStore;
   controller: () => PlaneController | null;
+  /**
+   * "panel" (default): a column of fieldsets. "row": the contour fields in
+   * one line (the shell's command row), the colour fields in a popover shown
+   * while `colorsOpen` (Draw ▸ Colours…).
+   */
+  layout?: "panel" | "row";
+  colorsOpen?: boolean;
+  onColorsOpenChange?: (open: boolean) => void;
 }
 
 type RampField = "hueStart" | "hueEnd" | "saturation";
@@ -99,7 +107,7 @@ function levelPatch(name: string, raw: string): Partial<Record<"fhi" | "mult" | 
   }
 }
 
-export function ContourPanel({ store, controller }: ContourPanelProps) {
+export function ContourPanel({ store, controller, layout = "panel", colorsOpen = false, onColorsOpenChange }: ContourPanelProps) {
   const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
@@ -163,39 +171,11 @@ export function ContourPanel({ store, controller }: ContourPanelProps) {
   }, [store, controller]);
 
   const step = (n: number) => controller()?.stepContour(n);
+  const row = layout === "row";
+  const st = row ? rowStyles : styles;
 
-  return (
-    <form ref={formRef} style={styles.panel} aria-label="Contour settings" onSubmit={(e) => e.preventDefault()}>
-      <fieldset style={styles.fieldset}>
-        <legend>Contours</legend>
-        <label style={styles.row}>
-          First
-          <input name="fhi" aria-label="First contour" inputMode="decimal" style={styles.num} />
-        </label>
-        <label style={styles.row}>
-          Factor
-          <input name="mult" aria-label="Contour factor" type="number" step="0.05" min="1.01" style={styles.num} />
-        </label>
-        <label style={styles.row}>
-          Plus
-          <input name="plev" aria-label="Positive levels" type="number" step="1" min="0" max="64" style={styles.num} />
-        </label>
-        <label style={styles.row}>
-          Minus
-          <input name="nlev" aria-label="Negative levels" type="number" step="1" min="0" max="64" style={styles.num} />
-        </label>
-        <div style={styles.buttons}>
-          <button type="button" onClick={() => step(1)} title="Increment Contour (+)">
-            (+)
-          </button>
-          <button type="button" onClick={() => step(-1)} title="Decrement Contour (-)">
-            (-)
-          </button>
-          <button type="button" onClick={() => controller()?.estimateNoise()} title="Estimate Noise (T)">
-            Noise
-          </button>
-        </div>
-      </fieldset>
+  const colours = (
+    <>
       {(["positive", "negative"] as const).map((sign) => (
         <fieldset key={sign} style={styles.fieldset}>
           <legend>{sign === "positive" ? "Positive colours" : "Negative colours"}</legend>
@@ -235,6 +215,74 @@ export function ContourPanel({ store, controller }: ContourPanelProps) {
           <input name="maxAbs" aria-label="Pixmap maximum" inputMode="decimal" placeholder="auto" style={styles.num} />
         </label>
       </fieldset>
+    </>
+  );
+
+  return (
+    <form ref={formRef} style={st.panel} aria-label="Contour settings" onSubmit={(e) => e.preventDefault()}>
+      <fieldset style={st.fieldset}>
+        <legend style={row ? rowStyles.legend : undefined}>Contours</legend>
+        <label style={st.row} title="First (lowest) contour level">
+          First
+          <input name="fhi" aria-label="First contour" inputMode="decimal" style={st.num} />
+        </label>
+        <label style={st.row} title="Factor between contour levels">
+          Factor
+          <input name="mult" aria-label="Contour factor" type="number" step="0.05" min="1.01" style={st.small} />
+        </label>
+        <label style={st.row} title="Number of positive levels">
+          Plus
+          <input name="plev" aria-label="Positive levels" type="number" step="1" min="0" max="64" style={st.small} />
+        </label>
+        <label style={st.row} title="Number of negative levels">
+          Minus
+          <input name="nlev" aria-label="Negative levels" type="number" step="1" min="0" max="64" style={st.small} />
+        </label>
+        <div style={st.buttons}>
+          <button type="button" onClick={() => step(1)} title="Increment Contour (+)">
+            (+)
+          </button>
+          <button type="button" onClick={() => step(-1)} title="Decrement Contour (-)">
+            (-)
+          </button>
+          <button type="button" onClick={() => controller()?.estimateNoise()} title="Estimate Noise (T)">
+            Noise
+          </button>
+          {row && (
+            <button
+              type="button"
+              aria-expanded={colorsOpen}
+              onClick={() => onColorsOpenChange?.(!colorsOpen)}
+              title="2D Colours (Draw ▸ Colours…, k)"
+            >
+              Colours…
+            </button>
+          )}
+        </div>
+      </fieldset>
+      {row ? (
+        // Kept in the form while hidden: the store keeps writing its fields.
+        <div
+          role="group"
+          aria-label="Colours"
+          data-testid="spex-colours"
+          hidden={!colorsOpen}
+          style={colorsOpen ? rowStyles.popover : { display: "none" }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              onColorsOpenChange?.(false);
+            }
+          }}
+        >
+          {colours}
+          <button type="button" onClick={() => onColorsOpenChange?.(false)} style={rowStyles.done}>
+            Done
+          </button>
+        </div>
+      ) : (
+        colours
+      )}
     </form>
   );
 }
@@ -244,6 +292,33 @@ const styles = {
   fieldset: { border: "1px solid #2d333b", borderRadius: 4, margin: 0, padding: "4px 8px 8px", display: "grid", gap: 4 },
   row: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 },
   num: { width: 96, fontFamily: "monospace" },
+  small: { width: 96, fontFamily: "monospace" },
   range: { width: 110 },
   buttons: { display: "flex", gap: 4, marginTop: 2 },
+} satisfies Record<string, CSSProperties>;
+
+/** The one-line layout of the command row. */
+const rowStyles = {
+  panel: { display: "flex", alignItems: "center", fontSize: 12, minWidth: 0 },
+  fieldset: { border: "none", margin: 0, padding: 0, display: "flex", alignItems: "center", gap: 10 },
+  legend: { position: "absolute", width: 1, height: 1, overflow: "hidden", clipPath: "inset(50%)" },
+  row: { display: "flex", alignItems: "center", gap: 4 },
+  num: { width: 88, fontFamily: "monospace" },
+  small: { width: 52, fontFamily: "monospace" },
+  buttons: { display: "flex", gap: 4 },
+  popover: {
+    position: "absolute",
+    top: "100%",
+    right: 8,
+    zIndex: 30,
+    display: "grid",
+    gap: 6,
+    width: 240,
+    padding: 8,
+    background: "#1c2128",
+    border: "1px solid #2d333b",
+    borderRadius: 6,
+    boxShadow: "0 8px 24px rgba(0, 0, 0, 0.45)",
+  },
+  done: { justifySelf: "end" },
 } satisfies Record<string, CSSProperties>;
