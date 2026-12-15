@@ -162,7 +162,8 @@ test("menu items act like their keys", async ({ page }) => {
 
 test("File ▸ Convert shows the conversion view; Back returns to the spectrum", async ({ page }) => {
   const problems = await openWorkspace(page);
-  await expect(page.getByTestId("spex-title")).toHaveText(/^2d_real\.ft2: HN \d+ × N15 \d+$/);
+  // nmrDraw's title form (P1-14): dimensions, kind, file and axis sizes.
+  await expect(page.getByTestId("spex-title")).toHaveText(/^2D, Plane: \.\/2d_real\.ft2 \(\d+\)\(\d+\)$/);
   await (await openMenu(page, "File")).getByRole("menuitem", { name: /Convert spectrometer data/ }).click();
   await expect(page.getByTestId("spex-conversion-view")).toBeVisible();
   await expect(page.getByLabel("Spectrometer directory")).toBeVisible();

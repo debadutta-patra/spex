@@ -12,6 +12,7 @@
 // module singleton, so several embedded viewers can live on one page.
 
 import {
+  type AxisUnit,
   type ContourLevels,
   DEFAULT_NEGATIVE_RAMP,
   DEFAULT_POSITIVE_RAMP,
@@ -39,6 +40,7 @@ import {
   type TrialSettings,
   trialSet,
 } from "./nmrdraw";
+import { type AxisUnitOverrides, axisUnitsCycled, axisUnitSet, domainDefaults } from "./units";
 
 /** Which plane of the active spectrum is shown (axis indices are physical: 0 = X). */
 export interface PlaneSelection {
@@ -65,6 +67,8 @@ export interface PixmapSettings {
   log: boolean;
   /** Full-colour intensity; null uses the plane's largest magnitude. */
   maxAbs: number | null;
+  /** Absolute-value scale: both signs in the positive colours (the default for a FID). */
+  abs: boolean;
 }
 
 export interface SpexData {
@@ -79,6 +83,8 @@ export interface SpexData {
   contour: ContourSettings;
   drawMode: PlaneDrawMode;
   pixmap: PixmapSettings;
+  /** Draw ▸ Units: per physical axis, null for the default (points in the time domain, ppm otherwise). */
+  axisUnits: AxisUnitOverrides;
   keymapMode: KeymapMode;
   /** Most recent first, at most {@link MAX_RECENT_FILES}. */
   recentFiles: string[];
@@ -104,7 +110,8 @@ export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
     aspectLock: false,
     contour: { levels: null, positiveRamp: { ...DEFAULT_POSITIVE_RAMP }, negativeRamp: { ...DEFAULT_NEGATIVE_RAMP } },
     drawMode: "contour",
-    pixmap: { lut: "hsv", log: true, maxAbs: null },
+    pixmap: { lut: "hsv", log: true, maxAbs: null, abs: false },
+    axisUnits: [],
     keymapMode: "classic",
     recentFiles: [],
     nmrdraw: initialNmrDrawSettings(),
@@ -125,7 +132,14 @@ export function spectrumOpened(state: SpexData, meta: SpectrumMetadata): Partial
     spectrumOrder: known ? state.spectrumOrder : [...state.spectrumOrder, meta.id],
     activeId: meta.id,
     // A new spectrum starts at its first plane, full view, with fresh levels.
-    ...(switching ? { plane: { ...DEFAULT_PLANE }, view: null, contour: { ...state.contour, levels: null } } : {}),
+    ...(switching
+      ? {
+          plane: { ...DEFAULT_PLANE },
+          view: null,
+          contour: { ...state.contour, levels: null },
+          ...domainDefaults(state, meta, DEFAULT_PLANE),
+        }
+      : {}),
     ...recentFileAdded(state, meta.path),
   };
 }
@@ -147,6 +161,7 @@ export function spectrumClosed(state: SpexData, id: string): Partial<SpexData> {
     plane: { ...DEFAULT_PLANE },
     view: null,
     contour: { ...state.contour, levels: null },
+    ...(spectrumOrder.length ? domainDefaults(state, spectra[spectrumOrder.at(-1)!]!, DEFAULT_PLANE) : { axisUnits: [] }),
   };
 }
 
@@ -154,7 +169,13 @@ export function activeSpectrumSet(state: SpexData, id: string | null): Partial<S
   if (id === state.activeId || (id !== null && !(id in state.spectra))) {
     return {};
   }
-  return { activeId: id, plane: { ...DEFAULT_PLANE }, view: null, contour: { ...state.contour, levels: null } };
+  return {
+    activeId: id,
+    plane: { ...DEFAULT_PLANE },
+    view: null,
+    contour: { ...state.contour, levels: null },
+    ...(id !== null ? domainDefaults(state, state.spectra[id]!, DEFAULT_PLANE) : { axisUnits: [] }),
+  };
 }
 
 /**
@@ -229,6 +250,10 @@ export interface SpexActions {
   setContourRamps(ramps: { positiveRamp?: HsvRamp; negativeRamp?: HsvRamp }): void;
   setDrawMode(mode: PlaneDrawMode): void;
   setPixmap(pixmap: Partial<PixmapSettings>): void;
+  /** Draw ▸ Units: the unit of physical axis `axis` (null: its default). */
+  setAxisUnit(axis: number, unit: AxisUnit | null): void;
+  /** Draw ▸ Units: the shown X and Y each to their next unit (pts → Hz → ppm). */
+  cycleAxisUnits(): void;
   setKeymapMode(mode: KeymapMode): void;
   addRecentFile(path: string): void;
   setPhase(phase: Partial<PhaseSettings>): void;
@@ -261,6 +286,8 @@ export function createSpexStore(initial: Partial<SpexData> = {}): SpexStore {
         setContourRamps: apply(contourRampsSet),
         setDrawMode: (drawMode) => set({ drawMode }),
         setPixmap: apply(pixmapSet),
+        setAxisUnit: apply(axisUnitSet),
+        cycleAxisUnits: apply(axisUnitsCycled),
         setKeymapMode: (keymapMode) => set({ keymapMode }),
         addRecentFile: apply(recentFileAdded),
         setPhase: apply(phaseSet),

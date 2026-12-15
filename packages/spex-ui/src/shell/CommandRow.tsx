@@ -1,19 +1,248 @@
 // CommandRow: the row under the menu bar, where nmrDraw keeps its command
-// panel (X/Y/Z/A positions, Plus/Minus/First/Factor, (+)/(-)). For now it
-// hosts the Z/A plane sliders and the contour fields; P1-14 replaces the
-// contents with the X/Y/Z/A spinners and the one-line contour fields.
+// panel: the X/Y/Z/A position fields, then the contour fields (children:
+// Plus, Minus, First, Factor, (+), (-)).
+//
+// Positions are point numbers, 1-based as nmrDraw shows them. X and Y follow
+// the cursor over the plot; typing one places the crosshair there. Z and A
+// are the shown plane: each edit previews the plane (a texture switch through
+// PlaneStepper) and the settled value is committed to the store.
+//
+// The fields are uncontrolled and written imperatively, from the store
+// (`store.subscribe`) and from the plot's cursor, so neither a moving cursor
+// nor a plane step re-renders React (AGENTS.md invariant 5). Each of X and Y
+// has a unit menu (pts, Hz, ppm) for its ticks and readout (Draw ▸ Units).
 
-import type { CSSProperties, ReactNode } from "react";
+import type { AxisUnit } from "@spex/canvas";
+import { type CSSProperties, type ReactNode, useEffect, useRef } from "react";
 
+import { activeSpectrum, type PlaneSelection, type SpexData, type SpexStore } from "../state/store";
+import { availableUnits, planeUnits } from "../state/units";
 import { color, font, size, space } from "./tokens";
 
+/** Receives the point under the cursor (0-based plane indices). */
+export type CursorListener = (point: { x: number; y: number } | null) => void;
+
 export interface CommandRowProps {
-  children: ReactNode;
+  /** Contour fields and buttons, after the position fields. */
+  children?: ReactNode;
+  /** Without a store the row only hosts `children` (no position fields). */
+  store?: SpexStore;
+  /** Shows a plane without committing it (Z/A edits; hot path). */
+  previewPlane?(sel: PlaneSelection): void;
+  /** Moves the crosshair to plane point `(x, y)` (0-based). */
+  placeCursor?(x: number, y: number): void;
+  /** Where the plot reports its cursor: the row installs its listener here. */
+  cursorSink?: { set(listener: CursorListener | null): void };
 }
 
-export function CommandRow({ children }: CommandRowProps) {
+type Field = "x" | "y" | "z" | "a";
+const FIELDS: readonly Field[] = ["x", "y", "z", "a"];
+const UNIT_LABEL: Record<AxisUnit, string> = { pts: "pts", hz: "Hz", ppm: "ppm" };
+
+const TOOLTIP: Record<Field, string> = {
+  x: "X position, in points (follows the cursor; type one to place the crosshair)",
+  y: "Y position, in points (follows the cursor; type one to place the crosshair)",
+  z: "Z plane (PageUp / PageDown)",
+  a: "A plane (Shift+PageUp / Shift+PageDown)",
+};
+
+/** The physical axis a field shows. */
+function physicalAxis(field: Field, plane: PlaneSelection): number {
+  return field === "x" ? plane.xAxis : field === "y" ? plane.yAxis : field === "z" ? 2 : 3;
+}
+
+export function CommandRow({ children, store, previewPlane, placeCursor, cursorSink }: CommandRowProps) {
+  const inputs = useRef<Partial<Record<Field, HTMLInputElement | null>>>({});
+  const units = useRef<Partial<Record<"x" | "y", HTMLSelectElement | null>>>({});
+
+  useEffect(() => {
+    if (!store) {
+      return;
+    }
+    const sizeOf = (s: SpexData, field: Field) => activeSpectrum(s)?.axes[physicalAxis(field, s.plane)]?.size ?? 0;
+
+    const write = (s: SpexData, prev: SpexData | null) => {
+      const meta = activeSpectrum(s);
+      const changed =
+        !prev ||
+        s.activeId !== prev.activeId ||
+        s.spectra !== prev.spectra ||
+        s.plane !== prev.plane ||
+        s.axisUnits !== prev.axisUnits;
+      if (!changed) {
+        return;
+      }
+      const spectrumChanged = !prev || s.activeId !== prev.activeId || s.spectra !== prev.spectra;
+      for (const field of FIELDS) {
+        const el = inputs.current[field];
+        if (!el) {
+          continue;
+        }
+        const n = sizeOf(s, field);
+        const planeField = field === "z" || field === "a";
+        el.max = String(Math.max(1, n));
+        el.disabled = !meta || (planeField && n <= 1);
+        el.placeholder = "–";
+        if (planeField) {
+          const index = field === "z" ? s.plane.z : s.plane.a;
+          if (el !== document.activeElement) {
+            el.value = n > 1 ? String(index + 1) : "";
+          }
+        } else if (spectrumChanged || !meta) {
+          el.value = "";
+        }
+        el.title = n ? `${TOOLTIP[field]}: 1 to ${n}` : TOOLTIP[field];
+      }
+      const shown = planeUnits(meta, s.plane, s.axisUnits);
+      (["x", "y"] as const).forEach((field, i) => {
+        const select = units.current[field];
+        if (!select) {
+          return;
+        }
+        const ok = availableUnits(meta?.axes[physicalAxis(field, s.plane)]);
+        for (const option of Array.from(select.options)) {
+          option.disabled = !ok.includes(option.value as AxisUnit);
+        }
+        select.value = shown[i]!;
+        select.disabled = !meta;
+      });
+    };
+    write(store.getState(), null);
+    const unsubscribe = store.subscribe((s, prev) => write(s, prev));
+
+    // The plot's cursor (hot): only the DOM.
+    cursorSink?.set((p) => {
+      if (!p) {
+        return;
+      }
+      for (const [field, v] of [
+        ["x", p.x],
+        ["y", p.y],
+      ] as const) {
+        const el = inputs.current[field];
+        if (el && el !== document.activeElement) {
+          const text = String(v + 1);
+          if (el.value !== text) {
+            el.value = text;
+          }
+        }
+      }
+    });
+
+    /** A field's value as a 0-based index inside the axis, or null. */
+    const index = (field: Field): number | null => {
+      const el = inputs.current[field];
+      const v = el ? Number(el.value) : NaN;
+      const n = sizeOf(store.getState(), field);
+      if (!el || el.value.trim() === "" || !Number.isFinite(v) || n < 1) {
+        return null;
+      }
+      return Math.min(Math.max(1, Math.round(v)), n) - 1;
+    };
+
+    const cleanups: (() => void)[] = [];
+    for (const field of FIELDS) {
+      const el = inputs.current[field];
+      if (!el) {
+        continue;
+      }
+      const onInput = () => {
+        const s = store.getState();
+        const i = index(field);
+        if (i === null) {
+          return;
+        }
+        if (field === "z" || field === "a") {
+          previewPlane?.({ ...s.plane, [field]: i });
+        } else {
+          const other = index(field === "x" ? "y" : "x");
+          const half = (f: Field) => Math.floor(sizeOf(s, f) / 2);
+          const x = field === "x" ? i : (other ?? half("x"));
+          const y = field === "y" ? i : (other ?? half("y"));
+          placeCursor?.(x, y);
+        }
+      };
+      const onChange = () => {
+        const s = store.getState();
+        const i = index(field);
+        if (field === "z" || field === "a") {
+          if (i === null) {
+            write(s, null);
+          } else if (i !== s.plane[field]) {
+            s.actions.selectPlane({ [field]: i });
+          }
+        }
+        if (i !== null) {
+          el.value = String(i + 1);
+        }
+      };
+      el.addEventListener("input", onInput);
+      el.addEventListener("change", onChange);
+      cleanups.push(() => {
+        el.removeEventListener("input", onInput);
+        el.removeEventListener("change", onChange);
+      });
+    }
+    for (const field of ["x", "y"] as const) {
+      const select = units.current[field];
+      if (!select) {
+        continue;
+      }
+      const onChange = () => {
+        const s = store.getState();
+        s.actions.setAxisUnit(physicalAxis(field, s.plane), select.value as AxisUnit);
+      };
+      select.addEventListener("change", onChange);
+      cleanups.push(() => select.removeEventListener("change", onChange));
+    }
+
+    return () => {
+      unsubscribe();
+      cursorSink?.set(null);
+      cleanups.forEach((c) => c());
+    };
+  }, [store, previewPlane, placeCursor, cursorSink]);
+
   return (
     <section aria-label="Command row" data-testid="spex-command-row" style={styles.row}>
+      {store && (
+        <div role="group" aria-label="Position" style={styles.group}>
+          {FIELDS.map((field) => (
+            <label key={field} style={styles.field} title={TOOLTIP[field]}>
+              {field.toUpperCase()}
+              <input
+                ref={(el) => {
+                  inputs.current[field] = el;
+                }}
+                type="number"
+                min={1}
+                step={1}
+                inputMode="numeric"
+                aria-label={field === "x" || field === "y" ? `${field.toUpperCase()} point` : `${field.toUpperCase()} plane`}
+                data-testid={field === "x" || field === "y" ? `spex-${field}-point` : `spex-${field}-plane`}
+                style={styles.spinner}
+              />
+              {(field === "x" || field === "y") && (
+                <select
+                  ref={(el) => {
+                    units.current[field] = el;
+                  }}
+                  aria-label={`${field.toUpperCase()} unit`}
+                  data-testid={`spex-${field}-unit`}
+                  title={`Units of the ${field.toUpperCase()} axis (Draw ▸ Units)`}
+                  style={styles.unit}
+                >
+                  {(["pts", "hz", "ppm"] as const).map((u) => (
+                    <option key={u} value={u}>
+                      {UNIT_LABEL[u]}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </label>
+          ))}
+        </div>
+      )}
       {children}
     </section>
   );
@@ -33,4 +262,8 @@ const styles = {
     boxSizing: "border-box",
     position: "relative",
   },
+  group: { display: "flex", alignItems: "center", gap: space.sm + 2, flexShrink: 0 },
+  field: { display: "flex", alignItems: "center", gap: space.xs + 1 },
+  spinner: { width: 46, fontFamily: font.mono },
+  unit: { fontSize: font.size.sm },
 } satisfies Record<string, CSSProperties>;

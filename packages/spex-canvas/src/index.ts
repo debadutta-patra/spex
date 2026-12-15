@@ -1,14 +1,22 @@
 // @spex/canvas: pure TypeScript WebGL2 rendering. No React, no transports.
 
 export {
+  AXIS_UNITS,
   type AxisCalibration,
   type AxisTick,
   axisTicks,
   axisTicksInRange,
+  type AxisUnit,
+  hasCalibration,
+  hzToPoint,
   niceTickStep,
+  pointToHz,
   pointToPpm,
+  pointToUnit,
   ppmToPoint,
   tickDecimals,
+  unitText,
+  unitToPoint,
   viewportToPoint,
 } from "./axis";
 export { Camera2D, type Camera2DOptions, type CameraListener, fullExtent, type ViewRect } from "./camera";

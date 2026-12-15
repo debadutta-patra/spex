@@ -105,7 +105,7 @@ describe("axisTicks", () => {
     for (const t of ticks) {
       expect(t.fraction).toBeGreaterThanOrEqual(0);
       expect(t.fraction).toBeLessThanOrEqual(1);
-      expect(Number.isInteger(t.ppm / 5)).toBe(true);
+      expect(Number.isInteger(t.value / 5)).toBe(true);
     }
     // Sorted by ascending ppm, so fractions descend: high ppm sits at the bottom.
     for (let i = 1; i < ticks.length; i++) {

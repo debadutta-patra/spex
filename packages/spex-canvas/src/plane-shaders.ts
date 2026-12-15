@@ -145,9 +145,11 @@ export class Contour2DShader {
 export interface PixmapScale extends PlaneLevels {
   /** Log scaling between threshold and maximum (default) or linear. */
   log: boolean;
+  /** Absolute-value scale: negative values take the positive colours (a FID). */
+  abs?: boolean;
 }
 
-const PIXMAP_UNIFORMS = [...TILE_UNIFORMS, "u_lut", "u_threshold", "u_maxAbs", "u_logScale", "u_background"] as const;
+const PIXMAP_UNIFORMS = [...TILE_UNIFORMS, "u_lut", "u_threshold", "u_maxAbs", "u_logScale", "u_abs", "u_background"] as const;
 
 /** Continuous raster (`-pix`) rendering through a two-row colour LUT texture. */
 export class Pixmap2DShader {
@@ -209,6 +211,7 @@ export class Pixmap2DShader {
     gl.uniform1f(u.u_threshold, this.scale.threshold);
     gl.uniform1f(u.u_maxAbs, this.scale.maxAbs);
     gl.uniform1i(u.u_logScale, this.scale.log ? 1 : 0);
+    gl.uniform1i(u.u_abs, this.scale.abs ? 1 : 0);
     gl.uniform4fv(u.u_background, this.background);
     gl.uniform1i(u.u_lut, 1);
     gl.activeTexture(gl.TEXTURE1);

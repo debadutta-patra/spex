@@ -1,6 +1,6 @@
 // HudOverlay2D: crisp Canvas 2D overlay above a WebGL pane.
 //
-// Draws the plot frame, ppm ticks and labels (following the camera), a
+// Draws the plot frame, ticks and labels in each axis's unit (pts, Hz, ppm) (following the camera), a
 // crosshair, a phasing pivot line with a drag handle, and the rubber-band zoom
 // box. All inputs are imperative setters that request one animation frame.
 //
@@ -8,7 +8,7 @@
 // coordinates" are CSS pixels from the HUD canvas's top-left corner; the
 // camera's screen coordinates are relative to the plot rect inside it.
 
-import { axisTicksInRange, niceTickStep, ppmToPoint, tickDecimals } from "./axis";
+import { type AxisUnit, axisTicksInRange, niceTickStep, ppmToPoint, tickDecimals, unitText } from "./axis";
 import type { Camera2D } from "./camera";
 
 export interface HudMargins {
@@ -45,16 +45,18 @@ export const DEFAULT_HUD_STYLE: HudStyle = {
 export interface HudOptions {
   margins?: Partial<HudMargins>;
   style?: Partial<HudStyle>;
-  /** Axis titles, e.g. ["HN", "N15"]; "ppm" is appended. */
+  /** Axis titles, e.g. ["HN", "N15"]; the unit is appended. */
   labels?: [string, string];
+  /** Units of the X and Y ticks; ppm by default. */
+  units?: [AxisUnit, AxisUnit];
 }
 
 /** Which axis the pivot line marks: X draws a vertical line, Y a horizontal one. */
 export type PivotAxis = "x" | "y";
 
 /** Number formatting so every tick label has the same, minimal decimals. */
-export function formatTick(ppm: number, step: number): string {
-  return ppm.toFixed(tickDecimals(step));
+export function formatTick(value: number, step: number): string {
+  return value.toFixed(tickDecimals(step));
 }
 
 export class HudOverlay2D {
@@ -62,6 +64,7 @@ export class HudOverlay2D {
   private margins: HudMargins;
   private style: HudStyle;
   private labels: [string, string] | null;
+  private units: [AxisUnit, AxisUnit];
   private cursor: { x: number; y: number } | null = null;
   private pivot: { axis: PivotAxis; ppm: number } | null = null;
   private rubberBand: { x0: number; y0: number; x1: number; y1: number } | null = null;
@@ -83,6 +86,7 @@ export class HudOverlay2D {
     this.margins = { left: 64, right: 16, top: 12, bottom: 44, ...options.margins };
     this.style = { ...DEFAULT_HUD_STYLE, ...options.style };
     this.labels = options.labels ?? null;
+    this.units = options.units ?? ["ppm", "ppm"];
     this.unsubscribe = camera.subscribe(() => this.requestRender());
   }
 
@@ -105,6 +109,18 @@ export class HudOverlay2D {
   setLabels(labels: [string, string] | null): void {
     this.labels = labels;
     this.requestRender();
+  }
+
+  /** Units of the X and Y ticks and titles. */
+  setUnits(units: [AxisUnit, AxisUnit]): void {
+    if (units[0] !== this.units[0] || units[1] !== this.units[1]) {
+      this.units = [units[0], units[1]];
+      this.requestRender();
+    }
+  }
+
+  getUnits(): [AxisUnit, AxisUnit] {
+    return [this.units[0], this.units[1]];
   }
 
   setStyle(style: Partial<HudStyle>): void {
@@ -237,9 +253,10 @@ export class HudOverlay2D {
     ctx.strokeStyle = style.tickColor;
     ctx.fillStyle = style.textColor;
 
-    // X: ticks fall left to right (high ppm at the left).
-    const xTicks = axisTicksInRange(axes[0], view.x0, view.x1, style.approxTicks);
-    const xStep = xTicks.length > 1 ? Math.abs(xTicks[1]!.ppm - xTicks[0]!.ppm) : niceTickStep(1, 1);
+    // X: ppm and Hz fall left to right (high ppm at the left); points rise.
+    const [xUnit, yUnit] = this.units;
+    const xTicks = axisTicksInRange(axes[0], view.x0, view.x1, style.approxTicks, xUnit);
+    const xStep = xTicks.length > 1 ? Math.abs(xTicks[1]!.value - xTicks[0]!.value) : niceTickStep(1, 1);
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     ctx.beginPath();
@@ -250,12 +267,12 @@ export class HudOverlay2D {
     }
     ctx.stroke();
     for (const t of xTicks) {
-      ctx.fillText(formatTick(t.ppm, xStep), plot.x + t.fraction * plot.width, bottom + style.tickLength + 2);
+      ctx.fillText(formatTick(t.value, xStep), plot.x + t.fraction * plot.width, bottom + style.tickLength + 2);
     }
 
-    // Y: fraction is measured from the bottom (high ppm at the bottom).
-    const yTicks = axisTicksInRange(axes[1], view.y0, view.y1, style.approxTicks);
-    const yStep = yTicks.length > 1 ? Math.abs(yTicks[1]!.ppm - yTicks[0]!.ppm) : niceTickStep(1, 1);
+    // Y: fraction is measured from the bottom (high ppm, or point 1, at the bottom).
+    const yTicks = axisTicksInRange(axes[1], view.y0, view.y1, style.approxTicks, yUnit);
+    const yStep = yTicks.length > 1 ? Math.abs(yTicks[1]!.value - yTicks[0]!.value) : niceTickStep(1, 1);
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     ctx.beginPath();
@@ -266,18 +283,18 @@ export class HudOverlay2D {
     }
     ctx.stroke();
     for (const t of yTicks) {
-      ctx.fillText(formatTick(t.ppm, yStep), plot.x - style.tickLength - 3, bottom - t.fraction * plot.height);
+      ctx.fillText(formatTick(t.value, yStep), plot.x - style.tickLength - 3, bottom - t.fraction * plot.height);
     }
 
     if (this.labels) {
       ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
-      ctx.fillText(`${this.labels[0]} (ppm)`, plot.x + plot.width / 2, this.canvas.clientHeight - 2);
+      ctx.fillText(`${this.labels[0]} (${unitText(xUnit)})`, plot.x + plot.width / 2, this.canvas.clientHeight - 2);
       ctx.save();
       ctx.translate(12, plot.y + plot.height / 2);
       ctx.rotate(-Math.PI / 2);
       ctx.textBaseline = "middle";
-      ctx.fillText(`${this.labels[1]} (ppm)`, 0, 0);
+      ctx.fillText(`${this.labels[1]} (${unitText(yUnit)})`, 0, 0);
       ctx.restore();
     }
   }

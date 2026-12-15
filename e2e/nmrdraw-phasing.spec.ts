@@ -98,7 +98,7 @@ async function phaseMiddleRow(page: Page) {
 }
 
 test.describe("plane stepping", () => {
-  test("steps Z planes of cube3d with keys and the slider, prefetching into a bounded pool", async ({ page }) => {
+  test("steps Z planes of cube3d with keys and the Z field, prefetching into a bounded pool", async ({ page }) => {
     const problems = await openWorkspace(page, "cube3d/test%03d.ft3");
     const canvas = page.getByTestId("spex-plane-canvas");
     await expect(canvas).toHaveAttribute("data-plane", "0,0");
@@ -107,7 +107,9 @@ test.describe("plane stepping", () => {
       return s.spectra[s.activeId!]!.axes[2]!.size;
     });
     expect(nz).toBeGreaterThan(2);
-    await expect(page.getByTestId("spex-z-plane")).toHaveText(`1/${nz}`);
+    // The command row's Z field: 1-based, as nmrDraw shows it (P1-14).
+    await expect(page.getByTestId("spex-z-plane")).toHaveValue("1");
+    await expect(page.getByTestId("spex-z-plane")).toHaveAttribute("max", String(nz));
     // Z+1 and its neighbours were prefetched.
     await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.residentPlanes().length)).toBe(2);
     const first = await pixels(page);
@@ -116,7 +118,7 @@ test.describe("plane stepping", () => {
     await hoverPlot(page, 0.5, 0.5);
     await page.keyboard.press("PageDown");
     await expect(canvas).toHaveAttribute("data-plane", "1,0");
-    await expect(page.getByTestId("spex-z-plane")).toHaveText(`2/${nz}`);
+    await expect(page.getByTestId("spex-z-plane")).toHaveValue("2");
     expect(await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().plane.z)).toBe(1);
     await settle(page);
     expect(await pixels(page)).not.toBe(first);
@@ -128,13 +130,15 @@ test.describe("plane stepping", () => {
     await settle(page);
     expect(await pixels(page)).toBe(first);
 
-    // Scrub through every plane with the slider: the pool never holds more than 8.
-    const slider = page.getByLabel("Z plane");
+    // Step through every plane with the Z field: the pool never holds more than 8.
+    const field = page.getByLabel("Z plane");
     for (let z = 0; z < nz; z++) {
-      await slider.fill(String(z));
+      await field.fill(String(z + 1));
       await expect(canvas).toHaveAttribute("data-plane", `${z},0`);
       expect((await page.evaluate(() => (window as unknown as W).spexNmrDraw.residentPlanes())).length).toBeLessThanOrEqual(8);
     }
+    // Typing previews planes; Enter commits the last one to the store.
+    await field.press("Enter");
     expect(await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().plane.z)).toBe(nz - 1);
     expect(await commits(page)).toBe(commits0);
     expect(problems).toEqual([]);

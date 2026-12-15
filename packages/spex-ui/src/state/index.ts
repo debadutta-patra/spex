@@ -53,4 +53,16 @@ export {
   layoutSet,
   mergeLayout,
 } from "./layout";
+export {
+  availableUnits,
+  type AxisUnitOverrides,
+  axisUnitsCycled,
+  axisUnitSet,
+  defaultAxisUnit,
+  domainDefaults,
+  isTimeDomainPlane,
+  nextAxisUnit,
+  planeUnits,
+  resolveAxisUnit,
+} from "./units";
 export { loadPersistedState, persistSpexStore, type PersistedState, SPEX_STORAGE_KEY } from "./persist";
