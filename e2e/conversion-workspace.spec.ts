@@ -33,7 +33,9 @@ interface Spec {
 function watchProblems(page: Page): string[] {
   const problems: string[] = [];
   page.on("console", (msg) => {
-    if (msg.type() === "error") {
+    // The processing panel (P1-17) looks for nmrproc.com beside an opened FID; a missing one is a 404 it expects.
+    const missingScript = msg.text().includes("404") && /\/com\?path=[^&]*nmrproc\.com/.test(msg.location().url);
+    if (msg.type() === "error" && !missingScript) {
       problems.push(`console: ${msg.text()}`);
     }
   });

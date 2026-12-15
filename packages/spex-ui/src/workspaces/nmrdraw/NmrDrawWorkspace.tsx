@@ -36,6 +36,7 @@ import { ContourPanel } from "./ContourPanel";
 import { JobLog } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
 import { PhasingRow } from "./PhasingRow";
+import { ProcPanel } from "./ProcPanel";
 import { type MouseMode, PLOT_MARGINS, PlaneController } from "./plane-controller";
 import { clampSelection, PlaneStepper } from "./plane-stepper";
 import { errorText, LatestQueue, type NmrDrawTools, Slot } from "./tools";
@@ -747,7 +748,9 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       <PhasingRow tools={tools} open={phaseOpen} onClose={() => setPhaseOpen(false)} />
 
       <div style={styles.middle}>
-        <LeftPanel layout={layout.leftPanel} setLayout={actions.setLayout} />
+        <LeftPanel layout={layout.leftPanel} setLayout={actions.setLayout}>
+          <ProcPanel tools={tools} onOpen={openFile} onEditScript={() => openTool("script")} />
+        </LeftPanel>
         <div style={styles.plotArea}>
           {openDialog && (
             <OpenDialog
