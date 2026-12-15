@@ -118,7 +118,7 @@ export const MENUS: readonly MenuSpec[] = [
     label: "Proc",
     items: [
       { command: "procPanel", label: "Processing panel" },
-      { command: "phaseSettings", label: "Phasing" },
+      { command: "phaseSettings", label: "Phasing row", check: "checkbox" },
       { command: "autoProcess1D", label: "Auto-process 1D (trial)" },
       { command: "macroEdit", label: "Macro edit" },
       { command: "executeScript", label: "Execute script", separator: true },

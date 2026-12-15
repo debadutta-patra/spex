@@ -16,7 +16,7 @@ import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from 
 import { useSpexStore } from "../../state/react";
 import { comLanguage } from "./com-language";
 import { psForDim } from "./com-script";
-import { drawerStyles } from "./PhasingDrawer";
+import { drawerStyles } from "./drawer-styles";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 
 export interface MacroEditorProps {

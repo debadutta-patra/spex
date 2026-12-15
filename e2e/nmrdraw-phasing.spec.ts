@@ -85,7 +85,7 @@ async function dragSlider(page: Page, label: string, fraction: number, during?: 
   await page.mouse.up();
 }
 
-/** Takes a horizontal slice through the middle of the plot and opens the phasing drawer. */
+/** Takes a horizontal slice through the middle of the plot and opens the phasing row ($). */
 async function phaseMiddleRow(page: Page) {
   await hoverPlot(page, 0.5, 0.5);
   await page.keyboard.press("h");
@@ -94,7 +94,14 @@ async function phaseMiddleRow(page: Page) {
   await page.mouse.up();
   await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.traces())).toContain("slice-x");
   await page.keyboard.press("$");
+  await expect(page.getByRole("region", { name: "Phasing row" })).toBeVisible();
   await expect(page.getByTestId("spex-ps-text")).toHaveText("PS -p0 0.0 -p1 0.0");
+}
+
+/** Largest absolute difference between two traces. */
+function maxDiff(a: number[], b: number[]): number {
+  expect(a.length).toBe(b.length);
+  return a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i]!)), 0);
 }
 
 test.describe("plane stepping", () => {
@@ -195,6 +202,103 @@ test.describe("phasing", () => {
     // The readouts followed the drag live (no change on release).
     await expect(page.getByTestId("spex-ps-text")).toHaveText(ps!);
     expect(await commits(page)).toBe(commits0);
+    expect(problems).toEqual([]);
+  });
+
+  test("fine sliders, number fields, On/Off and collapse (P1-15 row)", async ({ page }) => {
+    const problems = await openWorkspace(page);
+    await phaseMiddleRow(page);
+    await settle(page);
+    const raw = (await traceData(page, "slice-x"))!;
+    const commits0 = await commits(page);
+
+    // Fine sliders add a few degrees to the coarse value, live and without commits.
+    await dragSlider(page, "P0 fine", 0.75);
+    await dragSlider(page, "P1 fine", 0.25);
+    await settle(page);
+    expect(await commits(page)).toBe(commits0);
+    const fine = await phase(page);
+    expect(fine.p0).toBeGreaterThan(2);
+    expect(fine.p0).toBeLessThan(8);
+    expect(fine.p1).toBeLessThan(-5);
+    expect(fine.p1).toBeGreaterThan(-15);
+    await expect(page.getByLabel("P0", { exact: true })).toHaveValue("0");
+    await expect(page.getByLabel("P0 degrees")).toHaveValue(fine.p0.toFixed(2));
+    await expect(page.getByLabel("P1 degrees")).toHaveValue(fine.p1.toFixed(2));
+    await expect(page.getByTestId("spex-ps-text")).toHaveText(`PS -p0 ${fmt(fine.p0)} -p1 ${fmt(fine.p1)}`);
+    const phased = (await traceData(page, "slice-x"))!;
+    expect(maxDiff(phased, raw)).toBeGreaterThan(0);
+
+    // A number field splits its value over the coarse and fine sliders.
+    await page.getByLabel("P0 degrees").fill("33.25");
+    await page.getByLabel("P0 degrees").press("Enter");
+    await expect.poll(async () => (await phase(page)).p0).toBeCloseTo(33.25, 6);
+    await expect(page.getByLabel("P0", { exact: true })).toHaveValue("33.3");
+    expect(Number(await page.getByLabel("P0 fine").inputValue())).toBeCloseTo(-0.05, 6);
+    await expect(page.getByTestId("spex-ps-text")).toHaveText(`PS -p0 33.25 -p1 ${fmt(fine.p1)}`);
+    await settle(page);
+    const at33 = (await traceData(page, "slice-x"))!;
+    expect(maxDiff(at33, phased)).toBeGreaterThan(0);
+
+    // Phasing Off shows the raw slice and keeps the phase; On phases it again.
+    const onOff = page.getByRole("switch", { name: "Phasing" });
+    await expect(onOff).toHaveAttribute("aria-checked", "true");
+    const commits1 = await commits(page);
+    await onOff.click();
+    await expect(onOff).toHaveAttribute("aria-checked", "false");
+    await settle(page);
+    expect(maxDiff((await traceData(page, "slice-x"))!, raw)).toBeLessThan(1e-3 * Math.max(...raw.map(Math.abs)));
+    // While off, the sliders still set the phase (and the PS text) but the slice stays raw.
+    await dragSlider(page, "P1", 0.6);
+    await settle(page);
+    expect(maxDiff((await traceData(page, "slice-x"))!, raw)).toBeLessThan(1e-3 * Math.max(...raw.map(Math.abs)));
+    const off = await phase(page);
+    expect(off.p1).toBeGreaterThan(50);
+    await expect(page.getByTestId("spex-ps-text")).toHaveText(`PS -p0 33.25 -p1 ${fmt(off.p1)}`);
+    await onOff.click();
+    await expect(onOff).toHaveAttribute("aria-checked", "true");
+    await settle(page);
+    expect(maxDiff((await traceData(page, "slice-x"))!, raw)).toBeGreaterThan(0);
+    // The switch is a DOM attribute: no React commit.
+    expect(await commits(page)).toBe(commits1);
+
+    // Collapsing keeps the row mounted with its phase; $ shows it again.
+    await page.getByRole("button", { name: "Hide phasing row" }).click();
+    await expect(page.getByTestId("spex-phasing-row")).toBeHidden();
+    await hoverPlot(page, 0.5, 0.5);
+    await page.keyboard.press("$");
+    await expect(page.getByTestId("spex-phasing-row")).toBeVisible();
+    expect((await phase(page)).p1).toBeCloseTo(off.p1, 6);
+    await expect(page.getByLabel("P1 degrees")).toHaveValue(off.p1.toFixed(2));
+    // Proc ▸ Phasing row shows its state and toggles it.
+    await page.getByRole("menubar", { name: "Menu bar" }).getByRole("menuitem", { name: "Proc", exact: true }).click();
+    const item = page.getByRole("menu", { name: "Proc" }).locator('[data-command="phaseSettings"]');
+    await expect(item).toHaveAttribute("aria-checked", "true");
+    await item.click();
+    await expect(page.getByTestId("spex-phasing-row")).toBeHidden();
+    expect(problems).toEqual([]);
+  });
+
+  test("a slider step re-phases within the frame budget", async ({ page }) => {
+    const problems = await openWorkspace(page);
+    await phaseMiddleRow(page);
+    await settle(page);
+    // Time the hot path of one slider step (input event -> WASM phase -> buffers, readouts).
+    const times = await page.evaluate(() => {
+      const el = document.querySelector<HTMLInputElement>('input[aria-label="P0"]')!;
+      const out: number[] = [];
+      for (let k = 0; k < 120; k++) {
+        el.value = String(-180 + 3 * k);
+        const t = performance.now();
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        out.push(performance.now() - t);
+      }
+      return out.sort((a, b) => a - b);
+    });
+    const median = times[60]!;
+    const p95 = times[114]!;
+    console.log(`phasing slider step: median ${median.toFixed(3)} ms, p95 ${p95.toFixed(3)} ms (budget 16.7 ms a frame)`);
+    expect(p95).toBeLessThan(16.7);
     expect(problems).toEqual([]);
   });
 });
