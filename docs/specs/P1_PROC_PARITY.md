@@ -131,7 +131,7 @@ Both workflows are in [`NMRDRAW_BEHAVIOR.md` §6a](../reference/NMRDRAW_BEHAVIOR
 - **Targets:** `proc_script.rs`, `ProcPanel.tsx`, `proc-form.ts`, service and protocol for parm files.
 - **Deliverables:**
   - `ProcParams` and `emit/parse` gain: SOL mode `SOL | POLY,time | NULL` (`-xSOL`); first-point scale `Auto` (`-xC1 Auto`, which `basicFT` resolves from the delay); LP mirror modes `ps90-180`/`ps0-0` and order; FT `neg`/`alt`/both on every axis; `BASEARG POLY,auto,ord=N | NULL` per axis; 1D scripts (`basicFT1.com` form) and 4D (`basicFT4.com` form, `-xy/-xz/-xa` planes); pseudo-3D. Each with a reference script from NMRPipe, as in `P1-16`.
-  - **Settings window** as nmrDraw's (§0.1): FID, NUS mask/schedule, FT and NUS script names (nmrDraw's default is `nmr_ft.com`; spex keeps `nmrproc.com` unless §5.6 decides otherwise), Read Parameters, Save Parameters.
+  - **Settings window** as nmrDraw's (§0.1): FID, NUS mask/schedule, FT and NUS script names (nmrDraw's default is `nmr_ft.com`; spex keeps `nmrproc.com`, §5.6), Read Parameters, Save Parameters.
   - **P0/P1 and Region preset menus** with nmrDraw's lists (§0.1); `Auto` appears only in the X list.
   - **Proc parm files:** nmrDraw's `procParm.txt` format, read and written (§0.1, fixture `hsqc_nmrdraw_procParm.txt`). Update Script also writes it, as nmrDraw reports. Round-trip test against the fixture.
   - Panel order and labels follow nmrDraw's extra panel (`Update Script, Edit FT, Edit Script, Execute FT, Execute Script, Show FID, Show FT, Show XY…`).
@@ -159,7 +159,7 @@ Both workflows are in [`NMRDRAW_BEHAVIOR.md` §6a](../reference/NMRDRAW_BEHAVIOR
   - `N` **Functions** menu with nmrDraw's ten presets: `SOL`, `POLY -time`, `SP -off 0.5 -end 1.0 -pow 1`, `ZF -auto`, `FT -auto`, `EXT -left -sw`, `LP -fb`, `PS -p0 0.0 -p1 0.0`, `HT`, `POLY -auto -ord 1`.
   - `w` **Write**: save the current 1D slice or 2D plane as an NMRPipe file.
   - `B` **Previous Data**: reopen the previous file.
-  - `!` **Shell Command**: see §5.4.
+  - `!` **Shell Command**: shown disabled with a tooltip (§5.4).
 - **Gate:** §4 gates; e2e per command.
 
 ### `P1-26`: mouse modes, wheel, noise and settings windows (`spex-ui`, `spex-canvas`)
@@ -188,6 +188,6 @@ Afterwards, extend `docs/MANUAL_TEST_PROCESSING.md` with: phase a FID row throug
 1. ~~Update Phase's result~~: settled, Update Phase is skipped (2026-12-16).
 2. **`phaseNMR` internals:** the metric definitions (per row or summed over rows, normalisation) and the automatic baseline are known only from black-box tests. If parity within one step cannot be reached for some metric, keep that metric NMRPipe-only (Auto (NMRPipe)) rather than ship a different answer.
 3. **Proc parm file format:** settled (§0.1). Still unknown: the index numbers of menu entries other than those in the fixture (`xSOL`, `xBASE_VAL`, `LP_VAL`, `FT_VAL`); save one file per menu choice before `P1-23` fixes them.
-4. **`!) Shell Command`** runs any shell line, which would let a user run `nmrDraw`/`nmrWish` or any 32-bit tool and so break invariant 1. Options: leave it disabled with an explanation, or offer it on desktop only, outside the runner's guarantees. The spec leaves it disabled until decided.
+4. **`!) Shell Command`** — settled 2026-12-16: **left disabled**, with a tooltip saying why. It runs any shell line, which would let a user run `nmrDraw`/`nmrWish` or any 32-bit tool and so break invariant 1. Options: leave it disabled with an explanation, or offer it on desktop only, outside the runner's guarantees. The spec leaves it disabled until decided.
 5. **NUS** (`P1_UI_REDESIGN.md` question 1) is still open; auto-phase with NUS (`istP0 = $xP0` path in `basicFT2.com`) waits on it.
-6. **Script name:** nmrDraw's panel writes `nmr_ft.com`; spex writes `nmrproc.com`. Keep spex's name, or switch to nmrDraw's so the two tools share one script?
+6. **Script name** — settled 2026-12-16: spex keeps **`nmrproc.com`** (nmrDraw's panel writes `nmr_ft.com`, but its Macro Edit opens `nmrproc.com`). Settings can rename it per dataset, as nmrDraw's does.
