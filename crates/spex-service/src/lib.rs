@@ -14,6 +14,7 @@ pub mod conversion;
 pub mod events;
 pub mod files;
 pub mod jobs;
+pub mod processing;
 pub mod spectra;
 
 use std::path::Path;
@@ -33,6 +34,9 @@ pub use files::{
     WriteComRequest,
 };
 pub use jobs::{JobInfo, JobRequest, JobService, JobState, PreparedJob, ResolvedJob};
+pub use processing::{
+    ParsedProcScript, ProcParams, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
+};
 pub use spectra::{
     AxisDomain, AxisMetadata, DataRange, PlaneComponent, PlaneData, PlaneRegion, PlaneRequest,
     Slice1DRequest, SpectrumMetadata, SpectrumService, StripRequest,

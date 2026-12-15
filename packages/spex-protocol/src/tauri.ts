@@ -25,6 +25,8 @@ import {
   type PatchPsRequest,
   type PatchPsResponse,
   type PlaneRequest,
+  type ProcParams,
+  type ProcessingDefaults,
   type Slice1DFrame,
   type Slice1DRequest,
   type SpectrumDataProvider,
@@ -50,6 +52,9 @@ export type TauriCommands = Pick<
   | "spexInspectConversion"
   | "spexEmitFidCom"
   | "spexExpandNus"
+  | "spexProcessingDefaults"
+  | "spexEmitProcScript"
+  | "spexParseProcScript"
   | "spexRunJob"
   | "spexCancelJob"
   | "spexListJobs"
@@ -307,6 +312,18 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async expandNus(dir: string, spec: ConversionSpec): Promise<string> {
     return (await (await this.commands()).spexExpandNus(dir, spec)).file;
+  }
+
+  async processingDefaults(fid: string, script?: string): Promise<ProcessingDefaults> {
+    return await (await this.commands()).spexProcessingDefaults({ fid, script: script ?? null });
+  }
+
+  async emitProcScript(params: ProcParams): Promise<string> {
+    return (await (await this.commands()).spexEmitProcScript(params)).text;
+  }
+
+  async parseProcScript(text: string): Promise<ProcParams | null> {
+    return (await (await this.commands()).spexParseProcScript(text)).params;
   }
 
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void {

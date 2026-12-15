@@ -5,16 +5,20 @@
 //! - [`executor`]: `tokio::process` runner with log streaming and group cancel.
 //! - [`atomic_io`]: staging, exit check, atomic rename, [`FileUpdatedEvent`].
 //! - [`runner`]: runs a `.com` script end to end through those pieces.
+//! - [`proc_script`]: `basicFT2/3.com`-form processing scripts: model,
+//!   defaults, emit and parse.
 
 pub mod atomic_io;
 pub mod env;
 pub mod executor;
+pub mod proc_script;
 pub mod runner;
 pub mod script_ast;
 
 pub use atomic_io::FileUpdatedEvent;
 pub use env::{BinaryClass, Toolchain};
 pub use executor::{CancelHandle, LogLine};
+pub use proc_script::{FidInfo, ProcParams};
 pub use runner::{ComRunner, ScriptJob};
 pub use script_ast::{ComScript, ProcStep, TrialChain};
 

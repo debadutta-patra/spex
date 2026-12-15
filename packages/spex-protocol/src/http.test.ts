@@ -178,6 +178,38 @@ describe("HttpDataProvider requests", () => {
   });
 });
 
+describe("HttpDataProvider processing scripts", () => {
+  it("maps defaults, emit and parse onto the processing routes", async () => {
+    const calls: [string, unknown][] = [];
+    const fetchMock: typeof fetch = async (url, init) => {
+      const u = String(url);
+      calls.push([u, JSON.parse(String(init?.body))]);
+      if (u.endsWith("/defaults")) {
+        return Response.json({ params: { input: "test.fid" }, script: "hsqc/nmrproc.com", notes: [] });
+      }
+      if (u.endsWith("/emit")) {
+        return Response.json({ text: "#!/bin/csh\n" });
+      }
+      return Response.json(calls.length === 3 ? { params: { input: "a" } } : {});
+    };
+    const p = new HttpDataProvider({ fetch: fetchMock });
+    const d = await p.processingDefaults("hsqc/test.fid");
+    expect(d.script).toBe("hsqc/nmrproc.com");
+    await expect(p.emitProcScript(d.params)).resolves.toBe("#!/bin/csh\n");
+    await expect(p.parseProcScript("x")).resolves.toEqual({ input: "a" });
+    // A hand-edited script: the server omits or nulls `params`.
+    await expect(p.parseProcScript("y")).resolves.toBeNull();
+    await p.processingDefaults("hnco/fid/test%03d.fid", "hnco/proc.com");
+    expect(calls).toEqual([
+      ["/api/v1/processing/defaults", { fid: "hsqc/test.fid", script: null }],
+      ["/api/v1/processing/emit", { input: "test.fid" }],
+      ["/api/v1/processing/parse", { text: "x" }],
+      ["/api/v1/processing/parse", { text: "y" }],
+      ["/api/v1/processing/defaults", { fid: "hnco/fid/test%03d.fid", script: "hnco/proc.com" }],
+    ]);
+  });
+});
+
 describe("HttpDataProvider events", () => {
   it("shares one socket, delivers file updates and closes when unused", () => {
     FakeSocket.all = [];

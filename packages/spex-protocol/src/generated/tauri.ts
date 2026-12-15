@@ -45,6 +45,15 @@ export const commands = {
 	spexEmitFidCom: (spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<FidComText>("spex_emit_fid_com", { spec }, options),
 	/** Expands a Bruker NUS `ser` into `ser_full` before its `fid.com` runs. */
 	spexExpandNus: (dir: string, spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ExpandedNus>("spex_expand_nus", { dir, spec }, options),
+	/** basicFT's processing defaults for a FID (file or `%03d` template). */
+	spexProcessingDefaults: (req: ProcessingDefaultsRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcessingDefaults_Serialize>("spex_processing_defaults", { req }, options),
+	/** Renders `nmrproc.com` for processing parameters. */
+	spexEmitProcScript: (params: ProcParams_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcScriptText>("spex_emit_proc_script", { params }, options),
+	/**
+	 * Reads a script back into processing parameters (`params` null when it
+	 * is not in basicFT form).
+	 */
+	spexParseProcScript: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<ParsedProcScript_Serialize>("spex_parse_proc_script", { text }, options),
 	/** Starts a `.com` job; progress arrives as `spexJobEvent` events. */
 	spexRunJob: (req: JobRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobInfo_Serialize>("spex_run_job", { req }, options),
 	/** Cancels a running job. */
@@ -419,6 +428,28 @@ export type NusSchedule = {
 	rows: number[][],
 };
 
+/**
+ *  Result of parse: `null` when the script is not in basicFT form (edited
+ *  by hand).
+ */
+export type ParsedProcScript = ParsedProcScript_Serialize | ParsedProcScript_Deserialize;
+
+/**
+ *  Result of parse: `null` when the script is not in basicFT form (edited
+ *  by hand).
+ */
+export type ParsedProcScript_Deserialize = {
+	params?: ProcParams_Deserialize | null,
+};
+
+/**
+ *  Result of parse: `null` when the script is not in basicFT form (edited
+ *  by hand).
+ */
+export type ParsedProcScript_Serialize = {
+	params: ProcParams_Serialize | null,
+};
+
 /**  Sets `PS -p0/-p1` on every stage acting on `dim`. */
 export type PatchPsRequest = PatchPsRequest_Serialize | PatchPsRequest_Deserialize;
 
@@ -518,6 +549,246 @@ export type PlaneRequest_Serialize = {
 	fixedIndices: [number, number, number, number],
 	component: PlaneComponent,
 	region: PlaneRegion | null,
+};
+
+/**
+ *  Apodization. `SP`: q1/q2/q3 are `-off`/`-end`/`-pow`; other windows
+ *  write `APOD -qName W -q1 -q2 -q3`.
+ */
+export type ProcApod = ProcApod_Serialize | ProcApod_Deserialize;
+
+/**
+ *  Apodization. `SP`: q1/q2/q3 are `-off`/`-end`/`-pow`; other windows
+ *  write `APOD -qName W -q1 -q2 -q3`.
+ */
+export type ProcApod_Deserialize = {
+	window: ProcWindow,
+	q1: string,
+	q2: string,
+	q3: string,
+	/**  Extra exponential broadening (`-elb`, Hz). */
+	elb: string,
+	/**  Extra Gaussian broadening (`-glb`, Hz). */
+	glb: string,
+	/**  Gaussian offset (`-goff`). */
+	goff: string,
+	/**
+	 *  First-point scale (`-c`); `null` is basicFT's `Auto` (0.5, or 1.0
+	 *  when |P1| ≥ 10).
+	 */
+	c?: string | null,
+};
+
+/**
+ *  Apodization. `SP`: q1/q2/q3 are `-off`/`-end`/`-pow`; other windows
+ *  write `APOD -qName W -q1 -q2 -q3`.
+ */
+export type ProcApod_Serialize = {
+	window: ProcWindow,
+	q1: string,
+	q2: string,
+	q3: string,
+	/**  Extra exponential broadening (`-elb`, Hz). */
+	elb: string,
+	/**  Extra Gaussian broadening (`-glb`, Hz). */
+	glb: string,
+	/**  Gaussian offset (`-goff`). */
+	goff: string,
+	/**
+	 *  First-point scale (`-c`); `null` is basicFT's `Auto` (0.5, or 1.0
+	 *  when |P1| ≥ 10).
+	 */
+	c: string | null,
+};
+
+/**  Processing of one axis, in stage order. */
+export type ProcAxis = ProcAxis_Serialize | ProcAxis_Deserialize;
+
+/**  Processing of one axis, in stage order. */
+export type ProcAxis_Deserialize = {
+	/**  `SOL` (direct axis only). */
+	sol: boolean,
+	/**  Linear prediction (indirect axes only). */
+	lp?: ProcLp_Deserialize | null,
+	apod: ProcApod_Deserialize,
+	zf: ProcZeroFill,
+	ft: ProcFt,
+	/**  `PS -p0`, degrees as written. */
+	p0: string,
+	/**  `PS -p1`. */
+	p1: string,
+	/**  `EXT` (direct axis only). */
+	ext?: ProcExtract | null,
+	/**  `POLY` baseline; on X it runs after the indirect axes. */
+	baseline?: ProcBaseline_Deserialize | null,
+};
+
+/**  Processing of one axis, in stage order. */
+export type ProcAxis_Serialize = {
+	/**  `SOL` (direct axis only). */
+	sol: boolean,
+	/**  Linear prediction (indirect axes only). */
+	lp: ProcLp_Serialize | null,
+	apod: ProcApod_Serialize,
+	zf: ProcZeroFill,
+	ft: ProcFt,
+	/**  `PS -p0`, degrees as written. */
+	p0: string,
+	/**  `PS -p1`. */
+	p1: string,
+	/**  `EXT` (direct axis only). */
+	ext: ProcExtract | null,
+	/**  `POLY` baseline; on X it runs after the indirect axes. */
+	baseline: ProcBaseline_Serialize | null,
+};
+
+/**  `POLY -auto [-ord N]`. */
+export type ProcBaseline = ProcBaseline_Serialize | ProcBaseline_Deserialize;
+
+/**  `POLY -auto [-ord N]`. */
+export type ProcBaseline_Deserialize = {
+	ord?: number | null,
+};
+
+/**  `POLY -auto [-ord N]`. */
+export type ProcBaseline_Serialize = {
+	ord: number | null,
+};
+
+/**  `EXT -x1 -xn [-sw]` (direct axis). */
+export type ProcExtract = {
+	/**  A number with an optional `%`, `ppm`, `Hz` or `pts` unit. */
+	x1: string,
+	xn: string,
+	sw: boolean,
+};
+
+/**  `FT` flags. */
+export type ProcFt = {
+	neg: boolean,
+	alt: boolean,
+	auto: boolean,
+};
+
+/**  `LP [-fb] [-pred N] [-ord N]` (indirect axes). */
+export type ProcLp = ProcLp_Serialize | ProcLp_Deserialize;
+
+/**  `LP [-fb] [-pred N] [-ord N]` (indirect axes). */
+export type ProcLp_Deserialize = {
+	fb: boolean,
+	pred?: number | null,
+	ord?: number | null,
+};
+
+/**  `LP [-fb] [-pred N] [-ord N]` (indirect axes). */
+export type ProcLp_Serialize = {
+	fb: boolean,
+	pred: number | null,
+	ord: number | null,
+};
+
+/**  A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script. */
+export type ProcParams = ProcParams_Serialize | ProcParams_Deserialize;
+
+/**  A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script. */
+export type ProcParams_Deserialize = {
+	/**  FID file or `%03d` template, relative to the script's directory. */
+	input: string,
+	/**  Output file (2D) or `%03d` template (3D). */
+	output: string,
+	x: ProcAxis_Deserialize,
+	y: ProcAxis_Deserialize,
+	z?: ProcAxis_Deserialize | null,
+	/**  3D: template the XY pass writes and the Z pass reads (`ft2/…`). */
+	intermediate?: string | null,
+	/**  3D: write the result with Y and Z exchanged (`basicFT3.com -yz`). */
+	exchangeYz: boolean,
+};
+
+/**  A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script. */
+export type ProcParams_Serialize = {
+	/**  FID file or `%03d` template, relative to the script's directory. */
+	input: string,
+	/**  Output file (2D) or `%03d` template (3D). */
+	output: string,
+	x: ProcAxis_Serialize,
+	y: ProcAxis_Serialize,
+	z: ProcAxis_Serialize | null,
+	/**  3D: template the XY pass writes and the Z pass reads (`ft2/…`). */
+	intermediate: string | null,
+	/**  3D: write the result with Y and Z exchanged (`basicFT3.com -yz`). */
+	exchangeYz: boolean,
+};
+
+/**  Script text: the result of emit, the body of parse. */
+export type ProcScriptText = {
+	text: string,
+};
+
+/**  Window function (`SP`, or an `APOD -qName` window). */
+export type ProcWindow = "SP" | "EM" | "GM" | "GMB" | "TM" | "TRI" | "JMOD";
+
+/**  `ZF` stage. */
+export type ProcZeroFill = {
+	mode: ProcZfMode,
+	count: number,
+	/**  `-auto`: round up to a power of two. */
+	auto: boolean,
+};
+
+/**  `ZF` sizing flag. */
+export type ProcZfMode = 
+/**  `-zf N`: double N times. */
+"zf" | 
+/**  `-size N`. */
+"size" | 
+/**  `-pad N`. */
+"pad";
+
+/**  `basicFT`'s defaults for a FID. */
+export type ProcessingDefaults = ProcessingDefaults_Serialize | ProcessingDefaults_Deserialize;
+
+/**  Body of `POST /processing/defaults`. */
+export type ProcessingDefaultsRequest = ProcessingDefaultsRequest_Serialize | ProcessingDefaultsRequest_Deserialize;
+
+/**  Body of `POST /processing/defaults`. */
+export type ProcessingDefaultsRequest_Deserialize = {
+	/**  The FID (file or `%03d` template). */
+	fid: string,
+	/**
+	 *  Where the script will be written; default `nmrproc.com` next to the
+	 *  FID, or above a `fid/` or `data/` template directory.
+	 */
+	script?: string | null,
+};
+
+/**  Body of `POST /processing/defaults`. */
+export type ProcessingDefaultsRequest_Serialize = {
+	/**  The FID (file or `%03d` template). */
+	fid: string,
+	/**
+	 *  Where the script will be written; default `nmrproc.com` next to the
+	 *  FID, or above a `fid/` or `data/` template directory.
+	 */
+	script: string | null,
+};
+
+/**  `basicFT`'s defaults for a FID. */
+export type ProcessingDefaults_Deserialize = {
+	params: ProcParams_Deserialize,
+	/**  The script path, in the same form as the request's `fid`. */
+	script: string,
+	/**  What the defaults could not cover (NUS, a real Z axis ...). */
+	notes: string[],
+};
+
+/**  `basicFT`'s defaults for a FID. */
+export type ProcessingDefaults_Serialize = {
+	params: ProcParams_Serialize,
+	/**  The script path, in the same form as the request's `fid`. */
+	script: string,
+	/**  What the defaults could not cover (NUS, a real Z axis ...). */
+	notes: string[],
 };
 
 /**  One `PS` stage of a script. */

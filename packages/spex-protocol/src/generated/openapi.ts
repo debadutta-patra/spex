@@ -169,6 +169,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/processing/defaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** basicFT's processing defaults for a FID (file or `%03d` template). */
+        post: operations["processing_defaults"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/emit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Render `nmrproc.com` for (edited) parameters. */
+        post: operations["emit_proc_script"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a script back into parameters; `params` is null when the script is
+         *     not in basicFT form (edited by hand).
+         */
+        post: operations["parse_proc_script"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/spectra/open": {
         parameters: {
             query?: never;
@@ -580,6 +634,13 @@ export interface components {
              */
             path: string;
         };
+        /**
+         * @description Result of parse: `null` when the script is not in basicFT form (edited
+         *     by hand).
+         */
+        ParsedProcScript: {
+            params?: components["schemas"]["ProcParams"] | null;
+        };
         /** @description Sets `PS -p0/-p1` on every stage acting on `dim`. */
         PatchPsRequest: {
             /** @description The script file. */
@@ -647,6 +708,122 @@ export interface components {
             fixedIndices?: number[];
             component?: components["schemas"]["PlaneComponent"];
             region?: components["schemas"]["PlaneRegion"] | null;
+        };
+        /**
+         * @description Apodization. `SP`: q1/q2/q3 are `-off`/`-end`/`-pow`; other windows
+         *     write `APOD -qName W -q1 -q2 -q3`.
+         */
+        ProcApod: {
+            window: components["schemas"]["ProcWindow"];
+            q1: string;
+            q2: string;
+            q3: string;
+            /** @description Extra exponential broadening (`-elb`, Hz). */
+            elb: string;
+            /** @description Extra Gaussian broadening (`-glb`, Hz). */
+            glb: string;
+            /** @description Gaussian offset (`-goff`). */
+            goff: string;
+            /**
+             * @description First-point scale (`-c`); `null` is basicFT's `Auto` (0.5, or 1.0
+             *     when |P1| ≥ 10).
+             */
+            c?: string | null;
+        };
+        /** @description Processing of one axis, in stage order. */
+        ProcAxis: {
+            /** @description `SOL` (direct axis only). */
+            sol: boolean;
+            lp?: components["schemas"]["ProcLp"] | null;
+            apod: components["schemas"]["ProcApod"];
+            zf: components["schemas"]["ProcZeroFill"];
+            ft: components["schemas"]["ProcFt"];
+            /** @description `PS -p0`, degrees as written. */
+            p0: string;
+            /** @description `PS -p1`. */
+            p1: string;
+            ext?: components["schemas"]["ProcExtract"] | null;
+            baseline?: components["schemas"]["ProcBaseline"] | null;
+        };
+        /** @description `POLY -auto [-ord N]`. */
+        ProcBaseline: {
+            /** Format: int32 */
+            ord?: number | null;
+        };
+        /** @description `EXT -x1 -xn [-sw]` (direct axis). */
+        ProcExtract: {
+            /** @description A number with an optional `%`, `ppm`, `Hz` or `pts` unit. */
+            x1: string;
+            xn: string;
+            sw: boolean;
+        };
+        /** @description `FT` flags. */
+        ProcFt: {
+            neg: boolean;
+            alt: boolean;
+            auto: boolean;
+        };
+        /** @description `LP [-fb] [-pred N] [-ord N]` (indirect axes). */
+        ProcLp: {
+            fb: boolean;
+            /** Format: int32 */
+            pred?: number | null;
+            /** Format: int32 */
+            ord?: number | null;
+        };
+        /** @description A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script. */
+        ProcParams: {
+            /** @description FID file or `%03d` template, relative to the script's directory. */
+            input: string;
+            /** @description Output file (2D) or `%03d` template (3D). */
+            output: string;
+            x: components["schemas"]["ProcAxis"];
+            y: components["schemas"]["ProcAxis"];
+            z?: components["schemas"]["ProcAxis"] | null;
+            /** @description 3D: template the XY pass writes and the Z pass reads (`ft2/…`). */
+            intermediate?: string | null;
+            /** @description 3D: write the result with Y and Z exchanged (`basicFT3.com -yz`). */
+            exchangeYz: boolean;
+        };
+        /** @description Script text: the result of emit, the body of parse. */
+        ProcScriptText: {
+            text: string;
+        };
+        /**
+         * @description Window function (`SP`, or an `APOD -qName` window).
+         * @enum {string}
+         */
+        ProcWindow: "SP" | "EM" | "GM" | "GMB" | "TM" | "TRI" | "JMOD";
+        /** @description `ZF` stage. */
+        ProcZeroFill: {
+            mode: components["schemas"]["ProcZfMode"];
+            /** Format: int32 */
+            count: number;
+            /** @description `-auto`: round up to a power of two. */
+            auto: boolean;
+        };
+        /**
+         * @description `ZF` sizing flag.
+         * @enum {string}
+         */
+        ProcZfMode: "zf" | "size" | "pad";
+        /** @description `basicFT`'s defaults for a FID. */
+        ProcessingDefaults: {
+            params: components["schemas"]["ProcParams"];
+            /** @description The script path, in the same form as the request's `fid`. */
+            script: string;
+            /** @description What the defaults could not cover (NUS, a real Z axis ...). */
+            notes: string[];
+        };
+        /** @description Body of `POST /processing/defaults`. */
+        ProcessingDefaultsRequest: {
+            /** @description The FID (file or `%03d` template). */
+            fid: string;
+            /**
+             * @description Where the script will be written; default `nmrproc.com` next to the
+             *     FID, or above a `fid/` or `data/` template directory.
+             */
+            script?: string | null;
         };
         /** @description One `PS` stage of a script. */
         PsStage: {
@@ -1230,6 +1407,123 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    processing_defaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProcessingDefaultsRequest"];
+            };
+        };
+        responses: {
+            /** @description Default parameters and script path */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessingDefaults"];
+                };
+            };
+            /** @description Not a 2D or 3D FID, or the FID is outside the script's directory */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description FID not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not an NMRPipe file */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    emit_proc_script: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProcParams"];
+            };
+        };
+        responses: {
+            /** @description The script */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcScriptText"];
+                };
+            };
+            /** @description A value is not a number, or the axes do not fit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    parse_proc_script: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProcScriptText"];
+            };
+        };
+        responses: {
+            /** @description The parameters, or null */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParsedProcScript"];
                 };
             };
         };

@@ -88,20 +88,26 @@ impl ComRunner {
             return Err(RunnerError::Script("script has no -out target".into()));
         }
 
-        let mut staged: Vec<StagedTarget> = Vec::new();
-        let mut patched = script.clone();
+        // (path as written, staging) for every output, so a later pipeline
+        // that reads an output (a 3D script's `ft2/` pass) reads the staged
+        // copy, and both targets share one staging location.
+        let mut keyed: Vec<(String, StagedTarget)> = Vec::new();
         let mut failure = None;
-        patched.redirect_outputs(|out| {
+        let mut stage = |out: &str| -> Option<String> {
             if failure.is_some() {
                 return None;
             }
-            if let Some(s) = staged.iter().find(|s| s.target == cwd.join(out)) {
+            let key = out.trim_start_matches("./").to_string();
+            if let Some((_, s)) = keyed
+                .iter()
+                .find(|(k, s)| *k == key || s.target == cwd.join(out))
+            {
                 return Some(s.script_arg.clone());
             }
             match atomic_io::stage_target(cwd, out) {
                 Ok(s) => {
                     let arg = s.script_arg.clone();
-                    staged.push(s);
+                    keyed.push((key, s));
                     Some(arg)
                 }
                 Err(e) => {
@@ -109,7 +115,11 @@ impl ComRunner {
                     None
                 }
             }
-        });
+        };
+        let mut patched = script.clone();
+        patched.redirect_chained_inputs(&mut stage);
+        patched.redirect_outputs(&mut stage);
+        let staged: Vec<StagedTarget> = keyed.into_iter().map(|(_, s)| s).collect();
         if let Some(e) = failure {
             staged.iter().for_each(atomic_io::discard);
             return Err(e);

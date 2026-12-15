@@ -586,3 +586,80 @@ async fn openapi_lists_every_route() {
     }
     assert!(doc["components"]["schemas"]["ServiceEvent"].is_object());
 }
+
+#[tokio::test]
+async fn processing_defaults_emit_and_parse() {
+    let f = Fixture::new("proc");
+    let (status, d) = f
+        .json(
+            Method::POST,
+            "/api/v1/processing/defaults",
+            Some(json!({"fid": "2d_hypercomplex.fid"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{d}");
+    assert_eq!(d["script"], "nmrproc.com");
+    assert_eq!(d["params"]["input"], "2d_hypercomplex.fid");
+    assert_eq!(d["params"]["y"]["apod"]["q3"], "1");
+
+    let mut params = d["params"].clone();
+    params["x"]["p0"] = json!("-98.0");
+    let (status, out) = f
+        .json(
+            Method::POST,
+            "/api/v1/processing/emit",
+            Some(params.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let text = out["text"].as_str().unwrap();
+    assert!(text.contains("| nmrPipe -fn PS -p0 -98.0 -p1 0.0 -di \\\n"));
+
+    let (status, back) = f
+        .json(
+            Method::POST,
+            "/api/v1/processing/parse",
+            Some(json!({"text": text})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(back["params"]["x"]["p0"], "-98.0");
+    assert_eq!(back["params"]["output"], params["output"]);
+    let (_, hand) = f
+        .json(
+            Method::POST,
+            "/api/v1/processing/parse",
+            Some(json!({"text": "nmrPipe -in a.fid -out b.ft2\n"})),
+        )
+        .await;
+    assert_eq!(hand["params"], Value::Null);
+
+    params["x"]["p0"] = json!("1; rm -rf ~");
+    let (status, _) = f
+        .json(Method::POST, "/api/v1/processing/emit", Some(params))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    for (body, expected) in [
+        (json!({"fid": "../../x.fid"}), StatusCode::FORBIDDEN),
+        (json!({"fid": "missing.fid"}), StatusCode::NOT_FOUND),
+        (json!({"fid": "1d_real.ft1"}), StatusCode::BAD_REQUEST),
+        (
+            json!({"fid": "2d_hypercomplex.fid", "script": "/nmrproc.com"}),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            json!({"fid": "2d_hypercomplex.fid", "script": "bruker_2d/nmrproc.com"}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, err) = f
+            .json(
+                Method::POST,
+                "/api/v1/processing/defaults",
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(status, expected, "{body}: {err}");
+    }
+}

@@ -46,6 +46,14 @@ export type PatchPsResponse = Schemas["PatchPsResponse"];
 /** Editable `fid.com` conversion parameters (`conv.tcl` parity). */
 export type ConversionSpec = Schemas["ConversionSpec"];
 
+/** `basicFT2/3.com`-form processing parameters (`nmrproc.com`). Numbers are
+ * the text written in the script; `z` set makes a 3D script. */
+export type ProcParams = Schemas["ProcParams"];
+export type ProcAxis = Schemas["ProcAxis"];
+export type ProcWindow = Schemas["ProcWindow"];
+/** Defaults for a FID, the suggested script path and notes. */
+export type ProcessingDefaults = Schemas["ProcessingDefaults"];
+
 /** `{ scriptPath }` runs a script file in its directory; `{ text, cwd }`
  * runs script text in `cwd`. */
 export type JobRequest = Schemas["JobRequest"];
@@ -107,6 +115,16 @@ export interface SpectrumDataProvider {
    * file a NUS spec's `fid.com` reads. Resolves to the file name written.
    */
   expandNus(dir: string, spec: ConversionSpec): Promise<string>;
+  /**
+   * basicFT's processing defaults for a FID (file or `%03d` template).
+   * `script` is where `nmrproc.com` will be written; by default next to the
+   * FID, or above a `fid/` template directory.
+   */
+  processingDefaults(fid: string, script?: string): Promise<ProcessingDefaults>;
+  /** The `nmrproc.com` text for processing parameters. */
+  emitProcScript(params: ProcParams): Promise<string>;
+  /** Parameters of a basicFT-form script; null when it was edited by hand. */
+  parseProcScript(text: string): Promise<ProcParams | null>;
   /** Calls `onChange` for every replaced file; returns an unsubscribe function. */
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void;
   /** Native "Open…" dialog (desktop only); null when cancelled. */

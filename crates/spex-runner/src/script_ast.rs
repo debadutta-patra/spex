@@ -400,6 +400,48 @@ impl ComScript {
         pairs
     }
 
+    /// Rewrites `-in` arguments that read what an earlier pipeline of this
+    /// script wrote with `-out` (for example the `ft2/` pass of a 3D
+    /// script): `map` gets the path and returns the replacement, or `None`
+    /// to keep it. Paths compare after removing leading `./`.
+    pub fn redirect_chained_inputs(
+        &mut self,
+        mut map: impl FnMut(&str) -> Option<String>,
+    ) -> Vec<(String, String)> {
+        fn norm(p: &str) -> &str {
+            let mut p = p;
+            while let Some(r) = p.strip_prefix("./") {
+                p = r;
+            }
+            p
+        }
+        let mut written: Vec<&str> = Vec::new();
+        let mut pairs = Vec::new();
+        let mut splices = Vec::new();
+        for p in &self.pipelines {
+            for s in &p.stages {
+                if let Some(t) = s.flag_value("-in")
+                    && written.contains(&norm(&t.value))
+                    && let Some(new) = map(&t.value)
+                {
+                    splices.push(Splice {
+                        start: t.start,
+                        end: t.end,
+                        text: csh_quote(&new),
+                    });
+                    pairs.push((t.value.clone(), new));
+                }
+            }
+            for s in &p.stages {
+                if let Some(t) = s.flag_value("-out") {
+                    written.push(norm(&t.value));
+                }
+            }
+        }
+        self.apply(splices);
+        pairs
+    }
+
     /// The `nmrPipe -fn` steps applied to original dimension `dim` in the
     /// first pipeline that processes it, restricted to [`TRIAL_FUNCTIONS`].
     pub fn dim_chain(&self, dim: usize) -> Vec<ProcStep> {
@@ -617,6 +659,25 @@ nmrPipe -in test.fid \\\n\
             s.text(),
             SCRIPT.replace("-out \"test.ft2\"", "-out .test.ft2.staging")
         );
+    }
+
+    #[test]
+    fn chained_inputs_follow_earlier_outputs_only() {
+        let mut s = ComScript::parse(
+            "xyz2pipe -in fid/t%03d.fid -x | pipe2xyz -out ./ft2/t%05d.ft2 -x\n\
+             xyz2pipe -in ft2/t%05d.ft2 -z | pipe2xyz -out ft/t%03d.ft3 -z\n\
+             nmrPipe -in ft/t%03d.ft3 -out x.ft3\n",
+        );
+        let pairs = s.redirect_chained_inputs(|p| Some(format!(".stage/{p}")));
+        assert_eq!(
+            pairs,
+            vec![
+                ("ft2/t%05d.ft2".into(), ".stage/ft2/t%05d.ft2".into()),
+                ("ft/t%03d.ft3".into(), ".stage/ft/t%03d.ft3".into()),
+            ]
+        );
+        assert!(s.text().starts_with("xyz2pipe -in fid/t%03d.fid -x"));
+        assert!(s.text().contains("xyz2pipe -in .stage/ft2/t%05d.ft2 -z"));
     }
 
     #[test]

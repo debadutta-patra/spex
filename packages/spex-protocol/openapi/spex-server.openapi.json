@@ -620,6 +620,149 @@
         }
       }
     },
+    "/api/v1/processing/defaults": {
+      "post": {
+        "tags": [
+          "processing"
+        ],
+        "summary": "basicFT's processing defaults for a FID (file or `%03d` template).",
+        "operationId": "processing_defaults",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcessingDefaultsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Default parameters and script path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessingDefaults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a 2D or 3D FID, or the FID is outside the script's directory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "FID not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not an NMRPipe file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/processing/emit": {
+      "post": {
+        "tags": [
+          "processing"
+        ],
+        "summary": "Render `nmrproc.com` for (edited) parameters.",
+        "operationId": "emit_proc_script",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcParams"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The script",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcScriptText"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value is not a number, or the axes do not fit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/processing/parse": {
+      "post": {
+        "tags": [
+          "processing"
+        ],
+        "summary": "Read a script back into parameters; `params` is null when the script is\nnot in basicFT form (edited by hand).",
+        "operationId": "parse_proc_script",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcScriptText"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The parameters, or null",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParsedProcScript"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/spectra/open": {
       "post": {
         "tags": [
@@ -2033,6 +2176,22 @@
           }
         }
       },
+      "ParsedProcScript": {
+        "type": "object",
+        "description": "Result of parse: `null` when the script is not in basicFT form (edited\nby hand).",
+        "properties": {
+          "params": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcParams"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "PatchPsRequest": {
         "type": "object",
         "description": "Sets `PS -p0/-p1` on every stage acting on `dim`.",
@@ -2179,6 +2338,353 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "ProcApod": {
+        "type": "object",
+        "description": "Apodization. `SP`: q1/q2/q3 are `-off`/`-end`/`-pow`; other windows\nwrite `APOD -qName W -q1 -q2 -q3`.",
+        "required": [
+          "window",
+          "q1",
+          "q2",
+          "q3",
+          "elb",
+          "glb",
+          "goff"
+        ],
+        "properties": {
+          "window": {
+            "$ref": "#/components/schemas/ProcWindow"
+          },
+          "q1": {
+            "type": "string"
+          },
+          "q2": {
+            "type": "string"
+          },
+          "q3": {
+            "type": "string"
+          },
+          "elb": {
+            "type": "string",
+            "description": "Extra exponential broadening (`-elb`, Hz)."
+          },
+          "glb": {
+            "type": "string",
+            "description": "Extra Gaussian broadening (`-glb`, Hz)."
+          },
+          "goff": {
+            "type": "string",
+            "description": "Gaussian offset (`-goff`)."
+          },
+          "c": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "First-point scale (`-c`); `null` is basicFT's `Auto` (0.5, or 1.0\nwhen |P1| ≥ 10)."
+          }
+        }
+      },
+      "ProcAxis": {
+        "type": "object",
+        "description": "Processing of one axis, in stage order.",
+        "required": [
+          "sol",
+          "apod",
+          "zf",
+          "ft",
+          "p0",
+          "p1"
+        ],
+        "properties": {
+          "sol": {
+            "type": "boolean",
+            "description": "`SOL` (direct axis only)."
+          },
+          "lp": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcLp",
+                "description": "Linear prediction (indirect axes only)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "apod": {
+            "$ref": "#/components/schemas/ProcApod"
+          },
+          "zf": {
+            "$ref": "#/components/schemas/ProcZeroFill"
+          },
+          "ft": {
+            "$ref": "#/components/schemas/ProcFt"
+          },
+          "p0": {
+            "type": "string",
+            "description": "`PS -p0`, degrees as written."
+          },
+          "p1": {
+            "type": "string",
+            "description": "`PS -p1`."
+          },
+          "ext": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcExtract",
+                "description": "`EXT` (direct axis only)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "baseline": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcBaseline",
+                "description": "`POLY` baseline; on X it runs after the indirect axes."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ProcBaseline": {
+        "type": "object",
+        "description": "`POLY -auto [-ord N]`.",
+        "properties": {
+          "ord": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ProcExtract": {
+        "type": "object",
+        "description": "`EXT -x1 -xn [-sw]` (direct axis).",
+        "required": [
+          "x1",
+          "xn",
+          "sw"
+        ],
+        "properties": {
+          "x1": {
+            "type": "string",
+            "description": "A number with an optional `%`, `ppm`, `Hz` or `pts` unit."
+          },
+          "xn": {
+            "type": "string"
+          },
+          "sw": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ProcFt": {
+        "type": "object",
+        "description": "`FT` flags.",
+        "required": [
+          "neg",
+          "alt",
+          "auto"
+        ],
+        "properties": {
+          "neg": {
+            "type": "boolean"
+          },
+          "alt": {
+            "type": "boolean"
+          },
+          "auto": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ProcLp": {
+        "type": "object",
+        "description": "`LP [-fb] [-pred N] [-ord N]` (indirect axes).",
+        "required": [
+          "fb"
+        ],
+        "properties": {
+          "fb": {
+            "type": "boolean"
+          },
+          "pred": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "ord": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "ProcParams": {
+        "type": "object",
+        "description": "A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script.",
+        "required": [
+          "input",
+          "output",
+          "x",
+          "y",
+          "exchangeYz"
+        ],
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "FID file or `%03d` template, relative to the script's directory."
+          },
+          "output": {
+            "type": "string",
+            "description": "Output file (2D) or `%03d` template (3D)."
+          },
+          "x": {
+            "$ref": "#/components/schemas/ProcAxis"
+          },
+          "y": {
+            "$ref": "#/components/schemas/ProcAxis"
+          },
+          "z": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcAxis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intermediate": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "3D: template the XY pass writes and the Z pass reads (`ft2/…`)."
+          },
+          "exchangeYz": {
+            "type": "boolean",
+            "description": "3D: write the result with Y and Z exchanged (`basicFT3.com -yz`)."
+          }
+        }
+      },
+      "ProcScriptText": {
+        "type": "object",
+        "description": "Script text: the result of emit, the body of parse.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "ProcWindow": {
+        "type": "string",
+        "description": "Window function (`SP`, or an `APOD -qName` window).",
+        "enum": [
+          "SP",
+          "EM",
+          "GM",
+          "GMB",
+          "TM",
+          "TRI",
+          "JMOD"
+        ]
+      },
+      "ProcZeroFill": {
+        "type": "object",
+        "description": "`ZF` stage.",
+        "required": [
+          "mode",
+          "count",
+          "auto"
+        ],
+        "properties": {
+          "mode": {
+            "$ref": "#/components/schemas/ProcZfMode"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "auto": {
+            "type": "boolean",
+            "description": "`-auto`: round up to a power of two."
+          }
+        }
+      },
+      "ProcZfMode": {
+        "type": "string",
+        "description": "`ZF` sizing flag.",
+        "enum": [
+          "zf",
+          "size",
+          "pad"
+        ]
+      },
+      "ProcessingDefaults": {
+        "type": "object",
+        "description": "`basicFT`'s defaults for a FID.",
+        "required": [
+          "params",
+          "script",
+          "notes"
+        ],
+        "properties": {
+          "params": {
+            "$ref": "#/components/schemas/ProcParams"
+          },
+          "script": {
+            "type": "string",
+            "description": "The script path, in the same form as the request's `fid`."
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the defaults could not cover (NUS, a real Z axis ...)."
+          }
+        }
+      },
+      "ProcessingDefaultsRequest": {
+        "type": "object",
+        "description": "Body of `POST /processing/defaults`.",
+        "required": [
+          "fid"
+        ],
+        "properties": {
+          "fid": {
+            "type": "string",
+            "description": "The FID (file or `%03d` template)."
+          },
+          "script": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the script will be written; default `nmrproc.com` next to the\nFID, or above a `fid/` or `data/` template directory."
           }
         }
       },
@@ -2447,6 +2953,10 @@
     {
       "name": "conversion",
       "description": "Spectrometer data conversion (conv.tcl parity)"
+    },
+    {
+      "name": "processing",
+      "description": "basicFT2/3.com-form processing scripts"
     },
     {
       "name": "jobs",
