@@ -536,6 +536,39 @@ async fn conversion_expands_nus_into_ser_full() {
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // The mask needs the converted FID, which only NMRPipe writes; stand in
+    // a 2D header: 4 complex X points, 10 complex Y increments.
+    let body = json!({"dir": "bruker_2d", "spec": spec});
+    let (status, _) = f
+        .json(
+            Method::POST,
+            "/api/v1/conversion/nus-mask",
+            Some(body.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let mut h = spex_core::FdataHeader::new(2).unwrap();
+    h.set(spex_core::fdata::FDSIZE, 4.0);
+    h.set(spex_core::fdata::FDSPECNUM, 20.0);
+    h.set(spex_core::fdata::FD2DPHASE, 2.0);
+    for code in [1u8, 2] {
+        h.set(spex_core::fdata::dim_indices(code).unwrap().quad_flag, 0.0);
+    }
+    let mut fid = h.to_bytes().to_vec();
+    fid.resize(2048 + 20 * 8 * 4, 0);
+    std::fs::write(dir.join("test.fid"), fid).unwrap();
+    let (status, out) = f
+        .json(Method::POST, "/api/v1/conversion/nus-mask", Some(body))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out, json!({"file": "./mask.fid"}));
+    let mask = std::fs::read(dir.join("mask.fid")).unwrap();
+    let row =
+        |k: usize| f32::from_le_bytes(mask[2048 + k * 32..2048 + k * 32 + 4].try_into().unwrap());
+    // Increments 0, 3, 5, 9 sampled: rows 0/1, 6/7, 10/11, 18/19.
+    let sampled: Vec<usize> = (0..20).filter(|&k| row(k) == 1.0).collect();
+    assert_eq!(sampled, [0, 1, 6, 7, 10, 11, 18, 19]);
 }
 
 #[tokio::test]

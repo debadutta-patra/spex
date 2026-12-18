@@ -155,7 +155,7 @@ pub struct ConversionSpec {
     pub notes: Vec<String>,
 }
 
-/// Body of `POST /conversion/expand-nus`.
+/// Body of `POST /conversion/expand-nus` and `POST /conversion/nus-mask`.
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -172,6 +172,16 @@ pub struct ExpandNusRequest {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ExpandedNus {
     /// The file written, relative to the directory (`ser_full`).
+    pub file: String,
+}
+
+/// Result of writing a NUS sampling mask.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct NusMask {
+    /// The mask written, relative to the directory, as `conv.tcl` names it
+    /// (`./mask/test%03d.fid` beside `./fid/test%03d.fid`, else `./mask.fid`).
     pub file: String,
 }
 
@@ -335,6 +345,32 @@ pub fn expand_nus(dir: &Path, spec: &ConversionSpec) -> Result<ExpandedNus, Serv
     })
 }
 
+/// Writes the sampling mask of converted NUS data beside it, the step
+/// `conv.tcl` adds to `fid.com` after the conversion (`xyz2pipe -in
+/// <output> -noWr | nusExpand.tcl -mask -noexpand -mode pipe ...`). Run it
+/// after the `fid.com` that wrote `spec.output` from `ser_full` succeeded.
+/// Each mask file is staged and renamed into place. Blocking.
+pub fn write_nus_mask(dir: &Path, spec: &ConversionSpec) -> Result<NusMask, ServiceError> {
+    use spex_conv::nus::{mask_name_for, pipe, schedule::Schedule};
+    let nus = spec
+        .nus
+        .as_ref()
+        .ok_or_else(|| ServiceError::BadRequest("the spec has no NUS schedule".into()))?;
+    let schedule = Schedule::from_rows(&nus.rows)?;
+    let header = pipe::read_header(&dir.join(pipe::first_file(&spec.output)?))?;
+    let mut opts = pipe::MaskOptions::default();
+    // conv.tcl passes -qzSize 1 / -qaSize 1 for real Z / A axes.
+    for (k, d) in spec.dims.iter().enumerate().skip(2).take(2) {
+        if d.mode == ConversionAxisMode::Real {
+            opts.quad[k - 1] = Some(1);
+        }
+    }
+    let plan = pipe::plan_mask(&header, &schedule, &opts)?;
+    let file = mask_name_for(&spec.output);
+    pipe::write_mask(&plan, dir, &file)?;
+    Ok(NusMask { file })
+}
+
 /// Renders `fid.com` for an (edited) spec.
 pub fn emit(spec: &ConversionSpec) -> Result<FidComText, ServiceError> {
     if spec.dims.is_empty() || spec.dims.len() > 4 {
@@ -369,6 +405,65 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/golden")
             .join(name)
+    }
+
+    /// The HNCA demo's conversion: a mask beside `fid/test%03d.fid` equal
+    /// to `nusExpand.tcl`'s (cut fixtures of `spex-conv`).
+    #[test]
+    fn writes_the_nus_mask_beside_the_converted_fid() {
+        let cut =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../spex-conv/tests/data/nus/hnca_cut");
+        let dir = std::env::temp_dir().join(format!("spex-service-mask-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("fid")).unwrap();
+        std::fs::copy(cut.join("fid/test001.fid"), dir.join("fid/test001.fid")).unwrap();
+        let rows: Vec<Vec<u32>> = std::fs::read_to_string(cut.join("nuslist"))
+            .unwrap()
+            .lines()
+            .map(|l| l.split_whitespace().map(|t| t.parse().unwrap()).collect())
+            .collect();
+        let dim = |n, t, mode| ConversionDim {
+            n,
+            t,
+            mode,
+            sw_hz: 1.0,
+            obs_mhz: 1.0,
+            car_ppm: 0.0,
+            label: "X".into(),
+        };
+        let spec = ConversionSpec {
+            vendor: ConversionVendor::Bruker,
+            input: "./ser_full".into(),
+            output: "./fid/test%03d.fid".into(),
+            dims: vec![
+                dim(1024, 512, ConversionAxisMode::Dqd),
+                dim(64, 32, ConversionAxisMode::EchoAntiEcho),
+                dim(128, 64, ConversionAxisMode::Complex),
+            ],
+            aq2d: ConversionAq2D::Complex,
+            options: ConversionOptions::Bruker(BrukerOptions {
+                big_endian: false,
+                digital_filter: None,
+                float64: false,
+            }),
+            nus: Some(NusSchedule { rows }),
+            scale: None,
+            notes: vec![],
+        };
+        let m = write_nus_mask(&dir, &spec).unwrap();
+        assert_eq!(m.file, "./mask/test%03d.fid");
+        assert_eq!(std::fs::read_dir(dir.join("mask")).unwrap().count(), 128);
+        for k in [1, 2, 31, 32, 97, 98, 127, 128] {
+            let name = format!("mask/test{k:03}.fid");
+            assert!(
+                std::fs::read(dir.join(&name)).unwrap() == std::fs::read(cut.join(&name)).unwrap(),
+                "{name} differs from nusExpand.tcl's"
+            );
+        }
+        let mut no_nus = spec.clone();
+        no_nus.nus = None;
+        assert!(write_nus_mask(&dir, &no_nus).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

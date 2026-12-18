@@ -54,6 +54,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conversion/nus-mask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write the sampling mask of converted NUS data after its `fid.com` ran. */
+        post: operations["write_nus_mask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/files/com": {
         parameters: {
             query?: never;
@@ -625,7 +642,7 @@ export interface components {
         ErrorResponse: {
             error: string;
         };
-        /** @description Body of `POST /conversion/expand-nus`. */
+        /** @description Body of `POST /conversion/expand-nus` and `POST /conversion/nus-mask`. */
         ExpandNusRequest: {
             /** @description Spectrometer directory holding `ser` and `nuslist`. */
             dir: string;
@@ -809,6 +826,14 @@ export interface components {
          * @enum {string}
          */
         LogStream: "stdout" | "stderr";
+        /** @description Result of writing a NUS sampling mask. */
+        NusMask: {
+            /**
+             * @description The mask written, relative to the directory, as `conv.tcl` names it
+             *     (`./mask/test%03d.fid` beside `./fid/test%03d.fid`, else `./mask.fid`).
+             */
+            file: string;
+        };
         /** @description A non-uniform sampling schedule: one row per sampled increment. */
         NusSchedule: {
             rows: number[][];
@@ -1457,6 +1482,66 @@ export interface operations {
                 };
             };
             /** @description Not a convertible dataset */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    write_nus_mask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExpandNusRequest"];
+            };
+        };
+        responses: {
+            /** @description The mask written */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NusMask"];
+                };
+            };
+            /** @description The spec has no NUS schedule */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Converted FID not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The schedule does not fit the FID */
             422: {
                 headers: {
                     [name: string]: unknown;

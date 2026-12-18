@@ -149,6 +149,9 @@ describe("HttpDataProvider requests", () => {
       if (String(url).includes("expand-nus")) {
         return Response.json({ file: "ser_full" });
       }
+      if (String(url).includes("nus-mask")) {
+        return Response.json({ file: "./mask/test%03d.fid" });
+      }
       return Response.json(String(url).includes("emit") ? { text: "fid" } : {});
     };
     const p = new HttpDataProvider({ fetch: fetchMock });
@@ -161,6 +164,7 @@ describe("HttpDataProvider requests", () => {
     await p.inspectConversionDir("bruker_2d");
     await expect(p.emitFidCom({} as never)).resolves.toBe("fid");
     await expect(p.expandNus("nus", { input: "./ser_full" } as never)).resolves.toBe("ser_full");
+    await expect(p.writeNusMask("nus", { input: "./ser_full" } as never)).resolves.toBe("./mask/test%03d.fid");
     expect(calls.map(([u, m]) => `${m ?? "GET"} ${u}`)).toEqual([
       "DELETE /api/v1/spectra/s%201",
       "GET /api/v1/files/tab?path=a+b.tab",
@@ -171,7 +175,9 @@ describe("HttpDataProvider requests", () => {
       "POST /api/v1/conversion/inspect",
       "POST /api/v1/conversion/emit",
       "POST /api/v1/conversion/expand-nus",
+      "POST /api/v1/conversion/nus-mask",
     ]);
+    expect(calls[9]![2]).toEqual({ dir: "nus", spec: { input: "./ser_full" } });
     expect(calls[8]![2]).toEqual({ dir: "nus", spec: { input: "./ser_full" } });
     expect(calls[4]![2]).toEqual({ text: "text" });
     expect(calls[6]![2]).toEqual({ dir: "bruker_2d" });

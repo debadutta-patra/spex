@@ -13,7 +13,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use specta_typescript::Typescript;
 use spex_core::wire::{PlaneFrameHeader, StripFrameHeader, encode_plane_frame, encode_strip_batch};
-use spex_service::conversion::{self, ConversionSpec, ExpandedNus, FidComText};
+use spex_service::conversion::{self, ConversionSpec, ExpandedNus, FidComText, NusMask};
 use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
 use spex_service::processing::{
     self, ParsedProcScript, ProcParams, ProcParmLoaded, ProcParmReadRequest, ProcParmWriteRequest,
@@ -277,6 +277,12 @@ async fn spex_expand_nus(dir: String, spec: ConversionSpec) -> Result<ExpandedNu
     blocking(move || conversion::expand_nus(&data_root().join(dir), &spec).map_err(err)).await
 }
 
+/// Writes the sampling mask of converted NUS data after its `fid.com` ran.
+#[tauri::command]
+async fn spex_write_nus_mask(dir: String, spec: ConversionSpec) -> Result<NusMask, String> {
+    blocking(move || conversion::write_nus_mask(&data_root().join(dir), &spec).map_err(err)).await
+}
+
 /// Renders `fid.com` for a conversion spec.
 #[tauri::command]
 fn spex_emit_fid_com(spec: ConversionSpec) -> Result<FidComText, String> {
@@ -425,6 +431,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_inspect_conversion,
             spex_emit_fid_com,
             spex_expand_nus,
+            spex_write_nus_mask,
             spex_processing_defaults,
             spex_read_proc_parm,
             spex_write_proc_parm,

@@ -62,7 +62,7 @@ type ScanStatus = { kind: "idle" } | { kind: "scanning" } | { kind: "error"; mes
 type RunStatus =
   | { kind: "idle" }
   | { kind: "running" }
-  | { kind: "finished"; outputPath: string }
+  | { kind: "finished"; outputPath: string; maskPath?: string }
   | { kind: "failed"; message: string }
   | { kind: "cancelled" };
 
@@ -231,7 +231,11 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
     });
     handleRef.current = null;
     if (result.kind === "finished") {
-      setRun({ kind: "finished", outputPath: result.outputPath });
+      setRun({
+        kind: "finished",
+        outputPath: result.outputPath,
+        ...(result.maskPath ? { maskPath: result.maskPath } : {}),
+      });
     } else if (result.kind === "cancelled") {
       setRun({ kind: "cancelled" });
     } else {
@@ -349,7 +353,8 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
               </button>
               <span role="status" data-testid="spex-conv-status" data-run-state={run.kind} style={styles.status}>
                 {run.kind === "running" && "Running…"}
-                {run.kind === "finished" && `Converted: ${run.outputPath}`}
+                {run.kind === "finished" &&
+                  `Converted: ${run.outputPath}${run.maskPath ? ` (NUS mask: ${run.maskPath})` : ""}`}
                 {run.kind === "failed" && run.message}
                 {run.kind === "cancelled" && "Cancelled"}
               </span>

@@ -6,8 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+spex-core = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 
-[dev-dependencies]
-spex-core = { workspace = true }
+[[bin]]
+name = "spex-nus"
+path = "src/bin/spex-nus.rs"

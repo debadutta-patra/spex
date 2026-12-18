@@ -1,7 +1,8 @@
 // "Write and run": render fid.com, write it next to the data (the backend
 // stages and renames), expand NUS data into ser_full when the script reads it
-// (conv.tcl does that with nusExpand.tcl), run the script as a job, and report
-// the converted file.
+// (conv.tcl does that with nusExpand.tcl), run the script as a job, write the
+// NUS sampling mask beside the converted FID (conv.tcl's nusExpand.tcl -mask
+// step), and report the converted file.
 // Transport-neutral: everything goes through the SpectrumDataProvider.
 
 import type { ConversionSpec, JobEvent, JobHandle, SpectrumDataProvider } from "@spex/protocol";
@@ -32,7 +33,13 @@ export async function readScriptOnDisk(provider: SpectrumDataProvider, path: str
 }
 
 export type ConversionRunResult =
-  | { kind: "finished"; outputPath: string; scriptText: string }
+  | {
+      kind: "finished";
+      outputPath: string;
+      scriptText: string;
+      /** The NUS sampling mask written beside the output (NUS data only). */
+      maskPath?: string;
+    }
   | { kind: "failed"; message: string; scriptText: string | null }
   | { kind: "cancelled"; scriptText: string };
 
@@ -67,10 +74,16 @@ export async function writeAndRun(
     onStarted?.(handle);
     const last = await handle.done;
     switch (last.kind) {
-      case "finished":
-        return last.exitCode === 0
-          ? { kind: "finished", outputPath, scriptText }
-          : { kind: "failed", message: `${scriptName} exited with status ${last.exitCode}`, scriptText };
+      case "finished": {
+        if (last.exitCode !== 0) {
+          return { kind: "failed", message: `${scriptName} exited with status ${last.exitCode}`, scriptText };
+        }
+        if (needsNusExpansion(spec)) {
+          const mask = await provider.writeNusMask(dir, spec);
+          return { kind: "finished", outputPath, scriptText, maskPath: joinPath(dir, mask) };
+        }
+        return { kind: "finished", outputPath, scriptText };
+      }
       case "cancelled":
         return { kind: "cancelled", scriptText };
       case "failed":

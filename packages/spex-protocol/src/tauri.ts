@@ -64,6 +64,7 @@ export type TauriCommands = Pick<
   | "spexInspectConversion"
   | "spexEmitFidCom"
   | "spexExpandNus"
+  | "spexWriteNusMask"
   | "spexProcessingDefaults"
   | "spexEmitProcScript"
   | "spexParseProcScript"
@@ -346,6 +347,10 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async expandNus(dir: string, spec: ConversionSpec): Promise<string> {
     return (await (await this.commands()).spexExpandNus(dir, spec)).file;
+  }
+
+  async writeNusMask(dir: string, spec: ConversionSpec): Promise<string> {
+    return (await (await this.commands()).spexWriteNusMask(dir, spec)).file;
   }
 
   async processingDefaults(fid: string, script?: string, pseudo3d?: boolean): Promise<ProcessingDefaults> {
