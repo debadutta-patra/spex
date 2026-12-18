@@ -1,6 +1,6 @@
 # P1-PP: nmrDraw processing parity (auto-phase and native processing behaviour)
 
-Status: **planned** (2026-12-16). Tickets `P1-19` to `P1-26`. Nothing here is implemented yet. §0.1 records how the real nmrDraw behaved when it was run by hand; it overrides anything below that was read from the binary's strings.
+Status: **done** (2026-12-18). Tickets `P1-19` to `P1-26` are implemented and merged; each ticket's Done entry says how it was checked. Still open: NUS (§5.5), `-xz/-xa` plane extraction (§5.7), and the `-sum -scale` factor of projections (`P1-24`). §0.1 records how the real nmrDraw behaved when it was run by hand; it overrides anything below that was read from the binary's strings.
 
 `P1_UI_REDESIGN.md` gave spex nmrDraw's layout and a `basicFT2/3.com` processing form. This spec closes the gaps that remain between spex and what the 64-bit nmrDraw actually does when you process data, starting with automatic phase correction of the direct dimension, which spex does not have.
 
@@ -91,6 +91,7 @@ What `phaseNMR` does inside steps 4's metrics and baseline is not documented bey
   - WASM: `autophase(re, im|undefined, nRows, opts)` in `@spex/dsp-wasm`.
   - **Parity:** a script under `fixtures/golden/autophase/` (run once by hand with NMRPipe, outputs committed) runs `phaseNMR` on HT'd planes from the HSQC and HNCO fixtures and on synthetic 1D lines with known phase, for every metric, with and without `-ord`/`-bx1`. Tests require the Rust result within one `-xP0Step` of `phaseNMR`'s. `SPEX_NMRPIPE=1` reruns `phaseNMR` live. Where the two disagree, the binary wins and the difference is written into the module's doc comment.
 - **Gate:** §4 gates of `AGENTS.md` including the WASM check. Searching 401 steps over a 1024×128 region takes under 50 ms native (logged). Result (2026-12-18): 24–33 ms with no baseline, 130–165 ms with the default `-ord 0` baseline; the user accepted this as is for now (fine for a button, not for per-frame use).
+- **Done (2026-12-15):** `spex_core::dsp::autophase` and `@spex/dsp-wasm`'s `autophase`. Over 215 `phaseNMR` runs (all six metrics, all three baseline modes, steps 0.1–2.5, regions in %, ppm, Hz and points; `fixtures/golden/autophase/`) the port gives `phaseNMR`'s P0, apart from ties in ranges wider than 360° where it picks P0 ± 360 (§5.2); the whole HSQC plane gives -98. Timing for 401 steps over 1024×128: 24–33 ms with no baseline, 130–165 ms with the default `-ord 0` baseline, over the 50 ms target; the user accepted this as is (2026-12-18).
 
 ### `P1-20`: `-xP0 Auto` in the script model and runner (`spex-runner`, service, protocol)
 
@@ -102,6 +103,7 @@ What `phaseNMR` does inside steps 4's metrics and baseline is not documented bey
   - Atomic output (invariant 4) is unchanged: the auto-phase temp files (`tmp_ps$$*`) go in the job's staging directory.
   - The job log picks up `Auto-Phase xP0: %.1f` (written in `-verb` mode) and reports the value as a structured job event, so the UI can show it.
 - **Gate:** §4 gates. Emit/parse round-trip for the new fixtures. `SPEX_NMRPIPE=1`: Execute an `-xP0 Auto` HSQC script; the reported P0 is -98.0 as in nmrDraw's run, and the result opens.
+- **Done (2026-12-15):** `Phase::Value|Auto` (X only) and `AutoPhaseArgs` in `proc_script.rs`; nmrDraw's `hsqc_nmrdraw_auto.com` round-trips apart from comments, plus NMRPipe-made 3D references (`hnco_auto*.com`, `hsqc_auto_args.com`). The runner allows `phaseNMR` and resolves `basicAutoPhase.com`/`basicFT1.com`/`basicFT2.com` only under `$NMRBASE/com`, in a per-job folder with a stand-in for `prettyPrintCmnd.tcl` (the one place these scripts reach `nmrWish`) and `nmrWish`/`nmrDraw` tripwires; `AGENTS.md` rule 1 says so. The job reports `{kind: 'autoPhase', p0}`. With `SPEX_NMRPIPE=1` the HSQC `-xP0 Auto` job reports -98.0 and its output opens.
 
 ### `P1-21`: Auto in the phasing row and the processing panel (`spex-ui`)
 
@@ -172,6 +174,7 @@ Both workflows are in [`NMRDRAW_BEHAVIOR.md` §6a](../reference/NMRDRAW_BEHAVIOR
   - `B` **Previous Data**: reopen the previous file.
   - `!` **Shell Command**: shown disabled with a tooltip (§5.4).
 - **Gate:** §4 gates; e2e per command.
+- **Done (2026-12-18):** `e2e/nmrdraw-menu-commands.spec.ts`, one test per command (with `SPEX_NMRPIPE=1` on the HSQC FID; Auto-Process 1D gives the 451 points `proc1d.com` gives by hand). `p` runs `proc1d.com` on the picked FID row; `N` with the ten Functions presets; `a` Append 1D (any number of slices; since `P1-22` it keeps only the slice picked last); `Z`/`A` vectors; `H`/`V`/`G`/`U`/`Y` write `ext.dat` (staged, then renamed); `I`/`q` (the showhdr block matches `showhdr` on a golden fixture); `w`, `B`; `C` and `!` disabled with tooltips. New: `POST /processing/extract`, `POST /processing/proc1d`, `GET /spectra/{id}/header`. Not observed: the `$2`/`$3` values nmrDraw passes to `proc1d.com` (spex passes Complex/Real and Time/Freq).
 
 ### `P1-26`: mouse modes, wheel, noise and settings windows (`spex-ui`, `spex-canvas`)
 
