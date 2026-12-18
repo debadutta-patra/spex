@@ -643,6 +643,14 @@ export class PlaneController {
     this.cleanups.push(() => target.removeEventListener(type, handler, options));
   }
 
+  /** Page (client) coordinates of plane point (`x`, `y`): where a click picks that point (e2e). */
+  clientOfPoint(x: number, y: number): { x: number; y: number } {
+    const r = this.container.getBoundingClientRect();
+    const m = this.hud.getMargins();
+    const s = this.camera.pointToScreen(x, y);
+    return { x: r.left + m.left + s.x, y: r.top + m.top + s.y };
+  }
+
   private plotPoint(event: MouseEvent): { x: number; y: number } {
     const r = this.container.getBoundingClientRect();
     return this.hud.toPlot(event.clientX - r.left, event.clientY - r.top);

@@ -130,6 +130,10 @@ Both workflows are in [`NMRDRAW_BEHAVIOR.md` §6a](../reference/NMRDRAW_BEHAVIOR
   - A panel field holding `Auto` is replaced by the header value once the script has run (§0.1).
   - nmrDraw's **Update Phase** button (`-rephase`) is **out of scope** (the user's decision, 2026-12-16).
 - **Gate:** §4 gates. e2e (`SPEX_NMRPIPE=1` for the FID part): pick FID row 17, `p`, set P0 −98: panel X P0 = −98; pick row 34, `p`: P0 still −98. On `test.ft2`: `v` at a column, P0 180: panel Y P0 = 180 and the label reads `V-Axis: 15N`. Append three columns, drag P0: all three re-phase in the same frame, with no React commit per frame.
+- **Done (2026-12-18):** `e2e/nmrdraw-phasing-workflows.spec.ts`. With `SPEX_NMRPIPE=1` on the drb2d1 HSQC FID: row 17, `p`, a pivot clicked on the border, P0 −98 → panel X P0 −98.0; row 34, `p`: the same P0, P1 and pivot, and Update Script writes `PS -p0 -98.0`. On its `test.ft2` (opened with Show FT, so the panel stays on `nmrproc.com`; skipped when the HSQC is absent): `v` at a column reads `V-Axis: 15N`, P0 180 → panel Y P0 180.0 while X P0 keeps `Auto`; three appended columns and the active one all hold new data after each slider `input` event, read in that same event, with no React commit. The same runs on `2d_real.ft2` without the HSQC. How it is built:
+  - `phase-sync.ts`: the panel, the macro editor and the row's Apply take header phase (`AxisMetadata.phase`) + row correction, and a panel or script value typed back becomes value − header (G4).
+  - A single `h`/`v` pick moves the row to that axis (`b` keeps it); the row then starts from that axis' panel (or script) phase less the header, pivot at point 0. The H-axis menu does the same and reads `H-Axis: <label>` / `V-Axis: <label>`.
+  - `SliceOverlay` phases each slice through its own pivot point: a processed FID row drawn point for point takes the pivot from the plot's points (nmrDraw's Pivot 377 of the processed row), and with no active slice the newest appended one of that axis sets the pivot and size. `a` keeps only the slice picked last (P1-25 kept both axes' slices, which appended the row the phasing row opens on); appended slices follow every change at once.
 
 ### `P1-23`: full panel and proc parm files (`spex-runner`, `spex-ui`)
 
@@ -189,7 +193,7 @@ Both workflows are in [`NMRDRAW_BEHAVIOR.md` §6a](../reference/NMRDRAW_BEHAVIOR
 | 2 | `P1-21`, `P1-24` | `P1-21` needs `P1-19` and `P1-20`. `P1-24` is independent. |
 | 3 | `P1-25`, then `P1-26`, then `P1-22` | All touch the shell, keymap and slice overlay; one after the other. `P1-22` needs `p` from `P1-25` and the slice modes and pivot click from `P1-26`. |
 
-Afterwards, extend `docs/MANUAL_TEST_PROCESSING.md` with: phase a FID row through Auto-Process 1D and Update Script; phase appended columns of the spectrum; Auto P0 on the HSQC, Execute an `-xP0 Auto` script, Show XZ projection.
+Afterwards, extend `docs/MANUAL_TEST_PROCESSING.md` with: phase a FID row through Auto-Process 1D and Update Script; phase appended columns of the spectrum; Auto P0 on the HSQC, Execute an `-xP0 Auto` script, Show XZ projection. Done 2026-12-18 (§1 steps 9–13, §1a, and §2 Show XZ there).
 
 ## 5. Open questions and hand checks
 
