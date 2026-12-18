@@ -1,0 +1,122 @@
+# P1-NUS: NUS processing and NUS-style extrapolation, as nmrDraw does them
+
+Status: **planned** (2026-12-18). Tickets `P1-27` to `P1-30`. Follows [`P1_PROC_PARITY.md`](P1_PROC_PARITY.md), where NUS was deferred (§5.5) until basic processing worked.
+
+Two things are in scope:
+
+- **NUS processing:** data acquired non-uniformly (Bruker `ser` + `nuslist`), expanded to the full grid with zeros and a sampling mask, then reconstructed.
+- **NUS-style extrapolation** (`-nusZF`): uniformly sampled data treated as NUS with zero-filled extra increments, which the reconstruction then fills in (an alternative to linear prediction).
+
+User decisions (2026-12-18):
+- **Engine:** run NMRPipe's own reconstruction scripts, as nmrDraw does, with spex stand-ins for the `nmrWish` scripts they call (§2). No native IST port.
+- **Methods:** NMRPipe IST and RIST, and SMILE (its plugin is installed under `/softwares/nmrpipe/smile`). hmsIST, NESTA and RNMRTK MaxEnt are not installed here: list them as nmrDraw does, disabled with a "not installed" tooltip, and enable them only when their program is found.
+- **UI:** match nmrDraw's NUS mode.
+
+## 0. Observed in nmrDraw 12.6 (2026-12-18)
+
+Run by hand on display `:99` (recipe in the `nmrdraw-headless-probe` memory) on two data sets:
+- The NMRPipe NUS demo `demo/nus/bmr30722/hnca`: a 3D HNCA with 512 sampled (Y, Z) increments of 32 × 64. Its `fid.com` runs `nusExpand.tcl -mode bruker -sampleCount 512 -avg` to make `ser_full`, then `bruk2pipe … | pipe2xyz -out fid/test%03d.fid`. It then runs `nusExpand.tcl -mask -noexpand -mode pipe …` to write `mask/test%03d.fid`. The comment it ends with is the nmrDraw command line: `nmrDraw -process -in fid/test%03d.fid -fid fid/test%03d.fid -mask mask/test%03d.fid -sample nuslist -nus`.
+- The drb2d1 HSQC (uniform), with `-resample`.
+
+### 0.1 NUS mode (`-nus -mask … -sample …`)
+
+- **Panel buttons:** Update; **Edit FT**, **Edit NUS**, **Execute FT**, **Execute NUS**; Show FID, **Show Mask**, Show FT, Show XY, Show XZ, Show YZ; **Show NUS**, **Show NUS XY**, **Show NUS XZ**, **Show NUS YZ**; Strips. The Edit/Execute buttons are drawn greyed even after Update, but they work: Edit NUS opens the macro editor on `nmr_nus.com`, and Execute NUS asks "Execute NUS Script nmr_nus.com" (Continue/Cancel). spex draws them enabled.
+- **Output** defaults to `ist/test%03d.ft3`.
+- **The axis sections are the normal ones** (X, Y, Z: window, zero fill, FT flags, P0/P1, X region, baseline), except that **the "Use Y-Axis Linear Prediction" section is absent**.
+- **Special:** "NUS Reconstruction" menu (NMRPipe IST, NMRPipe RIST, SMILE, hmsIST, NESTA, RNMRTK MaxEnt) and an **Extrapolate** checkbox (on by default); Exchange Y and Z Axis; Other Options.
+- **Settings…:** FID Name `fid/test%03d.fid`, **NUS Mask** `mask/test%03d.fid` and **NUS Schedule** `nuslist` (each with a file chooser), **Strip Options** `-ns 128`, FT Script `nmr_ft.com`, **NUS Script `nmr_nus.com`**, Read/Save Parameters, Done.
+- **Update** writes both scripts and says "Created FT Script: nmr_ft.com NUS Script: nmr_nus.com Parameter Output: None".
+  - `nmr_ft.com` is the normal `basicFT3.com` script (output `ft/test%03d.ft3`, ending with `proj3D.tcl … -outDir ftproj`).
+  - `nmr_nus.com` is one reconstruction command, then `proj3D.tcl -in <out> -axis -outDir nusproj`. The axis settings are passed as the usual `basicFT3.com` flags (only the ones that differ from the defaults, plus `-xEXTX1/-xEXTXN`, as in `P1-23`).
+
+| Menu entry | `nmr_nus.com` (3D, Extrapolate on) | Output |
+| --- | --- | --- |
+| NMRPipe IST | `ist3D.com -in fid/test%03d.fid -mask mask/test%03d.fid -out ist/test%03d.ft3 -xEXTX1 3% -xEXTXN 47% -nusZF` | `ist/` |
+| NMRPipe RIST | `ist3D.com … -out rist/test%03d.ft3 -retain … -nusZF` | `rist/` |
+| SMILE | `smile3D.com -in fid/test%03d.fid -sample nuslist -out smile/test%03d.ft3 … -nusZF` | `smile/` |
+| hmsIST | `hmsIST3D.com -in … -sample nuslist -out hms_ist/test%03d.ft3 … -nusZF` | `hms_ist/` |
+| NESTA | `nesta3D.com -in … -mask … -sample nuslist -out nesta/test%03d.ft3 … -nusZF` | `nesta/` |
+| RNMRTK MaxEnt | `maxent3D.com -in … -mask … -sample nuslist -out maxent/test%03d.ft3 … -nusZF` | `maxent/` |
+
+- **Extrapolate off** (IST): `ist3D.com … -out ist_nonuszf/test%03d.ft3 … -nonusZF -yNUSZF zf=0 -zNUSZF zf=0`.
+- **Show Mask** opens `mask/test%03d.fid`; its contour plot shows which rows were sampled. The other Show NUS buttons were not tried, because they need a finished reconstruction. From the binary's strings, Show NUS opens the reconstruction output, and Show NUS XY/XZ/YZ open the `nusproj/proj*.dat` files.
+
+### 0.2 NUS resampling mode (`-resample`, uniform data)
+
+- At start-up nmrDraw runs `resampleNMR.com`, which calls `nusCompress.tcl -mode pipe -nocompress`. That writes a schedule `nuslist_us` (here all 256 complex Y increments, `0` to `255`), a resampled FID `nus.fid`, a mask `mask.fid` and `resample.log`.
+- The title bar reads "NUS Resampling Mode". The output defaults to `ist_us.ft2`. The panel looks like NUS mode (2D: X and Y sections, Special with NUS Reconstruction + Extrapolate). It adds a **NUS Resampling** section with NUS Schedule `nuslist_us`, FID Name `test.fid`, Resampled FID `nus.fid` and NUS Mask `mask.fid`, each with a file chooser.
+- Purpose: edit the schedule to subsample good uniform data and compare the reconstruction with the full data.
+
+### 0.3 NUS-style extrapolation of uniform data (normal mode)
+
+From `P1-23` (§6b of `NMRDRAW_BEHAVIOR.md`): the normal panel's Special ▸ NUS-Style Extrapolation menu has the entries `0 None, 1 IST, 2 RIST, 3 SMILE, 4 HMSIST, 5 NESTA, 6 MAXENT`. They pass `-nusZF -ist`, `-ist -retain`, `-smile`, `-hmsIST`, `-nesta` and `-maxent` to `basicFT2/3.com`, and the output becomes `ist.ft2`, `rist.ft2`, `smile.ft2`, `hms_ist.ft2`, `nesta.ft2` or `maxent.ft2`. `basicFT3.com -help` adds `-yNUSZF/-zNUSZF zf=N` (default `zf=1`): how much to extend each indirect axis. LP is not used with `-nusZF`. `procParm.txt` stores this as `EXTRAP_VAL`, with `NUS_FLAG`, `NUS_RECON_VAL` and `nusScriptName` for NUS mode.
+
+## 1. Gaps
+
+| # | nmrDraw | spex today | Ticket |
+| --- | --- | --- | --- |
+| N1 | Sampling mask beside the expanded FID (`mask/test%03d.fid`, `nusExpand.tcl -mask -noexpand`) | Bruker `ser` is expanded natively (`spex-conv::nus`, byte-identical to `nusExpand.tcl`), but no mask is written | `P1-27` |
+| N2 | Resampling uniform data (`nusCompress.tcl -nocompress`: `nus.fid`, `mask.fid`, schedule) | None | `P1-27` |
+| N3 | The reconstruction scripts (`ist2D/3D.com`, `smile2D/3D.com`, and the others when installed) run as jobs | Not allowed by the runner | `P1-28` |
+| N4 | `nmr_nus.com` and `-nusZF` in `basicFT2/3.com` scripts, written and read back | `-nusZF` is not modelled; the panel shows NUS fields disabled | `P1-28` |
+| N5 | The NUS-mode panel, its Settings fields, Show Mask/NUS buttons, and `nusproj` projections | None | `P1-29` |
+| N6 | The resampling-mode panel | None | `P1-30` |
+
+## 2. The `nmrWish` scripts on these paths, and their stand-ins
+
+`nmrWish` stays a tripwire (`AGENTS.md` rule 1). Traced from the scripts' text on 2026-12-18; `P1-28` must confirm each with a tripwire run, as `P1-20` did.
+
+| Called by | `nmrWish` script | Stand-in |
+| --- | --- | --- |
+| `ist3D.com` (every iteration: `-mult` by the mask, `-add` to the running sum) | `addPipe.tcl` | A spex stand-in that runs `addNMR -in1 -in2 -out -add` or `-mul` (already allowed, 64-bit). Check that both give the same bytes on a small pair once. |
+| `ist2D.com`, `ist3D.com` (`-progress`), `maxent3D.com` | `nmrProgress.tcl` (a progress window) | Off: spex passes `-noprogress`, and calling it trips the job. spex shows progress from the job log. |
+| `ist2D/3D.com` text, `nusCompress.tcl`, `fid.com` of NUS data | `nusExpand.tcl` | Native (`spex-conv::nus`, extended in `P1-27`), behind a stand-in script with the same arguments where an NMRPipe script calls it. |
+| `resampleNMR.com` | `nusCompress.tcl` | Native (`P1-27`), behind a stand-in with the same arguments. |
+| `nmr_nus.com` and `nmr_ft.com` | `proj3D.tcl` | Not run: spex writes the projections natively (`P1-24`), into `nusproj/` for the NUS script. |
+| `maxent3D.com` | `prettyPrintCmnd.tcl`, `getStat.tcl`, `getThreadCount.tcl`, `showMaxentProgress.tcl` | Only matters if RNMRTK is ever installed: `prettyPrintCmnd.tcl` has its `P1-20` stand-in; the others are left as tripwires until then. |
+
+The other helpers these scripts call (`nusZF.com`, `rescale.com`, `specStat.com`, `series.com`, `sethdr.com`, `copyTau.com`, `pseudo3D2quad.com`, `basicAutoPhase.com`, `nusPipe` for SMILE) are csh scripts or 64-bit binaries. `P1-28` checks them, and the scripts they call in turn, the same way.
+
+## 3. Tickets
+
+### `P1-27`: NUS mask and resampling, native (`spex-conv`, `spex-core`, service)
+
+- **Mask:** write the sampling mask as `nusExpand.tcl -mask -noexpand -mode pipe -sampleCount N [-avg] -off 0` does: the same plane series as the expanded FID, 1 where a (Y, Z) increment was sampled and 0 elsewhere, in the same layout. The Bruker NUS conversion writes `fid/test%03d.fid` and `mask/test%03d.fid` (2D: `test.fid` and `mask.fid`). Parity: byte-identical to the demo's `mask/`, made by its `fid.com` (`nusExpand.tcl`) by hand on 2026-12-18 and kept in `~/spex-try/nus-ref/hnca/` (README there). Commit small cuts plus the script that cuts them.
+- **Resample:** `nusCompress.tcl -mode pipe -nocompress -in … -sample … -out … -mask …`. For uniform pipe-format data and a schedule, write the resampled FID (unsampled increments zeroed) and the mask. Also write the default schedule nmrDraw writes for `-resample` (every increment, `nuslist_us`). Parity: byte-identical to nmrDraw's `-resample` output on the HSQC (`nus.fid`, `mask.fid`, `nuslist_us`, kept in `~/spex-try/nus-ref/hsqc-resample/`).
+- **Schedules:** read `nuslist` in Bruker form (one row per sample, 0-based increments per indirect axis) and the forms NMRPipe reads (`getNUSInfo.tcl`). Varian NUS (`sampling.sch`) if `spex-conv` reads Varian; otherwise list it as a follow-up.
+- **Stand-ins:** small executables (a `spex-nus` binary in `spex-runner` or `spex-conv`) with `nusExpand.tcl` and `nusCompress.tcl`'s argument lists, for the NMRPipe scripts that call them (`P1-28` wires them in).
+- **Gate:** §4 gates of `AGENTS.md`, the parity tests above, and the WASM check if `spex-core` changes.
+
+### `P1-28`: reconstruction scripts in the runner and the script model (`spex-runner`, service, protocol)
+
+- **Runner:** add the reconstruction scripts (`ist2D.com`, `ist3D.com`, `smile2D.com`, `smile3D.com`, plus `hmsIST2D/3D.com`, `nesta2D/3D.com`, `maxent3D.com`, allowed only when their external program is found) to the scripts resolved under `$NMRBASE/com`. Use the `P1-20` per-job folder, with the §2 stand-ins linked in, `-noprogress` forced, and `nmrWish`/`nmrDraw` as tripwires. Trace every path with a tripwire first (IST, RIST, SMILE; 2D and 3D; Extrapolate on and off) and record the result in §2. `AGENTS.md` rule 1 is extended to name the new scripts, helpers and stand-ins. The scripts' temporary files (`ist_inv.ft1`, `ist_tmp*`, …) go in the job folder, and outputs follow invariant 4.
+- **Script model:** `proc_script.rs` models `-nusZF` with `-yNUSZF/-zNUSZF` and the method flags for `basicFT2/3.com` (§0.3), plus a separate `nmr_nus.com` (`NusScript`: method, mask, schedule, output, Extrapolate on/off, the axis flags) that `emit` writes and `parse` reads back. `emit` must match the scripts in §0.1 apart from comments. Reference scripts: make them with `ist3D.com/smile3D.com … -noexec` if those take it, otherwise save nmrDraw's own `nmr_nus.com` for each menu entry (as recorded in §0.1) as fixtures. `procParm.txt` gains `NUS_FLAG`, `NUS_RECON_VAL`, `nusScriptName` and `EXTRAP_VAL` with nmrDraw's indices.
+- **API:** the NUS script on the processing parameters, and job events for IST progress (iteration count from the log).
+- **Gate:** §4 gates. `SPEX_NMRPIPE=1` jobs: IST on a cut of the demo HNCA (a few planes, few iterations), and SMILE on the same. Both finish without reaching a tripwire, and the output opens. Each also matches a reference made by running NMRPipe's own script once by hand (needs the user's OK to run it under `nmrWish`; see §5).
+
+### `P1-29`: NUS mode in the processing panel (`spex-ui`)
+
+- Opening an expanded NUS FID with a mask and schedule beside it (or choosing them in Settings) switches the panel to NUS mode (§0.1):
+  - Edit/Execute FT and Edit/Execute NUS.
+  - Show Mask, Show NUS, and Show NUS XY/XZ/YZ from `nusproj/` (written natively after Execute NUS succeeds, as `P1-24` does for `ftproj/`).
+  - The NUS Reconstruction menu with Extrapolate; no LP section.
+  - Settings with NUS Mask, NUS Schedule, Strip Options and NUS Script.
+  - Disabled methods show "not installed".
+- The normal panel's NUS-Style Extrapolation menu turns on (§0.3), with `-yNUSZF/-zNUSZF`, and the output renames as nmrDraw does.
+- Conversion: the conversion workspace's NUS path writes the mask too (`P1-27`), and offers to open the panel in NUS mode.
+- **Gate:** e2e: the demo HNCA cut opens in NUS mode; Update writes `nmr_nus.com` equal to §0.1's for IST and SMILE; Show Mask shows the mask. With `SPEX_NMRPIPE=1`: Execute NUS (IST, few iterations) finishes, and Show NUS and Show NUS XY open the results.
+
+### `P1-30`: resampling mode (`spex-ui`, service)
+
+- §0.2: a "NUS Resampling" mode for uniform data. Resample (native, `P1-27`) with an editable schedule, the NUS Resampling section's four fields, and reconstruction as in NUS mode. Output `ist_us.ft2`.
+- **Gate:** e2e on the HSQC: resample with every second increment, then reconstruct with IST (`SPEX_NMRPIPE=1`). The output opens next to the full-data spectrum.
+
+## 4. Order
+
+`P1-27` first: `P1-28`'s stand-ins call it. Then `P1-28`, then `P1-29` and `P1-30` one after the other, since both edit the processing panel.
+
+## 5. Open questions and hand checks
+
+1. **Reference runs under `nmrWish`:** to prove the stand-ins (`addPipe.tcl` → `addNMR`, the native `nusCompress`), NMRPipe's own `ist3D.com`/`resampleNMR.com` must run once as NMRPipe ships them, which runs `nmrWish`. That is a hand run, like the nmrDraw probes, never from spex. It needs the user's OK.
+2. **Varian NUS** (`sampling.sch`): in scope only if `spex-conv` already reads Varian; otherwise a follow-up.
+3. **4D NUS** (`ist4D.com`, `hmsIST4D.com`, `nesta4D.com`): not covered by these tickets.

@@ -1,6 +1,6 @@
 # P1-PP: nmrDraw processing parity (auto-phase and native processing behaviour)
 
-Status: **done** (2026-12-18). Tickets `P1-19` to `P1-26` are implemented and merged; each ticket's Done entry says how it was checked. Still open: NUS (§5.5), `-xz/-xa` plane extraction (§5.7), and the `-sum -scale` factor of projections (`P1-24`). §0.1 records how the real nmrDraw behaved when it was run by hand; it overrides anything below that was read from the binary's strings.
+Status: **done** (2026-12-18). Tickets `P1-19` to `P1-26` are implemented and merged; each ticket's Done entry says how it was checked. Still open: NUS (§5.5, now [`P1_NUS.md`](P1_NUS.md)), `-xz/-xa` plane extraction (§5.7), and the `-sum -scale` factor of projections (`P1-24`). §0.1 records how the real nmrDraw behaved when it was run by hand; it overrides anything below that was read from the binary's strings.
 
 `P1_UI_REDESIGN.md` gave spex nmrDraw's layout and a `basicFT2/3.com` processing form. This spec closes the gaps that remain between spex and what the 64-bit nmrDraw actually does when you process data, starting with automatic phase correction of the direct dimension, which spex does not have.
 
@@ -214,7 +214,7 @@ Afterwards, extend `docs/MANUAL_TEST_PROCESSING.md` with: phase a FID row throug
 
    nmrDraw passes a flag only where a field differs from its own panel default, which depends on the X label (HN: `1 SOL`, `5 ord=4` = plain `POLY -auto`, region 3%–47%; otherwise `0 Auto`, `0 None`, 0%–100%). spex follows that, with one deliberate difference: `xSOL 3 NULL` means no solvent filter in spex, while nmrDraw passes nothing and so keeps basicFT's `SOL` on HN data. NUS extrapolation and Other Options are read and kept in the file but not run (notes say so).
 4. **`!) Shell Command`** — settled 2026-12-16: **left disabled**, with a tooltip saying why. It runs any shell line, which would let a user run `nmrDraw`/`nmrWish` or any 32-bit tool and so break invariant 1. Options: leave it disabled with an explanation, or offer it on desktop only, outside the runner's guarantees. The spec leaves it disabled until decided.
-5. **NUS** (`P1_UI_REDESIGN.md` question 1) is deferred (2026-12-18) until the basic processing features work; auto-phase with NUS (`istP0 = $xP0` path in `basicFT2.com`) waits on it.
+5. **NUS** (`P1_UI_REDESIGN.md` question 1): planned in [`P1_NUS.md`](P1_NUS.md) (2026-12-18). Before that it was deferred until the basic processing features worked; auto-phase with NUS (`istP0 = $xP0` path in `basicFT2.com`) waits on it.
 6. **Script name** — settled 2026-12-16: spex keeps **`nmrproc.com`** (nmrDraw's panel writes `nmr_ft.com`, but its Macro Edit opens `nmrproc.com`). Settings can rename it per dataset, as nmrDraw's does.
 7. **Plane extraction and `copyTau.com`** — settled 2026-12-18: the user approved adding the NMRPipe csh scripts that `basicFT2.com -xy/-xz/-xa` (`ext_xy.com` and kin) and the pseudo-3D script's `copyTau.com` need, on the same terms as P1-20's scripts (resolved only under `$NMRBASE/com`, helpers checked 64-bit, `nmrWish`/`nmrDraw` tripwires). `AGENTS.md` rule 1 is extended to match. Done 2026-12-18 (branch `claude/p1-ext-scripts-81dcc2`), with what tracing the scripts found:
 
