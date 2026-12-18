@@ -90,7 +90,7 @@ What `phaseNMR` does inside steps 4's metrics and baseline is not documented bey
   - Missing imaginaries come from `hilbert_imag` (with the existing `-zfht` choice), as `nmrPipe -fn HT` does in step 3.
   - WASM: `autophase(re, im|undefined, nRows, opts)` in `@spex/dsp-wasm`.
   - **Parity:** a script under `fixtures/golden/autophase/` (run once by hand with NMRPipe, outputs committed) runs `phaseNMR` on HT'd planes from the HSQC and HNCO fixtures and on synthetic 1D lines with known phase, for every metric, with and without `-ord`/`-bx1`. Tests require the Rust result within one `-xP0Step` of `phaseNMR`'s. `SPEX_NMRPIPE=1` reruns `phaseNMR` live. Where the two disagree, the binary wins and the difference is written into the module's doc comment.
-- **Gate:** §4 gates of `AGENTS.md` including the WASM check. Searching 401 steps over a 1024×128 region takes under 50 ms native (logged).
+- **Gate:** §4 gates of `AGENTS.md` including the WASM check. Searching 401 steps over a 1024×128 region takes under 50 ms native (logged). Result (2026-12-18): 24–33 ms with no baseline, 130–165 ms with the default `-ord 0` baseline; the user accepted this as is for now (fine for a button, not for per-frame use).
 
 ### `P1-20`: `-xP0 Auto` in the script model and runner (`spex-runner`, service, protocol)
 
@@ -201,5 +201,6 @@ Afterwards, extend `docs/MANUAL_TEST_PROCESSING.md` with: phase a FID row throug
 
    nmrDraw passes a flag only where a field differs from its own panel default, which depends on the X label (HN: `1 SOL`, `5 ord=4` = plain `POLY -auto`, region 3%–47%; otherwise `0 Auto`, `0 None`, 0%–100%). spex follows that, with one deliberate difference: `xSOL 3 NULL` means no solvent filter in spex, while nmrDraw passes nothing and so keeps basicFT's `SOL` on HN data. NUS extrapolation and Other Options are read and kept in the file but not run (notes say so).
 4. **`!) Shell Command`** — settled 2026-12-16: **left disabled**, with a tooltip saying why. It runs any shell line, which would let a user run `nmrDraw`/`nmrWish` or any 32-bit tool and so break invariant 1. Options: leave it disabled with an explanation, or offer it on desktop only, outside the runner's guarantees. The spec leaves it disabled until decided.
-5. **NUS** (`P1_UI_REDESIGN.md` question 1) is still open; auto-phase with NUS (`istP0 = $xP0` path in `basicFT2.com`) waits on it.
+5. **NUS** (`P1_UI_REDESIGN.md` question 1) is deferred (2026-12-18) until the basic processing features work; auto-phase with NUS (`istP0 = $xP0` path in `basicFT2.com`) waits on it.
 6. **Script name** — settled 2026-12-16: spex keeps **`nmrproc.com`** (nmrDraw's panel writes `nmr_ft.com`, but its Macro Edit opens `nmrproc.com`). Settings can rename it per dataset, as nmrDraw's does.
+7. **Plane extraction and `copyTau.com`** — settled 2026-12-18: the user approved adding the NMRPipe csh scripts that `basicFT2.com -xy/-xz/-xa` (`ext_xy.com` and kin) and the pseudo-3D script's `copyTau.com` need, on the same terms as P1-20's scripts (resolved only under `$NMRBASE/com`, helpers checked 64-bit, `nmrWish`/`nmrDraw` tripwires). `AGENTS.md` rule 1 is extended to match.
