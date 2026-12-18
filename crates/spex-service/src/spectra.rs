@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
+use spex_core::fdata::dim_indices;
 use spex_core::reader::{
     PlaneRequest as CorePlaneRequest, QuadComponent, Region2D, SpectrumReader,
     StripRequest as CoreStripRequest,
@@ -50,6 +51,22 @@ pub struct AxisMetadata {
     pub complex: bool,
     /// Frequency or time domain (`NDFTFLAG`).
     pub domain: AxisDomain,
+    /// The phase `PS` recorded in the header (`NDP0`/`NDP1`), in degrees;
+    /// absent when it is not finite. An `-xP0 Auto` script's output holds
+    /// the P0 `basicAutoPhase.com` found here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub phase: Option<HeaderPhase>,
+}
+
+/// `NDP0`/`NDP1` of one axis (degrees).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct HeaderPhase {
+    pub p0: f64,
+    pub p1: f64,
 }
 
 /// Cached data range from the header (`FDMIN`/`FDMAX`).
@@ -618,6 +635,13 @@ fn describe(id: String, path: &Path, handle: &Handle) -> Result<SpectrumMetadata
         .take(dims)
         .map(|axis| {
             let a = s.axis(axis)?;
+            let phase = dim_indices(a.dim_code)
+                .map(|idx| (h.get(idx.p0), h.get(idx.p1)))
+                .filter(|(p0, p1)| p0.is_finite() && p1.is_finite())
+                .map(|(p0, p1)| HeaderPhase {
+                    p0: f64::from(p0),
+                    p1: f64::from(p1),
+                });
             Ok(AxisMetadata {
                 label: a.label,
                 size: a.size as u32,
@@ -630,6 +654,7 @@ fn describe(id: String, path: &Path, handle: &Handle) -> Result<SpectrumMetadata
                 } else {
                     AxisDomain::Time
                 },
+                phase,
             })
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
@@ -690,6 +715,31 @@ mod tests {
         let plane = service.plane(&meta.id, &PlaneRequest::default()).unwrap();
         assert_eq!((plane.width, plane.height, plane.flags), (128, 64, 0));
         assert!(plane.noise_mad > 0.1 && plane.noise_mad < 1.0);
+    }
+
+    #[test]
+    fn metadata_reports_the_header_phase_of_each_axis() {
+        // A copy of the golden plane with X (F2) phased -98 0 and Y (F1) 90 180.
+        let dir = std::env::temp_dir().join(format!("spex-phase-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("phased.ft2");
+        let mut bytes = std::fs::read(golden("2d_real.ft2")).unwrap();
+        for (index, value) in [(109, -98.0f32), (110, 0.0), (245, 90.0), (246, 180.0)] {
+            bytes[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        std::fs::write(&file, &bytes).unwrap();
+        let meta = SpectrumService::new().open(&file).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(meta.axes[0].phase, Some(HeaderPhase { p0: -98.0, p1: 0.0 }));
+        assert_eq!(
+            meta.axes[1].phase,
+            Some(HeaderPhase {
+                p0: 90.0,
+                p1: 180.0
+            })
+        );
+        let json = serde_json::to_value(&meta.axes[0]).unwrap();
+        assert_eq!(json["phase"], serde_json::json!({ "p0": -98.0, "p1": 0.0 }));
     }
 
     #[test]

@@ -22,18 +22,36 @@
 // after showing the diff. Update also shows the diff when the file changed
 // on disk since the panel last read or wrote it.
 //
+// X P0 takes `Auto` (the ▷ preset `Auto 0.0`, as nmrDraw): the script then
+// runs `basicAutoPhase.com`, and an Auto-phase section (a spex addition;
+// nmrDraw passes these only through `-apArgs`) shows its options, defaulted
+// from the X label. After Execute Script the field shows the P0 found, read
+// from the output header (or, failing that, the job's `autoPhase` event),
+// while the script on disk keeps `Auto`, as nmrDraw does (P1-21).
+//
 // Cold state only: the form is React state changed by typing and by the
 // phasing row's settled phase (the store), never per frame.
 
-import type { ProcAxis, ProcLpMode, ProcParams, ProcSolvent, ProcWindow, SpectrumMetadata } from "@spex/protocol";
+import type {
+  ProcAutoPhase,
+  ProcAutoPhaseMode,
+  ProcAxis,
+  ProcLpMode,
+  ProcParams,
+  ProcSolvent,
+  ProcWindow,
+  SpectrumMetadata,
+} from "@spex/protocol";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { color, font, radius, space } from "../../shell/tokens";
 import { useSpexStore } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
 import { type DiffLine, diffLines } from "../conversion/line-diff";
+import { AUTOPHASE_DEFAULTS, AUTOPHASE_MODES, autoP0Text, autoPhaseRegion } from "./autophase";
 import {
   type AxisKey,
+  type AutoPhaseTextField,
   axisKeys,
   axisOf,
   BASELINES,
@@ -42,6 +60,7 @@ import {
   baseName,
   defaultParmPath,
   dimAxisKey,
+  formChanged,
   LP_MODES,
   mergeLoaded,
   mirrorMode,
@@ -49,6 +68,7 @@ import {
   phasePresets,
   REGION_PRESETS,
   scriptNameProblem,
+  setAutoPhase,
   setBaselineChoice,
   setRegion,
   shapeOf,
@@ -63,7 +83,6 @@ import {
   planeChoiceOf,
   planeChoices,
   phaseOf,
-  sameParams,
   samePath,
   samePhase,
   scriptFiles,
@@ -75,6 +94,7 @@ import {
   updateAxis,
   validate,
   WINDOW_PARAMS,
+  withXP0,
   WINDOWS,
   withPhase,
 } from "./proc-form";
@@ -129,6 +149,8 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
   /** The parameter file Update Script also writes, once one was read or saved. */
   const [parmPath, setParmPath] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** X P0 as the last run of an `-xP0 Auto` script found it (the field shows it; the script keeps Auto). */
+  const [autoFound, setAutoFound] = useState<string | null>(null);
   // The form belongs to the open data when it was loaded for it, or the data is
   // its script's input or output (Show FID / Show FT); otherwise it is hidden.
   const ownFiles = docState && paramsState ? scriptFiles(docState.path, paramsState) : null;
@@ -145,6 +167,11 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
     docRef.current = doc;
     paramsRef.current = params;
   }, [doc, params]);
+  // The phasing row's Auto reads the form's auto-phase options and script.
+  useEffect(() => {
+    tools.procForm.set({ params: () => paramsRef.current, script: () => docRef.current?.path ?? null });
+    return () => tools.procForm.set(null);
+  }, [tools]);
   const visibleMessage = showing || (!docState && !paramsState) ? message : null;
   const loadRef = useRef(0);
   const settleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -171,6 +198,7 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
       setBusy("load");
       setPending(null);
       setParmPath(null);
+      setAutoFound(null);
       try {
         let script = store.getState().nmrdraw.comPath;
         let defaults: ProcParams | null = null;
@@ -505,12 +533,57 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
     }
     setBusy("execute");
     setMessage(null);
-    const last = await tools.runJob(target.path, { scriptPath: target.path });
+    const seen: { p0: number | null } = { p0: null };
+    const last = await tools.runJob(
+      target.path,
+      { scriptPath: target.path },
+      {
+        onEvent: (ev) => {
+          if (ev.kind === "autoPhase") seen.p0 = ev.p0;
+        },
+      },
+    );
+    const eventP0 = seen.p0;
+    const ok = last?.kind === "finished" && last.exitCode === 0;
+    const p = paramsRef.current;
+    if (ok && p && p.x.p0 === "Auto" && (target.saved?.x.p0 === "Auto" || eventP0 !== null)) {
+      // As nmrDraw: the field shows the P0 found; the script keeps Auto.
+      const ft = scriptFiles(target.path, p).ft;
+      const header = await headerXP0(ft);
+      const found = header ?? eventP0;
+      if (found !== null) {
+        const text = autoP0Text(found);
+        const next = withXP0(p, text);
+        paramsRef.current = next;
+        setParams(next);
+        setAutoFound(text);
+        setBusy(null);
+        setMessage({
+          kind: "info",
+          text: `Script finished: auto-phase found X P0 ${text} (${header !== null ? `${ft} header` : "job log"}); ${baseName(target.path)} keeps Auto. Show FT opens the result.`,
+        });
+        return;
+      }
+    }
     setBusy(null);
-    if (last?.kind === "finished" && last.exitCode === 0) {
+    if (ok) {
       setMessage({ kind: "info", text: "Script finished: Show FT opens the result." });
     } else if (last) {
       setMessage({ kind: "error", text: "Script did not finish: see the Job log." });
+    }
+  };
+
+  /** X P0 in the header of `ft` (`PS` records it there), or null when it cannot be read. */
+  const headerXP0 = async (ft: string): Promise<number | null> => {
+    try {
+      const meta = await provider.openSpectrum(ft);
+      // Opened only to read the header: close it unless the view has it open.
+      if (!store.getState().spectra[meta.id]) {
+        await provider.closeSpectrum(meta.id).catch(() => undefined);
+      }
+      return meta.axes[0]?.phase?.p0 ?? null;
+    } catch {
+      return null;
     }
   };
 
@@ -518,7 +591,7 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
 
   const files = doc && params ? scriptFiles(doc.path, params) : null;
   const planes = planeChoices(meta);
-  const dirty = !!doc && !!params && (doc.disk === null || doc.handEdited || !sameParams(params, doc.saved));
+  const dirty = !!doc && !!params && (doc.disk === null || doc.handEdited || formChanged(params, doc.saved, autoFound));
   const problems = params ? validate(params) : [];
   const labels = meta?.axes.map((a) => a.label) ?? [];
 
@@ -684,6 +757,15 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
             />
           ))}
 
+          {params.x.p0 === "Auto" && (
+            <AutoPhaseSection
+              ap={params.autophase ?? null}
+              xLabel={labels[0]}
+              shape={shapeOf(params)}
+              onChange={(patch) => edit((p) => setAutoPhase(p, patch))}
+            />
+          )}
+
           {params.y && (
             <Section title="Linear Prediction" testId="spex-proc-lp">
               {axisKeys(params)
@@ -773,6 +855,140 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
         />
       )}
     </div>
+  );
+}
+
+// ---- auto-phase section ----
+
+interface AutoPhaseSectionProps {
+  ap: ProcAutoPhase | null;
+  xLabel: string | undefined;
+  shape: ReturnType<typeof shapeOf>;
+  onChange(patch: Partial<ProcAutoPhase>): void;
+}
+
+/** `basicAutoPhase.com`'s options for an X P0 of Auto; empty fields keep its defaults (shown as placeholders). */
+function AutoPhaseSection({ ap, xLabel, shape, onChange }: AutoPhaseSectionProps) {
+  const region = autoPhaseRegion(xLabel);
+  const oneD = shape === "1D";
+  const nd = shape === "3D" || shape === "4D";
+  const text = (field: AutoPhaseTextField, label: string, title: string, placeholder = "") => (
+    <label style={styles.mini} title={title}>
+      <span style={styles.miniLabel}>{label}</span>
+      <input
+        aria-label={`Auto-phase ${label}`}
+        style={styles.input}
+        placeholder={placeholder}
+        value={ap?.[field] ?? ""}
+        onChange={(e) => onChange({ [field]: e.target.value })}
+      />
+    </label>
+  );
+  return (
+    <Section title="Auto-phase (X P0)" testId="spex-proc-autophase" open>
+      <p style={styles.info}>
+        basicAutoPhase.com searches X P0 when the script runs; the phasing row&apos;s Auto uses these settings too. Empty fields
+        keep its defaults.
+      </p>
+      <div style={styles.triple}>
+        <label style={styles.mini} title="-apMode: the metric phaseNMR optimises">
+          <span style={styles.miniLabel}>Mode</span>
+          <select
+            aria-label="Auto-phase mode"
+            style={styles.input}
+            value={ap?.mode ?? "sumNeg"}
+            onChange={(e) => onChange({ mode: e.target.value as ProcAutoPhaseMode })}
+          >
+            {AUTOPHASE_MODES.map((m) => (
+              <option key={m.value} value={m.value} title={m.title}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label style={styles.mini} title="-apOrd: temporary baseline order at every trial phase; -1 for none">
+          <span style={styles.miniLabel}>Base ord</span>
+          <input
+            aria-label="Auto-phase baseline order"
+            type="number"
+            min={-1}
+            step={1}
+            style={styles.input}
+            value={ap?.ord ?? AUTOPHASE_DEFAULTS.ord}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (e.target.value.trim() !== "" && Number.isInteger(n)) onChange({ ord: n });
+            }}
+          />
+        </label>
+        {text("window", "Window", "-apWindow: automatic baseline window (points, or %, ppm, Hz)", AUTOPHASE_DEFAULTS.window)}
+      </div>
+      <div style={styles.triple}>
+        {text("x1", "X start", `-apx1: analysis region start (default ${region.x1} for this X label)`, region.x1)}
+        {text("xn", "X end", `-apxn: analysis region end (default ${region.xn})`, region.xn)}
+      </div>
+      {!oneD && (
+        <div style={styles.triple}>
+          {text("y1", "Y start", `-apy1: rows analysed, start (default ${region.y1})`, region.y1)}
+          {text("yn", "Y end", `-apyn: rows analysed, end (default ${region.yn})`, region.yn)}
+        </div>
+      )}
+      <div style={styles.triple}>
+        {text("p0First", "P0 first", "-apxP0First: first trial P0 (degrees)", AUTOPHASE_DEFAULTS.p0First)}
+        {text("p0Last", "P0 last", "-apxP0Last: last trial P0 (degrees)", AUTOPHASE_DEFAULTS.p0Last)}
+        {text("p0Step", "Step", "-apxP0Step: P0 step (degrees)", AUTOPHASE_DEFAULTS.p0Step)}
+      </div>
+      <div style={styles.triple}>
+        {text("bx1", "Base x1", "-apbx1: signal-free region whose mean is subtracted instead of the polynomial (both or none)")}
+        {text("bxn", "Base xn", "-apbxn: end of the signal-free region")}
+        {text("bdx", "BDX", "-apBDX: edge width for the balance mode", AUTOPHASE_DEFAULTS.bdx)}
+      </div>
+      <div style={styles.triple}>
+        {text("sx1", "Solv x1", "-apsx1: solvent band zeroed before the search (both or none)")}
+        {text("sxn", "Solv xn", "-apsxn: end of the solvent band")}
+      </div>
+      <div style={styles.triple}>
+        {text("xElb", "X ELB", "-apxELB: extra interim exponential broadening on X (Hz); the script only, not the row's Auto", "0")}
+        {text("xGlb", "X GLB", "-apxGLB: extra interim Gaussian broadening on X (Hz); the script only", "0")}
+        {!oneD && text("yElb", "Y ELB", "-apyELB: extra interim exponential broadening on Y (Hz); the script only", "0")}
+        {!oneD && text("yGlb", "Y GLB", "-apyGLB: extra interim Gaussian broadening on Y (Hz); the script only", "0")}
+      </div>
+      {nd && (
+        <div style={styles.triple}>
+          <label style={styles.mini} title={ap?.xz ? "-apyPlane: the Y plane of the XZ plane analysed" : "-apzPlane: the Z plane analysed (default 1)"}>
+            <span style={styles.miniLabel}>Plane</span>
+            <input
+              aria-label="Auto-phase plane"
+              style={styles.input}
+              placeholder="1"
+              value={intText(ap?.plane)}
+              onChange={(e) => onChange({ plane: optionalInt(e.target.value) })}
+            />
+          </label>
+          {shape === "4D" && (
+            <label style={styles.mini} title="-apaPlane: the A coordinate of the plane (default 1)">
+              <span style={styles.miniLabel}>A plane</span>
+              <input
+                aria-label="Auto-phase A plane"
+                style={styles.input}
+                placeholder="1"
+                value={intText(ap?.aPlane)}
+                onChange={(e) => onChange({ aPlane: optionalInt(e.target.value) })}
+              />
+            </label>
+          )}
+          {shape === "3D" && (
+            <Check
+              label="Auto-phase XZ"
+              text="XZ plane"
+              title="-apxz: phase on the XZ plane, with Z's phase and FT flags"
+              checked={!!ap?.xz}
+              onChange={(on) => onChange({ xz: on })}
+            />
+          )}
+        </div>
+      )}
+    </Section>
   );
 }
 

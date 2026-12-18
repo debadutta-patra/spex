@@ -18,6 +18,8 @@ export type HealthResponse = Schemas["HealthResponse"];
 
 /** Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
 export type AxisMetadata = Schemas["AxisMetadata"];
+/** `NDP0`/`NDP1` of an axis: the phase `PS` recorded (degrees). */
+export type HeaderPhase = Schemas["HeaderPhase"];
 
 /** An open spectrum; `axes` are physical X, Y, Z, A (`dims` entries). */
 export type SpectrumMetadata = Schemas["SpectrumMetadata"];
@@ -55,6 +57,9 @@ export type ProcWindow = Schemas["ProcWindow"];
 export type ProcSolvent = Schemas["ProcSolvent"];
 export type ProcLp = Schemas["ProcLp"];
 export type ProcLpMode = Schemas["ProcLpMode"];
+/** `basicAutoPhase.com` options of an X P0 of `Auto` (P1-20). */
+export type ProcAutoPhase = Schemas["ProcAutoPhase"];
+export type ProcAutoPhaseMode = Schemas["ProcAutoPhaseMode"];
 /** nmrDraw's `procParm.txt` (Settings ▸ Read/Save Parameters). */
 export type ProcParmReadRequest = Schemas["ProcParmReadRequest"];
 export type ProcParmLoaded = Schemas["ProcParmLoaded"];

@@ -3,7 +3,7 @@
 // job running with a streamed log, and a bridge to the open macro editor.
 
 import type { Dsp } from "@spex/dsp-wasm";
-import type { JobEvent, JobRequest, SpectrumDataProvider } from "@spex/protocol";
+import type { JobEvent, JobRequest, ProcParams, SpectrumDataProvider } from "@spex/protocol";
 
 import type { DockTab } from "../../state/layout";
 import type { PhaseAxis } from "../../state/nmrdraw";
@@ -21,6 +21,14 @@ export interface EditorBridge {
   /** Replaces the text; `saved` marks it as equal to the file. */
   setText(text: string, saved: boolean): void;
   dirty(): boolean;
+}
+
+/** The processing panel as other drawers see it (the phasing row's Auto). */
+export interface ProcFormBridge {
+  /** The form's parameters for the open data, or null when it shows none. */
+  params(): ProcParams | null;
+  /** The script the form writes, or null. */
+  script(): string | null;
 }
 
 export interface NmrDrawTools {
@@ -42,6 +50,8 @@ export interface NmrDrawTools {
   log: JobLog;
   /** The open macro editor, if any. */
   editor: Slot<EditorBridge>;
+  /** The processing panel, while it is mounted. */
+  procForm: Slot<ProcFormBridge>;
   /** The phasing row's handler for pivot drags on the plot. */
   pivotListener: Slot<(ppm: number, settled: boolean) => void>;
   /** Shows a short message in the status bar. */
@@ -51,6 +61,8 @@ export interface NmrDrawTools {
 export interface RunJobOptions {
   /** Switch the dock to the Job log tab (default true). */
   showLog?: boolean;
+  /** Sees every event of the job, after the log does (e.g. its `autoPhase` result). */
+  onEvent?: (ev: JobEvent) => void;
 }
 
 /** A mutable holder that drawers fill while mounted. */

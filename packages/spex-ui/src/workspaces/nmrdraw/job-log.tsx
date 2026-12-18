@@ -77,7 +77,7 @@ export class JobLog {
       return;
     }
     if (ev.kind === "autoPhase") {
-      return; // its log line is already shown; P1-21 puts the value in the panel
+      return; // its log line is already shown; the panel and the row take the value (RunJobOptions.onEvent)
     }
     this.append(`[${describeJobEvent(ev)}]`);
     if (ev.kind !== "started") {

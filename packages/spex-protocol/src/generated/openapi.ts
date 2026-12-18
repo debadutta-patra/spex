@@ -419,6 +419,12 @@ export interface components {
             complex: boolean;
             /** @description Frequency or time domain (`NDFTFLAG`). */
             domain: components["schemas"]["AxisDomain"];
+            /**
+             * @description The phase `PS` recorded in the header (`NDP0`/`NDP1`), in degrees;
+             *     absent when it is not finite. An `-xP0 Auto` script's output holds
+             *     the P0 `basicAutoPhase.com` found here.
+             */
+            phase?: components["schemas"]["HeaderPhase"];
         };
         /** @description `bruk2pipe` options. */
         BrukerOptions: {
@@ -578,6 +584,13 @@ export interface components {
             formats: string[];
             /** @description Typed rows, one cell per column. */
             rows: components["schemas"]["GdbCell"][][];
+        };
+        /** @description `NDP0`/`NDP1` of one axis (degrees). */
+        HeaderPhase: {
+            /** Format: double */
+            p0: number;
+            /** Format: double */
+            p1: number;
         };
         /** @description Liveness report, identical from both backends. */
         HealthResponse: {

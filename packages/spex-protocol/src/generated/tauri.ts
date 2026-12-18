@@ -118,7 +118,10 @@ export const tauriEvents = {
 export type AxisDomain = "freq" | "time";
 
 /**  Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
-export type AxisMetadata = {
+export type AxisMetadata = AxisMetadata_Serialize | AxisMetadata_Deserialize;
+
+/**  Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
+export type AxisMetadata_Deserialize = {
 	/**  Nucleus label, e.g. `HN`. */
 	label: string,
 	/**  Points along the axis (complex points when `complex`). */
@@ -133,6 +136,36 @@ export type AxisMetadata = {
 	complex: boolean,
 	/**  Frequency or time domain (`NDFTFLAG`). */
 	domain: AxisDomain,
+	/**
+	 *  The phase `PS` recorded in the header (`NDP0`/`NDP1`), in degrees;
+	 *  absent when it is not finite. An `-xP0 Auto` script's output holds
+	 *  the P0 `basicAutoPhase.com` found here.
+	 */
+	phase?: HeaderPhase | null,
+};
+
+/**  Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
+export type AxisMetadata_Serialize = {
+	/**  Nucleus label, e.g. `HN`. */
+	label: string,
+	/**  Points along the axis (complex points when `complex`). */
+	size: number,
+	/**  Sweep width (Hz). */
+	swHz: number | null,
+	/**  Frequency of the last point (Hz). */
+	origHz: number | null,
+	/**  Observe frequency (MHz). */
+	obsMhz: number | null,
+	/**  True when the axis stores real and imaginary parts. */
+	complex: boolean,
+	/**  Frequency or time domain (`NDFTFLAG`). */
+	domain: AxisDomain,
+	/**
+	 *  The phase `PS` recorded in the header (`NDP0`/`NDP1`), in degrees;
+	 *  absent when it is not finite. An `-xP0 Auto` script's output holds
+	 *  the P0 `basicAutoPhase.com` found here.
+	 */
+	phase?: HeaderPhase,
 };
 
 /**  `bruk2pipe` options. */
@@ -349,6 +382,12 @@ export type GdbTableDoc_Serialize = {
 	formats: string[],
 	/**  Typed rows, one cell per column. */
 	rows: GdbCell[][],
+};
+
+/**  `NDP0`/`NDP1` of one axis (degrees). */
+export type HeaderPhase = {
+	p0: number | null,
+	p1: number | null,
 };
 
 /**  Liveness report, identical from both backends. */
@@ -1173,7 +1212,7 @@ export type SpectrumMetadata_Deserialize = {
 	/**  Number of dimensions. */
 	dims: number,
 	/**  Physical axes in storage order: X, Y, Z, A (`dims` entries). */
-	axes: AxisMetadata[],
+	axes: AxisMetadata_Deserialize[],
 	/**
 	 *  File name template (e.g. `test%03d.ft3`) of a multi-file set; null
 	 *  for single files.
@@ -1197,7 +1236,7 @@ export type SpectrumMetadata_Serialize = {
 	/**  Number of dimensions. */
 	dims: number,
 	/**  Physical axes in storage order: X, Y, Z, A (`dims` entries). */
-	axes: AxisMetadata[],
+	axes: AxisMetadata_Serialize[],
 	/**
 	 *  File name template (e.g. `test%03d.ft3`) of a multi-file set; null
 	 *  for single files.

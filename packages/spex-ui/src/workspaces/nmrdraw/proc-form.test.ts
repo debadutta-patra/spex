@@ -39,7 +39,11 @@ import {
   updateApod,
   updateAxis,
   validate,
+  formChanged,
+  setAutoPhase,
+  validateAutoPhase,
   withPhase,
+  withXP0,
 } from "./proc-form";
 
 /** spex-runner `AxisProc::indirect`. */
@@ -353,5 +357,43 @@ describe("paths and data", () => {
     expect(isNotFound(Object.assign(new Error("HTTP 404"), { status: 404 }))).toBe(true);
     expect(isNotFound("No such file or directory (os error 2)")).toBe(true);
     expect(isNotFound(new Error("HTTP 500 from /api"))).toBe(false);
+  });
+});
+
+describe("auto-phase options (P1-21)", () => {
+  const auto = (): ProcParams => withXP0(defaults2d(), "Auto");
+
+  it("sets options, and an emptied field goes back to the default", () => {
+    const p = setAutoPhase(auto(), { mode: "rms", x1: "10%" });
+    expect(p.autophase).toEqual({ ord: 0, xz: false, mode: "rms", x1: "10%" });
+    expect(setAutoPhase(p, { x1: " " }).autophase?.x1).toBeNull();
+  });
+
+  it("validates as AutoPhaseArgs::validate does, only while X P0 is Auto", () => {
+    expect(validate(setAutoPhase(auto(), { x1: "10%", p0Step: "2" }))).toEqual([]);
+    const bad = setAutoPhase(auto(), { x1: "ten", p0Step: "2%", bx1: "1" });
+    expect(validate(bad)).toEqual([
+      'Auto-phase x1: "ten" is not a number with an optional %, ppm, Hz or pts',
+      'Auto-phase p0Step: "2%" is not a number',
+      "Auto-phase: give both baseline bx1 and bxn, or neither",
+    ]);
+    expect(validate(withXP0(bad, "0.0"))).toEqual([]);
+    expect(validateAutoPhase({ ord: -2, xz: true, plane: 2 }, "2D")).toEqual([
+      "Auto-phase baseline order: -2 (use -1 for no baseline, or an order of 0 or more)",
+      "Auto-phase plane applies to 3D and 4D scripts only",
+      "Auto-phase XZ applies to 3D scripts only",
+    ]);
+    expect(validateAutoPhase({ ord: 0, xz: false, y1: "10%" }, "1D")).toEqual([
+      "Auto-phase: the Y options apply to 2D and up, not 1D",
+    ]);
+  });
+
+  it("does not count the P0 a run found as a change to the script", () => {
+    const saved = auto();
+    const shown = withXP0(saved, "-98.0");
+    expect(formChanged(shown, saved, "-98.0")).toBe(false);
+    expect(formChanged(shown, saved, null)).toBe(true);
+    expect(formChanged(withXP0(saved, "-90.0"), saved, "-98.0")).toBe(true);
+    expect(formChanged({ ...shown, output: "x.ft2" }, saved, "-98.0")).toBe(true);
   });
 });

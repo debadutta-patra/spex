@@ -242,7 +242,7 @@ impl JobService {
             .map(|o| output_target(&cwd, &o.path))
             .collect();
         outputs.dedup();
-        if outputs.is_empty() {
+        if outputs.is_empty() && !spex_runner::runner::is_autophase_only(&script) {
             return Err(ServiceError::BadRequest("script has no -out target".into()));
         }
         Ok(PreparedJob {
@@ -660,9 +660,25 @@ mod tests {
         ));
         let no_out = service.jobs().prepare(ResolvedJob::Text {
             text: "echo hi\n".into(),
-            cwd: data,
+            cwd: data.clone(),
         });
         assert!(matches!(no_out, Err(ServiceError::BadRequest(_))));
+        // "Auto (NMRPipe)": only the auto-phase block, which writes no file.
+        let auto_only = service
+            .jobs()
+            .prepare(ResolvedJob::Text {
+                text: "set xP0 = (`basicAutoPhase.com -in test.fid -apOrd 0`)\n\
+                       nmrPrintf \"Auto-Phase xP0: %.1f\\n\" $xP0\n"
+                    .into(),
+                cwd: data.clone(),
+            })
+            .unwrap();
+        assert!(auto_only.outputs.is_empty());
+        let auto_and_more = service.jobs().prepare(ResolvedJob::Text {
+            text: "set xP0 = (`basicAutoPhase.com -in test.fid`)\nnmrPipe -in test.fid\n".into(),
+            cwd: data,
+        });
+        assert!(matches!(auto_and_more, Err(ServiceError::BadRequest(_))));
     }
 
     #[test]

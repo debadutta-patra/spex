@@ -127,6 +127,15 @@ describe("TauriDataProvider", () => {
     await expect(provider.openSpectrum("x")).rejects.toThrow(/not finite/);
   });
 
+  it("passes the header phase through, and rejects a null one", async () => {
+    const phased = { ...META, axes: [{ ...META.axes[0]!, phase: { p0: -98, p1: 0 } }, ...META.axes.slice(1)] };
+    const ok = new TauriDataProvider({ commands: fakeCommands({ spexOpenSpectrum: () => phased }).commands });
+    await expect(ok.openSpectrum("x")).resolves.toEqual(phased);
+    const bad = { ...META, axes: [{ ...META.axes[0]!, phase: { p0: null, p1: 0 } }] };
+    const provider = new TauriDataProvider({ commands: fakeCommands({ spexOpenSpectrum: () => bad }).commands });
+    await expect(provider.openSpectrum("x")).rejects.toThrow(/P0 is not finite/);
+  });
+
   it("turns rejected invokes into errors", async () => {
     const { commands } = fakeCommands({
       spexGetSpectrum: () => {

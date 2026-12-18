@@ -288,7 +288,10 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         jobLog.start(title);
         let handle: JobHandle | null = null;
         try {
-          handle = await provider.runJob(req, (ev) => jobLog.event(title, ev));
+          handle = await provider.runJob(req, (ev) => {
+            jobLog.event(title, ev);
+            options?.onEvent?.(ev);
+          });
           jobRef.current = handle;
           return await handle.done;
         } catch (e) {
@@ -302,6 +305,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       },
       log: jobLog,
       editor: new Slot(),
+      procForm: new Slot(),
       pivotListener: new Slot(),
       flash,
       openDockTab: openTool,
