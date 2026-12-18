@@ -29,6 +29,21 @@ use crate::env::{ALLOWED_TOOLS, FORBIDDEN_TOOLS, SCRIPT_HELPERS, Toolchain};
 use crate::executor::{CancelHandle, CommandSpec, LOG_CHANNEL_CAPACITY, LogLine, RunningProcess};
 use crate::script_ast::ComScript;
 
+/// A script that only runs `basicAutoPhase.com`, `set`s its result and
+/// prints it with `nmrPrintf`
+/// (the phasing row's "Auto (NMRPipe)", P1-21): it writes no file except
+/// `basicAutoPhase.com`'s temporary ones in the job directory, so it may
+/// run without an `-out` target. Its result is the printed P0.
+pub fn is_autophase_only(script: &ComScript) -> bool {
+    let stages = script.all_stages();
+    stages
+        .iter()
+        .any(|s| s.program_name() == "basicAutoPhase.com")
+        && stages
+            .iter()
+            .all(|s| matches!(s.program_name(), "basicAutoPhase.com" | "nmrPrintf" | "set"))
+}
+
 /// csh snippet: load the NMRPipe environment, then run the script in a
 /// fresh `csh -f` that inherits it. Paths travel in environment variables,
 /// so no path is ever spliced into shell text.
@@ -223,7 +238,7 @@ impl ComRunner {
             return Err(RunnerError::ForbiddenTool(name.clone()));
         }
         let outputs = script.outputs();
-        if outputs.is_empty() {
+        if outputs.is_empty() && !is_autophase_only(script) {
             return Err(RunnerError::Script("script has no -out target".into()));
         }
 
@@ -312,6 +327,7 @@ impl ComRunner {
             staged
                 .first()
                 .and_then(|s| s.staging.file_name())
+                .or_else(|| job_dir.as_ref().and_then(|d| d.root.file_name()))
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default()
         ));
@@ -407,5 +423,26 @@ impl ScriptJob {
             let _ = self.events.send(ev.clone());
         }
         Ok(events)
+    }
+}
+
+#[cfg(test)]
+mod autophase_only_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_auto_phase_block_may_go_without_an_out_target() {
+        let block = "set xP0 = (`basicAutoPhase.com -in test.fid -apOrd 0`)\n\
+                     nmrPrintf \"Auto-Phase xP0: %.1f\\n\" $xP0\n";
+        assert!(is_autophase_only(&ComScript::parse(block)));
+        for other in [
+            "nmrPrintf \"hello\\n\"\n",
+            "set x = 1\n",
+            &format!("{block}nmrPipe -in test.fid -fn FT\n"),
+            &format!("{block}set y = (`basicFT2.com -in test.fid`)\n"),
+            &format!("{block}set y = (`cat test.fid`)\n"),
+        ] {
+            assert!(!is_autophase_only(&ComScript::parse(other)), "{other}");
+        }
     }
 }

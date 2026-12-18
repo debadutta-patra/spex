@@ -6,6 +6,7 @@
 
 import type {
   AxisMetadata,
+  ProcAutoPhase,
   ProcAxis,
   ProcLpMode,
   ProcParams,
@@ -302,6 +303,8 @@ export function validate(p: ProcParams): string[] {
     ];
     if (!(key === "x" && a.p0 === "Auto")) {
       nums.push(["P0", a.p0]);
+    } else if (p.autophase) {
+      out.push(...validateAutoPhase(p.autophase, shapeOf(p)));
     }
     if (a.apod.c != null) {
       nums.push(["first point", a.apod.c]);
@@ -353,6 +356,90 @@ export function validate(p: ProcParams): string[] {
     out.push("Exchange Y with Z or with A, not both");
   }
   return out;
+}
+
+// ---- Auto-phase (X P0 Auto, P1-20/P1-21) ----
+
+/** The auto-phase options' text fields, with what each one is (`ProcAutoPhase`). */
+export const AUTOPHASE_TEXT_FIELDS = [
+  "x1",
+  "xn",
+  "y1",
+  "yn",
+  "p0First",
+  "p0Last",
+  "p0Step",
+  "window",
+  "bx1",
+  "bxn",
+  "sx1",
+  "sxn",
+  "bdx",
+  "xElb",
+  "xGlb",
+  "yElb",
+  "yGlb",
+] as const;
+export type AutoPhaseTextField = (typeof AUTOPHASE_TEXT_FIELDS)[number];
+
+/** Fields that take a number; the others take a coordinate (`%`, `ppm`, `Hz`, `pts`). */
+const AUTOPHASE_NUMBERS: ReadonlySet<AutoPhaseTextField> = new Set(["p0First", "p0Last", "p0Step", "xElb", "xGlb", "yElb", "yGlb"]);
+
+/** `p`'s auto-phase options with `patch` applied; an empty text field goes back to the default (null). */
+export function setAutoPhase(p: ProcParams, patch: Partial<ProcAutoPhase>): ProcParams {
+  const next: ProcAutoPhase = { ord: 0, xz: false, ...p.autophase, ...patch };
+  for (const k of AUTOPHASE_TEXT_FIELDS) {
+    const v = next[k];
+    if (typeof v === "string" && v.trim() === "") {
+      next[k] = null;
+    }
+  }
+  return { ...p, autophase: next };
+}
+
+/** Problems `AutoPhaseArgs::validate` would report. */
+export function validateAutoPhase(ap: ProcAutoPhase, shape: ScriptShape): string[] {
+  const out: string[] = [];
+  if (!Number.isInteger(ap.ord) || ap.ord < -1) {
+    out.push(`Auto-phase baseline order: ${ap.ord} (use -1 for no baseline, or an order of 0 or more)`);
+  }
+  for (const k of AUTOPHASE_TEXT_FIELDS) {
+    const v = ap[k];
+    if (v == null) continue;
+    if (AUTOPHASE_NUMBERS.has(k) ? !isNum(v) : !isCoord(v)) {
+      out.push(
+        `Auto-phase ${k}: "${v}" is not ${AUTOPHASE_NUMBERS.has(k) ? "a number" : "a number with an optional %, ppm, Hz or pts"}`,
+      );
+    }
+  }
+  if ((ap.bx1 == null) !== (ap.bxn == null)) out.push("Auto-phase: give both baseline bx1 and bxn, or neither");
+  if ((ap.sx1 == null) !== (ap.sxn == null)) out.push("Auto-phase: give both solvent sx1 and sxn, or neither");
+  const nd = shape === "3D" || shape === "4D";
+  if (!nd && ap.plane != null) out.push("Auto-phase plane applies to 3D and 4D scripts only");
+  if (ap.xz && shape !== "3D") out.push("Auto-phase XZ applies to 3D scripts only");
+  if (ap.aPlane != null && shape !== "4D") out.push("Auto-phase A plane applies to 4D scripts only");
+  if (ap.plane === 0 || ap.aPlane === 0) out.push("Auto-phase planes count from 1");
+  if (shape === "1D" && [ap.y1, ap.yn, ap.yElb, ap.yGlb].some((v) => v != null)) {
+    out.push("Auto-phase: the Y options apply to 2D and up, not 1D");
+  }
+  return out;
+}
+
+/** `p` with X P0 replaced (`Auto` by the value a run found, or back). */
+export function withXP0(p: ProcParams, p0: string): ProcParams {
+  return p.x.p0 === p0 ? p : { ...p, x: { ...p.x, p0 } };
+}
+
+/**
+ * Whether the form differs from the script on disk. After a run of an
+ * `-xP0 Auto` script, X P0 shows the value found (`autoFound`) while the
+ * script keeps `Auto`, as in nmrDraw; that alone is not a change.
+ */
+export function formChanged(params: ProcParams, saved: ProcParams | null, autoFound: string | null): boolean {
+  if (autoFound !== null && params.x.p0 === autoFound && saved?.x.p0 === "Auto") {
+    return !sameParams(withXP0(params, "Auto"), saved);
+  }
+  return !sameParams(params, saved);
 }
 
 /** Equal parameters, ignoring key order and absent-vs-null optional fields. */

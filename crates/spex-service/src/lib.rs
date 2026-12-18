@@ -39,8 +39,8 @@ pub use processing::{
     ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
 };
 pub use spectra::{
-    AxisDomain, AxisMetadata, DataRange, PlaneComponent, PlaneData, PlaneRegion, PlaneRequest,
-    Slice1DRequest, SpectrumMetadata, SpectrumService, StripRequest,
+    AxisDomain, AxisMetadata, DataRange, HeaderPhase, PlaneComponent, PlaneData, PlaneRegion,
+    PlaneRequest, Slice1DRequest, SpectrumMetadata, SpectrumService, StripRequest,
 };
 
 /// Capacity of the event broadcast channel. A client that falls further

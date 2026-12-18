@@ -13,15 +13,28 @@
 // The row mounts the first time it opens and stays mounted while collapsed,
 // so a collapsed row keeps its phase (On/Off decides whether the slice shows
 // it).
+//
+// Auto (P1-21, a spex addition: nmrDraw's row has none) runs @spex/dsp-wasm
+// `autophase` (the `phaseNMR` port) on the rows of the Y analysis region of
+// the plane on screen, or on the X slice when there is no plane, with the
+// processing panel's auto-phase settings (else `basicAutoPhase.com`'s
+// defaults) and the row's P1, then sets P0 once as if dragged there. "Auto
+// (NMRPipe)" runs the panel script's auto-phase block through the runner,
+// the value the script will get at execute time. Both act on X P0 of
+// frequency-domain data only. The press and the result are the only store
+// and React writes; the metric curve is drawn on a canvas imperatively.
 
 import { pointToPpm, ppmToPoint } from "@spex/canvas";
 import type { PatchPsResponse } from "@spex/protocol";
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { color, font, radius, size, space } from "../../shell/tokens";
 import type { PhaseAxis, PhaseSettings } from "../../state/nmrdraw";
 import { useSpexStore } from "../../state/react";
-import { lineDiff } from "./com-script";
+import { activeSpectrum } from "../../state/store";
+import { autoP0Text, autoPhaseBlock, nativeAutoPhase, zeroBand } from "./autophase";
+import { dirname, lineDiff } from "./com-script";
+import { withXP0 } from "./proc-form";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 
 export interface PhasingRowProps {
@@ -38,6 +51,15 @@ export const P1_RANGE = 360;
 /** Fine slider ranges (degrees), added to the coarse value. */
 export const P0_FINE_RANGE = 10;
 export const P1_FINE_RANGE = 20;
+
+/** What the last Auto found, shown in the popover beside the button. */
+export interface AutoOutcome {
+  source: "native" | "nmrpipe";
+  /** `PS -p0` found (absolute for NMRPipe: the script's value). */
+  p0: number;
+  /** One line on what was searched. */
+  detail: string;
+}
 
 /** The row; renders nothing until it is first opened. */
 export function PhasingRow({ tools, open, onClose }: PhasingRowProps) {
@@ -71,6 +93,31 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
   const [diff, setDiff] = useState<PatchPsResponse["diff"] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Auto: X P0 of frequency-domain data (the direct dimension on the plot's X).
+  const autoData = useSpexStore((s) => {
+    const meta = activeSpectrum(s);
+    return s.plane.xAxis === 0 && meta?.axes[0]?.domain === "freq";
+  });
+  const autoRef = useRef<HTMLButtonElement>(null);
+  const autoPipeRef = useRef<HTMLButtonElement>(null);
+  const autoDataRef = useRef(autoData);
+  const syncAutoRef = useRef<() => void>(() => undefined);
+  const curveRef = useRef<HTMLCanvasElement>(null);
+  /** The last native search's metric curve, drawn by an effect, never rendered. */
+  const curveData = useRef<{ p0: number[]; score: number[]; best: number } | null>(null);
+  const [outcome, setOutcome] = useState<AutoOutcome | null>(null);
+
+  useEffect(() => {
+    autoDataRef.current = autoData;
+    syncAutoRef.current();
+  }, [autoData]);
+
+  useLayoutEffect(() => {
+    const canvas = curveRef.current;
+    if (canvas && outcome?.source === "native") {
+      drawCurve(canvas, curveData.current);
+    }
+  }, [outcome]);
 
   useEffect(() => {
     const els = {
@@ -84,6 +131,8 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
       pivot: pivotRef.current!,
       onOff: onOffRef.current!,
       zfht: zfhtRef.current!,
+      auto: autoRef.current!,
+      autoPipe: autoPipeRef.current!,
     };
     let disposed = false;
     /** Phasing On: the slice shows the phase. Off: the raw slice. */
@@ -164,7 +213,136 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
       }
     });
 
+    /** Auto is for X P0 of frequency-domain data: the H-axis must be X. */
+    const syncAuto = () => {
+      const off = !autoDataRef.current || els.axis.value !== "0" || els.auto.dataset.busy === "true";
+      els.auto.disabled = off;
+      els.autoPipe.disabled = off;
+    };
+    syncAutoRef.current = syncAuto;
+    syncAuto();
+
+    /** Sets `PS -p0 ps0` (with the row's P1 and pivot) once, as a drag there would, and commits it. */
+    const setPsP0 = (ps0: number, p1: number) => {
+      const overlay = tools.controller()?.slices;
+      if (!overlay) {
+        return;
+      }
+      write(overlay.phaseFromPs(ps0, p1, read()));
+      const next = read();
+      show(next);
+      readout(next);
+      commit();
+    };
+
+    /** Runs `task` with both Auto buttons disabled (DOM only: no render). */
+    const busyAuto = async (task: () => Promise<void>) => {
+      els.auto.dataset.busy = "true";
+      syncAuto();
+      try {
+        await task();
+      } catch (e) {
+        setError(errorText(e));
+      } finally {
+        delete els.auto.dataset.busy;
+        syncAuto();
+      }
+    };
+
+    const onAuto = () =>
+      busyAuto(async () => {
+        const c = tools.controller();
+        const dsp = await tools.loadDsp();
+        const s = store.getState();
+        const meta = activeSpectrum(s);
+        const xCal = meta?.axes[s.plane.xAxis];
+        const ps = c?.slices.ps(read());
+        if (!c || !dsp || !meta || !xCal || !ps || disposed) {
+          throw new Error(dsp ? "No X slice to phase" : "Auto needs @spex/dsp-wasm");
+        }
+        const form = tools.procForm.get()?.params();
+        // The plane on screen: the rows of the Y analysis region (basicAutoPhase.com step 1).
+        const frame = c.planeFrame;
+        const slice = c.slices.getSlice(0);
+        const plane = frame && frame.height > 1 && frame.width === xCal.size ? frame : null;
+        const yCal = plane ? (meta.axes[s.plane.yAxis] ?? null) : null;
+        const { opts, solvent, ignored } = nativeAutoPhase(form?.autophase, xCal, yCal && { ...yCal, size: plane!.height }, ps.p1);
+        let re: Float32Array;
+        let im: Float32Array | undefined;
+        let rows: number;
+        if (plane) {
+          re = plane.data;
+          rows = plane.height;
+        } else if (slice) {
+          re = slice.re;
+          im = slice.im ?? undefined;
+          rows = 1;
+        } else {
+          throw new Error("No X slice to phase");
+        }
+        const width = re.length / rows;
+        if (solvent) {
+          re = zeroBand(re, width, solvent);
+          im = im && zeroBand(im, width, solvent);
+        }
+        const res = dsp.autophase(re, im, rows, opts);
+        if (disposed) {
+          return;
+        }
+        setPsP0(res.p0, res.p1);
+        // The curve's best trial is the P0 before any 180° adjustment.
+        curveData.current = { p0: res.curveP0, score: res.curveScore, best: res.adjusted180 ? res.p0 - 180 : res.p0 };
+        const [x1, xn, y1, yn] = res.region;
+        const where = plane ? `points ${x1}–${xn}, rows ${y1}–${yn}` : `points ${x1}–${xn} of the slice`;
+        setOutcome({
+          source: "native",
+          p0: res.p0,
+          detail: `${opts.metric ?? "sumNeg"}, ${where}${res.adjusted180 ? ", +180°" : ""}${
+            ignored.length ? `; ${ignored.join(", ")} apply to the script only` : ""
+          }`,
+        });
+      });
+
+    const onAutoPipe = () =>
+      busyAuto(async () => {
+        const bridge = tools.procForm.get();
+        const params = bridge?.params();
+        const script = bridge?.script();
+        if (!params || !script) {
+          throw new Error("Auto (NMRPipe) runs the processing panel's script: open its FID or read the script first");
+        }
+        const text = autoPhaseBlock(await provider.emitProcScript(withXP0(params, "Auto")));
+        const seen: { p0: number | null } = { p0: null };
+        const last = await tools.runJob(
+          "Auto (NMRPipe)",
+          { text, cwd: dirname(script) },
+          {
+            onEvent: (ev) => {
+              if (ev.kind === "autoPhase") seen.p0 = ev.p0;
+            },
+          },
+        );
+        if (disposed || !last) {
+          return;
+        }
+        if (seen.p0 === null) {
+          throw new Error("Auto (NMRPipe) printed no P0: see the Job log");
+        }
+        const s = store.getState();
+        const header = activeSpectrum(s)?.axes[s.plane.xAxis]?.phase?.p0 ?? 0;
+        const ps = tools.controller()?.slices.ps(read());
+        // The row is relative to the data: the script's P0 less the phase already applied.
+        setPsP0(seen.p0 - header, ps?.p1 ?? 0);
+        curveData.current = null;
+        setOutcome({
+          source: "nmrpipe",
+          p0: seen.p0,
+          detail: `basicAutoPhase.com on ${params.input}${header ? `; the data already has P0 ${autoP0Text(header)}` : ""}`,
+        });
+      });
+
     const onAxis = () => {
+      syncAuto();
       const axis = (Number(els.axis.value) === 1 ? 1 : 0) as PhaseAxis;
       void tools.ensureSlice(axis).then(() => {
         if (!disposed) {
@@ -219,6 +397,8 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
     els.zfht.addEventListener("change", commit);
     els.axis.addEventListener("change", onAxis);
     els.onOff.addEventListener("click", onToggle);
+    els.auto.addEventListener("click", onAuto);
+    els.autoPipe.addEventListener("click", onAutoPipe);
 
     tools.pivotListener.set((ppm, settled) => {
       const c = cal(read().axis);
@@ -254,9 +434,12 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
       els.zfht.removeEventListener("change", commit);
       els.axis.removeEventListener("change", onAxis);
       els.onOff.removeEventListener("click", onToggle);
+      els.auto.removeEventListener("click", onAuto);
+      els.autoPipe.removeEventListener("click", onAutoPipe);
+      syncAutoRef.current = () => undefined;
       tools.controller()?.slices.setPhase(null);
     };
-  }, [store, tools]);
+  }, [store, tools, provider]);
 
   const apply = async () => {
     const path = store.getState().nmrdraw.comPath;
@@ -382,6 +565,47 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
           <input ref={zfhtRef} type="checkbox" aria-label="zfht" />
           -zfht
         </label>
+        <span style={styles.autoGroup}>
+          <button
+            ref={autoRef}
+            type="button"
+            aria-label="Auto"
+            title="Auto: find X P0 here (phaseNMR's search on the plane's Y analysis region, with the processing panel's auto-phase settings)"
+          >
+            Auto
+          </button>
+          <button
+            ref={autoPipeRef}
+            type="button"
+            aria-label="Auto (NMRPipe)"
+            title="Auto (NMRPipe): run the panel script's basicAutoPhase.com on its input; the P0 the script will get"
+          >
+            Auto (NMRPipe)
+          </button>
+          {outcome && (
+            <span
+              role="dialog"
+              aria-label="Auto-phase result"
+              data-testid="spex-autophase-result"
+              data-source={outcome.source}
+              data-p0={outcome.p0}
+              style={styles.popover}
+            >
+              <span style={styles.popoverHead}>
+                <strong>
+                  {outcome.source === "native" ? "Auto" : "Auto (NMRPipe)"}: P0 {autoP0Text(outcome.p0)}
+                </strong>
+                <button type="button" aria-label="Close auto-phase result" onClick={() => setOutcome(null)} style={styles.popoverClose}>
+                  ×
+                </button>
+              </span>
+              <span style={styles.popoverDetail}>{outcome.detail}</span>
+              {outcome.source === "native" && (
+                <canvas ref={curveRef} width={240} height={80} aria-label="Metric by trial P0" data-testid="spex-autophase-curve" style={styles.curve} />
+              )}
+            </span>
+          )}
+        </span>
         <code ref={psRef} data-testid="spex-ps-text" style={styles.ps} />
         <button type="button" onClick={() => void apply()} disabled={busy} title={comPath ?? ""}>
           Apply to {comPath ?? ".com"}
@@ -409,6 +633,52 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
       )}
     </section>
   );
+}
+
+/** Draws the metric by trial P0 (higher is better), with the chosen P0 marked. */
+function drawCurve(canvas: HTMLCanvasElement, data: { p0: number[]; score: number[]; best: number } | null): void {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    return;
+  }
+  const { width: w, height: h } = canvas;
+  ctx.clearRect(0, 0, w, h);
+  if (!data || data.p0.length < 2) {
+    return;
+  }
+  const x0 = data.p0[0]!;
+  const x1 = data.p0[data.p0.length - 1]!;
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of data.score) {
+    if (Number.isFinite(v)) {
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
+  }
+  if (!(hi > lo)) {
+    hi = lo + 1;
+  }
+  const px = (p: number) => ((p - x0) / (x1 - x0 || 1)) * (w - 4) + 2;
+  const py = (v: number) => h - 2 - ((v - lo) / (hi - lo)) * (h - 4);
+  ctx.strokeStyle = color.accent;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  data.p0.forEach((p, i) => {
+    const v = data.score[i]!;
+    if (i === 0) ctx.moveTo(px(p), py(v));
+    else ctx.lineTo(px(p), py(v));
+  });
+  ctx.stroke();
+  // The best trial, moved by whole turns into the searched range.
+  let best = data.best;
+  while (best > x1 && best - 360 >= x0) best -= 360;
+  while (best < x0 && best + 360 <= x1) best += 360;
+  ctx.strokeStyle = color.warning;
+  ctx.beginPath();
+  ctx.moveTo(px(best), 0);
+  ctx.lineTo(px(best), h);
+  ctx.stroke();
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -463,6 +733,27 @@ const styles = {
     minWidth: "11rem",
   },
   close: { marginLeft: "auto" },
+  autoGroup: { position: "relative", display: "flex", alignItems: "center", gap: space.sm },
+  popover: {
+    position: "absolute",
+    top: "100%",
+    left: 0,
+    zIndex: 20,
+    marginTop: space.xs,
+    display: "flex",
+    flexDirection: "column",
+    gap: space.xs,
+    padding: space.sm,
+    minWidth: 250,
+    background: color.chrome,
+    border: `1px solid ${color.border}`,
+    borderRadius: radius.md,
+    boxShadow: "0 4px 12px rgba(0,0,0,0.4)",
+  },
+  popoverHead: { display: "flex", alignItems: "center", gap: space.md },
+  popoverClose: { marginLeft: "auto", padding: "0 4px" },
+  popoverDetail: { color: color.textMuted, fontSize: font.size.sm },
+  curve: { width: 240, height: 80, background: color.inset, borderRadius: radius.sm },
   error: { color: color.danger, margin: 0 },
   diff: {
     margin: 0,

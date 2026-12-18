@@ -119,11 +119,15 @@ function finite(value: number | null, what: string): number {
 export function toSpectrumMetadata(meta: TauriSpectrumMetadata): SpectrumMetadata {
   return {
     ...meta,
-    axes: meta.axes.map(({ swHz, origHz, obsMhz, ...rest }) => ({
+    axes: meta.axes.map(({ swHz, origHz, obsMhz, phase, ...rest }) => ({
       ...rest,
       swHz: finite(swHz, `Axis ${rest.label} sweep width`),
       origHz: finite(origHz, `Axis ${rest.label} origin`),
       obsMhz: finite(obsMhz, `Axis ${rest.label} observe frequency`),
+      // The backend leaves a non-finite header phase out.
+      ...(phase
+        ? { phase: { p0: finite(phase.p0, `Axis ${rest.label} P0`), p1: finite(phase.p1, `Axis ${rest.label} P1`) } }
+        : {}),
     })),
     dataRange: meta.dataRange && {
       min: finite(meta.dataRange.min, "dataRange.min"),

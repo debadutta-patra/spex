@@ -253,6 +253,11 @@ export class PlaneController {
     return this.frame !== null;
   }
 
+  /** The shown plane's values (row-major, row 0 = Y point 1), or null. Read only. */
+  get planeFrame(): PlaneFrame | null {
+    return this.frame;
+  }
+
   /** Size of the shown plane in points, or null. */
   get planeSize(): { nx: number; ny: number } | null {
     return this.frame ? { nx: this.frame.width, ny: this.frame.height } : null;
