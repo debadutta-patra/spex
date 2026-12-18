@@ -12,6 +12,7 @@ import type {
   ProcParams,
   ProcSolvent,
   ProcWindow,
+  ProcXyPlane,
   SpectrumMetadata,
 } from "@spex/protocol";
 
@@ -355,6 +356,73 @@ export function validate(p: ProcParams): string[] {
   if (p.exchangeYz && p.exchangeYa) {
     out.push("Exchange Y with Z or with A, not both");
   }
+  if (p.xyPlane) {
+    out.push(...xyPlaneProblems(p, p.xyPlane));
+  }
+  return out;
+}
+
+// ---- XY plane of 3D/4D data (`basicFT2.com -xy`, spec §5.7) ----
+
+/** spex's scratch FID for the plane (`basicFT2.com -tmpPrefix tmp_xy`); the runner keeps it in the job's directory. */
+export const XY_TEMP = "tmp_xy.fid";
+/** `basicFT2.com`'s default output. */
+export const XY_OUTPUT = "test.ft2";
+
+/** `%` formats in a file template: 1 for a 3D plane series, 2 for a 4D one. */
+export function formatCount(t: string): number {
+  return t.split("%").length - 1;
+}
+
+/** Whether the XY plane option applies: 3D/4D parameters (or already a plane) on a plane-series FID. */
+export function canTakeXyPlane(p: ProcParams): boolean {
+  const shape = shapeOf(p);
+  return !!p.xyPlane || ((shape === "3D" || shape === "4D") && formatCount(p.input) === (shape === "3D" ? 1 : 2));
+}
+
+/**
+ * 3D/4D parameters as one XY plane (`basicFT2.com -xy`): the X and Y settings stay, Z/A and the
+ * 3D/4D layout go, and the output becomes a 2D file (`output`, default `test.ft2`).
+ */
+export function toXyPlane(p: ProcParams, plane?: ProcXyPlane | null, output?: string): ProcParams {
+  const { autophase, ...rest } = p;
+  return {
+    ...rest,
+    output: output ?? XY_OUTPUT,
+    z: null,
+    a: null,
+    intermediate: null,
+    exchangeYz: false,
+    exchangeYa: false,
+    pseudo3d: false,
+    ...(autophase ? { autophase: { ...autophase, xz: false, plane: null, aPlane: null } } : {}),
+    xyPlane: plane ?? { temp: XY_TEMP, z: 1, a: 1, clean: true },
+  };
+}
+
+/** Mirrors `ProcParams::validate` for `xyPlane`. */
+export function xyPlaneProblems(p: ProcParams, xy: ProcXyPlane): string[] {
+  const out: string[] = [];
+  if (shapeOf(p) !== "2D") {
+    out.push("XY plane: applies to 2D processing only");
+  }
+  const n = formatCount(p.input);
+  if (n !== 1 && n !== 2) {
+    out.push("XY plane: the FID must be a plane series such as fid/test%03d.fid (ext_xy.com reads anything else with readROI, under nmrWish)");
+  } else if (n === 1 && xy.a !== 1) {
+    out.push("XY plane: an A plane needs a 4D plane series such as fid/test%03d%03d.fid");
+  }
+  for (const [name, v] of [
+    ["Z plane", xy.z],
+    ["A plane", xy.a],
+  ] as const) {
+    if (!Number.isInteger(v) || v < 1) {
+      out.push(`XY plane: the ${name} counts from 1`);
+    }
+  }
+  if (xy.temp.includes("%") || xy.temp === p.input || xy.temp === p.output) {
+    out.push("XY plane: the scratch FID must be one file, apart from input and output");
+  }
   return out;
 }
 
@@ -601,8 +669,10 @@ export function parmScriptName(ftScript: string | null | undefined, current: str
  * options (the file has none) when X P0 stays Auto.
  */
 export function mergeLoaded(loaded: ProcParams, current: ProcParams | null): ProcParams {
-  if (loaded.x.p0 === "Auto" && current?.x.p0 === "Auto" && current.autophase) {
-    return { ...loaded, autophase: current.autophase };
+  // The parameter file has no XY plane: an XY panel stays one, with the file's X and Y.
+  const next = current?.xyPlane && loaded.z ? toXyPlane(loaded, current.xyPlane, current.output) : loaded;
+  if (next.x.p0 === "Auto" && current?.x.p0 === "Auto" && current.autophase) {
+    return { ...next, autophase: current.autophase };
   }
-  return loaded;
+  return next;
 }

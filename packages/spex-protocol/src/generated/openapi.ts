@@ -943,6 +943,7 @@ export interface components {
             /** @description A series of 2D planes (`basicFT2.com -pseudo3D`). */
             pseudo3d: boolean;
             autophase?: components["schemas"]["ProcAutoPhase"] | null;
+            xyPlane?: components["schemas"]["ProcXyPlane"] | null;
         };
         /** @description The panel loaded from a parameter file. */
         ProcParmLoaded: {
@@ -1008,6 +1009,31 @@ export interface components {
          * @enum {string}
          */
         ProcWindow: "SP" | "EM" | "GM" | "GMB" | "TM" | "TRI" | "JMOD";
+        /**
+         * @description `basicFT2.com -xy`: one XY plane of a 3D/4D plane-series FID
+         *     (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), copied out by
+         *     `ext_xy.com` and processed as 2D.
+         */
+        ProcXyPlane: {
+            /**
+             * @description The scratch FID `ext_xy.com` writes and the pipeline reads (the
+             *     runner keeps it in the job's own directory).
+             */
+            temp: string;
+            /**
+             * Format: int32
+             * @description `-zPlane`: the Z coordinate, counting FID planes from 1 (1 and 2 are
+             *     the real and imaginary parts of the first increment).
+             */
+            z: number;
+            /**
+             * Format: int32
+             * @description `-aPlane`: the A coordinate (4D), from 1.
+             */
+            a: number;
+            /** @description Remove the scratch FID at the end (`-noclean` keeps it). */
+            clean: boolean;
+        };
         /** @description `ZF` stage. */
         ProcZeroFill: {
             mode: components["schemas"]["ProcZfMode"];

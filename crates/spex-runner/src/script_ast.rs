@@ -367,8 +367,74 @@ impl ComScript {
         self.apply(splices);
     }
 
+    /// Argument `index` (0-based, after the program) of every call to
+    /// `program` (by name or path, also inside substitutions).
+    pub fn call_args(&self, program: &str, index: usize) -> Vec<Token> {
+        self.all_stages()
+            .into_iter()
+            .filter(|s| s.program_name() == program)
+            .filter_map(|s| s.args.get(index).cloned())
+            .collect()
+    }
+
+    /// Rewrites argument `index` of every call to `program`: `map` returns
+    /// the replacement or `None` to keep it. Returns `(old, new)` pairs.
+    pub fn redirect_call_args(
+        &mut self,
+        program: &str,
+        index: usize,
+        mut map: impl FnMut(&str) -> Option<String>,
+    ) -> Vec<(String, String)> {
+        let mut pairs = Vec::new();
+        let mut splices = Vec::new();
+        for t in self.call_args(program, index) {
+            if let Some(new) = map(&t.value) {
+                splices.push(Splice {
+                    start: t.start,
+                    end: t.end,
+                    text: csh_quote(&new),
+                });
+                pairs.push((t.value, new));
+            }
+        }
+        self.apply(splices);
+        pairs
+    }
+
+    /// Replaces every occurrence of the path `old` as a whole word (not
+    /// part of a longer name; in commands, `if (-e …)` tests and `foreach`
+    /// lists alike) with `new`, quoted for csh. Returns the count.
+    pub fn replace_word(&mut self, old: &str, new: &str) -> usize {
+        fn name_char(c: u8) -> bool {
+            c.is_ascii_alphanumeric() || b"/._-+%,:=@$".contains(&c)
+        }
+        if old.is_empty() {
+            return 0;
+        }
+        let b = self.text.as_bytes();
+        let mut splices = Vec::new();
+        let mut from = 0;
+        while let Some(i) = self.text[from..].find(old).map(|i| i + from) {
+            let end = i + old.len();
+            let before = i.checked_sub(1).map(|j| b[j]);
+            let after = b.get(end).copied();
+            if !before.is_some_and(name_char) && !after.is_some_and(name_char) {
+                splices.push(Splice {
+                    start: i,
+                    end,
+                    text: csh_quote(new),
+                });
+            }
+            from = end;
+        }
+        let n = splices.len();
+        self.apply(splices);
+        n
+    }
+
     /// Programs this script would run that spex refuses to execute:
-    /// `nmrDraw`, `nmrWish`, and `.tcl` scripts (which run under `nmrWish`),
+    /// [`FORBIDDEN_TOOLS`] (`nmrDraw`, `nmrWish`, and NMRPipe scripts that
+    /// always run under it) and `.tcl` scripts (which run under `nmrWish`),
     /// including those inside `` `…` `` substitutions.
     pub fn forbidden_programs(&self) -> Vec<String> {
         let mut out: Vec<String> = self

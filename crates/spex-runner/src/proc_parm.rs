@@ -467,6 +467,8 @@ pub fn parm_from_params(
     let shape = params.shape()?;
     let defaults = if params.pseudo3d {
         ProcParams::pseudo3d_defaults(info, &params.input)?
+    } else if params.xy_plane.is_some() {
+        ProcParams::xy_plane_defaults(info, &params.input)?
     } else {
         ProcParams::defaults(info, &params.input)?
     };
@@ -646,6 +648,13 @@ pub fn parm_from_params(
     if params.x.p0.is_auto() && params.autophase.is_some() {
         notes.push("The auto-phase options are not in the parameter file.".into());
     }
+    if params.xy_plane.is_some() {
+        notes.push(
+            "The XY plane (basicFT2.com -xy) is not in the parameter file: it holds the \
+             X and Y settings."
+                .into(),
+        );
+    }
     // Where the replaced file says the same thing in other words ("0 Auto"
     // for "1 SOL" on HN data, "0.50" for "0.5"), keep its words.
     if let Some(base) = base {
@@ -745,5 +754,18 @@ mod tests {
         assert_eq!(parm.get("xBASE_VAL"), Some("5 ord=4"));
         assert_eq!(parm.get("ftScriptName"), Some("nmrproc.com"));
         assert_eq!(notes.len(), 5, "{notes:?}");
+    }
+
+    #[test]
+    fn xy_plane_saves_its_x_and_y_settings() {
+        let info = FidInfo {
+            ndim: 3,
+            x_label: "HN".into(),
+        };
+        let mut p = ProcParams::xy_plane_defaults(&info, "fid/test%03d.fid").unwrap();
+        p.y.as_mut().unwrap().p1 = "180".into();
+        let (parm, notes) = parm_from_params(&p, &info, "nmrproc.com", None).unwrap();
+        assert_eq!(parm.get("yP1"), Some("180"));
+        assert!(notes.iter().any(|n| n.contains("-xy")), "{notes:?}");
     }
 }

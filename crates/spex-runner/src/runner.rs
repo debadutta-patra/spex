@@ -3,7 +3,8 @@
 //! and publish [`FileUpdatedEvent`]s.
 //!
 //! A script that calls one of NMRPipe's own scripts ([`SCRIPT_TOOLS`](crate::env::SCRIPT_TOOLS):
-//! `basicFT`'s `-xP0 Auto` block runs `basicAutoPhase.com`) also gets a job
+//! `basicFT`'s `-xP0 Auto` block runs `basicAutoPhase.com`, `basicFT2.com
+//! -xy` runs `ext_xy.com`, `-pseudo3D` runs `copyTau.com`) also gets a job
 //! directory next to its outputs, removed when it ends:
 //!
 //! - the tools resolve to `$NMRBASE/com` (the copy that runs names the
@@ -14,8 +15,15 @@
 //!   do not source the user's `~/.cshrc` (which may reorder `PATH`);
 //! - `basicFT2.com -list` pretty-prints its command line into a comment with
 //!   `prettyPrintCmnd.tcl`, which runs under `nmrWish`. A stand-in writes the
-//!   comment instead, and `nmrWish`/`nmrDraw` are tripwires: if anything
-//!   reaches them the job fails and its outputs are discarded (invariant 1).
+//!   comment instead, and `nmrWish`/`nmrDraw` (and `readROI`, the `nmrWish`
+//!   script behind `ext_xz.com`, `ext_xa.com` and `ext_xy.com` on input
+//!   that is not a plane series) are tripwires: if anything reaches them the
+//!   job fails and its outputs are discarded (invariant 1);
+//! - `ext_xy.com` (`basicFT2.com -xy`) writes its plane there, not beside
+//!   the data: every mention of the plane file names the job-dir copy;
+//! - `copyTau.com` (`basicFT2.com -pseudo3D`) rewrites the staged output
+//!   planes' headers before they are committed; a `copyTau.com` aimed at
+//!   anything but this script's own outputs is refused.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -68,11 +76,19 @@ printf '# %s\n' "$*"
 
 /// A tripwire standing in for a forbidden program.
 fn tripwire(name: &str) -> String {
+    let why = match name {
+        "readROI" | "ext_xz.com" | "ext_xa.com" => {
+            " (it runs under nmrWish; of basicFT2.com's plane extractions spex runs \
+             only -xy, on a plane-series FID such as fid/test%03d.fid, or \
+             fid/test%03d%03d.fid in 4D)"
+        }
+        _ => "",
+    };
     format!(
         "#!/bin/sh\n\
          # spex: {name} is never run (AGENTS.md invariant 1).\n\
          echo \"{name} $*\" >> \"$SPEX_TRIPWIRE_LOG\"\n\
-         echo \"spex: refused to run {name}\" >&2\n\
+         echo \"spex: refused to run {name}{why}\" >&2\n\
          exit 126\n"
     )
 }
@@ -281,8 +297,25 @@ impl ComRunner {
             }
         }
 
+        // copyTau.com rewrites headers in place with sethdr: only this
+        // script's own (staged) outputs may be its target (invariant 4).
+        let written: Vec<String> = outputs
+            .iter()
+            .map(|o| o.path.trim_start_matches("./").to_string())
+            .collect();
+        for t in script.call_args("copyTau.com", 1) {
+            if !written.contains(&t.value.trim_start_matches("./").to_string()) {
+                return Err(RunnerError::Script(format!(
+                    "copyTau.com would rewrite {} in place; it may only update this \
+                     script's own -out files",
+                    t.value
+                )));
+            }
+        }
+
         let mut patched = script.clone();
         patched.redirect_chained_inputs(&mut stage);
+        patched.redirect_call_args("copyTau.com", 1, &mut stage);
         patched.redirect_outputs(&mut stage);
         let staged: Vec<StagedTarget> = keyed.into_iter().map(|(_, s)| s).collect();
         if let Some(e) = failure {
@@ -295,6 +328,16 @@ impl ComRunner {
         } else {
             match JobDir::create(cwd, &self.toolchain, &tools) {
                 Ok(d) => {
+                    // ext_xy.com's plane: a scratch FID in the job dir, not
+                    // beside the data (where another job may use the name).
+                    for t in patched.call_args("ext_xy.com", 1) {
+                        let name = Path::new(&t.value)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "plane.fid".into());
+                        let scratch = d.root.join(format!("xy.{name}"));
+                        patched.replace_word(&t.value, &scratch.to_string_lossy());
+                    }
                     let prefix = d.root.join(AUTOPHASE_PREFIX).to_string_lossy().into_owned();
                     patched.resolve_script_tools(
                         |name| {

@@ -155,3 +155,153 @@ async fn unknown_or_missing_script_tools_are_refused() {
     ));
     assert_eq!(leftovers(&tmp.0), vec!["nmrpipe".to_string()]);
 }
+
+/// Runs `script` in a fresh `data/` directory of a fake tree whose
+/// `$NMRBASE/com` also has `scripts` (name, csh body).
+async fn run_with(
+    tag: &str,
+    scripts: &[(&str, &str)],
+    script: &str,
+) -> (TempDir, Result<(), RunnerError>) {
+    let tmp = TempDir::new(tag);
+    let base = fake_nmrbase(&tmp.0, "echo 0");
+    for (name, body) in scripts {
+        exe(
+            &base.join("com").join(name),
+            format!("#!/bin/csh -f\n{body}\n").as_bytes(),
+        );
+    }
+    let data = tmp.0.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let runner = ComRunner::new(Toolchain::discover(&base, DEFAULT_BINTYPE).unwrap());
+    let result = runner
+        .run_script(&ComScript::parse(script), &data)
+        .await
+        .map(|_| ());
+    (tmp, result)
+}
+
+/// `basicFT2.com -xy`'s form: the plane `ext_xy.com` writes, read by the
+/// pipeline, then removed.
+const XY_SCRIPT: &str = "#!/bin/csh\n\n\
+    if (-e tmp42.fid) then\n   /bin/rm -f tmp42.fid\nendif\n\n\
+    ext_xy.com fid/test%03d.fid tmp42.fid 3 1\n\n\
+    /bin/sh -c 'cat \"$0\" > \"$2\"' tmp42.fid -out out.dat\n\n\
+    foreach i (tmp42.fid)\n   if (-e $i) then\n      /bin/rm -f $i\n   endif\nend\n";
+
+#[tokio::test]
+async fn ext_xy_writes_its_plane_in_the_job_directory() {
+    if !have_csh() {
+        eprintln!("skipped: no C shell");
+        return;
+    }
+    // The plane's path tells where the runner put it.
+    let (tmp, result) = run_with(
+        "xy",
+        &[("ext_xy.com", "echo \"$1 $2:h:h:t $2:h:t $2:t $3 $4\" > $2")],
+        XY_SCRIPT,
+    )
+    .await;
+    result.unwrap();
+    let data = tmp.0.join("data");
+    let out = std::fs::read_to_string(data.join("out.dat")).unwrap();
+    // <data>/.spex-job-…/xy.tmp42.fid
+    let w: Vec<&str> = out.split_whitespace().collect();
+    assert_eq!(w.len(), 6, "{out:?}");
+    assert_eq!(
+        [w[0], w[1], w[3], w[4], w[5]],
+        ["fid/test%03d.fid", "data", "xy.tmp42.fid", "3", "1"]
+    );
+    assert!(w[2].starts_with(".spex-job-"), "{out:?}");
+    assert_eq!(leftovers(&data), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn ext_xy_reaching_readroi_fails_the_job() {
+    if !have_csh() {
+        eprintln!("skipped: no C shell");
+        return;
+    }
+    // ext_xy.com's branch for single-file 3D or cube-series 4D input.
+    let (tmp, result) = run_with(
+        "roi",
+        &[(
+            "ext_xy.com",
+            "readROI -in $1 -ndim 3 -out stdout > $2\necho plane > $2",
+        )],
+        XY_SCRIPT,
+    )
+    .await;
+    assert!(
+        matches!(&result, Err(RunnerError::ForbiddenTool(n)) if n == "readROI"),
+        "{result:?}"
+    );
+    let data = tmp.0.join("data");
+    assert_eq!(leftovers(&data), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn ext_xz_ext_xa_and_readroi_are_refused_before_running() {
+    for line in [
+        "ext_xz.com fid/test%03d.fid tmp.fid 1 1",
+        "ext_xa.com fid/test%03d%03d.fid tmp.fid 1 1",
+        "readROI -in a.fid -out stdout",
+    ] {
+        let tmp = TempDir::new("xz");
+        let base = fake_nmrbase(&tmp.0, "echo 0");
+        if !have_csh() {
+            return;
+        }
+        let runner = ComRunner::new(Toolchain::discover(&base, DEFAULT_BINTYPE).unwrap());
+        let script = ComScript::parse(&format!("{line}\nnmrPipe -in tmp.fid -out b.ft2\n"));
+        assert!(
+            matches!(
+                runner.run_script(&script, &tmp.0).await,
+                Err(RunnerError::ForbiddenTool(_))
+            ),
+            "{line}"
+        );
+    }
+}
+
+/// `basicFT2.com -pseudo3D`'s tail: `copyTau.com` updates the planes the
+/// pipeline wrote, in their staging directory, before they are committed.
+#[tokio::test]
+async fn copy_tau_updates_the_staged_planes() {
+    if !have_csh() {
+        eprintln!("skipped: no C shell");
+        return;
+    }
+    let write = "/bin/sh -c 'for i in 1 2; do printf plane > \"$(printf \"$2\" $i)\"; done' \
+                 x -out ft/test%03d.ft2\n\n";
+    let tau = "foreach i (1 2)\n   echo \" tau $1 $2:h:e\" >> `printf $2 $i`\nend";
+    let (tmp, result) = run_with(
+        "tau",
+        &[("copyTau.com", tau)],
+        &format!("{write}copyTau.com fid/test%03d.fid ft/test%03d.ft2 -noverb -all\n"),
+    )
+    .await;
+    result.unwrap();
+    let data = tmp.0.join("data");
+    for i in 1..=2 {
+        let text = std::fs::read_to_string(data.join(format!("ft/test00{i}.ft2"))).unwrap();
+        // Written into the staging directory (.ft.spex-stage-…), then renamed.
+        assert!(
+            text.starts_with("plane tau fid/test%03d.fid spex-stage-"),
+            "{text:?}"
+        );
+    }
+    let mut left = leftovers(&data);
+    left.sort();
+    assert_eq!(left, vec!["ft".to_string()]);
+
+    // Aimed at files the script does not write: refused before running.
+    let (tmp, result) = run_with(
+        "tau-other",
+        &[("copyTau.com", tau)],
+        &format!("{write}copyTau.com fid/test%03d.fid old/test%03d.ft2 -noverb -all\n"),
+    )
+    .await;
+    assert!(matches!(result, Err(RunnerError::Script(_))), "{result:?}");
+    assert!(!tmp.0.join("data/ft").exists());
+}

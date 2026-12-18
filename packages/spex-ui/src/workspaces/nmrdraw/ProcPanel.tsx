@@ -9,8 +9,9 @@
 //   window, Exp/Gauss, zero fill, FT Reverse/Rotate Halves, P0/P1 with the ▷
 //   preset menu (Auto on X only), Region with its ▷ presets (X), Baseline
 //   Correction menu; Linear Prediction per indirect axis (order, mode); and
-//   Special (exchange axes, pseudo-3D; NUS extrapolation and Other Options
-//   shown disabled).
+//   Special (exchange axes, pseudo-3D, one XY plane of 3D/4D plane-series
+//   data — `basicFT2.com -xy`, spec §5.7; NUS extrapolation and Other
+//   Options shown disabled).
 //
 // Settings… is nmrDraw's window: FID Name, NUS mask/schedule (disabled), FT
 // Script (default `nmrproc.com`, spec §5.6), NUS Script (disabled), Read
@@ -47,6 +48,7 @@ import type {
   ProcParams,
   ProcSolvent,
   ProcWindow,
+  ProcXyPlane,
   SpectrumMetadata,
 } from "@spex/protocol";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -65,7 +67,9 @@ import {
   type BaselineChoice,
   baselineChoice,
   baseName,
+  canTakeXyPlane,
   defaultParmPath,
+  formatCount,
   dimAxisKey,
   formChanged,
   LP_MODES,
@@ -80,6 +84,7 @@ import {
   setRegion,
   shapeOf,
   SOLVENTS,
+  toXyPlane,
   withScriptName,
   intText,
   isFid,
@@ -830,6 +835,22 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
                       onChange={(on) => edit((p) => ({ ...p, exchangeYa: on, exchangeYz: on ? false : p.exchangeYz }))}
                     />
                   )}
+                  {canTakeXyPlane(params) && (
+                    <Check
+                      label="XY Plane Only"
+                      title="Process one XY plane of the plane-series FID as 2D (basicFT2.com -xy); the X and Y settings stay, switching back starts from the defaults"
+                      checked={!!params.xyPlane}
+                      disabled={busy !== null}
+                      onChange={(on) => (on ? edit((p) => toXyPlane(p)) : void setPseudo3d(false))}
+                    />
+                  )}
+                  {params.xyPlane && (
+                    <XyPlaneFields
+                      plane={params.xyPlane}
+                      fourD={formatCount(params.input) === 2}
+                      onChange={(patch) => edit((p) => (p.xyPlane ? { ...p, xyPlane: { ...p.xyPlane, ...patch } } : p))}
+                    />
+                  )}
                   {(shape === "3D" || shape === "pseudo-3D") && (
                     <Check
                       label="Pseudo-3D"
@@ -1010,6 +1031,35 @@ function AutoPhaseSection({ ap, xLabel, shape, onChange }: AutoPhaseSectionProps
         </div>
       )}
     </Section>
+  );
+}
+
+// ---- XY plane (basicFT2.com -xy) ----
+
+function XyPlaneFields({
+  plane,
+  fourD,
+  onChange,
+}: {
+  plane: ProcXyPlane;
+  fourD: boolean;
+  onChange: (patch: Partial<ProcXyPlane>) => void;
+}) {
+  const field = (key: "z" | "a", label: string, title: string) => (
+    <Field label={label} title={title}>
+      <input
+        aria-label={`XY ${label}`}
+        style={styles.input}
+        value={intText(plane[key])}
+        onChange={(e) => onChange({ [key]: optionalInt(e.target.value) ?? 0 })}
+      />
+    </Field>
+  );
+  return (
+    <>
+      {field("z", "Z Plane", "FID plane to process, from 1 (1 and 2: the real and imaginary parts of the first Z increment); basicFT2.com -zPlane")}
+      {fourD && field("a", "A Plane", "A coordinate of the plane, from 1; basicFT2.com -aPlane")}
+    </>
   );
 }
 
