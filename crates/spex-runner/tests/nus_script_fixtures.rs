@@ -25,6 +25,7 @@ fn hsqc() -> FidInfo {
     FidInfo {
         ndim: h.dim_count(),
         x_label: h.label(PhysicalAxis::X).unwrap(),
+        td: vec![HSQC_Y_TD],
     }
 }
 
@@ -96,15 +97,50 @@ fn nmrdraw_ist_and_rist_extrapolation() {
 
 #[test]
 fn other_methods_are_noted_and_left_as_plain_ft() {
-    for name in ["extrap3", "extrap4", "extrap5", "extrap6"] {
+    for name in ["extrap4", "extrap5", "extrap6"] {
         let parm = ProcParm::parse(&read(&format!("proc_parm/{name}.procParm.txt"))).unwrap();
         let load = proc_parm::params_from_parm(&parm, &hsqc(), "test.fid", false).unwrap();
         assert!(load.params.extrap.is_none());
         assert!(
-            load.notes.iter().any(|n| n.contains("IST and RIST only")),
+            load.notes
+                .iter()
+                .any(|n| n.contains("IST, RIST and SMILE only")),
             "{name}"
         );
     }
+}
+
+/// `NDAPOD` of the HSQC's Y axis (256 complex increments).
+const HSQC_Y_TD: u32 = 256;
+
+#[test]
+fn nmrdraw_smile_extrapolation() {
+    let parm = ProcParm::parse(&read("proc_parm/extrap3.procParm.txt")).unwrap();
+    let load = proc_parm::params_from_parm(&parm, &hsqc(), "test.fid", false).unwrap();
+    assert!(load.notes.is_empty(), "{:?}", load.notes);
+    let mut p = load.params;
+    assert_eq!(p.output, "smile.ft2");
+    let e = p.extrap.as_ref().unwrap();
+    assert_eq!(
+        (e.method, e.td.as_slice()),
+        (NusMethod::Smile, &[HSQC_Y_TD][..])
+    );
+    assert_eq!(e.smile_t(), [512]);
+
+    let theirs = read("proc_parm/extrap3.com");
+    let ours = proc_script::emit(&p).unwrap();
+    assert_eq!(code(&ours), code(&theirs), "\n{ours}");
+    for text in [&theirs, &ours] {
+        let back = proc_script::parse(text).expect("SMILE form read back");
+        assert_eq!(proc_script::emit(&back).unwrap(), ours);
+        assert_eq!(back.extrap.as_ref().unwrap().smile_t(), [512]);
+    }
+    let (again, _) = proc_parm::parm_from_params(&p, &hsqc(), "nmr_ft.com", Some(&parm)).unwrap();
+    assert_eq!(again.to_text(), parm.to_text());
+
+    // -yNUSZF zf=2 doubles SMILE's size once more.
+    p.extrap.as_mut().unwrap().y_zf = Some(2);
+    assert!(proc_script::emit(&p).unwrap().contains("-xT 1024 "));
 }
 
 #[test]
@@ -136,8 +172,19 @@ fn basicft_listings_read_back_and_are_written_again() {
         assert_eq!(code(&ours), code(&text), "{name}\n{ours}");
         assert_eq!(proc_script::parse(&ours).as_ref(), Some(&p), "{name}");
     }
-    // The SMILE form is not read as IST, nor as plain FT.
-    for name in ["ft2_smile", "ft3_smile"] {
-        assert!(proc_script::parse(&read(&format!("nus/basicft_list/{name}.com"))).is_none());
+    // The SMILE form: `-xT`/`-yT` read as NDAPOD with the default zf=1.
+    for (name, td) in [("ft2_smile", &[256][..]), ("ft3_smile", &[32, 64])] {
+        let text = read(&format!("nus/basicft_list/{name}.com"));
+        let p = proc_script::parse(&text).unwrap_or_else(|| panic!("{name}: not read"));
+        let e = p.extrap.as_ref().unwrap();
+        assert_eq!(
+            (e.method, e.td.as_slice()),
+            (NusMethod::Smile, td),
+            "{name}"
+        );
+        assert!(e.args.is_empty());
+        let ours = proc_script::emit(&p).unwrap();
+        assert_eq!(code(&ours), code(&text), "{name}\n{ours}");
+        assert_eq!(proc_script::parse(&ours).as_ref(), Some(&p), "{name}");
     }
 }

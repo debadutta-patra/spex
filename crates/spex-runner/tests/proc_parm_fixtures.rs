@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use spex_core::fdata::{FdataHeader, PhysicalAxis};
+use spex_core::fdata::{FdataHeader, PhysicalAxis, dim_indices};
 use spex_runner::proc_parm::{self, ProcParm};
 use spex_runner::proc_script::{self, FidInfo, LpMode, Phase, Solvent};
 
@@ -25,9 +25,16 @@ fn read(sub: &str, name: &str) -> String {
 fn info(hdr: &str) -> FidInfo {
     let bytes = std::fs::read(dir("proc_script").join(hdr)).unwrap();
     let h = FdataHeader::parse(&bytes).unwrap();
+    // NDAPOD of the indirect axes, as the service reads them.
+    let td = [PhysicalAxis::Y, PhysicalAxis::Z, PhysicalAxis::A]
+        .into_iter()
+        .take(h.dim_count() - 1)
+        .map(|a| h.get(dim_indices(h.dim_code(a).unwrap()).unwrap().apod) as u32)
+        .collect();
     FidInfo {
         ndim: h.dim_count(),
         x_label: h.label(PhysicalAxis::X).unwrap(),
+        td,
     }
 }
 
@@ -143,9 +150,9 @@ fn expected_difference(name: &str) -> Option<&'static str> {
         "sol3_none" => Some("SOL"),
         // NUS-style extrapolation: nmrDraw's IST/RIST script removes its
         // temporary tmp<pid>.ft2 (`tests/nus_script_fixtures.rs` compares
-        // them without that); SMILE, hmsIST, NESTA and MaxEnt are not
-        // written by spex.
-        n if n.starts_with("extrap") => Some("NUS"),
+        // them without that); hmsIST, NESTA and MaxEnt are not written by
+        // spex. SMILE (extrap3) is nmrDraw's script.
+        "extrap1" | "extrap2" | "extrap4" | "extrap5" | "extrap6" => Some("NUS"),
         // Other Options (-scaleTo 100) add basicFT's rescale.com step.
         "aux" => Some("Other Options"),
         // A hand-made file with yBASE_VAL set: nmrDraw's 2D panel has no Y
@@ -214,8 +221,10 @@ fn menu_entries_map_to_the_script() {
     assert!(load("hnco_xauto").params.x.p0.is_auto());
     assert_eq!(load("readback").ft_script.as_deref(), Some("my_ft.com"));
     assert_eq!(load("extrap2").params.output, "rist.ft2");
-    let notes = load("extrap3").notes;
-    assert!(notes[0].contains("SMILE"), "{notes:?}");
+    let smile = load("extrap3");
+    assert!(smile.notes.is_empty(), "{:?}", smile.notes);
+    assert_eq!(smile.params.output, "smile.ft2");
+    assert_eq!(smile.params.extrap.unwrap().td, [256]);
     assert!(load("aux").notes[0].contains("-scaleTo 100"));
 }
 

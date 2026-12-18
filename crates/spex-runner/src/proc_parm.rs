@@ -409,9 +409,9 @@ pub fn params_from_parm(
         && let Some(method) = NusMethod::from_extrap_index(i)
     {
         let shape = p.shape()?;
-        if !matches!(method, NusMethod::Ist | NusMethod::Rist) {
+        if !matches!(method, NusMethod::Ist | NusMethod::Rist | NusMethod::Smile) {
             notes.push(format!(
-                "NUS-Style Extrapolation {}: spex writes IST and RIST only; the script does plain FT.",
+                "NUS-Style Extrapolation {}: spex writes IST, RIST and SMILE only; the script does plain FT.",
                 method.label()
             ));
         } else if !matches!(shape, Shape::TwoD | Shape::ThreeD) {
@@ -438,6 +438,9 @@ pub fn params_from_parm(
             };
             let mut e = Extrapolation::new(method);
             e.args = extrap_args_of(&basicft_args(parm, info, false)?);
+            if method == NusMethod::Smile {
+                e.td = info.td.clone();
+            }
             p.extrap = Some(e);
         }
     }
@@ -931,6 +934,7 @@ mod tests {
         FidInfo {
             ndim: 2,
             x_label: "HN".into(),
+            td: Vec::new(),
         }
     }
 
@@ -1032,6 +1036,7 @@ mod tests {
         let info = FidInfo {
             ndim: 3,
             x_label: "HN".into(),
+            td: Vec::new(),
         };
         let mut p = ProcParams::xy_plane_defaults(&info, "fid/test%03d.fid").unwrap();
         p.y.as_mut().unwrap().p1 = "180".into();

@@ -567,6 +567,9 @@ pub struct FidInfo {
     pub ndim: usize,
     /// `NDLABEL` of the current X axis.
     pub x_label: String,
+    /// `NDAPOD` of each indirect axis (Y, Z, A as present): SMILE
+    /// extrapolation's sizes ([`Extrapolation::td`]).
+    pub td: Vec<u32>,
 }
 
 impl FidInfo {
@@ -597,6 +600,12 @@ pub const DEFAULT_INTERMEDIATE_4D: &str = "ft3/test%05d.ft3";
 pub const IST_ESTIMATE_2D: &str = "ist_estimate.ft2";
 /// The same for 3D (`basicFT3.com`: `ft3/test%05d.ft3`, removed).
 pub const IST_ESTIMATE_3D: &str = "ft3/test%05d.ft3";
+/// SMILE extrapolation in 3D: the X-processed planes SMILE reads
+/// (`basicFT3.com`'s `tmp/test%05d.ft1`, removed there; spex keeps it).
+pub const SMILE_TMP_3D: &str = "tmp/test%05d.ft1";
+/// SMILE extrapolation in 3D: SMILE's result, which the Y pass reads
+/// (`basicFT3.com`'s `ft1/test%05d.ft1`, removed there; spex keeps it).
+pub const SMILE_FT1_3D: &str = "ft1/test%05d.ft1";
 
 const ZERO: &str = "0.0";
 const AUTO: &str = "Auto";
@@ -733,6 +742,7 @@ impl ProcParams {
         let two = FidInfo {
             ndim: 2,
             x_label: info.x_label.clone(),
+            td: info.td.iter().take(1).copied().collect(),
         };
         Ok(ProcParams {
             output: DEFAULT_OUTPUT_PSEUDO3D.into(),
@@ -765,6 +775,7 @@ impl ProcParams {
         let two = FidInfo {
             ndim: 2,
             x_label: info.x_label.clone(),
+            td: info.td.iter().take(1).copied().collect(),
         };
         Ok(ProcParams {
             xy_plane: Some(XyPlane::first()),
@@ -946,22 +957,42 @@ impl ProcParams {
 
     fn validate_extrap(&self, shape: Shape, e: &Extrapolation) -> Result<(), RunnerError> {
         let what = format!("NUS-style extrapolation {}", e.method.label());
-        if !matches!(e.method, NusMethod::Ist | NusMethod::Rist) {
+        let smile = e.method == NusMethod::Smile;
+        if !matches!(
+            e.method,
+            NusMethod::Ist | NusMethod::Rist | NusMethod::Smile
+        ) {
             return Err(bad(format!(
-                "{what}: spex writes IST and RIST extrapolation only"
+                "{what}: spex writes IST, RIST and SMILE extrapolation only"
             )));
         }
-        let estimate = match shape {
-            Shape::TwoD if self.xy_plane.is_none() => IST_ESTIMATE_2D,
-            Shape::ThreeD => IST_ESTIMATE_3D,
+        let scratch: &[&str] = match shape {
+            Shape::TwoD if self.xy_plane.is_none() && smile => &[],
+            Shape::TwoD if self.xy_plane.is_none() => &[IST_ESTIMATE_2D],
+            Shape::ThreeD if smile => &[SMILE_TMP_3D, SMILE_FT1_3D],
+            Shape::ThreeD => &[IST_ESTIMATE_3D],
             _ => return Err(bad(format!("{what} applies to 2D and 3D processing"))),
         };
-        if [&self.input, &self.output].contains(&&estimate.to_string())
-            || self.intermediate.as_deref() == Some(estimate)
-        {
-            return Err(bad(format!(
-                "{what}: {estimate} is the threshold estimate's file"
-            )));
+        for t in scratch {
+            if [&self.input, &self.output].contains(&&t.to_string())
+                || self.intermediate.as_deref() == Some(*t)
+            {
+                return Err(bad(format!(
+                    "{what}: {t} is the reconstruction's working file"
+                )));
+            }
+        }
+        if smile {
+            let n = if shape == Shape::ThreeD { 2 } else { 1 };
+            if e.td.len() != n || e.td.contains(&0) {
+                return Err(bad(format!(
+                    "{what}: needs the time-domain size (NDAPOD) of the {} from the FID header",
+                    if n == 2 { "Y and Z axes" } else { "Y axis" }
+                )));
+            }
+            if e.y_zf.is_some_and(|z| z > 16) || e.z_zf.is_some_and(|z| z > 16) {
+                return Err(bad(format!("{what}: NUS zero fill zf=N up to 16")));
+            }
         }
         if self.exchange_yz {
             return Err(bad(format!(
@@ -1284,6 +1315,17 @@ impl Lines {
         }
     }
 
+    /// An indirect axis after SMILE, which applied its window: `ZF FT PS
+    /// [POLY]`.
+    fn indirect_after_smile(&mut self, a: &AxisProc, ft_verb: bool) {
+        self.fun(&zf_args(&a.zf));
+        self.fun(&ft_args(&a.ft, ft_verb));
+        self.fun(&format!("PS -p0 {} -p1 {} -di", a.p0.text(), a.p1));
+        if let Some(b) = &a.baseline {
+            self.fun(&poly_args(b));
+        }
+    }
+
     /// X, TP, Y, TP and X's baseline: the XY part of 2D, 3D and 4D.
     fn xy(&mut self, p: &ProcParams, y: &AxisProc, ft_verb: bool, poly_verb: bool) {
         self.axis(&p.x, ft_verb, true);
@@ -1310,6 +1352,9 @@ pub fn emit(p: &ProcParams) -> Result<String, RunnerError> {
         Shape::ThreeD => "basicFT3.com -noclean",
         Shape::FourD => "basicFT4.com -noclean",
     };
+    if let Some(e) = p.extrap.as_ref().filter(|e| e.method == NusMethod::Smile) {
+        return Ok(smile_script(p, e, shape));
+    }
     let mut l = Lines(format!(
         "#!/bin/csh\n\n#\n# Generated by spex in {generator} form.\n#\n\n"
     ));
@@ -1401,6 +1446,122 @@ pub fn emit(p: &ProcParams) -> Result<String, RunnerError> {
         l.0.push_str(&ist_block(p, e, shape));
     }
     Ok(l.0)
+}
+
+/// The `nusPipe -fn SMILE` stage of `basicFT2/3.com -nusZF -smile`: the
+/// indirect axes' windows, sizes and phases go to SMILE, which reconstructs
+/// (and extrapolates) the indirect time domain of the X-processed data.
+fn smile_stage(p: &ProcParams, e: &Extrapolation, three_d: bool) -> String {
+    const INDENT: &str = "                    ";
+    let indirect: Vec<&AxisProc> = [p.y.as_ref(), p.z.as_ref()]
+        .into_iter()
+        .flatten()
+        .take(if three_d { 2 } else { 1 })
+        .collect();
+    let mut out = if three_d {
+        "| nusPipe -fn SMILE -nDim 3 -maxIter 2048 -report 1 -sample None \\\n".to_string()
+    } else {
+        "| nusPipe -fn SMILE -nDim 2 -maxIter 2048 -nSigma 2.5 -report 1 -sample None \\\n"
+            .to_string()
+    };
+    for (k, a) in ["x", "y"].iter().zip(&indirect) {
+        let ap = &a.apod;
+        let goff = if ap.goff == ZERO {
+            String::new()
+        } else {
+            format!(" -{k}GOFF {}", ap.goff)
+        };
+        out.push_str(&format!(
+            "{INDENT}-{k}Apod {} -{k}Q1 {} -{k}Q2 {} -{k}Q3 {} -{k}ELB {} -{k}GLB {}{goff} \\\n",
+            ap.window.name(),
+            ap.q1,
+            ap.q2,
+            ap.q3,
+            ap.elb,
+            ap.glb
+        ));
+    }
+    // basicFT2.com computes its -xAlt/-xNeg but does not write them.
+    let mut ft_flags = String::new();
+    if three_d {
+        for (k, a) in ["x", "y"].iter().zip(&indirect) {
+            if a.ft.alt {
+                ft_flags.push_str(&format!(" -{k}Alt"));
+            }
+            if a.ft.neg {
+                ft_flags.push_str(&format!(" -{k}Neg"));
+            }
+        }
+    }
+    let t = e.smile_t();
+    for (i, (k, a)) in ["x", "y"].iter().zip(&indirect).enumerate() {
+        let last = i + 1 == indirect.len();
+        out.push_str(&format!(
+            "{INDENT}-{k}T {} -{k}P0 {} -{k}P1 {}{} \\\n",
+            t[i],
+            a.p0.text(),
+            a.p1,
+            if last { ft_flags.as_str() } else { "" }
+        ));
+    }
+    out
+}
+
+/// `basicFT2/3.com -nusZF -smile` (nmrDraw's Special ▸ NUS-Style
+/// Extrapolation ▸ SMILE), as `basicFT` lists it but for the header and the
+/// clean-up: spex keeps the 3D form's working files (`tmp/`, `ft1/` and the
+/// intermediate).
+fn smile_script(p: &ProcParams, e: &Extrapolation, shape: Shape) -> String {
+    let three_d = shape == Shape::ThreeD;
+    let generator = if three_d {
+        "basicFT3.com -noclean -nusZF -smile"
+    } else {
+        "basicFT2.com -nusZF -smile"
+    };
+    let mut l = Lines(format!(
+        "#!/bin/csh\n\n#\n# Generated by spex in {generator} form.\n#\n\n"
+    ));
+    let input = csh_quote(p.pipeline_input());
+    let output = csh_quote(&p.output);
+    let y = p.y.as_ref().expect("validated");
+    if !three_d {
+        l.0.push_str(&format!("nmrPipe -in {input} \\\n"));
+        l.axis(&p.x, false, true);
+        l.fun("TP");
+        l.0.push_str(&smile_stage(p, e, false));
+        l.indirect_after_smile(y, true);
+        l.fun("TP");
+        if let Some(b) = &p.x.baseline {
+            l.fun(&format!("{} -verb", poly_args(b)));
+        }
+        l.0.push_str(&format!("  -out {output} -ov\n"));
+        return l.0;
+    }
+    let z = p.z.as_ref().expect("validated");
+    let mid = csh_quote(p.intermediate.as_deref().expect("validated"));
+    l.0.push_str(&format!("xyz2pipe -in {input} -x -verb \\\n"));
+    l.axis(&p.x, false, true);
+    l.0.push_str(&format!(
+        "| pipe2xyz -out {SMILE_TMP_3D} -z -ov\n\nxyz2pipe -in {SMILE_TMP_3D} -x -verb \\\n"
+    ));
+    l.0.push_str(&smile_stage(p, e, true));
+    l.0.push_str(&format!(
+        "| pipe2xyz -out {SMILE_FT1_3D} -x -ov\n\nxyz2pipe -in {SMILE_FT1_3D} -x -verb \\\n"
+    ));
+    l.indirect_after_smile(y, false);
+    l.funs(&["TP", "ZTP"]);
+    if let Some(b) = &p.x.baseline {
+        l.fun(&poly_args(b));
+    }
+    l.0.push_str(&format!(
+        "| pipe2xyz -out {mid} -x -ov\n\nxyz2pipe -in {mid} -z -verb \\\n"
+    ));
+    l.indirect_after_smile(z, false);
+    l.0.push_str(&format!(
+        "| pipe2xyz -out {output} -z -ov\n\n#\n# spex keeps {SMILE_TMP_3D}, {SMILE_FT1_3D} and {}\n",
+        p.intermediate.as_deref().unwrap_or_default()
+    ));
+    l.0
 }
 
 /// `basicFT2/3.com -nusZF -ist`'s lines after the plain FT: the threshold
@@ -2367,10 +2528,225 @@ fn parse_ist_extrap(pipes: &[Pipeline]) -> Option<ProcParams> {
     Some(p)
 }
 
+/// The `nusPipe -fn SMILE` stage: the indirect axes' windows (`-c` is not
+/// SMILE's, so it stays Auto), and each axis' `-xT`/`-yT` and phase. The
+/// fixed arguments must be `basicFT`'s.
+struct SmileAxis {
+    apod: Apod,
+    t: u32,
+    p0: String,
+    p1: String,
+    alt: bool,
+    neg: bool,
+}
+
+fn smile_axes(stage: &Stage, ndim: usize) -> Option<Vec<SmileAxis>> {
+    if stage.program_name() != "nusPipe" {
+        return None;
+    }
+    let keys = if ndim == 3 {
+        &["x", "y"][..]
+    } else {
+        &["x"][..]
+    };
+    let mut valued: Vec<String> = ["-fn", "-nDim", "-maxIter", "-report", "-sample"]
+        .map(String::from)
+        .to_vec();
+    if ndim == 2 {
+        valued.push("-nSigma".into());
+    }
+    let mut boolean: Vec<String> = Vec::new();
+    for k in keys {
+        for f in [
+            "Apod", "Q1", "Q2", "Q3", "ELB", "GLB", "GOFF", "T", "P0", "P1",
+        ] {
+            valued.push(format!("-{k}{f}"));
+        }
+        if ndim == 3 {
+            boolean.extend([format!("-{k}Alt"), format!("-{k}Neg")]);
+        }
+    }
+    let valued: Vec<&str> = valued.iter().map(String::as_str).collect();
+    let boolean: Vec<&str> = boolean.iter().map(String::as_str).collect();
+    let w = words(stage);
+    let a = Args::new(&w, &valued, &boolean)?;
+    let fixed = [
+        ("-fn", "SMILE"),
+        ("-nDim", if ndim == 3 { "3" } else { "2" }),
+        ("-maxIter", "2048"),
+        ("-report", "1"),
+        ("-sample", "None"),
+    ];
+    for (f, v) in fixed {
+        (a.val(f)? == v).then_some(())?;
+    }
+    if ndim == 2 {
+        (a.val("-nSigma")? == "2.5").then_some(())?;
+    }
+    keys.iter()
+        .map(|k| {
+            let f = |n: &str| format!("-{k}{n}");
+            Some(SmileAxis {
+                apod: Apod {
+                    window: Window::from_name(a.val(&f("Apod"))?)?,
+                    q1: a.num(&f("Q1"))?,
+                    q2: a.num(&f("Q2"))?,
+                    q3: a.num(&f("Q3"))?,
+                    elb: a.num_or_zero(&f("ELB"))?,
+                    glb: a.num_or_zero(&f("GLB"))?,
+                    goff: a.num_or_zero(&f("GOFF"))?,
+                    c: None,
+                },
+                t: a.val(&f("T"))?.parse().ok().filter(|t| *t > 0)?,
+                p0: a.num(&f("P0"))?,
+                p1: a.num(&f("P1"))?,
+                alt: a.has(&f("Alt")),
+                neg: a.has(&f("Neg")),
+            })
+        })
+        .collect()
+}
+
+impl Cursor<'_> {
+    /// An indirect axis after SMILE: `ZF FT PS [POLY]`, with SMILE's window.
+    fn after_smile(&mut self, s: &SmileAxis) -> Option<AxisProc> {
+        let zf = self.zf()?;
+        let ft = self.ft()?;
+        let (p0, p1) = self.ps(false)?;
+        // SMILE phases with the same values the PS stage writes.
+        (p0.text() == s.p0 && p1 == s.p1).then_some(())?;
+        let baseline = self.poly()?;
+        Some(AxisProc {
+            sol: Solvent::None,
+            lp: None,
+            apod: s.apod.clone(),
+            zf,
+            ft,
+            p0,
+            p1,
+            ext: None,
+            baseline,
+        })
+    }
+}
+
+/// `-xT`/`-yT` as `NDAPOD` and NUS zero fill: the default `zf=1` when the
+/// size is even, else `zf=0`. The script reads back the same either way.
+fn smile_td(e: &mut Extrapolation, axes: &[SmileAxis]) {
+    for (i, a) in axes.iter().enumerate() {
+        let (td, zf) = if a.t % 2 == 0 {
+            (a.t / 2, None)
+        } else {
+            (a.t, Some(0))
+        };
+        e.td.push(td);
+        if i == 0 {
+            e.y_zf = zf;
+        } else {
+            e.z_zf = zf;
+        }
+    }
+}
+
+/// `basicFT2/3.com -nusZF -smile` (nmrDraw's listing or [`emit`]'s);
+/// `basicFT3.com`'s clean-up line is skipped.
+fn parse_smile_extrap(pipes: &[Pipeline]) -> Option<ProcParams> {
+    let has_smile = pipes
+        .iter()
+        .any(|p| p.stages.iter().any(|s| s.program_name() == "nusPipe"));
+    if !has_smile {
+        return None;
+    }
+    let pipes: Vec<&Pipeline> = pipes
+        .iter()
+        .filter(|p| {
+            !p.stages
+                .first()
+                .is_some_and(|s| matches!(s.program_name(), "/bin/rm" | "rm"))
+        })
+        .collect();
+    let mut e = Extrapolation::new(NusMethod::Smile);
+    match pipes[..] {
+        [p] => {
+            let (head, rest) = p.stages.split_first()?;
+            let input = nmrpipe_in(head)?;
+            let k = rest.iter().position(|s| s.program_name() == "nusPipe")?;
+            let axes = smile_axes(&rest[k], 2)?;
+            let mut c = cursor(&rest[..k], None)?;
+            let mut x = c.direct_axis()?;
+            c.bare("TP")?;
+            c.done().then_some(())?;
+            let (last_words, output) = split_out(&words(rest[k + 1..].last()?))?;
+            let mut c = cursor(&rest[k + 1..], Some(last_words))?;
+            let y = c.after_smile(&axes[0])?;
+            c.bare("TP")?;
+            x.baseline = c.poly()?;
+            c.done().then_some(())?;
+            smile_td(&mut e, &axes);
+            Some(ProcParams {
+                y: Some(y),
+                extrap: Some(e),
+                ..params(&input, output, x)
+            })
+        }
+        [a, b, c, d] => {
+            let input = xyz_in(a.stages.first()?, "-x")?;
+            let (tail, mid) = a.stages[1..].split_last()?;
+            (xyz_out(tail)? == (SMILE_TMP_3D, "-z")).then_some(())?;
+            let mut cur = cursor(mid, None)?;
+            let mut x = cur.direct_axis()?;
+            cur.done().then_some(())?;
+
+            (xyz_in(b.stages.first()?, "-x")? == SMILE_TMP_3D).then_some(())?;
+            let [_, smile, tail] = &b.stages[..] else {
+                return None;
+            };
+            let axes = smile_axes(smile, 3)?;
+            (xyz_out(tail)? == (SMILE_FT1_3D, "-x")).then_some(())?;
+
+            (xyz_in(c.stages.first()?, "-x")? == SMILE_FT1_3D).then_some(())?;
+            let (tail, mid) = c.stages[1..].split_last()?;
+            let (inter, "-x") = xyz_out(tail)? else {
+                return None;
+            };
+            let mut cur = cursor(mid, None)?;
+            let y = cur.after_smile(&axes[0])?;
+            cur.bares(&["TP", "ZTP"])?;
+            x.baseline = cur.poly()?;
+            cur.done().then_some(())?;
+
+            (xyz_in(d.stages.first()?, "-z")? == inter).then_some(())?;
+            let (tail, mid) = d.stages[1..].split_last()?;
+            let (output, "-z") = xyz_out(tail)? else {
+                return None;
+            };
+            let mut cur = cursor(mid, None)?;
+            let z = cur.after_smile(&axes[1])?;
+            cur.done().then_some(())?;
+            // SMILE's FT flags are the FT stages' own.
+            for (s, a) in axes.iter().zip([&y, &z]) {
+                (s.alt == a.ft.alt && s.neg == a.ft.neg).then_some(())?;
+            }
+            smile_td(&mut e, &axes);
+            Some(ProcParams {
+                y: Some(y),
+                z: Some(z),
+                intermediate: Some(inter.into()),
+                extrap: Some(e),
+                ..params(input, output, x)
+            })
+        }
+        _ => None,
+    }
+}
+
 /// Reads a script of [`emit`]'s (or `basicFT1/2/3/4.com`'s) form back into
 /// its parameters; `None` for anything else.
 pub fn parse(text: &str) -> Option<ProcParams> {
     let script = ComScript::parse(text);
+    if let Some(p) = parse_smile_extrap(script.pipelines()) {
+        return p.validate().ok().map(|_| p);
+    }
     if let Some(p) = parse_ist_extrap(script.pipelines()) {
         return p.validate().ok().map(|_| p);
     }
@@ -2406,6 +2782,7 @@ mod tests {
             &FidInfo {
                 ndim: 2,
                 x_label: "HN".into(),
+                td: Vec::new(),
             },
             "test.fid",
         )
@@ -2425,6 +2802,7 @@ mod tests {
             &FidInfo {
                 ndim: 3,
                 x_label: "H1".into(),
+                td: Vec::new(),
             },
             "fid/test%03d.fid",
         )
@@ -2439,6 +2817,7 @@ mod tests {
             let info = FidInfo {
                 ndim,
                 x_label: "HN".into(),
+                td: Vec::new(),
             };
             assert!(ProcParams::defaults(&info, "x").is_err());
         }

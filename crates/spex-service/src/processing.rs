@@ -11,7 +11,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use spex_core::fdata::PhysicalAxis;
+use spex_core::fdata::{PhysicalAxis, dim_indices};
 use spex_core::storage::Spectrum;
 use spex_runner::RunnerError;
 use spex_runner::nus_script::{Extrapolation, NusMethod, NusScript};
@@ -371,8 +371,14 @@ pub struct ProcExtrapolation {
     pub z_zf: Option<u32>,
     /// The processing settings as `basicFT` flags for the `ist2D/3D.com`
     /// call (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of
-    /// `/processing/nus/script` for these parameters.
+    /// `/processing/nus/script` for these parameters. IST and RIST only.
     pub args: Vec<String>,
+    /// SMILE: `NDAPOD` of the indirect axes (Y, then Z) from the FID header
+    /// (`extrapTd` of `/processing/nus/script`); `-xT`/`-yT` are these after
+    /// the NUS zero fill.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub td: Vec<u32>,
 }
 
 /// `nmr_nus.com`: one reconstruction command (NUS mode).
@@ -435,6 +441,8 @@ pub struct NusScriptPlan {
     pub text: String,
     /// `ProcExtrapolation.args` for `params` on this FID.
     pub extrap_args: Vec<String>,
+    /// `ProcExtrapolation.td` for this FID: `NDAPOD` of Y (and Z).
+    pub extrap_td: Vec<u32>,
     /// Whether this server can run the method (its program and spex's
     /// `spex-nus` stand-ins are installed).
     pub available: bool,
@@ -764,6 +772,7 @@ impl From<Extrapolation> for ProcExtrapolation {
             y_zf: e.y_zf,
             z_zf: e.z_zf,
             args: e.args,
+            td: e.td,
         }
     }
 }
@@ -775,6 +784,7 @@ impl From<ProcExtrapolation> for Extrapolation {
             y_zf: e.y_zf,
             z_zf: e.z_zf,
             args: e.args,
+            td: e.td,
         }
     }
 }
@@ -952,9 +962,19 @@ pub fn defaults(
 
 fn fid_info(spectrum: &Spectrum) -> Result<ps::FidInfo, ServiceError> {
     let h = spectrum.header();
+    let ndim = h.dim_count();
+    let mut td = Vec::new();
+    for axis in [PhysicalAxis::Y, PhysicalAxis::Z, PhysicalAxis::A]
+        .into_iter()
+        .take(ndim.saturating_sub(1))
+    {
+        let apod = dim_indices(h.dim_code(axis)?).map_or(0.0, |i| h.get(i.apod));
+        td.push(apod.max(0.0) as u32);
+    }
     Ok(ps::FidInfo {
-        ndim: h.dim_count(),
+        ndim,
         x_label: h.label(PhysicalAxis::X)?,
+        td,
     })
 }
 
@@ -1091,6 +1111,12 @@ pub fn nus_script(
         nus: script.into(),
         text,
         extrap_args: pp::extrap_args(&params, &info).map_err(bad_request)?,
+        extrap_td: info
+            .td
+            .iter()
+            .take(ndim.saturating_sub(1))
+            .copied()
+            .collect(),
         available,
     })
 }
@@ -1211,9 +1237,28 @@ mod tests {
             y_zf: None,
             z_zf: None,
             args: plan.extrap_args.clone(),
+            td: Vec::new(),
         });
         let text = emit(&p).unwrap().text;
         assert!(text.contains("ist3D.com -us"), "{text}");
+        assert_eq!(parse(&text).params.unwrap().extrap, p.extrap);
+
+        // SMILE takes the header's indirect sizes instead (HNCA: 32 and 64
+        // complex increments).
+        assert_eq!(plan.extrap_td, [32, 64]);
+        p.output = "smile/test%03d.ft3".into();
+        p.extrap = Some(ProcExtrapolation {
+            method: ProcNusMethod::Smile,
+            y_zf: None,
+            z_zf: None,
+            args: Vec::new(),
+            td: plan.extrap_td.clone(),
+        });
+        let text = emit(&p).unwrap().text;
+        assert!(
+            text.contains("-xT 64 ") && text.contains("-yT 128 "),
+            "{text}"
+        );
         assert_eq!(parse(&text).params.unwrap().extrap, p.extrap);
     }
 

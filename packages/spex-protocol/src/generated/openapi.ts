@@ -904,6 +904,8 @@ export interface components {
             text: string;
             /** @description `ProcExtrapolation.args` for `params` on this FID. */
             extrapArgs: string[];
+            /** @description `ProcExtrapolation.td` for this FID: `NDAPOD` of Y (and Z). */
+            extrapTd: number[];
             /**
              * @description Whether this server can run the method (its program and spex's
              *     `spex-nus` stand-ins are installed).
@@ -1178,9 +1180,15 @@ export interface components {
             /**
              * @description The processing settings as `basicFT` flags for the `ist2D/3D.com`
              *     call (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of
-             *     `/processing/nus/script` for these parameters.
+             *     `/processing/nus/script` for these parameters. IST and RIST only.
              */
             args: string[];
+            /**
+             * @description SMILE: `NDAPOD` of the indirect axes (Y, then Z) from the FID header
+             *     (`extrapTd` of `/processing/nus/script`); `-xT`/`-yT` are these after
+             *     the NUS zero fill.
+             */
+            td?: number[];
         };
         /** @description `FT` flags. */
         ProcFt: {
