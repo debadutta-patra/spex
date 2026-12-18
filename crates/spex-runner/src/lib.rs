@@ -14,6 +14,7 @@
 pub mod atomic_io;
 pub mod env;
 pub mod executor;
+pub mod nus_script;
 pub mod proc1d;
 pub mod proc_parm;
 pub mod proc_script;

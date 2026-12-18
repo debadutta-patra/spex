@@ -80,6 +80,21 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
     spexProcessingDefaults: () => ({ params: { input: "test.fid" }, script: "nmrproc.com", notes: [] }),
     spexEmitProcScript: () => ({ text: "proc" }),
     spexParseProcScript: () => ({ params: null }),
+    spexNusScript: () => ({
+      nus: {
+        method: "ist",
+        ndim: 3,
+        input: "fid/test%03d.fid",
+        mask: "mask/test%03d.fid",
+        sample: null,
+        output: "ist/test%03d.ft3",
+        extrapolate: true,
+        axisArgs: [],
+      },
+      text: "nus",
+      extrapArgs: [],
+      available: false,
+    }),
     spexReadProcParm: () => ({ params: { input: "test.fid" }, ftScript: null, notes: [], text: "t" }),
     spexWriteProcParm: () => ({ text: "t", notes: ["n"] }),
     spexWriteProjections: () => ({ files: [{ pair: "XZ", path: "ftproj/projXZ.dat" }] }),
@@ -265,6 +280,16 @@ describe("TauriDataProvider", () => {
     ]);
   });
 
+  it("maps the NUS script onto its command and parse's nus field", async () => {
+    const { commands, calls } = fakeCommands();
+    const p = new TauriDataProvider({ commands });
+    const req = { fid: "fid/test%03d.fid", script: null, params: { input: "fid/test%03d.fid" } as ProcParams };
+    const plan = await p.nusScript({ ...req, method: "ist", extrapolate: true, mask: null, sample: null, output: null });
+    expect(plan.nus.output).toBe("ist/test%03d.ft3");
+    await expect(p.parseNusScript("hand edited")).resolves.toBeNull();
+    expect(calls.map((c) => c[0])).toEqual(["spexNusScript", "spexParseProcScript"]);
+  });
+
   it("runs a job, delivering events emitted before the command returned", async () => {
     const ev = fakeEvents();
     const { commands } = fakeCommands({
@@ -378,6 +403,13 @@ describe("generated types", () => {
   it("narrow job updates to the OpenAPI shape", () => {
     expectTypeOf(toJobUpdate).returns.toEqualTypeOf<JobUpdate>();
     expect(() => toJobUpdate({ jobId: "j1", event: { kind: "autoPhase", p0: null } })).toThrow(/not finite/);
+    expect(toJobUpdate({ jobId: "j1", event: { kind: "istProgress", iteration: 3, threshold: 74.5 } })).toEqual({
+      jobId: "j1",
+      event: { kind: "istProgress", iteration: 3, threshold: 74.5 },
+    });
+    expect(() =>
+      toJobUpdate({ jobId: "j1", event: { kind: "istProgress", iteration: 3, threshold: null } }),
+    ).toThrow(/not finite/);
   });
 
   it("narrow conversion specs to the OpenAPI shape", () => {

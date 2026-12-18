@@ -11,6 +11,12 @@
 //!   ([`super::pipe`]); `-in stdin` reads the header from a pipe
 //!   (`xyz2pipe -in fid/test%03d.fid -noWr | ...`).
 //! - `nusCompress.tcl -mode pipe -nocompress ...` ([`super::pipe::resample`]).
+//! - `addPipe.tcl` and `readROI -vec vEstNoise|vMaxAbs` ([`super::standin`]),
+//!   for `ist2D.com`/`ist3D.com` (`P1-28`).
+//!
+//! In a runner job (`SPEX_FAIL_LOG` set), a stand-in that fails or refuses
+//! also appends a line to that file, so the job fails even when the calling
+//! csh script ignores the exit status (as `ist3D.com` does).
 //!
 //! Every other mode, and any option that would change the output in a way
 //! not implemented here, is refused with an error (exit status 1) rather
@@ -623,7 +629,9 @@ pub fn main_with(argv: &[String]) -> i32 {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let (tool, rest) = match invoked.as_str() {
-        "nusExpand.tcl" | "nusCompress.tcl" => (invoked.clone(), argv.get(1..).unwrap_or(&[])),
+        "nusExpand.tcl" | "nusCompress.tcl" | "addPipe.tcl" | "readROI" => {
+            (invoked.clone(), argv.get(1..).unwrap_or(&[]))
+        }
         _ => match argv.get(1) {
             Some(t) => (t.clone(), argv.get(2..).unwrap_or(&[])),
             None => (String::new(), &[][..]),
@@ -650,10 +658,16 @@ pub fn main_with(argv: &[String]) -> i32 {
             )
         }
         "nusCompress.tcl" => nus_compress(rest, &cwd, &mut stderr),
+        "addPipe.tcl" => super::standin::add_pipe(rest, &cwd),
+        "readROI" => {
+            let stdout = std::io::stdout();
+            let mut out = stdout.lock();
+            super::standin::read_roi(rest, &cwd, &mut out)
+        }
         _ => {
             eprintln!(
-                "usage: spex-nus nusExpand.tcl|nusCompress.tcl [options]\n\
-                 (or run it through a link named nusExpand.tcl or nusCompress.tcl)"
+                "usage: spex-nus nusExpand.tcl|nusCompress.tcl|addPipe.tcl|readROI [options]\n\
+                 (or run it through a link with one of those names)"
             );
             return 2;
         }
@@ -662,6 +676,16 @@ pub fn main_with(argv: &[String]) -> i32 {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("spex-nus ({tool}): {e}");
+            if let Some(log) = std::env::var_os("SPEX_FAIL_LOG") {
+                use std::io::Write as _;
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(log)
+                {
+                    let _ = writeln!(f, "{tool}: {e}");
+                }
+            }
             1
         }
     }

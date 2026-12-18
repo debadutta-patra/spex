@@ -202,6 +202,14 @@ impl JobService {
             .map_err(|e| ServiceError::NmrPipeNotConfigured(e.clone()))
     }
 
+    /// Whether NUS reconstruction script `script` (`ist3D.com`, …) can run:
+    /// NMRPipe is configured, the script and its program are installed, and
+    /// spex's `spex-nus` stand-ins are found.
+    pub fn recon_available(&self, script: &str) -> bool {
+        self.toolchain().is_ok_and(|t| t.recon_available(script))
+            && spex_runner::env::find_nus_standin().is_some()
+    }
+
     /// Reads the script (for a script file) and lists its outputs, so the
     /// adapter can check them. Fails when NMRPipe is not configured, the
     /// script has no `-out`, or it runs a forbidden program. Blocking.
@@ -231,6 +239,9 @@ impl JobService {
             )));
         }
         let script = ComScript::parse(&text);
+        // IST extrapolation's output (`ist2D.com … -istName X`) is checked
+        // like any -out.
+        let script = spex_runner::runner::istname_as_out(&script).unwrap_or(script);
         if let Some(name) = script.forbidden_programs().first() {
             return Err(ServiceError::Runner(RunnerError::ForbiddenTool(
                 name.clone(),
@@ -313,9 +324,24 @@ impl JobService {
                                     LogStream::Stdout => proc_script::autophase_result(&line),
                                     LogStream::Stderr => None,
                                 };
+                                let ist = match stream {
+                                    LogStream::Stdout => {
+                                        spex_runner::nus_script::ist_progress(&line)
+                                    }
+                                    LogStream::Stderr => None,
+                                };
                                 this.emit(&id, JobEvent::Log { stream, line });
                                 if let Some(p0) = auto_p0 {
                                     this.emit(&id, JobEvent::AutoPhase { p0 });
+                                }
+                                if let Some((iteration, threshold)) = ist {
+                                    this.emit(
+                                        &id,
+                                        JobEvent::IstProgress {
+                                            iteration,
+                                            threshold,
+                                        },
+                                    );
                                 }
                             }
                             Err(broadcast::error::RecvError::Lagged(n)) => this.emit(
@@ -538,7 +564,7 @@ mod tests {
         let mut rx = service.subscribe();
 
         let text = format!(
-            "#!/bin/csh\necho converting\necho 'Auto-Phase xP0: -98.0'\n/bin/sh -c 'cp {} \"$2\"' sh -out out.ft2\n",
+            "#!/bin/csh\necho converting\necho 'Auto-Phase xP0: -98.0'\necho '    2. Threshold:  74.079%'\n/bin/sh -c 'cp {} \"$2\"' sh -out out.ft2\n",
             golden("2d_real_be.ft2").display()
         );
         let job = service
@@ -576,6 +602,19 @@ mod tests {
                 stream: LogStream::Stdout,
                 line: "Auto-Phase xP0: -98.0".into()
             }
+        );
+        // So does an IST iteration.
+        let ist = job_events
+            .iter()
+            .position(|e| {
+                **e == JobEvent::IstProgress {
+                    iteration: 2,
+                    threshold: 74.079,
+                }
+            })
+            .expect("istProgress event");
+        assert!(
+            matches!(job_events[ist - 1], JobEvent::Log { line, .. } if line.contains("Threshold"))
         );
         assert_eq!(
             job_events.last(),

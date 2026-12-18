@@ -241,6 +241,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/processing/nus/script": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * NUS mode's Update: `nmr_nus.com` for the panel (its axis settings as
+         *     nmrDraw passes them), and the parameters' NUS-style extrapolation flags.
+         */
+        post: operations["nus_script"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/processing/parm/read": {
         parameters: {
             query?: never;
@@ -771,6 +791,19 @@ export interface components {
             /** @enum {string} */
             kind: "autoPhase";
         } | {
+            /**
+             * Format: int32
+             * @description From 1.
+             */
+            iteration: number;
+            /**
+             * Format: double
+             * @description Percent of the first iteration's threshold.
+             */
+            threshold: number;
+            /** @enum {string} */
+            kind: "istProgress";
+        } | {
             /** Format: int32 */
             exitCode: number;
             /** @enum {string} */
@@ -838,6 +871,71 @@ export interface components {
         NusSchedule: {
             rows: number[][];
         };
+        /** @description `nmr_nus.com`: one reconstruction command (NUS mode). */
+        NusScriptParams: {
+            method: components["schemas"]["ProcNusMethod"];
+            /**
+             * Format: int32
+             * @description 2 or 3.
+             */
+            ndim: number;
+            /** @description The expanded FID, relative to the script's directory. */
+            input: string;
+            /** @description The sampling mask (IST, RIST, NESTA, MaxEnt). */
+            mask?: string | null;
+            /** @description The schedule (SMILE, hmsIST, NESTA, MaxEnt). */
+            sample?: string | null;
+            output: string;
+            /**
+             * @description Special ▸ Extrapolate: `-nusZF`, else `-nonusZF` with no indirect
+             *     zero fill.
+             */
+            extrapolate: boolean;
+            /** @description The axis settings as `basicFT` flags. */
+            axisArgs: string[];
+        };
+        /**
+         * @description The NUS script for the panel, and the flags its parameters give an
+         *     extrapolation call.
+         */
+        NusScriptPlan: {
+            nus: components["schemas"]["NusScriptParams"];
+            /** @description `nmr_nus.com`'s text. */
+            text: string;
+            /** @description `ProcExtrapolation.args` for `params` on this FID. */
+            extrapArgs: string[];
+            /**
+             * @description Whether this server can run the method (its program and spex's
+             *     `spex-nus` stand-ins are installed).
+             */
+            available: boolean;
+        };
+        /** @description Body of `POST /processing/nus/script`: NUS mode's Update for the panel. */
+        NusScriptRequest: {
+            /** @description The expanded FID (file or `%03d` template). */
+            fid: string;
+            /**
+             * @description The panel's FT script path; the FID is relative to its directory
+             *     (default as for `/processing/defaults`).
+             */
+            script?: string | null;
+            /** @description The panel's axis settings. */
+            params: components["schemas"]["ProcParams"];
+            method: components["schemas"]["ProcNusMethod"];
+            extrapolate: boolean;
+            /**
+             * @description Default `mask/test%03d.fid` (3D) or `mask.fid` (2D) when the method
+             *     takes a mask.
+             */
+            mask?: string | null;
+            /** @description Default `nuslist` when the method takes a schedule. */
+            sample?: string | null;
+            /**
+             * @description Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or
+             *     `ist.ft2` … (2D).
+             */
+            output?: string | null;
+        };
         /** @description Request to open a spectrum. */
         OpenSpectrumRequest: {
             /**
@@ -852,6 +950,7 @@ export interface components {
          */
         ParsedProcScript: {
             params?: components["schemas"]["ProcParams"] | null;
+            nus?: components["schemas"]["NusScriptParams"] | null;
         };
         /** @description Sets `PS -p0/-p1` on every stage acting on `dim`. */
         PatchPsRequest: {
@@ -1063,6 +1162,26 @@ export interface components {
             xn: string;
             sw: boolean;
         };
+        /** @description `basicFT2/3.com -nusZF -ist [-retain] [-yNUSZF zf=N] [-zNUSZF zf=N]`. */
+        ProcExtrapolation: {
+            method: components["schemas"]["ProcNusMethod"];
+            /**
+             * Format: int32
+             * @description `-yNUSZF zf=N` (default 1).
+             */
+            yZf?: number | null;
+            /**
+             * Format: int32
+             * @description `-zNUSZF zf=N` (3D; default 1).
+             */
+            zZf?: number | null;
+            /**
+             * @description The processing settings as `basicFT` flags for the `ist2D/3D.com`
+             *     call (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of
+             *     `/processing/nus/script` for these parameters.
+             */
+            args: string[];
+        };
         /** @description `FT` flags. */
         ProcFt: {
             neg: boolean;
@@ -1082,6 +1201,11 @@ export interface components {
          * @enum {string}
          */
         ProcLpMode: "fb" | "f" | "b" | "ps90-180" | "ps0-0";
+        /**
+         * @description nmrDraw's NUS Reconstruction menu, in its order (`NUS_RECON_VAL`).
+         * @enum {string}
+         */
+        ProcNusMethod: "ist" | "rist" | "smile" | "hmsIst" | "nesta" | "maxEnt";
         /**
          * @description A `basicFT1.com` (1D: `y` null), `basicFT2.com` (2D, or a pseudo-3D
          *     series with `pseudo3d`), `basicFT3.com` (3D: `z` set) or `basicFT4.com`
@@ -1109,6 +1233,7 @@ export interface components {
             pseudo3d: boolean;
             autophase?: components["schemas"]["ProcAutoPhase"] | null;
             xyPlane?: components["schemas"]["ProcXyPlane"] | null;
+            extrap?: components["schemas"]["ProcExtrapolation"] | null;
         };
         /** @description The panel loaded from a parameter file. */
         ProcParmLoaded: {
@@ -1217,8 +1342,9 @@ export interface components {
             params: components["schemas"]["ProcParams"];
             /** @description The script path, in the same form as the request's `fid`. */
             script: string;
-            /** @description What the defaults could not cover (NUS, a real Z axis ...). */
+            /** @description What the defaults could not cover (a real Z axis ...). */
             notes: string[];
+            nus?: components["schemas"]["NusScriptParams"] | null;
         };
         /** @description Body of `POST /processing/defaults`. */
         ProcessingDefaultsRequest: {
@@ -2055,6 +2181,66 @@ export interface operations {
                 };
             };
             /** @description Not an NMRPipe file */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    nus_script: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NusScriptRequest"];
+            };
+        };
+        responses: {
+            /** @description The NUS script */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NusScriptPlan"];
+                };
+            };
+            /** @description A value does not fit the method or the FID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description FID not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The FID is not an NMRPipe file */
             422: {
                 headers: {
                     [name: string]: unknown;

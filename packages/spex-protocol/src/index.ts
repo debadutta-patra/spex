@@ -78,8 +78,16 @@ export type ExtractWritten = Schemas["ExtractWritten"];
 /** nmrDraw's Auto-Process 1D (`proc1d.com`): P1-25. */
 export type Proc1dRequest = Schemas["Proc1dRequest"];
 export type Proc1dScript = Schemas["Proc1dScript"];
-/** Defaults for a FID, the suggested script path and notes. */
+/** Defaults for a FID, the suggested script path and notes; `nus` is NUS
+ * mode's `nmr_nus.com` when a mask or schedule is beside the FID. */
 export type ProcessingDefaults = Schemas["ProcessingDefaults"];
+/** NUS reconstruction (P1-28): nmrDraw's NUS Reconstruction menu, NUS mode's
+ * `nmr_nus.com`, and NUS-style extrapolation of uniform data. */
+export type ProcNusMethod = Schemas["ProcNusMethod"];
+export type ProcExtrapolation = Schemas["ProcExtrapolation"];
+export type NusScriptParams = Schemas["NusScriptParams"];
+export type NusScriptRequest = Schemas["NusScriptRequest"];
+export type NusScriptPlan = Schemas["NusScriptPlan"];
 
 /** `{ scriptPath }` runs a script file in its directory; `{ text, cwd }`
  * runs script text in `cwd`. */
@@ -184,6 +192,14 @@ export interface SpectrumDataProvider {
   emitProcScript(params: ProcParams): Promise<string>;
   /** Parameters of a basicFT-form script; null when it was edited by hand. */
   parseProcScript(text: string): Promise<ProcParams | null>;
+  /**
+   * NUS mode's Update: `nmr_nus.com` for the panel (axis settings as nmrDraw
+   * passes them), whether the method can run here, and the parameters'
+   * NUS-style extrapolation flags (`ProcExtrapolation.args`).
+   */
+  nusScript(req: NusScriptRequest): Promise<NusScriptPlan>;
+  /** The NUS settings of an `nmr_nus.com`; null when it is not one. */
+  parseNusScript(text: string): Promise<NusScriptParams | null>;
   /** Calls `onChange` for every replaced file; returns an unsubscribe function. */
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void;
   /** Native "Open…" dialog (desktop only); null when cancelled. */

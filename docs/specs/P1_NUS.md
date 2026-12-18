@@ -64,18 +64,26 @@ From `P1-23` (§6b of `NMRDRAW_BEHAVIOR.md`): the normal panel's Special ▸ NUS
 
 ## 2. The `nmrWish` scripts on these paths, and their stand-ins
 
-`nmrWish` stays a tripwire (`AGENTS.md` rule 1). Traced from the scripts' text on 2026-12-18; `P1-28` must confirm each with a tripwire run, as `P1-20` did.
+`nmrWish` stays a tripwire (`AGENTS.md` rule 1). First drafted from the scripts' text, then **confirmed by tripwire runs (`P1-28`, 2026-12-18)**: `strace -f -e execve` on every path (IST, RIST and SMILE; 2D and 3D; Extrapolate on and off; and `basicFT2.com -nusZF -ist`/`-smile`), with `nmrWish`, `nmrDraw` and `nmrProgress.tcl` as tripwires and the stand-ins below. All 11 runs exited 0 with no tripwire.
 
 | Called by | `nmrWish` script | Stand-in |
 | --- | --- | --- |
-| `ist3D.com` (every iteration: `-mult` by the mask, `-add` to the running sum) | `addPipe.tcl` | A spex stand-in that runs `addNMR -in1 -in2 -out -add` or `-mul` (already allowed, 64-bit). Check that both give the same bytes on a small pair once. |
-| `ist2D.com`, `ist3D.com` (`-progress`), `maxent3D.com` | `nmrProgress.tcl` (a progress window) | Off: spex passes `-noprogress`, and calling it trips the job. spex shows progress from the job log. |
-| `ist2D/3D.com` text, `nusCompress.tcl`, `fid.com` of NUS data | `nusExpand.tcl` | Native (`spex-conv::nus`, `P1-27`): `spex-nus` run as `nusExpand.tcl` (`-mode bruker`, `-mask -mode pipe`). |
-| `resampleNMR.com` | `nusCompress.tcl` | Native (`P1-27`): `spex-nus` run as `nusCompress.tcl` (`-mode pipe -nocompress`). `resampleNMR.com`'s other helper, `fakeNUS.com`, needs no stand-in with `-nus 1.0`. |
+| `ist3D.com`, every iteration (`-mult` by the mask, `-add` to the running sum). `ist2D.com` uses `addNMR` instead. | `addPipe.tcl` | `spex-nus` run as `addPipe.tcl`: `-in1`'s header bytes unchanged, then `in1 op in2` element by element in `f32` (`-add -sub -mult -div`). Not `addNMR`, which clears `FDSCALEFLAG` and so is not byte-equal. |
+| `ist2D.com` and `ist3D.com` with the default `-istMaxRes Auto`, through `specStat.com -stat istMaxRes` (also basicFT's IST extrapolation, which calls `specStat.com` itself) | `readROI -vec vEstNoise` (and `vMaxAbs`) | `spex-nus` run as `readROI`. It takes only `-in -ndim -real -silent -noverb -verb -brief`, `-vec vEstNoise\|vMaxAbs` and full-axis ranges (`-x X_AXIS 0% 100%` …) on one real file, and refuses anything else. It computes nmrWish's `vEstNoise` (`getNoise64`: running-mean centring with its edge quirk, drop \|x\| ≤ 1e-16, sort by \|x\|, the value at `trunc(m·0.33f)` divided by 0.42), and prints Tcl 8.4's `%.12g`. With it, `ist3D.com` estimates the same `istMaxRes` (1.0545 on the HNCA cut). |
+| `ist2D.com`, `ist3D.com` (`-progress`), `maxent3D.com` | `nmrProgress.tcl` (a progress window) | Off: spex passes `-noprogress`; calling it trips the job. spex shows progress from the job log (`istProgress` job events). |
+| `ist2D/3D.com` text, `nusCompress.tcl`, `fid.com` of NUS data | `nusExpand.tcl` | Native (`spex-conv::nus`, `P1-27`): `spex-nus` run as `nusExpand.tcl`. Not reached by any reconstruction path traced. |
+| `resampleNMR.com` | `nusCompress.tcl` | Native (`P1-27`): `spex-nus` run as `nusCompress.tcl` (`-mode pipe -nocompress`). Not reached by a reconstruction. |
+| `smile2D/3D.com` → `basicFT2/3.com -smile` (the header comment); `basicFT2/3.com -nusZF -ist` (the IST call, with `-nocomment`) | `prettyPrintCmnd.tcl` | Comment mode has its `P1-20` stand-in. `-nocomment` still trips: spex writes the IST extrapolation script itself (`proc_script::emit`) rather than running `basicFT -ist`. |
 | `nmr_nus.com` and `nmr_ft.com` | `proj3D.tcl` | Not run: spex writes the projections natively (`P1-24`), into `nusproj/` for the NUS script. |
-| `maxent3D.com` | `prettyPrintCmnd.tcl`, `getStat.tcl`, `getThreadCount.tcl`, `showMaxentProgress.tcl` | Only matters if RNMRTK is ever installed: `prettyPrintCmnd.tcl` has its `P1-20` stand-in; the others are left as tripwires until then. |
+| `maxent3D.com` | `prettyPrintCmnd.tcl`, `getStat.tcl`, `getThreadCount.tcl`, `showMaxentProgress.tcl` | Only matters if RNMRTK is ever installed; left as tripwires until then. |
 
-The other helpers these scripts call (`nusZF.com`, `rescale.com`, `specStat.com`, `series.com`, `sethdr.com`, `copyTau.com`, `pseudo3D2quad.com`, `basicAutoPhase.com`, `nusPipe` for SMILE) are csh scripts or 64-bit binaries. `P1-28` checks them, and the scripts they call in turn, the same way.
+The other helpers seen in the traces are csh scripts or 64-bit binaries, all allowed:
+- `ist3D.com`: `nusZF.com` (Extrapolate on), `specStat.com`, `showhdr`, `addNMR` (RIST), `xyz2pipe`, `pipe2xyz`, `nmrPipe`, `getParm`, `nmrPrintf`, `string`, `M`, and NMRPipe's csh helpers (`EMATH`, `MATH`, `IMATH`, `expandArg`, `expandArg0`, `flagLoc`, `getArgD`, `getListArgD`, `getLogArgD`).
+- `ist2D.com`: the same plus `series.com` and `sethdr`; `addNMR` in place of `addPipe.tcl`.
+- `smile2D/3D.com`: `basicFT2/3.com`, `cmndExists.com`, `getZFSize.com`, `getArgDNF`, `stripArgs`, `nusPipe`, and the generated `nmr.com`.
+- System tools: `chmod csh cut fgrep grep ls mkdir mv rm sed tr wc`.
+
+The scripts write fixed-name temporary files in their working folder (`ist_*.ft1`, `istmult/`, `istres/`, `ist.stop`; SMILE's `nmr.com`, `smile.log`, `tmp/`, `ft1/`, `ft2/`), so spex runs them in the job folder's `work/`, with their paths made absolute.
 
 ## 3. Tickets
 
@@ -97,6 +105,31 @@ The other helpers these scripts call (`nusZF.com`, `rescale.com`, `specStat.com`
 - **Script model:** `proc_script.rs` models `-nusZF` with `-yNUSZF/-zNUSZF` and the method flags for `basicFT2/3.com` (§0.3), plus a separate `nmr_nus.com` (`NusScript`: method, mask, schedule, output, Extrapolate on/off, the axis flags) that `emit` writes and `parse` reads back. `emit` must match the scripts in §0.1 apart from comments. Reference scripts: make them with `ist3D.com/smile3D.com … -noexec` if those take it, otherwise save nmrDraw's own `nmr_nus.com` for each menu entry (as recorded in §0.1) as fixtures. `procParm.txt` gains `NUS_FLAG`, `NUS_RECON_VAL`, `nusScriptName` and `EXTRAP_VAL` with nmrDraw's indices.
 - **API:** the NUS script on the processing parameters, and job events for IST progress (iteration count from the log).
 - **Gate:** §4 gates. `SPEX_NMRPIPE=1` jobs: IST on a cut of the demo HNCA (a few planes, few iterations), and SMILE on the same. Both finish without reaching a tripwire, and the output opens. Each also matches a reference made by running NMRPipe's own script once by hand (approved: one hand run under `nmrWish`, §5.1).
+
+- **Done (2026-12-18):**
+  - **Runner** (`spex-runner`):
+    - `env::RECON_SCRIPTS` lists the scripts. hmsIST, NESTA and MaxEnt are refused with "needs X, which is not installed" unless their program (`hmsIST`, `nestanmr`, `msa2d`/`rnmrtk`) is found.
+    - `ComRunner` links the `spex-nus` stand-ins (`addPipe.tcl`, `readROI`, `nusExpand.tcl`, `nusCompress.tcl`) into the job's `bin/`. It finds `spex-nus` beside the running binary or at `$SPEX_NUS_BIN`. A failed stand-in fails the job through `$SPEX_FAIL_LOG`.
+    - The scripts run in `work/` through an in-work shim, with `-noprogress`, absolute `-in`/`-mask`/`-sample`/`-out`, and the defaults they would find themselves (`-mask mask/test%03d.fid`, `-sample nuslist`, …) added.
+    - `-istName` alone is taken as `-out`, so basicFT's IST extrapolation stages its output.
+    - The desktop bundle must ship `spex-nus` next to the `spex` binary (a Tauri `externalBin`, still to add when packaging).
+  - **Script model:**
+    - `nus_script::NusScript` is `nmr_nus.com`. It is written as `cmnd2com.com`/`prettyPrintCmnd` format it, and byte-identical to the demo's `nmr_nus.com` apart from the `proj3D.tcl` line.
+    - `nus_script::Extrapolation` is `ProcParams::extrap`. `emit`/`parse` handle basicFT's IST and RIST form in 2D and 3D, checked against nmrDraw's `extrap1`/`extrap2` and the `basicFT -list` listings in `tests/data/nus/basicft_list/`. spex keeps the estimate (`ist_estimate.ft2`, `ft3/test%05d.ft3`).
+    - SMILE/hmsIST/NESTA/MaxEnt extrapolation are noted and left as plain FT. SMILE's form needs the indirect `NDAPOD` for `-xT`; that is a follow-up.
+    - `proc_parm::basicft_args` is nmrDraw's `appendAxisProcParams`: it gives every probe's `.args` exactly. `NusParm` holds `NUS_FLAG`, `NUS_RECON_VAL` (0 IST … 5 MaxEnt, from the binary's menu order) and `nusScriptName`. `EXTRAP_VAL` loads and saves.
+  - **API:**
+    - `ProcParams.extrap`.
+    - `ProcessingDefaults.nus` (when a mask or `nuslist` is beside the FID).
+    - `POST /processing/nus/script` (`spex_nus_script`; `nusScript` in `@spex/protocol`).
+    - `ParsedProcScript.nus` (`parseNusScript`).
+    - The `istProgress` job event.
+  - **Parity** (`crates/spex-runner/tests/nus_recon.rs`, `SPEX_NMRPIPE=1`):
+    - spex's job with the stand-ins gives `ist/` byte-identical to NMRPipe's own `ist3D.com` under `nmrWish` (the approved hand run, `~/spex-try/nus-ref/ist-ref/`). `smile3D.com` is byte-identical to its reference.
+    - `ist2D.com` (IST, RIST, Extrapolate off) and the IST extrapolation script finish and open.
+  - **Not observed:**
+    - where nmrDraw writes `NUS_RECON_VAL` in the file, and its text;
+    - whether NUS mode's X baseline flag is `-xBASEARG_FINAL`, which spex writes (the probe kept the default).
 
 ### `P1-29`: NUS mode in the processing panel (`spex-ui`)
 

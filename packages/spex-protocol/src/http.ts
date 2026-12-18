@@ -17,6 +17,9 @@ import {
   type PatchPsRequest,
   type PatchPsResponse,
   type PlaneRequest,
+  type NusScriptParams,
+  type NusScriptPlan,
+  type NusScriptRequest,
   type ProcParams,
   type ProcParmLoaded,
   type ProcParmReadRequest,
@@ -53,6 +56,7 @@ const P = {
   expandNus: "/api/v1/conversion/expand-nus",
   nusMask: "/api/v1/conversion/nus-mask",
   procDefaults: "/api/v1/processing/defaults",
+  nusScript: "/api/v1/processing/nus/script",
   procEmit: "/api/v1/processing/emit",
   procParse: "/api/v1/processing/parse",
   procParmRead: "/api/v1/processing/parm/read",
@@ -417,6 +421,14 @@ export class HttpDataProvider implements SpectrumDataProvider {
 
   async parseProcScript(text: string): Promise<ProcParams | null> {
     return (await this.json<ParsedProcScript>(P.procParse, { json: { text } })).params ?? null;
+  }
+
+  async nusScript(req: NusScriptRequest): Promise<NusScriptPlan> {
+    return this.json(P.nusScript, { json: req });
+  }
+
+  async parseNusScript(text: string): Promise<NusScriptParams | null> {
+    return (await this.json<ParsedProcScript>(P.procParse, { json: { text } })).nus ?? null;
   }
 
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void {

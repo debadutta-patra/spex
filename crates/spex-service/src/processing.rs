@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use spex_core::fdata::PhysicalAxis;
 use spex_core::storage::Spectrum;
 use spex_runner::RunnerError;
+use spex_runner::nus_script::{Extrapolation, NusMethod, NusScript};
 use spex_runner::proc_parm as pp;
 use spex_runner::proc_script as ps;
 
@@ -335,6 +336,108 @@ pub struct ProcParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub xy_plane: Option<ProcXyPlane>,
+    /// NUS-style extrapolation of uniform data (Special ▸ NUS-Style
+    /// Extrapolation; 2D and 3D, IST and RIST): `output` is the
+    /// reconstruction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub extrap: Option<ProcExtrapolation>,
+}
+
+/// nmrDraw's NUS Reconstruction menu, in its order (`NUS_RECON_VAL`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum ProcNusMethod {
+    Ist,
+    Rist,
+    Smile,
+    HmsIst,
+    Nesta,
+    MaxEnt,
+}
+
+/// `basicFT2/3.com -nusZF -ist [-retain] [-yNUSZF zf=N] [-zNUSZF zf=N]`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ProcExtrapolation {
+    pub method: ProcNusMethod,
+    /// `-yNUSZF zf=N` (default 1).
+    pub y_zf: Option<u32>,
+    /// `-zNUSZF zf=N` (3D; default 1).
+    pub z_zf: Option<u32>,
+    /// The processing settings as `basicFT` flags for the `ist2D/3D.com`
+    /// call (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of
+    /// `/processing/nus/script` for these parameters.
+    pub args: Vec<String>,
+}
+
+/// `nmr_nus.com`: one reconstruction command (NUS mode).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct NusScriptParams {
+    pub method: ProcNusMethod,
+    /// 2 or 3.
+    pub ndim: u32,
+    /// The expanded FID, relative to the script's directory.
+    pub input: String,
+    /// The sampling mask (IST, RIST, NESTA, MaxEnt).
+    pub mask: Option<String>,
+    /// The schedule (SMILE, hmsIST, NESTA, MaxEnt).
+    pub sample: Option<String>,
+    pub output: String,
+    /// Special ▸ Extrapolate: `-nusZF`, else `-nonusZF` with no indirect
+    /// zero fill.
+    pub extrapolate: bool,
+    /// The axis settings as `basicFT` flags.
+    pub axis_args: Vec<String>,
+}
+
+/// Body of `POST /processing/nus/script`: NUS mode's Update for the panel.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct NusScriptRequest {
+    /// The expanded FID (file or `%03d` template).
+    pub fid: String,
+    /// The panel's FT script path; the FID is relative to its directory
+    /// (default as for `/processing/defaults`).
+    pub script: Option<String>,
+    /// The panel's axis settings.
+    pub params: ProcParams,
+    pub method: ProcNusMethod,
+    pub extrapolate: bool,
+    /// Default `mask/test%03d.fid` (3D) or `mask.fid` (2D) when the method
+    /// takes a mask.
+    pub mask: Option<String>,
+    /// Default `nuslist` when the method takes a schedule.
+    pub sample: Option<String>,
+    /// Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or
+    /// `ist.ft2` … (2D).
+    pub output: Option<String>,
+}
+
+/// The NUS script for the panel, and the flags its parameters give an
+/// extrapolation call.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct NusScriptPlan {
+    pub nus: NusScriptParams,
+    /// `nmr_nus.com`'s text.
+    pub text: String,
+    /// `ProcExtrapolation.args` for `params` on this FID.
+    pub extrap_args: Vec<String>,
+    /// Whether this server can run the method (its program and spex's
+    /// `spex-nus` stand-ins are installed).
+    pub available: bool,
 }
 
 /// Body of `POST /processing/defaults`.
@@ -362,8 +465,14 @@ pub struct ProcessingDefaults {
     pub params: ProcParams,
     /// The script path, in the same form as the request's `fid`.
     pub script: String,
-    /// What the defaults could not cover (NUS, a real Z axis ...).
+    /// What the defaults could not cover (a real Z axis ...).
     pub notes: Vec<String>,
+    /// NUS data (a sampling mask or schedule beside the FID): NUS mode's
+    /// `nmr_nus.com` for these defaults (IST with the mask, else SMILE with
+    /// the schedule; Extrapolate on).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub nus: Option<NusScriptParams>,
 }
 
 /// Script text: the result of emit, the body of parse.
@@ -381,6 +490,10 @@ pub struct ProcScriptText {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ParsedProcScript {
     pub params: Option<ProcParams>,
+    /// The script read as NUS mode's `nmr_nus.com` instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub nus: Option<NusScriptParams>,
 }
 
 /// Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
@@ -613,6 +726,7 @@ impl From<ps::ProcParams> for ProcParams {
             pseudo3d: p.pseudo3d,
             autophase: p.autophase.map(Into::into),
             xy_plane: p.xy_plane.map(Into::into),
+            extrap: p.extrap.map(Into::into),
         }
     }
 }
@@ -632,6 +746,65 @@ impl From<ProcParams> for ps::ProcParams {
             pseudo3d: p.pseudo3d,
             autophase: p.autophase.map(Into::into),
             xy_plane: p.xy_plane.map(Into::into),
+            extrap: p.extrap.map(Into::into),
+        }
+    }
+}
+
+mirror_enum!(
+    NusMethod,
+    ProcNusMethod,
+    [Ist, Rist, Smile, HmsIst, Nesta, MaxEnt]
+);
+
+impl From<Extrapolation> for ProcExtrapolation {
+    fn from(e: Extrapolation) -> Self {
+        Self {
+            method: e.method.into(),
+            y_zf: e.y_zf,
+            z_zf: e.z_zf,
+            args: e.args,
+        }
+    }
+}
+
+impl From<ProcExtrapolation> for Extrapolation {
+    fn from(e: ProcExtrapolation) -> Self {
+        Self {
+            method: e.method.into(),
+            y_zf: e.y_zf,
+            z_zf: e.z_zf,
+            args: e.args,
+        }
+    }
+}
+
+impl From<NusScript> for NusScriptParams {
+    fn from(n: NusScript) -> Self {
+        Self {
+            method: n.method.into(),
+            ndim: n.ndim as u32,
+            input: n.input,
+            mask: n.mask,
+            sample: n.sample,
+            output: n.output,
+            extrapolate: n.extrapolate,
+            axis_args: n.axis_args,
+        }
+    }
+}
+
+impl From<NusScriptParams> for NusScript {
+    fn from(n: NusScriptParams) -> Self {
+        Self {
+            method: n.method.into(),
+            ndim: n.ndim as usize,
+            input: n.input,
+            mask: n.mask,
+            sample: n.sample,
+            output: n.output,
+            extrapolate: n.extrapolate,
+            axis_args: n.axis_args,
         }
     }
 }
@@ -724,10 +897,48 @@ pub fn defaults(
     for _ in 0..Path::new(&input).components().count() {
         data_dir.pop();
     }
-    if data_dir.join("nuslist").is_file() {
+    let nus = if pseudo3d || !matches!(info.ndim, 2 | 3) {
+        None
+    } else {
+        let mask = if info.ndim == 3 {
+            "mask/test%03d.fid"
+        } else {
+            "mask.fid"
+        };
+        let has_mask = data_dir
+            .join(if info.ndim == 3 {
+                "mask/test001.fid"
+            } else {
+                mask
+            })
+            .is_file();
+        let has_sample = data_dir.join("nuslist").is_file();
+        let method = match (has_mask, has_sample) {
+            (true, _) => Some(NusMethod::Ist),
+            (false, true) => Some(NusMethod::Smile),
+            _ => None,
+        };
+        match method {
+            Some(m) => Some(
+                build_nus(
+                    &info,
+                    &input,
+                    &params,
+                    m,
+                    true,
+                    Some(mask.into()),
+                    None,
+                    None,
+                )?
+                .into(),
+            ),
+            None => None,
+        }
+    };
+    if nus.is_some() {
         notes.push(
-            "This dataset has a nuslist: NUS reconstruction (nusPipe SMILE, IST) is not \
-             supported yet, so these defaults process the zero-filled data with plain FT."
+            "NUS data: the FT script processes the zero-filled data with plain FT; the NUS \
+             script (nmr_nus.com) reconstructs it."
                 .to_string(),
         );
     }
@@ -735,6 +946,7 @@ pub fn defaults(
         params: params.into(),
         script: script.to_string_lossy().into_owned(),
         notes,
+        nus,
     })
 }
 
@@ -806,6 +1018,89 @@ pub fn write_parm(
     Ok(ProcParmWritten { text, notes })
 }
 
+/// NUS mode's script for the panel `params` on this FID, with nmrDraw's
+/// defaults for what is not given.
+#[allow(clippy::too_many_arguments)]
+fn build_nus(
+    info: &ps::FidInfo,
+    input: &str,
+    params: &ps::ProcParams,
+    method: NusMethod,
+    extrapolate: bool,
+    mask: Option<String>,
+    sample: Option<String>,
+    output: Option<String>,
+) -> Result<NusScript, ServiceError> {
+    let ndim = info.ndim;
+    let mut plain = params.clone();
+    plain.extrap = None;
+    let (parm, _) = pp::parm_from_params(&plain, info, "nmr_ft.com", None).map_err(bad_request)?;
+    let script = NusScript {
+        method,
+        ndim,
+        input: input.to_string(),
+        mask: method.uses_mask().then(|| {
+            mask.unwrap_or_else(|| {
+                if ndim == 3 {
+                    "mask/test%03d.fid"
+                } else {
+                    "mask.fid"
+                }
+                .into()
+            })
+        }),
+        sample: method
+            .uses_sample()
+            .then(|| sample.unwrap_or_else(|| "nuslist".into())),
+        output: output.unwrap_or_else(|| NusScript::default_output(method, ndim, extrapolate)),
+        extrapolate,
+        axis_args: pp::basicft_args(&parm, info, true).map_err(bad_request)?,
+    };
+    script.validate().map_err(bad_request)?;
+    Ok(script)
+}
+
+/// NUS mode's Update: `nmr_nus.com` for the panel (axis settings as
+/// nmrDraw passes them), and the extrapolation flags of `params`. Blocking.
+/// `available` tells whether a reconstruction script can run here
+/// ([`crate::jobs::JobService::recon_available`]).
+pub fn nus_script(
+    fid_path: &Path,
+    req: &NusScriptRequest,
+    available: impl Fn(&str) -> bool,
+) -> Result<NusScriptPlan, ServiceError> {
+    let (_, input) = layout(&req.fid, req.script.as_deref())?;
+    let info = fid_info(&Spectrum::open(fid_path)?)?;
+    let mut params: ps::ProcParams = req.params.clone().into();
+    params.extrap = None;
+    let method: NusMethod = req.method.into();
+    let ndim = info.ndim;
+    let script = build_nus(
+        &info,
+        &input.to_string_lossy(),
+        &params,
+        method,
+        req.extrapolate,
+        req.mask.clone(),
+        req.sample.clone(),
+        req.output.clone(),
+    )?;
+    let text = script.emit().map_err(bad_request)?;
+    let available = method.script(ndim).is_some_and(|s| available(&s));
+    Ok(NusScriptPlan {
+        nus: script.into(),
+        text,
+        extrap_args: pp::extrap_args(&params, &info).map_err(bad_request)?,
+        available,
+    })
+}
+
+/// Renders `nmr_nus.com` for edited NUS parameters.
+pub fn emit_nus(nus: &NusScriptParams) -> Result<ProcScriptText, ServiceError> {
+    let text = NusScript::from(nus.clone()).emit().map_err(bad_request)?;
+    Ok(ProcScriptText { text })
+}
+
 /// Renders the script for (edited) parameters.
 pub fn emit(params: &ProcParams) -> Result<ProcScriptText, ServiceError> {
     let text = ps::emit(&params.clone().into()).map_err(bad_request)?;
@@ -815,9 +1110,12 @@ pub fn emit(params: &ProcParams) -> Result<ProcScriptText, ServiceError> {
 /// Reads a script back into parameters, or `null` when it is not in
 /// basicFT form.
 pub fn parse(text: &str) -> ParsedProcScript {
-    ParsedProcScript {
-        params: ps::parse(text).map(Into::into),
-    }
+    let params = ps::parse(text).map(Into::into);
+    let nus = match params {
+        Some(_) => None,
+        None => NusScript::parse(text).map(Into::into),
+    };
+    ParsedProcScript { params, nus }
 }
 
 #[cfg(test)]
@@ -853,6 +1151,70 @@ mod tests {
         );
         assert!(l("a/test.fid", Some("b/proc.com")).is_err());
         assert!(l("../x/test.fid", None).is_err());
+    }
+
+    /// The NUS demo's HNCA cut (`spex-conv`'s test data: `fid/`, `mask/`,
+    /// `nuslist`) gets NUS mode's `nmr_nus.com`, as nmrDraw writes it.
+    #[test]
+    fn nus_data_gets_its_nus_script() {
+        let dir =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../spex-conv/tests/data/nus/hnca_cut");
+        let fid = dir.join("fid/test%03d.fid");
+        let req = ProcessingDefaultsRequest {
+            fid: "fid/test%03d.fid".into(),
+            script: None,
+            pseudo3d: None,
+        };
+        let d = defaults(&fid, &req).unwrap();
+        let nus = d.nus.clone().expect("NUS script");
+        assert_eq!(nus.method, ProcNusMethod::Ist);
+        let text = emit_nus(&nus).unwrap().text;
+        assert_eq!(
+            text,
+            "#!/bin/csh\nist3D.com -in fid/test%03d.fid -mask mask/test%03d.fid \\\n          \
+             -out ist/test%03d.ft3 -xEXTX1 3% -xEXTXN 47% -nusZF \n"
+        );
+        let back = parse(&text);
+        assert_eq!((back.params, back.nus), (None, Some(nus)));
+
+        // Extrapolate off: nmrDraw's own nmr_nus.com for the demo, without
+        // its proj3D.tcl line.
+        let plan = nus_script(
+            &fid,
+            &NusScriptRequest {
+                fid: "fid/test%03d.fid".into(),
+                script: None,
+                params: d.params.clone(),
+                method: ProcNusMethod::Ist,
+                extrapolate: false,
+                mask: None,
+                sample: None,
+                output: None,
+            },
+            |s| s == "ist3D.com",
+        )
+        .unwrap();
+        assert_eq!(
+            plan.text,
+            "#!/bin/csh\nist3D.com -in fid/test%03d.fid -mask mask/test%03d.fid \\\n          \
+             -out ist_nonuszf/test%03d.ft3 -xEXTX1 3% -xEXTXN 47% \\\n          \
+             -nonusZF -yNUSZF zf=0 -zNUSZF zf=0 \n"
+        );
+        assert!(plan.available);
+        assert_eq!(plan.extrap_args, ["-xEXTX1", "3%", "-xEXTXN", "47%"]);
+
+        // The extrapolation flags make an IST extrapolation script.
+        let mut p = d.params.clone();
+        p.output = "ist/test%03d.ft3".into();
+        p.extrap = Some(ProcExtrapolation {
+            method: ProcNusMethod::Rist,
+            y_zf: None,
+            z_zf: None,
+            args: plan.extrap_args.clone(),
+        });
+        let text = emit(&p).unwrap().text;
+        assert!(text.contains("ist3D.com -us"), "{text}");
+        assert_eq!(parse(&text).params.unwrap().extrap, p.extrap);
     }
 
     #[test]

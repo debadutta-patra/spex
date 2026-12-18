@@ -13,11 +13,14 @@
 //!   NMRPipe does, and the uniform schedule nmrDraw writes for `-resample`.
 //! - [`cli`]: the `spex-nus` stand-ins, which take `nusExpand.tcl`'s and
 //!   `nusCompress.tcl`'s argument lists, for NMRPipe scripts that call them.
+//! - [`standin`]: `addPipe.tcl` and `readROI`'s statistics mode, which the
+//!   IST reconstruction scripts call.
 
 pub mod cli;
 pub mod expand;
 pub mod pipe;
 pub mod schedule;
+pub mod standin;
 
 pub use expand::{Combine, SER_FULL, expand_bruker};
 

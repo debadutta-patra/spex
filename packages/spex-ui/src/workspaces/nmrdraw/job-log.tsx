@@ -19,6 +19,8 @@ export function describeJobEvent(ev: JobEvent): string {
       return ev.line;
     case "autoPhase":
       return `Auto-Phase xP0: ${ev.p0.toFixed(1)}`;
+    case "istProgress":
+      return `IST iteration ${ev.iteration}: threshold ${ev.threshold.toFixed(3)}%`;
     case "finished":
       return ev.exitCode === 0 ? "finished" : `finished with exit code ${ev.exitCode}`;
     case "failed":
