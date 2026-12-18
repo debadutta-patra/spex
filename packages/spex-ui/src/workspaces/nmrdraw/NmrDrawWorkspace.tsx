@@ -30,7 +30,7 @@ import { color, font, SHELL_CSS } from "../../shell/tokens";
 import type { DockTab } from "../../state/layout";
 import type { PhaseAxis } from "../../state/nmrdraw";
 import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
-import { activeSpectrum, DEFAULT_PLANE, type PlaneSelection, type SpexStore } from "../../state/store";
+import { activeSpectrum, initialPlane, type PlaneSelection, type SpexStore } from "../../state/store";
 import { buildTrialScript, dirname, joinPath } from "./com-script";
 import { ContourPanel } from "./ContourPanel";
 import { JobLog, JobLogPanel } from "./job-log";
@@ -38,9 +38,12 @@ import { MacroEditor } from "./MacroEditor";
 import { type ExtractKind, extractAxes, hiddenAxes, parametersText, parseNmrPipeCommand, pointCoords } from "./menu-commands";
 import { InfoWindow, NmrPipeCommandWindow, WriteDialog } from "./MenuWindows";
 import { PhasingRow } from "./PhasingRow";
+import { Colors2DWindow, Limits2DWindow, Settings1DWindow, Settings2DWindow } from "./SettingsWindows";
 import { ProcPanel } from "./ProcPanel";
 import { PLANE_AXES, type PlaneChoice, planeChoiceOf, planeChoices } from "./proc-form";
-import { type MouseMode, PLOT_MARGINS, PlaneController } from "./plane-controller";
+import { formatLevel } from "./ContourPanel";
+import type { MouseMode } from "./mouse-modes";
+import { PLOT_MARGINS, PlaneController } from "./plane-controller";
 import { clampSelection, PlaneStepper } from "./plane-stepper";
 import type { Slice } from "./slice-overlay";
 import { errorText, LatestQueue, type NmrDrawTools, phaseDim, Slot } from "./tools";
@@ -191,6 +194,8 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
   const [mounted, setMounted] = useState<Record<DockTool, boolean>>({ script: false, trial: false });
   const [openDialog, setOpenDialog] = useState(false);
   const [colorsOpen, setColorsOpen] = useState(false);
+  /** 2D Settings (t), 1D Settings (s) or 2D Limits (L), or null. */
+  const [settingsWindow, setSettingsWindow] = useState<"settings2D" | "settings1D" | "limits2D" | null>(null);
   /** The Information window's text, or null when it is closed. */
   const [info, setInfo] = useState<string | null>(null);
   const [nmrPipeCmd, setNmrPipeCmd] = useState<{ busy: boolean; error: string | null } | null>(null);
@@ -395,6 +400,13 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         modeHint: hintRef.current,
         onSlicePick: (point, axes) => pickSlices(point, axes),
         onPivotDrag: (ppm, settled) => tools.pivotListener.get()?.(ppm, settled),
+        // A border click set the pivot of an axis that is not being phased: the row takes it when phased.
+        onPivotSet: (axis, ppm) => {
+          store.getState().actions.setPhase({ axis, pivotPpm: ppm });
+          flash(`Phase pivot: ${ppm.toFixed(3)} ppm on ${axis === 0 ? "X" : "Y"}`);
+        },
+        onInfo: (line) => setInfo((t) => (t ? `${t}\n${line}` : line)),
+        onMessage: flash,
         onCursor: (point) => {
           if (point) {
             cursorRef.current = point;
@@ -440,7 +452,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         delete window.spexNmrDraw;
       }
     };
-  }, [store, provider, debugHandle, tools, pickSlices, cursorSlot]);
+  }, [store, provider, debugHandle, tools, pickSlices, cursorSlot, flash]);
 
   // Keep the keymap engine's mode in step with the store.
   useEffect(() => keymap.setMode(keymapMode), [keymap, keymapMode]);
@@ -490,8 +502,12 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         }
         const state = store.getState();
         const sameSpectrum = state.activeId === meta.id;
-        // A new spectrum starts at its first plane (the store resets it on open).
-        const sel = clampSelection(meta, sameSpectrum ? state.plane : DEFAULT_PLANE);
+        // A new spectrum starts at its middle plane, as in nmrDraw (the store resets it on open).
+        const sel = clampSelection(meta, sameSpectrum ? state.plane : initialPlane(meta));
+        // 2D Settings ▸ Freeze Zoom / Freeze Levels: never, for the same data (sometimes), always.
+        const { freezeZoom, freezeLevels } = state.display.settings2D;
+        const priorView = controller.camera.view;
+        const priorLevels = state.contour.levels;
         const entry = await stepper.get(meta, sel);
         if (request !== requestRef.current) {
           return null;
@@ -502,6 +518,15 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
           previousRef.current = before;
         }
         store.getState().actions.openSpectrum(meta);
+        if (freezeLevels === "always" && priorLevels) {
+          store.getState().actions.setContourLevels(priorLevels);
+        } else if (freezeLevels === "never" && sameSpectrum) {
+          store.setState((s) => ({ contour: { ...s.contour, levels: null } }));
+        }
+        const keepZoom = freezeZoom === "always" ? !!activeSpectrum(state) : freezeZoom === "never" ? false : keepView && sameSpectrum;
+        if (keepZoom && !sameSpectrum) {
+          store.getState().actions.commitView(priorView);
+        }
         if (!store.getState().nmrdraw.comPath) {
           store.getState().actions.setComPath(joinPath(dirname(meta.path), DEFAULT_COM_SCRIPT));
         }
@@ -510,7 +535,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
           controller.slices.clearTrial();
           slicePointRef.current = null;
         }
-        controller.showPlane(meta, entry.frame, entry.texture, { resetView: !(keepView && sameSpectrum) });
+        controller.showPlane(meta, entry.frame, entry.texture, { resetView: !keepZoom });
         shownRef.current = { id: meta.id, sel };
         stepper.dropStale();
         const errors = controller.renderNow();
@@ -610,10 +635,15 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         const id = store.getState().activeId;
         if (id && ev.spectrumIds.includes(id)) {
           stepperRef.current?.invalidate(id);
-          reload();
+          // 2D Settings ▸ Auto Read off: the file is read again only on `r`.
+          if (store.getState().display.settings2D.autoRead) {
+            reload();
+          } else {
+            flash("The file changed on disk; Read (r) shows it (2D Settings ▸ Auto Read is off)");
+          }
         }
       }),
-    [provider, store, reload],
+    [provider, store, reload, flash],
   );
 
   // ---- commands: one table for the keymap and the menu bar ----
@@ -866,7 +896,19 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
     [provider, store, flash],
   );
 
-  const setMouseMode = useCallback((mode: MouseMode) => controllerRef.current?.setMouseMode(mode), []);
+  const setMouseMode = useCallback((mode: MouseMode) => void controllerRef.current?.setMouseMode(mode), []);
+
+  /** Estimate Noise (`T`): First = 6 × the noise; reports both. */
+  const estimateNoise = useCallback(() => {
+    const c = controllerRef.current;
+    const noise = c?.estimateNoise() ?? null;
+    const first = store.getState().contour.levels?.fhi;
+    flash(
+      noise === null || first === undefined
+        ? "Estimate Noise: no noise estimate for this plane"
+        : `Estimate Noise: noise ${formatLevel(noise)}, First ${formatLevel(first)}`,
+    );
+  }, [store, flash]);
   const previewPlane = useCallback((sel: PlaneSelection) => void showSelection(sel), [showSelection]);
   const placeCursor = useCallback((x: number, y: number) => controllerRef.current?.placeCursor(x, y), []);
 
@@ -879,7 +921,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       zoomBack: () => controllerRef.current?.back(),
       contourUp: () => controllerRef.current?.stepContour(1),
       contourDown: () => controllerRef.current?.stepContour(-1),
-      estimateNoise: () => controllerRef.current?.estimateNoise(),
+      estimateNoise,
       units: () => store.getState().actions.cycleAxisUnits(),
       updateDisplay: () => controllerRef.current?.requestRender(),
       toggleAspectLock: () => store.getState().actions.setAspectLock(!store.getState().aspectLock),
@@ -893,6 +935,12 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       slice1DHorizontal: () => setMouseMode("sliceH"),
       slice1DVertical: () => setMouseMode("sliceV"),
       slice1DBoth: () => setMouseMode("sliceBoth"),
+      slice1DLocation: () => setMouseMode("location1D"),
+      slice1DZoom: () => setMouseMode("zoom1D"),
+      peakEdit: () => setMouseMode("peakEdit"),
+      settings2D: () => setSettingsWindow((w) => (w === "settings2D" ? null : "settings2D")),
+      settings1D: () => setSettingsWindow((w) => (w === "settings1D" ? null : "settings1D")),
+      limits2D: () => setSettingsWindow((w) => (w === "limits2D" ? null : "limits2D")),
       delete1D: () => {
         // Delete 1D: every slice, appended ones and Z/A vectors included.
         controllerRef.current?.slices.clearSlices();
@@ -904,10 +952,13 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       planeNextA: () => stepPlane(0, 1),
       planePrevA: () => stepPlane(0, -1),
       phaseSettings: () => setPhaseOpen((o) => !o),
-      // The pivot line is dragged on the plot while the row phases a slice.
+      // nmrDraw: in a 1D mode, a left click on the border below the plot (beside it for a column).
       phasePivot: () => {
         setPhaseOpen(true);
-        flash("Phase pivot: drag the pivot line on the plot");
+        if (!["sliceH", "sliceV", "sliceBoth"].includes(controllerRef.current?.mouseMode ?? "")) {
+          setMouseMode("sliceH");
+        }
+        flash("Phase pivot: left-click the border below the plot (beside it for a column), or drag the pivot");
       },
       autoProcess1D: () => void autoProcess1D(),
       trial1D: () => toggleTool("trial"),
@@ -941,7 +992,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       selectFile: () => setOpenDialog(true),
       colors2D: () => {
         setColorsOpen(true);
-        requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>('[name="positive.hueStart"]')?.focus());
+        requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>('[name="positiveRamp.origin.H"]')?.focus());
       },
       procPanel: () => {
         const { leftPanel } = store.getState().layout;
@@ -970,6 +1021,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
     executeScript,
     onConvert,
     setMouseMode,
+    estimateNoise,
     flash,
     autoProcess1D,
     axisVector,
@@ -1056,6 +1108,18 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         return mode === "location";
       case "mouseExit":
         return mode === "none";
+      case "slice1DHorizontal":
+        return mode === "sliceH";
+      case "slice1DVertical":
+        return mode === "sliceV";
+      case "slice1DBoth":
+        return mode === "sliceBoth";
+      case "slice1DLocation":
+        return mode === "location1D";
+      case "slice1DZoom":
+        return mode === "zoom1D";
+      case "peakEdit":
+        return mode === "peakEdit";
       case "planeXY":
       case "planeXZ":
       case "planeYZ":
@@ -1077,6 +1141,12 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
     if (isEditableTarget(active) || active?.closest('.cm-editor, [role="menu"], [role="dialog"], [role="separator"]')) {
       return;
     }
+    viewerRef.current?.focus({ preventScroll: true });
+  };
+
+  /** Closes a window and gives the keys back to the plot. */
+  const closeWindow = (close: () => void) => {
+    close();
     viewerRef.current?.focus({ preventScroll: true });
   };
 
@@ -1104,7 +1174,14 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       />
 
       <CommandRow store={store} previewPlane={previewPlane} placeCursor={placeCursor} cursorSink={cursorSlot}>
-        <ContourPanel store={store} controller={getController} layout="row" colorsOpen={colorsOpen} onColorsOpenChange={setColorsOpen} />
+        <ContourPanel
+          store={store}
+          controller={getController}
+          layout="row"
+          colorsOpen={colorsOpen}
+          onColorsOpenChange={setColorsOpen}
+          onEstimateNoise={estimateNoise}
+        />
       </CommandRow>
 
       <PhasingRow tools={tools} open={phaseOpen} onClose={() => setPhaseOpen(false)} />
@@ -1126,6 +1203,12 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
                 viewerRef.current?.focus({ preventScroll: true });
               }}
             />
+          )}
+          {colorsOpen && <Colors2DWindow store={store} controller={getController} onClose={() => closeWindow(() => setColorsOpen(false))} />}
+          {settingsWindow === "settings2D" && <Settings2DWindow store={store} onClose={() => closeWindow(() => setSettingsWindow(null))} />}
+          {settingsWindow === "settings1D" && <Settings1DWindow store={store} onClose={() => closeWindow(() => setSettingsWindow(null))} />}
+          {settingsWindow === "limits2D" && (
+            <Limits2DWindow store={store} controller={getController} onClose={() => closeWindow(() => setSettingsWindow(null))} />
           )}
           {info !== null && (
             <InfoWindow

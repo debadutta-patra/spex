@@ -18,12 +18,14 @@ export interface ContourPanelProps {
   controller: () => PlaneController | null;
   /**
    * "panel" (default): a column of fieldsets. "row": the contour fields in
-   * one line (the shell's command row), the colour fields in a popover shown
-   * while `colorsOpen` (Draw ▸ Colours…).
+   * one line (the shell's command row); its Colours… button asks for the 2D
+   * Colors window (`onColorsOpenChange`).
    */
   layout?: "panel" | "row";
   colorsOpen?: boolean;
   onColorsOpenChange?: (open: boolean) => void;
+  /** The Noise button; defaults to the controller's Estimate Noise. */
+  onEstimateNoise?: () => void;
 }
 
 type RampField = "hueStart" | "hueEnd" | "saturation";
@@ -108,7 +110,14 @@ function levelPatch(name: string, raw: string): Partial<Record<"fhi" | "mult" | 
   }
 }
 
-export function ContourPanel({ store, controller, layout = "panel", colorsOpen = false, onColorsOpenChange }: ContourPanelProps) {
+export function ContourPanel({
+  store,
+  controller,
+  layout = "panel",
+  colorsOpen = false,
+  onColorsOpenChange,
+  onEstimateNoise,
+}: ContourPanelProps) {
   const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
@@ -252,7 +261,7 @@ export function ContourPanel({ store, controller, layout = "panel", colorsOpen =
           <button type="button" onClick={() => step(-1)} title="Decrement Contour (-)">
             (-)
           </button>
-          <button type="button" onClick={() => controller()?.estimateNoise()} title="Estimate Noise (T)">
+          <button type="button" onClick={() => (onEstimateNoise ? onEstimateNoise() : controller()?.estimateNoise())} title="Estimate Noise (T): First = 6 × the noise">
             Noise
           </button>
           {row && (
@@ -260,36 +269,15 @@ export function ContourPanel({ store, controller, layout = "panel", colorsOpen =
               type="button"
               aria-expanded={colorsOpen}
               onClick={() => onColorsOpenChange?.(!colorsOpen)}
-              title="2D Colours (Draw ▸ Colours…, k)"
+              title="2D Colors (Draw ▸ 2D Colors…, k)"
             >
               Colours…
             </button>
           )}
         </div>
       </fieldset>
-      {row ? (
-        // Kept in the form while hidden: the store keeps writing its fields.
-        <div
-          role="group"
-          aria-label="Colours"
-          data-testid="spex-colours"
-          hidden={!colorsOpen}
-          style={colorsOpen ? rowStyles.popover : { display: "none" }}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.stopPropagation();
-              onColorsOpenChange?.(false);
-            }
-          }}
-        >
-          {colours}
-          <button type="button" onClick={() => onColorsOpenChange?.(false)} style={rowStyles.done}>
-            Done
-          </button>
-        </div>
-      ) : (
-        colours
-      )}
+      {/* The row's colours live in the 2D Colors window (k). */}
+      {!row && colours}
     </form>
   );
 }
@@ -313,19 +301,4 @@ const rowStyles = {
   num: { width: 80, fontFamily: "monospace" },
   small: { width: 46, fontFamily: "monospace" },
   buttons: { display: "flex", gap: 4 },
-  popover: {
-    position: "absolute",
-    top: "100%",
-    right: 8,
-    zIndex: 30,
-    display: "grid",
-    gap: 6,
-    width: 240,
-    padding: 8,
-    background: "#1c2128",
-    border: "1px solid #2d333b",
-    borderRadius: 6,
-    boxShadow: "0 8px 24px rgba(0, 0, 0, 0.45)",
-  },
-  done: { justifySelf: "end" },
 } satisfies Record<string, CSSProperties>;

@@ -111,10 +111,11 @@ test("a FID reads in points as a PixMap; units switch per axis and from Draw ▸
 test("Z and A fields step planes of a 3D series and name the plane in the title", async ({ page }) => {
   const problems = await openWorkspace(page, "cube3d/test%03d.ft3");
   const z = page.getByLabel("Z plane");
-  await expect(z).toHaveValue("1");
+  // A 3D series opens at its middle plane, as in nmrDraw (4 of 8).
+  await expect(z).toHaveValue("4");
   await expect(page.getByLabel("A plane")).toBeDisabled();
   const title = page.getByTestId("spex-title");
-  await expect(title).toHaveText(/^3D, Plane Series: \.\/cube3d\/test001\.ft3 \(\d+\)\(\d+\)\(\d+\) \S+=1$/);
+  await expect(title).toHaveText(/^3D, Plane Series: \.\/cube3d\/test004\.ft3 \(\d+\)\(\d+\)\(\d+\) \S+=4$/);
   const commits0 = await commits(page);
   await z.fill("3");
   await z.press("Enter");

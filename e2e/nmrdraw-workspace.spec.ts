@@ -57,17 +57,31 @@ async function hoverPlot(page: Page, fx: number, fy: number) {
   await page.mouse.move(box.x + box.width * fx, box.y + box.height * fy);
 }
 
-test("rubber-band zoom then history back restores the image", async ({ page }) => {
+test("2D Zoom box (z, then right click) and history back restore the image", async ({ page }) => {
   const problems = await openWorkspace(page);
   const before = await pixels(page);
   const fullView = await view(page);
 
   const box = (await page.getByTestId("spex-plane-canvas").boundingBox())!;
-  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.25);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5, { steps: 5 });
-  await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.75, { steps: 5 });
-  await page.mouse.up();
+  const drag = async (fx0: number, fy0: number, fx1: number, fy1: number) => {
+    await page.mouse.move(box.x + box.width * fx0, box.y + box.height * fy0);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * ((fx0 + fx1) / 2), box.y + box.height * ((fy0 + fy1) / 2), { steps: 5 });
+    await page.mouse.move(box.x + box.width * fx1, box.y + box.height * fy1, { steps: 5 });
+    await page.mouse.up();
+  };
+  // Classic, no mouse mode: a left-drag does nothing (nmrDraw).
+  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/^Mouse Wheel Enabled/);
+  await drag(0.3, 0.25, 0.7, 0.75);
+  await settle(page);
+  expect(await view(page)).toEqual(fullView);
+
+  // 2D Zoom: the left button draws the box, the right button zooms to it.
+  await page.keyboard.press("z");
+  await drag(0.3, 0.25, 0.7, 0.75);
+  await settle(page);
+  expect(await view(page)).toEqual(fullView);
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5, { button: "right" });
   await settle(page);
 
   const zoomed = await view(page);
@@ -84,11 +98,10 @@ test("rubber-band zoom then history back restores the image", async ({ page }) =
   expect(await view(page)).toEqual(fullView);
   expect(await pixels(page)).toBe(before);
 
-  // Keyboard: zoom again, then Backspace (classic spex extension) goes back.
-  await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.2);
-  await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6, { steps: 5 });
-  await page.mouse.up();
+  // Modern keymap: a left-drag zooms at once; Backspace goes back.
+  await page.getByLabel("Keymap mode").selectOption("modern");
+  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/^2D Zoom: drag a box/);
+  await drag(0.2, 0.2, 0.6, 0.6);
   expect(await pixels(page)).not.toBe(before);
   await page.keyboard.press("Backspace");
   await settle(page);
@@ -113,15 +126,18 @@ test("stepping the contour level redraws without a React commit", async ({ page 
   expect(await commits(page)).toBe(commits0);
   // The panel field followed through the store, written to the DOM directly.
   const fhi1 = Number(await first.inputValue());
-  expect(fhi1 / fhi0).toBeCloseTo(1.4, 3);
+  // nmrDraw's default Factor, 1.30.
+  expect(fhi1 / fhi0).toBeCloseTo(1.3, 3);
 
   await page.keyboard.press("-");
   await settle(page);
   expect(await pixels(page)).toBe(before);
   expect(await commits(page)).toBe(commits0);
 
-  // Wheel zoom and panning are hot too.
+  // Ctrl+wheel zoom is hot too.
+  await page.keyboard.down("Control");
   await page.mouse.wheel(0, -240);
+  await page.keyboard.up("Control");
   await settle(page);
   expect(await commits(page)).toBe(commits0);
   expect(problems).toEqual([]);
@@ -144,9 +160,9 @@ test("keymap mode switching changes which keys act", async ({ page }) => {
   await expect(page.getByTestId("spex-message")).toHaveText("2) 2D Toggle: not available yet");
   // Classic mouse modes: "l" 2D Location, "z" 2D Zoom.
   await page.keyboard.press("l");
-  await expect(page.getByTestId("spex-mouse-mode")).toHaveText("2D Location");
+  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/^Location and Intensity\. /);
   await page.keyboard.press("z");
-  await expect(page.getByTestId("spex-mouse-mode")).toHaveText("2D Zoom: drag a box");
+  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/^2D Zoom\. Inside: \[Corner\/Edge\]/);
 
   await page.getByLabel("Keymap mode").selectOption("modern");
   await expect(root).toHaveAttribute("data-keymap", "modern");

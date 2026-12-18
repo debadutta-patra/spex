@@ -14,9 +14,11 @@ const PHASE2 = ["hardCopyPlot", "dotPlot", "peakMarks", "peakPick", "peakDetecti
 
 /**
  * Enabled items not clicked in the sweep: Convert leaves the spectrum view
- * (tested below) and Execute script would run fixtures/golden/nmrproc.com.
+ * (tested below), Execute script would run fixtures/golden/nmrproc.com and
+ * Auto-Process 1D runs proc1d.com through NMRPipe (the sweep leaves a slice
+ * shown: Phase pivot opens the phasing row, which picks one).
  */
-const NOT_CLICKED = new Set(["convert", "executeScript", "openRecent"]);
+const NOT_CLICKED = new Set(["convert", "executeScript", "autoProcess1D", "openRecent"]);
 
 const MENUS = ["File", "Draw", "1D", "Mouse", "Peak", "Proc"];
 
@@ -81,6 +83,10 @@ test("every enabled menu item fires its command; Phase 2 items are disabled", as
       } else if (command === "colors2D") {
         await expect(page.getByTestId("spex-colours")).toBeVisible();
         await page.getByTestId("spex-colours").getByRole("button", { name: "Done" }).click();
+      } else if (command === "settings2D" || command === "settings1D" || command === "limits2D") {
+        const id = { settings2D: "spex-settings-2d", settings1D: "spex-settings-1d", limits2D: "spex-limits-2d" }[command];
+        await expect(page.getByTestId(id)).toBeVisible();
+        await page.getByTestId(id).getByRole("button", { name: "Done" }).click();
       }
     }
   }

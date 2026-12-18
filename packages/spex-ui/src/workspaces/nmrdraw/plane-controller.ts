@@ -1,10 +1,19 @@
 // PlaneController: the imperative side of the nmrDraw plane view.
 //
 // Owns one ContextManager (a single WebGL2 context), an NmrDrawPane, a Camera2D
-// and a HudOverlay2D stacked above the GL canvas. Pan, zoom, the rubber band,
-// the crosshair and the cursor readout run here without React (AGENTS.md
-// invariant 5). Settled values are written to the cold-state store; display
-// settings flow back from the store as uniform updates.
+// and a HudOverlay2D stacked above the GL canvas. Pan, zoom, the zoom box,
+// the crosshair, the cursor readout, mouse modes and the wheel run here
+// without React (AGENTS.md invariant 5). Settled values are written to the
+// cold-state store; display settings flow back from the store as uniform
+// updates.
+//
+// Mouse (P1-26). In the Classic keymap the buttons follow nmrDraw's mouse
+// modes (`mouse-modes.ts`): each mode gives left, middle and right a role
+// inside the plot and on its border, and with no mode a left-drag does
+// nothing. The wheel steps Z planes over the plot, changes First over an
+// axis strip, and zooms with Ctrl. The Modern keymap keeps the older
+// bindings: left-drag zooms to a box, the wheel zooms, middle or
+// Shift+left-drag pans.
 //
 // Layout: the GL canvas covers exactly the plot rectangle; the HUD canvas
 // covers the whole container (plot plus margins for ticks and labels).
@@ -25,7 +34,9 @@ import {
   HudOverlay2D,
   hsvLut,
   type PlaneTexture,
+  pointToPpm,
   pointToUnit,
+  ppmToPoint,
   stepContourLevels,
   Trace1DRenderer,
   unitText,
@@ -33,33 +44,37 @@ import {
 } from "@spex/canvas";
 import type { PlaneFrame, SpectrumMetadata } from "@spex/protocol";
 
+import type { KeymapMode } from "../../keymap/bindings";
+import { colorRgba, x11Color } from "../../state/display";
 import type { PhaseAxis } from "../../state/nmrdraw";
 import { activeSpectrum, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
 import { isTimeDomainPlane, planeUnits } from "../../state/units";
+import {
+  type Box,
+  type BoxGrip,
+  boxGrip,
+  type ButtonRole,
+  buttonRole,
+  defaultMouseMode,
+  estimateNoiseLevels,
+  MOUSE_MODES,
+  type MouseMode,
+  modeTitle,
+  pivotAxisOf,
+  type Region,
+  regionOf,
+  sliceAxes,
+  statistics,
+  thresholdStep,
+  wheelAction,
+  wheelSteps,
+} from "./mouse-modes";
 import { NmrDrawPane } from "./plane-pane";
 import { SliceOverlay } from "./slice-overlay";
 
+export { type MouseMode, sliceAxes } from "./mouse-modes";
+
 export const PLOT_MARGINS: HudMargins = { left: 64, right: 16, top: 12, bottom: 44 };
-
-/**
- * nmrDraw mouse functions: `z` 2D Zoom, `l` 2D Location, `e` Exit Mode, and
- * the 1D slice modes `h` 1D Horizontal, `v` 1D Vertical, `b` 1D Both.
- */
-export type MouseMode = "zoom" | "location" | "none" | "sliceH" | "sliceV" | "sliceBoth";
-
-export const MOUSE_MODE_HINT: Record<MouseMode, string> = {
-  zoom: "2D Zoom: drag a box",
-  location: "2D Location",
-  none: "No mouse function",
-  sliceH: "1D Horizontal: click for a row",
-  sliceV: "1D Vertical: click for a column",
-  sliceBoth: "1D Both: click for a row and a column",
-};
-
-/** The slice axes a mouse mode picks (0 = X slice through a row, 1 = Y slice through a column). */
-export function sliceAxes(mode: MouseMode): PhaseAxis[] {
-  return mode === "sliceH" ? [0] : mode === "sliceV" ? [1] : mode === "sliceBoth" ? [0, 1] : [];
-}
 
 /** Formats a cursor position in `unit`: whole points, Hz to 0.1, ppm to `ppmDecimals`. */
 export function formatAxisValue(value: number, unit: AxisUnit, ppmDecimals: number): string {
@@ -72,7 +87,7 @@ export function formatAxisValue(value: number, unit: AxisUnit, ppmDecimals: numb
  * largest point, so the PixMap's absolute-value scale shows the whole decay.
  */
 export function timeDomainContourLevels(frame: Pick<PlaneFrame, "data" | "noiseMad">): ContourLevels {
-  const levels = defaultContourLevels(frame);
+  const levels = defaultContourLevels(frame, NMRDRAW_FACTOR);
   let maxAbs = 0;
   for (const v of frame.data) {
     const a = Math.abs(v);
@@ -82,6 +97,9 @@ export function timeDomainContourLevels(frame: Pick<PlaneFrame, "data" | "noiseM
   }
   return maxAbs > 0 ? { ...levels, fhi: Math.min(levels.fhi, maxAbs * TIME_DOMAIN_FLOOR) } : levels;
 }
+
+/** nmrDraw's default Factor between contour levels (its command row shows 1.30). */
+export const NMRDRAW_FACTOR = 1.3;
 
 /** The PixMap of a FID starts this far below its largest point. */
 export const TIME_DOMAIN_FLOOR = 1e-3;
@@ -115,6 +133,15 @@ export interface PlaneControllerOptions {
   onSlicePick?: (point: { x: number; y: number }, axes: PhaseAxis[]) => void;
   /** The phasing pivot was dragged to `ppm`; `settled` on release. */
   onPivotDrag?: (ppm: number, settled: boolean) => void;
+  /**
+   * A slice mode's left click on the plot border set the pivot on `axis`
+   * while that axis is not being phased (below the plot: X; beside it: Y).
+   */
+  onPivotSet?: (axis: PhaseAxis, ppm: number) => void;
+  /** A line for the Information window (2D Location's Save as Info, Zoom statistics). */
+  onInfo?: (text: string) => void;
+  /** A short status-line message. */
+  onMessage?: (text: string) => void;
   /** The point under the cursor (0-based indices of the plane), or null when it leaves. Hot path. */
   onCursor?: (point: { x: number; y: number } | null) => void;
 }
@@ -123,7 +150,16 @@ type Drag =
   | { kind: "band"; id: number; x0: number; y0: number; x1: number; y1: number }
   | { kind: "pan"; id: number; x: number; y: number; moved: boolean }
   | { kind: "slice"; id: number }
-  | { kind: "pivot"; id: number };
+  | { kind: "pivot"; id: number }
+  | { kind: "borderPivot"; id: number; axis: PhaseAxis }
+  | { kind: "box"; id: number; grip: NonNullable<BoxGrip> }
+  | { kind: "boxMove"; id: number; x: number; y: number }
+  | { kind: "scale"; id: number; x: number; y: number; gain: number; offset: number; what: "scale" | "offset" }
+  | { kind: "point"; id: number; which: 1 | 2 | 0; last: number }
+  | { kind: "locate"; id: number };
+
+/** Below this many points a 1D Location point is snapped to the slice. */
+const LOCATION_SPAN = 1 / 3;
 
 export class PlaneController {
   readonly manager: ContextManager;
@@ -139,14 +175,23 @@ export class PlaneController {
   private readonly modeHint: HTMLElement | null;
   private readonly onSlicePick: PlaneControllerOptions["onSlicePick"];
   private readonly onPivotDrag: PlaneControllerOptions["onPivotDrag"];
+  private readonly onPivotSet: PlaneControllerOptions["onPivotSet"];
+  private readonly onInfo: PlaneControllerOptions["onInfo"];
+  private readonly onMessage: PlaneControllerOptions["onMessage"];
   private readonly onCursor: PlaneControllerOptions["onCursor"];
   /** Units of the plane's X and Y (ticks and readout). */
   private units: [AxisUnit, AxisUnit] = ["ppm", "ppm"];
   private frame: PlaneFrame | null = null;
   private maxAbs = 0;
   private drag: Drag | null = null;
-  private mouse: MouseMode = "zoom";
+  private keymap: KeymapMode = "classic";
+  private mouse: MouseMode = "none";
+  /** 2D/1D Zoom's box (plot coordinates); it stays where it is when the view zooms, as in nmrDraw. */
+  private zoomBox: Box | null = null;
+  /** 1D Location's two points (plane point indices along the active slice). */
+  private location: { axis: PhaseAxis; p1: number; p2: number } | null = null;
   private wheelTimer: ReturnType<typeof setTimeout> | null = null;
+  private wheelCarry = 0;
   private readonly cleanups: (() => void)[] = [];
   private disposed = false;
 
@@ -158,6 +203,9 @@ export class PlaneController {
     this.modeHint = options.modeHint ?? null;
     this.onSlicePick = options.onSlicePick;
     this.onPivotDrag = options.onPivotDrag;
+    this.onPivotSet = options.onPivotSet;
+    this.onInfo = options.onInfo;
+    this.onMessage = options.onMessage;
     this.onCursor = options.onCursor;
     this.manager = new ContextManager(options.glCanvas);
     this.traces = new Trace1DRenderer(this.manager);
@@ -166,8 +214,11 @@ export class PlaneController {
     this.hud = new HudOverlay2D(options.hudCanvas, this.camera, { margins: PLOT_MARGINS });
     this.slices = new SliceOverlay({ camera: this.camera, hud: this.hud, traces: this.traces });
 
+    this.keymap = this.store.getState().keymapMode;
+    this.mouse = defaultMouseMode(this.keymap);
     this.applySettings(this.store.getState(), null);
     this.cleanups.push(this.store.subscribe((s, prev) => this.applySettings(s, prev)));
+    this.cleanups.push(this.camera.subscribe(() => this.updateLocationMarkers()));
 
     const c = this.container;
     this.listen(c, "pointerdown", this.onPointerDown);
@@ -177,11 +228,17 @@ export class PlaneController {
     this.listen(c, "pointerleave", this.onPointerLeave);
     this.listen(c, "wheel", this.onWheel, { passive: false });
     this.listen(c, "auxclick", (e: Event) => e.preventDefault());
+    // The right button belongs to the mouse modes (nmrDraw opens its menus from the menu buttons).
+    this.listen(c, "contextmenu", (e: Event) => {
+      if (this.keymap === "classic") {
+        e.preventDefault();
+      }
+    });
     const observer = new ResizeObserver(() => this.resize());
     observer.observe(c);
     this.cleanups.push(() => observer.disconnect());
     this.resize();
-    this.setMouseMode("zoom");
+    this.setMouseMode(this.mouse);
   }
 
   // ---- data ----
@@ -243,10 +300,14 @@ export class PlaneController {
     this.applyUnits(state);
     if (!state.contour.levels) {
       const time = isTimeDomainPlane(meta, state.plane);
-      state.actions.setContourLevels(time ? timeDomainContourLevels(frame) : defaultContourLevels(frame));
+      state.actions.setContourLevels(time ? timeDomainContourLevels(frame) : defaultContourLevels(frame, NMRDRAW_FACTOR));
+    } else if (state.display.settings2D.autoScale && this.estimateNoise() !== null) {
+      // 2D Settings ▸ Auto Scale: First follows each plane's noise.
     } else {
       this.applyPixmapScale(this.store.getState());
     }
+    this.location = null;
+    this.hud.setMarkers([]);
   }
 
   get hasPlane(): boolean {
@@ -279,11 +340,33 @@ export class PlaneController {
     }
   }
 
-  /** nmrDraw `T` Estimate Noise: resets the contour levels from the plane's noise. */
-  estimateNoise(): void {
-    if (this.frame) {
-      this.store.getState().actions.setContourLevels(defaultContourLevels(this.frame));
+  /**
+   * nmrDraw `T` Estimate Noise: First = 6 × the plane's noise estimate; Plus,
+   * Minus and Factor are kept. Returns the noise, or null when there is none.
+   */
+  estimateNoise(): number | null {
+    const frame = this.frame;
+    const levels = this.store.getState().contour.levels;
+    if (!frame || !levels) {
+      return null;
     }
+    const noise = frame.noiseMad !== null && frame.noiseMad > 0 ? frame.noiseMad : madNoise(frame.data);
+    const next = estimateNoiseLevels(levels, noise);
+    if (!next) {
+      return null;
+    }
+    this.store.getState().actions.setContourLevels(next);
+    return noise;
+  }
+
+  /** The noise estimate of the shown plane (the backend's MAD noise), or null. */
+  get planeNoise(): number | null {
+    const frame = this.frame;
+    if (!frame) {
+      return null;
+    }
+    const noise = frame.noiseMad !== null && frame.noiseMad > 0 ? frame.noiseMad : madNoise(frame.data);
+    return noise > 0 && Number.isFinite(noise) ? noise : null;
   }
 
   fullView(): void {
@@ -306,24 +389,54 @@ export class PlaneController {
     this.commitView();
   }
 
-  setMouseMode(mode: MouseMode): void {
+  /**
+   * Enters a mouse mode. 1D Location needs a slice on screen, as in nmrDraw;
+   * without one the mode is refused (returns false).
+   */
+  setMouseMode(mode: MouseMode): boolean {
+    if (MOUSE_MODES[mode].needsSlice && !this.slices.activeSlice) {
+      this.onMessage?.("1D Location: show a 1D slice first (h, v or b, then click)");
+      return false;
+    }
     this.mouse = mode;
     this.cancelDrag();
+    if (mode !== "zoom" && mode !== "zoom1D") {
+      this.zoomBox = null;
+      this.hud.setRubberBand(null);
+    }
+    if (mode === "location1D") {
+      this.startLocation();
+    } else if (this.location) {
+      this.location = null;
+      this.hud.setMarkers([]);
+    }
     this.container.dataset.mouseMode = mode;
     if (this.modeHint) {
-      this.modeHint.textContent = MOUSE_MODE_HINT[mode];
+      const title = modeTitle(mode, this.keymap);
+      this.modeHint.textContent = title;
+      this.modeHint.title = title;
     }
+    return true;
   }
 
   get mouseMode(): MouseMode {
     return this.mouse;
   }
 
+  get keymapMode(): KeymapMode {
+    return this.keymap;
+  }
+
   cancelDrag(): void {
     if (this.drag) {
       this.drag = null;
-      this.hud.setRubberBand(null);
+      this.hud.setRubberBand(this.zoomBox);
     }
+  }
+
+  /** The 2D/1D Zoom box in plot coordinates, or null. */
+  get zoomBoxRect(): Box | null {
+    return this.zoomBox ? { ...this.zoomBox } : null;
   }
 
   /** Uniform-only preview of contour settings (slider drags); commit through the store. */
@@ -431,6 +544,43 @@ export class PlaneController {
     if (prev && s.view !== prev.view && s.view && !sameView(s.view, this.camera.view)) {
       this.camera.setView(s.view, { record: true });
     }
+    if (!prev || s.keymapMode !== prev.keymapMode) {
+      this.keymap = s.keymapMode;
+      if (prev) {
+        this.setMouseMode(defaultMouseMode(s.keymapMode));
+      }
+    }
+    if (!prev || s.display !== prev.display) {
+      this.applyDisplay(s);
+    }
+  }
+
+  /** 2D and 1D Settings: HUD style and slice colours (uniforms and canvas state only). */
+  private applyDisplay(s: SpexData): void {
+    const d2 = s.display.settings2D;
+    const d1 = s.display.settings1D;
+    const c = d1.colors;
+    this.hud.setStyle({
+      grid: d2.gridLines,
+      gridColor: x11Color(c.gridLine),
+      crosshairColor: x11Color(c.cursorBar),
+      showCrosshair: d1.cursorBars,
+      labelColor: x11Color(c.axisLabel),
+      pivotBar: d1.phasePivotBar,
+    });
+    this.slices.setDisplay({
+      colors: {
+        x: colorRgba(c.active1D),
+        y: colorRgba(c.active1D),
+        appended: colorRgba(c.xAxis1D),
+        appendedY: colorRgba(c.yAxis1D),
+        z: colorRgba(c.zAxis1D),
+        a: colorRgba(c.aAxis1D),
+        zero: colorRgba(c.zeroLine, 0.8),
+      },
+      relativeScaling: d1.relativeScaling,
+      zeroLine: d1.zeroLine,
+    });
   }
 
   /** The pixmap follows nmrDraw: its threshold is the lowest contour height. */
@@ -508,10 +658,34 @@ export class PlaneController {
     return { x: Math.min(Math.max(p.x, 0), width), y: Math.min(Math.max(p.y, 0), height) };
   }
 
+  /** Region of a plot-coordinate point: the plot, one of its borders, or null. */
+  private regionAt(p: { x: number; y: number }): Region | null {
+    const { width, height } = this.camera.viewportSize;
+    return regionOf(p, width, height, this.hud.getMargins());
+  }
+
   private readonly onPointerDown = (event: PointerEvent) => {
     const p = this.plotPoint(event);
-    if (!this.frame || !this.inside(p)) {
+    if (!this.frame) {
       return;
+    }
+    const region = this.regionAt(p);
+    if (!region) {
+      return;
+    }
+    const started = this.keymap === "modern" ? this.modernDown(event, p, region) : this.classicDown(event, p, region);
+    if (started) {
+      if (event.button === 1) {
+        event.preventDefault();
+      }
+      this.container.setPointerCapture?.(event.pointerId);
+    }
+  };
+
+  /** Modern keymap: drag zooms (2D Zoom), middle or Shift+left pans, slice modes pick. */
+  private modernDown(event: PointerEvent, p: { x: number; y: number }, region: Region): boolean {
+    if (region !== "inside") {
+      return false;
     }
     const pan = event.button === 1 || (event.button === 0 && event.shiftKey);
     if (event.button === 0 && !pan && this.slices.phaseSettings && this.hud.hitPivot(p.x, p.y, 5)) {
@@ -520,33 +694,123 @@ export class PlaneController {
       this.drag = { kind: "slice", id: event.pointerId };
       this.pickSlice(p);
     } else if (pan) {
-      event.preventDefault();
       this.drag = { kind: "pan", id: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
     } else if (event.button === 0 && this.mouse === "zoom") {
       this.drag = { kind: "band", id: event.pointerId, x0: p.x, y0: p.y, x1: p.x, y1: p.y };
     } else {
-      return;
+      return false;
     }
-    this.container.setPointerCapture?.(event.pointerId);
-  };
+    return true;
+  }
+
+  /** Classic keymap: the button's role in the current nmrDraw mouse mode. */
+  private classicDown(event: PointerEvent, p: { x: number; y: number }, region: Region): boolean {
+    const id = event.pointerId;
+    // The pivot line can be dragged while a slice is phased, in any mode.
+    if (region === "inside" && event.button === 0 && this.slices.phaseSettings && this.hud.hitPivot(p.x, p.y, 5)) {
+      this.drag = { kind: "pivot", id };
+      return true;
+    }
+    const role: ButtonRole = buttonRole(this.mouse, region, event.button);
+    switch (role) {
+      case "select":
+        if (sliceAxes(this.mouse).length) {
+          this.drag = { kind: "slice", id };
+          this.pickSlice(p);
+        } else {
+          this.drag = { kind: "locate", id };
+          this.locate(p, false);
+        }
+        return true;
+      case "pan":
+        this.drag = { kind: "pan", id, x: event.clientX, y: event.clientY, moved: false };
+        return true;
+      case "zoom":
+        this.drag = { kind: "band", id, x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+        return true;
+      case "phasePivot": {
+        const axis = pivotAxisOf(region);
+        if (axis === null) {
+          return false;
+        }
+        this.drag = { kind: "borderPivot", id, axis };
+        this.borderPivot(axis, p, false);
+        return true;
+      }
+      case "scale":
+      case "offset": {
+        const { gain, offset } = this.slices.gainOffset;
+        this.drag = { kind: "scale", id, x: p.x, y: p.y, gain, offset, what: role };
+        return true;
+      }
+      case "movePoint1":
+      case "movePoint2":
+      case "moveBoth": {
+        const at = this.locationCoord(p);
+        if (at === null) {
+          return false;
+        }
+        const which = role === "movePoint1" ? 1 : role === "movePoint2" ? 2 : 0;
+        this.drag = { kind: "point", id, which, last: at };
+        this.movePoint(which, at, at);
+        return true;
+      }
+      case "selectPlane1":
+      case "selectPlane2":
+        this.onMessage?.("1D Location ▸ Select Plane: not available in spex");
+        return false;
+      case "saveInfo":
+        this.locate(p, true);
+        return false;
+      case "corner": {
+        const grip = boxGrip(this.zoomBox, p);
+        if (grip && this.zoomBox) {
+          this.drag = { kind: "box", id, grip };
+        } else {
+          this.zoomBox = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+          this.drag = { kind: "box", id, grip: { x: "x1", y: "y1" } };
+        }
+        this.hud.setRubberBand(this.zoomBox);
+        return true;
+      }
+      case "center":
+        if (!this.zoomBox) {
+          return false;
+        }
+        this.drag = { kind: "boxMove", id, x: p.x, y: p.y };
+        this.moveBoxCenter(p);
+        return true;
+      case "clickZoom":
+        this.clickZoom(p);
+        return false;
+      case "exit":
+        this.setMouseMode("none");
+        return false;
+      case "statistics":
+        this.zoomStatistics();
+        return false;
+      case "full":
+        this.zoomFull();
+        return false;
+      case "zoomMode":
+        this.setMouseMode("zoom");
+        return false;
+      case "insertPeak":
+      case "modifyPeak":
+      case "deletePeak":
+      case "editMode":
+        this.onMessage?.("Peak editing comes with Phase 2");
+        return false;
+      default:
+        return false;
+    }
+  }
 
   private readonly onPointerMove = (event: PointerEvent) => {
     const p = this.plotPoint(event);
     const drag = this.drag;
-    if (drag?.kind === "band" && drag.id === event.pointerId) {
-      const q = this.clampToPlot(p);
-      drag.x1 = q.x;
-      drag.y1 = q.y;
-      this.hud.setRubberBand(drag);
-    } else if (drag?.kind === "pan" && drag.id === event.pointerId) {
-      this.camera.panBy(event.clientX - drag.x, event.clientY - drag.y);
-      drag.x = event.clientX;
-      drag.y = event.clientY;
-      drag.moved = true;
-    } else if (drag?.kind === "slice" && drag.id === event.pointerId) {
-      this.pickSlice(this.clampToPlot(p));
-    } else if (drag?.kind === "pivot" && drag.id === event.pointerId) {
-      this.movePivot(this.clampToPlot(p), false);
+    if (drag && drag.id === event.pointerId) {
+      this.dragTo(drag, p, event);
     }
     if (this.frame && this.inside(p)) {
       this.hud.setCursor(p);
@@ -563,6 +827,71 @@ export class PlaneController {
     }
   };
 
+  private dragTo(drag: Drag, p: { x: number; y: number }, event: PointerEvent): void {
+    switch (drag.kind) {
+      case "band": {
+        const q = this.clampToPlot(p);
+        drag.x1 = q.x;
+        drag.y1 = q.y;
+        this.hud.setRubberBand(drag);
+        break;
+      }
+      case "pan":
+        this.camera.panBy(event.clientX - drag.x, event.clientY - drag.y);
+        drag.x = event.clientX;
+        drag.y = event.clientY;
+        drag.moved = true;
+        break;
+      case "slice":
+        this.pickSlice(this.clampToPlot(p));
+        break;
+      case "pivot":
+        this.movePivot(this.clampToPlot(p), false);
+        break;
+      case "borderPivot":
+        this.borderPivot(drag.axis, p, false);
+        break;
+      case "box":
+        if (this.zoomBox) {
+          const q = this.clampToPlot(p);
+          if (drag.grip.x) {
+            this.zoomBox[drag.grip.x] = q.x;
+          }
+          if (drag.grip.y) {
+            this.zoomBox[drag.grip.y] = q.y;
+          }
+          this.hud.setRubberBand(this.zoomBox);
+        }
+        break;
+      case "boxMove":
+        this.moveBoxCenter(p);
+        break;
+      case "scale": {
+        // Column slices (vertical) scale and move sideways; rows up and down.
+        const vertical = this.slices.activeSlice?.axis === 1;
+        const { width, height } = this.camera.viewportSize;
+        const d = vertical ? p.x - drag.x : drag.y - p.y;
+        if (drag.what === "scale") {
+          this.slices.setGainOffset(drag.gain * Math.exp(d / 100), drag.offset);
+        } else {
+          this.slices.setGainOffset(drag.gain, drag.offset + d / (vertical ? width : height));
+        }
+        break;
+      }
+      case "point": {
+        const at = this.locationCoord(p);
+        if (at !== null) {
+          this.movePoint(drag.which, at, drag.last);
+          drag.last = at;
+        }
+        break;
+      }
+      case "locate":
+        this.locate(this.clampToPlot(p), false);
+        break;
+    }
+  }
+
   private readonly onPointerUp = (event: PointerEvent) => {
     const drag = this.drag;
     if (!drag || drag.id !== event.pointerId) {
@@ -571,14 +900,22 @@ export class PlaneController {
     this.drag = null;
     this.container.releasePointerCapture?.(event.pointerId);
     if (drag.kind === "band") {
-      this.hud.setRubberBand(null);
+      this.hud.setRubberBand(this.zoomBox);
       if (event.type === "pointerup" && this.camera.zoomToRect(drag.x0, drag.y0, drag.x1, drag.y1)) {
         this.commitView();
       }
     } else if (drag.kind === "pivot") {
       this.movePivot(this.clampToPlot(this.plotPoint(event)), true);
+    } else if (drag.kind === "borderPivot") {
+      this.borderPivot(drag.axis, this.plotPoint(event), true);
     } else if (drag.kind === "pan" && drag.moved) {
       this.commitView();
+    } else if (drag.kind === "box" && this.zoomBox) {
+      const b = this.zoomBox;
+      if (Math.abs(b.x1 - b.x0) < 3 || Math.abs(b.y1 - b.y0) < 3) {
+        this.zoomBox = null;
+        this.hud.setRubberBand(null);
+      }
     }
   };
 
@@ -607,6 +944,233 @@ export class PlaneController {
     }
   }
 
+  /**
+   * A slice mode's Phase Pivot: a left click on the border below the plot
+   * sets the X pivot at that column, beside it the Y pivot at that row
+   * (nmrDraw "Outside: [Phase Pivot]"). While that axis is phased the slices
+   * re-phase at once; otherwise the pivot is reported on release.
+   */
+  private borderPivot(axis: PhaseAxis, p: { x: number; y: number }, settled: boolean): void {
+    const q = this.clampToPlot(p);
+    const ppm = this.camera.screenToPpm(q.x, q.y);
+    const at = axis === 0 ? ppm.x : ppm.y;
+    if (!Number.isFinite(at)) {
+      return;
+    }
+    const phase = this.slices.phaseSettings;
+    if (phase && phase.axis === axis) {
+      this.slices.setPhase({ ...phase, pivotPpm: at });
+      this.onPivotDrag?.(at, settled);
+    } else if (settled) {
+      this.onPivotSet?.(axis, at);
+    }
+  }
+
+  /** 2D Location: the crosshair at `p`, its position and intensity; with `save`, a line for the Information window. */
+  private locate(p: { x: number; y: number }, save: boolean): void {
+    const frame = this.frame;
+    const axes = this.camera.calibration;
+    if (!frame || !axes) {
+      return;
+    }
+    const q = this.camera.screenToPoint(p.x, p.y);
+    const x = Math.min(Math.max(0, Math.round(q.x)), frame.width - 1);
+    const y = Math.min(Math.max(0, Math.round(q.y)), frame.height - 1);
+    const value = frame.data[y * frame.width + x] ?? 0;
+    const [ux, uy] = this.units;
+    const text =
+      `X ${x + 1} (${formatAxisValue(pointToUnit(x, axes[0], ux), ux, 3)}) ` +
+      `Y ${y + 1} (${formatAxisValue(pointToUnit(y, axes[1], uy), uy, 2)}) Intensity ${value.toExponential(4)}`;
+    this.hud.setCursor(this.camera.pointToScreen(x, y));
+    if (save) {
+      this.onInfo?.(text);
+    } else {
+      this.onMessage?.(text);
+    }
+  }
+
+  // ---- 1D Location ----
+
+  private startLocation(): void {
+    const slice = this.slices.activeSlice;
+    if (!slice) {
+      return;
+    }
+    const v = this.camera.view;
+    const [a, b] = slice.axis === 0 ? [v.x0, v.x1] : [v.y0, v.y1];
+    this.location = { axis: slice.axis, p1: a + (b - a) * LOCATION_SPAN, p2: a + (b - a) * (1 - LOCATION_SPAN) };
+    this.updateLocationMarkers();
+    this.reportLocation();
+  }
+
+  /** The plane point along the 1D Location axis under `p`, or null. */
+  private locationCoord(p: { x: number; y: number }): number | null {
+    if (!this.location) {
+      return null;
+    }
+    const q = this.camera.screenToPoint(p.x, p.y);
+    return this.location.axis === 0 ? q.x : q.y;
+  }
+
+  private movePoint(which: 0 | 1 | 2, at: number, last: number): void {
+    const loc = this.location;
+    if (!loc) {
+      return;
+    }
+    if (which === 1) {
+      loc.p1 = at;
+    } else if (which === 2) {
+      loc.p2 = at;
+    } else {
+      loc.p1 += at - last;
+      loc.p2 += at - last;
+    }
+    this.updateLocationMarkers();
+    this.reportLocation();
+  }
+
+  private updateLocationMarkers(): void {
+    const loc = this.location;
+    if (!loc) {
+      return;
+    }
+    const axis = loc.axis === 0 ? "x" : "y";
+    const screen = (pt: number) => (loc.axis === 0 ? this.camera.pointToScreen(pt, 0).x : this.camera.pointToScreen(0, pt).y);
+    this.hud.setMarkers([
+      { axis, at: screen(loc.p1), label: "1" },
+      { axis, at: screen(loc.p2), label: "2" },
+    ]);
+  }
+
+  /** The two points' positions, intensities and distance, on the status line. */
+  private reportLocation(): void {
+    const loc = this.location;
+    const slice = this.slices.activeSlice;
+    const plane = this.camera.calibration?.[loc?.axis ?? 0];
+    if (!loc || !slice || !plane) {
+      return;
+    }
+    const describe = (pt: number) => {
+      const ppm = pointToPpm(pt, plane);
+      const i = Math.round(slice.pointAxis ? pt : ppmToPoint(ppm, slice.cal));
+      const v = slice.re[Math.min(Math.max(0, i), slice.re.length - 1)] ?? 0;
+      return { ppm, v };
+    };
+    const a = describe(loc.p1);
+    const b = describe(loc.p2);
+    const dHz = Math.abs(a.ppm - b.ppm) * plane.obsMhz;
+    this.onMessage?.(
+      `1: ${a.ppm.toFixed(3)} ppm ${a.v.toExponential(3)}  2: ${b.ppm.toFixed(3)} ppm ${b.v.toExponential(3)}  ` +
+        `Δ ${Math.abs(a.ppm - b.ppm).toFixed(3)} ppm (${dHz.toFixed(1)} Hz)`,
+    );
+  }
+
+  // ---- 2D / 1D Zoom ----
+
+  private moveBoxCenter(p: { x: number; y: number }): void {
+    const b = this.zoomBox;
+    if (!b) {
+      return;
+    }
+    const dx = p.x - (b.x0 + b.x1) / 2;
+    const dy = p.y - (b.y0 + b.y1) / 2;
+    this.zoomBox = { x0: b.x0 + dx, x1: b.x1 + dx, y0: b.y0 + dy, y1: b.y1 + dy };
+    this.hud.setRubberBand(this.zoomBox);
+  }
+
+  /** Click to Zoom: the view becomes the box (2D), or the box's span along the slice (1D); without a box, ×2 about `p`. */
+  private clickZoom(p: { x: number; y: number }): void {
+    const b = this.zoomBox;
+    const one = this.mouse === "zoom1D";
+    if (!b) {
+      const before = this.camera.view;
+      this.camera.zoomAt(p.x, p.y, 2);
+      const after = this.camera.view;
+      if (one) {
+        this.camera.setView(
+          this.oneDAxis() === 0 ? { ...after, y0: before.y0, y1: before.y1 } : { ...after, x0: before.x0, x1: before.x1 },
+          { record: true },
+        );
+      }
+      this.commitView();
+      return;
+    }
+    if (!one) {
+      if (this.camera.zoomToRect(b.x0, b.y0, b.x1, b.y1)) {
+        this.commitView();
+      }
+      return;
+    }
+    const v = this.camera.view;
+    const a = this.camera.screenToPoint(Math.min(b.x0, b.x1), Math.max(b.y0, b.y1));
+    const c = this.camera.screenToPoint(Math.max(b.x0, b.x1), Math.min(b.y0, b.y1));
+    this.camera.setView(this.oneDAxis() === 0 ? { ...v, x0: a.x, x1: c.x } : { ...v, y0: a.y, y1: c.y }, { record: true });
+    this.commitView();
+  }
+
+  /** Full 2D, or Full 1D (the whole slice axis, the other axis kept). */
+  private zoomFull(): void {
+    if (this.mouse !== "zoom1D") {
+      this.fullView();
+      return;
+    }
+    const v = this.camera.view;
+    const full = this.camera.dataBounds;
+    this.camera.setView(this.oneDAxis() === 0 ? { ...v, x0: full.x0, x1: full.x1 } : { ...v, y0: full.y0, y1: full.y1 }, {
+      record: true,
+    });
+    this.commitView();
+  }
+
+  /** The axis 1D Zoom works along: the active slice's, else X. */
+  private oneDAxis(): PhaseAxis {
+    return this.slices.activeSlice?.axis ?? 0;
+  }
+
+  /** Click for Statistics: of the box (or the view) on the plane, or of the active slice inside it. */
+  private zoomStatistics(): void {
+    const frame = this.frame;
+    if (!frame) {
+      return;
+    }
+    const { width, height } = this.camera.viewportSize;
+    const b = this.zoomBox ?? { x0: 0, y0: 0, x1: width, y1: height };
+    const lo = this.camera.screenToPoint(Math.min(b.x0, b.x1), Math.max(b.y0, b.y1));
+    const hi = this.camera.screenToPoint(Math.max(b.x0, b.x1), Math.min(b.y0, b.y1));
+    const clampX = (v: number) => Math.min(Math.max(0, Math.round(v)), frame.width - 1);
+    const clampY = (v: number) => Math.min(Math.max(0, Math.round(v)), frame.height - 1);
+    const [x0, x1, y0, y1] = [clampX(lo.x), clampX(hi.x), clampY(lo.y), clampY(hi.y)];
+    let label: string;
+    let values: Generator<number>;
+    const slice = this.slices.activeSlice;
+    if (this.mouse === "zoom1D" && slice) {
+      const plane = this.camera.calibration?.[slice.axis];
+      const [p0, p1] = slice.axis === 0 ? [lo.x, hi.x] : [lo.y, hi.y];
+      const toSlice = (pt: number) => (slice.pointAxis || !plane ? pt : ppmToPoint(pointToPpm(pt, plane), slice.cal));
+      const [i0, i1] = [toSlice(p0), toSlice(p1)].sort((m, n) => m - n) as [number, number];
+      const a = Math.max(0, Math.round(i0));
+      const z = Math.min(slice.re.length - 1, Math.round(i1));
+      label = `1D points ${a + 1}–${z + 1}`;
+      values = (function* () {
+        for (let i = a; i <= z; i++) {
+          yield slice.re[i]!;
+        }
+      })();
+    } else {
+      label = `X ${x0 + 1}–${x1 + 1}, Y ${y0 + 1}–${y1 + 1}`;
+      values = (function* () {
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            yield frame.data[y * frame.width + x]!;
+          }
+        }
+      })();
+    }
+    const st = statistics(values);
+    const e = (v: number) => v.toExponential(4);
+    this.onInfo?.(`Statistics ${label}: N ${st.n} Min ${e(st.min)} Max ${e(st.max)} Mean ${e(st.mean)} RMS ${e(st.rms)}`);
+  }
+
   private readonly onPointerLeave = () => {
     if (!this.drag) {
       this.clearCursor();
@@ -620,26 +1184,70 @@ export class PlaneController {
     }
   }
 
+  /**
+   * The wheel. Classic (nmrDraw): over the plot one notch is one Z plane (up:
+   * the next); over an axis strip one notch multiplies (up) or divides (down)
+   * First by Factor; Ctrl+wheel zooms. Modern: the wheel zooms. Each step is
+   * one store write, which reaches the engine and the fields through
+   * `store.subscribe`: no React render (invariant 5).
+   */
   private readonly onWheel = (event: WheelEvent) => {
+    if (!this.frame) {
+      return;
+    }
     const p = this.plotPoint(event);
-    if (!this.frame || !this.inside(p)) {
+    const region = this.regionAt(p);
+    const s = this.store.getState();
+    const meta = activeSpectrum(s);
+    const planes = meta && meta.dims >= 3 ? (meta.axes[2]?.size ?? 1) : 1;
+    const action = wheelAction(this.keymap, region, event.ctrlKey || event.metaKey, planes);
+    if (action === "none") {
       return;
     }
     event.preventDefault();
-    this.camera.zoomAt(p.x, p.y, Math.exp(-event.deltaY * 0.002));
-    if (this.wheelTimer !== null) {
-      clearTimeout(this.wheelTimer);
+    if (action === "zoom") {
+      this.camera.zoomAt(p.x, p.y, Math.exp(-event.deltaY * 0.002));
+      if (this.wheelTimer !== null) {
+        clearTimeout(this.wheelTimer);
+      }
+      this.wheelTimer = setTimeout(() => {
+        this.wheelTimer = null;
+        this.commitView();
+      }, WHEEL_SETTLE_MS);
+      return;
     }
-    this.wheelTimer = setTimeout(() => {
-      this.wheelTimer = null;
-      this.commitView();
-    }, WHEEL_SETTLE_MS);
+    const { steps, carry } = wheelSteps(this.wheelCarry, event.deltaY, event.deltaMode);
+    this.wheelCarry = carry;
+    if (!steps) {
+      return;
+    }
+    if (action === "plane") {
+      s.actions.selectPlane({ z: s.plane.z + steps });
+    } else if (s.contour.levels) {
+      s.actions.setContourLevels(thresholdStep(s.contour.levels, steps));
+    }
   };
-
   /** The GL canvas (for data attributes). */
   get canvas(): HTMLCanvasElement {
     return this.glCanvas;
   }
+}
+
+/** 1.4826 × the median absolute value of (a sample of) `data`: the noise when the backend sent none. */
+export function madNoise(data: Float32Array): number {
+  const step = Math.max(1, Math.floor(data.length / 65536));
+  const abs: number[] = [];
+  for (let i = 0; i < data.length; i += step) {
+    const v = Math.abs(data[i]!);
+    if (Number.isFinite(v)) {
+      abs.push(v);
+    }
+  }
+  if (!abs.length) {
+    return 0;
+  }
+  abs.sort((a, b) => a - b);
+  return 1.4826 * abs[Math.floor(abs.length / 2)]!;
 }
 
 function sameView(a: ViewRect, b: ViewRect): boolean {

@@ -14,9 +14,9 @@
 import {
   type AxisUnit,
   type ContourLevels,
-  DEFAULT_NEGATIVE_RAMP,
-  DEFAULT_POSITIVE_RAMP,
   type HsvRamp,
+  NMRDRAW_NEGATIVE_RAMP,
+  NMRDRAW_POSITIVE_RAMP,
   type PlaneDrawMode,
   type ViewRect,
 } from "@spex/canvas";
@@ -30,6 +30,15 @@ import {
   type ConversionState,
   initialConversionState,
 } from "../workspaces/conversion/slice";
+import {
+  type Color1D,
+  type DisplaySettings,
+  initialDisplaySettings,
+  type Settings1D,
+  type Settings2D,
+  settings1DSet,
+  settings2DSet,
+} from "./display";
 import { initialLayout, type LayoutPatch, type LayoutSettings, layoutSet } from "./layout";
 import {
   comPathSet,
@@ -94,11 +103,22 @@ export interface SpexData {
   conversion: ConversionState;
   /** Shell panels: sizes and open state (`state/layout.ts`). */
   layout: LayoutSettings;
+  /** nmrDraw's 2D and 1D Settings windows (`state/display.ts`). */
+  display: DisplaySettings;
 }
 
 export const MAX_RECENT_FILES = 10;
 
 export const DEFAULT_PLANE: PlaneSelection = { xAxis: 0, yAxis: 1, z: 0, a: 0 };
+
+/**
+ * The plane a spectrum opens at: nmrDraw shows a 3D/4D series at its middle
+ * plane (Z = 4 of 8), so Z and A start at `floor((n - 1) / 2)`.
+ */
+export function initialPlane(meta: Pick<SpectrumMetadata, "axes"> | null | undefined): PlaneSelection {
+  const middle = (axis: number) => Math.max(0, Math.floor(((meta?.axes[axis]?.size ?? 1) - 1) / 2));
+  return { ...DEFAULT_PLANE, z: middle(2), a: middle(3) };
+}
 
 export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
   return {
@@ -108,7 +128,8 @@ export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
     plane: { ...DEFAULT_PLANE },
     view: null,
     aspectLock: false,
-    contour: { levels: null, positiveRamp: { ...DEFAULT_POSITIVE_RAMP }, negativeRamp: { ...DEFAULT_NEGATIVE_RAMP } },
+    // nmrDraw's 2D Colors defaults: positive cyan to blue, negative red to yellow.
+    contour: { levels: null, positiveRamp: { ...NMRDRAW_POSITIVE_RAMP }, negativeRamp: { ...NMRDRAW_NEGATIVE_RAMP } },
     drawMode: "contour",
     pixmap: { lut: "hsv", log: true, maxAbs: null, abs: false },
     axisUnits: [],
@@ -117,6 +138,7 @@ export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
     nmrdraw: initialNmrDrawSettings(),
     conversion: initialConversionState(),
     layout: initialLayout(),
+    display: initialDisplaySettings(),
     ...overrides,
   };
 }
@@ -131,13 +153,13 @@ export function spectrumOpened(state: SpexData, meta: SpectrumMetadata): Partial
     spectra: { ...state.spectra, [meta.id]: meta },
     spectrumOrder: known ? state.spectrumOrder : [...state.spectrumOrder, meta.id],
     activeId: meta.id,
-    // A new spectrum starts at its first plane, full view, with fresh levels.
+    // A new spectrum starts at its middle plane, full view, with fresh levels.
     ...(switching
       ? {
-          plane: { ...DEFAULT_PLANE },
+          plane: initialPlane(meta),
           view: null,
           contour: { ...state.contour, levels: null },
-          ...domainDefaults(state, meta, DEFAULT_PLANE),
+          ...domainDefaults(state, meta, initialPlane(meta)),
         }
       : {}),
     ...recentFileAdded(state, meta.path),
@@ -158,10 +180,12 @@ export function spectrumClosed(state: SpexData, id: string): Partial<SpexData> {
     spectra,
     spectrumOrder,
     activeId: spectrumOrder.at(-1) ?? null,
-    plane: { ...DEFAULT_PLANE },
+    plane: initialPlane(spectrumOrder.length ? spectra[spectrumOrder.at(-1)!] : null),
     view: null,
     contour: { ...state.contour, levels: null },
-    ...(spectrumOrder.length ? domainDefaults(state, spectra[spectrumOrder.at(-1)!]!, DEFAULT_PLANE) : { axisUnits: [] }),
+    ...(spectrumOrder.length
+      ? domainDefaults(state, spectra[spectrumOrder.at(-1)!]!, initialPlane(spectra[spectrumOrder.at(-1)!]))
+      : { axisUnits: [] }),
   };
 }
 
@@ -171,10 +195,10 @@ export function activeSpectrumSet(state: SpexData, id: string | null): Partial<S
   }
   return {
     activeId: id,
-    plane: { ...DEFAULT_PLANE },
+    plane: initialPlane(id !== null ? state.spectra[id] : null),
     view: null,
     contour: { ...state.contour, levels: null },
-    ...(id !== null ? domainDefaults(state, state.spectra[id]!, DEFAULT_PLANE) : { axisUnits: [] }),
+    ...(id !== null ? domainDefaults(state, state.spectra[id]!, initialPlane(state.spectra[id])) : { axisUnits: [] }),
   };
 }
 
@@ -261,6 +285,10 @@ export interface SpexActions {
   setTrial(trial: Partial<TrialSettings>): void;
   /** Resizes, opens or closes the left panel and the dock. */
   setLayout(patch: LayoutPatch): void;
+  /** 2D Settings (`t`). */
+  setSettings2D(patch: Partial<Settings2D>): void;
+  /** 1D Settings (`s`). */
+  setSettings1D(patch: Partial<Omit<Settings1D, "colors">> & { colors?: Partial<Record<Color1D, string>> }): void;
   conversion: ConversionActions;
 }
 
@@ -294,6 +322,8 @@ export function createSpexStore(initial: Partial<SpexData> = {}): SpexStore {
         setComPath: apply(comPathSet),
         setTrial: apply(trialSet),
         setLayout: apply(layoutSet),
+        setSettings2D: apply(settings2DSet),
+        setSettings1D: apply(settings1DSet),
         conversion: bindConversionActions((reducer) =>
           set((s) => ({ conversion: { ...s.conversion, ...reducer(s.conversion) } })),
         ),
