@@ -7,12 +7,14 @@
 //! - [`runner`]: runs a `.com` script end to end through those pieces.
 //! - [`proc_script`]: `basicFT1/2/3/4.com`-form processing scripts: model,
 //!   defaults, emit and parse.
+//! - [`proc1d`]: nmrDraw's Auto-Process 1D (`proc1d.com`) as a staged job.
 //! - [`proc_parm`]: nmrDraw's `procParm.txt` parameter files, read and
 //!   written against that model.
 
 pub mod atomic_io;
 pub mod env;
 pub mod executor;
+pub mod proc1d;
 pub mod proc_parm;
 pub mod proc_script;
 pub mod runner;

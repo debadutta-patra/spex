@@ -12,6 +12,10 @@ import {
   type ProcParmWriteRequest,
   type ProjectionsRequest,
   type ProjectionsWritten,
+  type ExtractRequest,
+  type ExtractWritten,
+  type Proc1dRequest,
+  type Proc1dScript,
   type ProcessingDefaults,
   type SpectrumMetadata,
 } from "./index";
@@ -78,6 +82,9 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
     spexReadProcParm: () => ({ params: { input: "test.fid" }, ftScript: null, notes: [], text: "t" }),
     spexWriteProcParm: () => ({ text: "t", notes: ["n"] }),
     spexWriteProjections: () => ({ files: [{ pair: "XZ", path: "ftproj/projXZ.dat" }] }),
+    spexGetHeader: () => ({ text: "FILE: a" }),
+    spexExtract: () => ({ path: "ext.dat", dims: 2, width: 64, height: 8, complex: false }),
+    spexProc1d: () => ({ text: "t", cwd: ".", macroPath: "/m", input: "proc1D.dat", output: "proc1D.ft1" }),
     spexRunJob: () => JOB,
     spexCancelJob: () => ({ ...JOB, state: "cancelled" }),
     spexListJobs: () => [JOB],
@@ -229,6 +236,13 @@ describe("TauriDataProvider", () => {
     await expect(p.writeProjections({ input: "ft/test%03d.ft3", outDir: "ftproj", mode: "sum" })).resolves.toEqual({
       files: [{ pair: "XZ", path: "ftproj/projXZ.dat" }],
     });
+    await expect(p.headerText("s1")).resolves.toBe("FILE: a");
+    await expect(p.extract({ input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] })).resolves.toMatchObject({
+      height: 8,
+    });
+    await expect(p.proc1d({ input: "test.fid", axis: 0, coords: [0, 16], p0: [-98] })).resolves.toMatchObject({
+      output: "proc1D.ft1",
+    });
     expect(calls).toEqual([
       ["spexProcessingDefaults", [{ fid: "test.fid", script: null }]],
       ["spexEmitProcScript", [{ input: "test.fid" }]],
@@ -241,6 +255,9 @@ describe("TauriDataProvider", () => {
         [{ path: "procParm.txt", fid: "test.fid", params: { input: "test.fid" }, ftScript: "nmrproc.com" }],
       ],
       ["spexWriteProjections", [{ input: "ft/test%03d.ft3", outDir: "ftproj", mode: "sum" }]],
+      ["spexGetHeader", ["s1"]],
+      ["spexExtract", [{ input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] }]],
+      ["spexProc1d", [{ input: "test.fid", axis: 0, coords: [0, 16], p0: [-98] }]],
     ]);
   });
 
@@ -348,6 +365,10 @@ describe("generated types", () => {
     expectTypeOf<ProjectionsRequest>().toExtend<Parameters<typeof commands.spexWriteProjections>[0]>();
     type TauriProjections = Awaited<ReturnType<typeof commands.spexWriteProjections>>;
     expectTypeOf<TauriProjections>().toExtend<ProjectionsWritten>();
+    expectTypeOf<ExtractRequest>().toExtend<Parameters<typeof commands.spexExtract>[0]>();
+    expectTypeOf<Awaited<ReturnType<typeof commands.spexExtract>>>().toExtend<ExtractWritten>();
+    expectTypeOf<Proc1dRequest>().toExtend<Parameters<typeof commands.spexProc1d>[0]>();
+    expectTypeOf<Awaited<ReturnType<typeof commands.spexProc1d>>>().toExtend<Proc1dScript>();
   });
 
   it("narrow job updates to the OpenAPI shape", () => {

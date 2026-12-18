@@ -22,6 +22,10 @@ import {
   type ProcParmReadRequest,
   type ProcParmWriteRequest,
   type ProcParmWritten,
+  type ExtractRequest,
+  type ExtractWritten,
+  type Proc1dRequest,
+  type Proc1dScript,
   type ProjectionsRequest,
   type ProjectionsWritten,
   type ProcessingDefaults,
@@ -39,6 +43,7 @@ const P = {
   spectrum: "/api/v1/spectra/{id}",
   plane: "/api/v1/spectra/{id}/plane",
   slice: "/api/v1/spectra/{id}/slice1d",
+  header: "/api/v1/spectra/{id}/header",
   strips: "/api/v1/spectra/{id}/strips",
   tab: "/api/v1/files/tab",
   com: "/api/v1/files/com",
@@ -52,6 +57,8 @@ const P = {
   procParmRead: "/api/v1/processing/parm/read",
   procParmWrite: "/api/v1/processing/parm/write",
   projections: "/api/v1/processing/projections",
+  extract: "/api/v1/processing/extract",
+  proc1d: "/api/v1/processing/proc1d",
   jobs: "/api/v1/jobs",
   job: "/api/v1/jobs/{id}",
   ws: "/api/v1/ws",
@@ -274,6 +281,10 @@ export class HttpDataProvider implements SpectrumDataProvider {
     return this.json(withId(P.spectrum, id));
   }
 
+  async headerText(id: string): Promise<string> {
+    return (await this.json<{ text: string }>(withId(P.header, id))).text;
+  }
+
   async closeSpectrum(id: string): Promise<void> {
     await this.request(withId(P.spectrum, id), "application/json", { method: "DELETE" });
   }
@@ -385,6 +396,14 @@ export class HttpDataProvider implements SpectrumDataProvider {
 
   async writeProjections(req: ProjectionsRequest): Promise<ProjectionsWritten> {
     return this.json(P.projections, { json: req });
+  }
+
+  async extract(req: ExtractRequest): Promise<ExtractWritten> {
+    return this.json(P.extract, { json: req });
+  }
+
+  async proc1d(req: Proc1dRequest): Promise<Proc1dScript> {
+    return this.json(P.proc1d, { json: req });
   }
 
   async emitProcScript(params: ProcParams): Promise<string> {

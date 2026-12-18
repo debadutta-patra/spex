@@ -22,7 +22,7 @@ import { CommandRow, type CursorListener } from "../../shell/CommandRow";
 import { Dock } from "../../shell/Dock";
 import { LeftPanel } from "../../shell/LeftPanel";
 import { MenuBar } from "../../shell/MenuBar";
-import type { MenuCommand } from "../../shell/menu-table";
+import { CALIBRATE_TOOLTIP, type MenuCommand, SHELL_TOOLTIP } from "../../shell/menu-table";
 import { OpenDialog } from "../../shell/OpenDialog";
 import { SpectrumTitle } from "../../shell/SpectrumTitle";
 import { StatusBar } from "../../shell/StatusBar";
@@ -31,16 +31,19 @@ import type { DockTab } from "../../state/layout";
 import type { PhaseAxis } from "../../state/nmrdraw";
 import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
 import { activeSpectrum, DEFAULT_PLANE, type PlaneSelection, type SpexStore } from "../../state/store";
-import { dirname, joinPath } from "./com-script";
+import { buildTrialScript, dirname, joinPath } from "./com-script";
 import { ContourPanel } from "./ContourPanel";
 import { JobLog, JobLogPanel } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
+import { type ExtractKind, extractAxes, hiddenAxes, parametersText, parseNmrPipeCommand, pointCoords } from "./menu-commands";
+import { InfoWindow, NmrPipeCommandWindow, WriteDialog } from "./MenuWindows";
 import { PhasingRow } from "./PhasingRow";
 import { ProcPanel } from "./ProcPanel";
 import { PLANE_AXES, type PlaneChoice, planeChoiceOf, planeChoices } from "./proc-form";
 import { type MouseMode, PLOT_MARGINS, PlaneController } from "./plane-controller";
 import { clampSelection, PlaneStepper } from "./plane-stepper";
-import { errorText, LatestQueue, type NmrDrawTools, Slot } from "./tools";
+import type { Slice } from "./slice-overlay";
+import { errorText, LatestQueue, type NmrDrawTools, phaseDim, Slot } from "./tools";
 import { TrialPanel } from "./TrialPanel";
 
 export interface NmrDrawWorkspaceProps {
@@ -63,6 +66,20 @@ type Status =
 
 /** The script phasing and the macro editor use unless one was chosen: `nmrproc.com` beside the data. */
 export const DEFAULT_COM_SCRIPT = "nmrproc.com";
+
+/** What Extract 2D writes, in the working folder (nmrDraw: `ext.dat`). */
+export const EXTRACT_OUTPUT = "ext.dat";
+/** The slice an NMRPipe Command reads and the result it writes (spex-runner `proc1d`'s names). */
+const CMD_INPUT = "proc1D.dat";
+const CMD_OUTPUT = "proc1D.ft1";
+
+const EXTRACT_COMMANDS: Record<"extract2DH" | "extract2DV" | "extract2DHA" | "extract2DVA" | "extract2DZA", ExtractKind> = {
+  extract2DH: "HZ",
+  extract2DV: "VZ",
+  extract2DHA: "HA",
+  extract2DVA: "VA",
+  extract2DZA: "ZA",
+};
 
 /** Draw ▸ Plane XY/XZ/YZ: the plane axes of 3D/4D data. */
 const PLANE_MENU: Record<"planeXY" | "planeXZ" | "planeYZ", PlaneChoice> = {
@@ -98,6 +115,32 @@ export interface NmrDrawDebugHandle {
   traceData(id: string): number[] | null;
   /** The macro editor's text, or null when it is closed. */
   comText(): string | null;
+  /** The active slice and the appended ones (P1-25). */
+  slices(): { active: SliceInfo | null; appended: SliceInfo[] };
+}
+
+/** A slice as the debug handle reports it. */
+export interface SliceInfo {
+  axis: number;
+  at: number;
+  size: number;
+  source: string | null;
+  /** Point coordinates of the dataset vector it was picked from. */
+  rawCoords: number[] | null;
+  processedBy: string | null;
+  pointAxis: boolean;
+}
+
+function sliceInfo(s: Slice): SliceInfo {
+  return {
+    axis: s.axis,
+    at: s.at,
+    size: s.re.length,
+    source: s.source?.path ?? null,
+    rawCoords: s.raw?.coords ?? null,
+    processedBy: s.processedBy ?? null,
+    pointAxis: !!s.pointAxis,
+  };
 }
 
 declare global {
@@ -135,6 +178,10 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
   const dspRef = useRef<Promise<Dsp | null> | null>(null);
   /** The running job, for Proc ▸ Cancel job. */
   const jobRef = useRef<JobHandle | null>(null);
+  /** The plane point under the pointer (keys act there, as in nmrDraw). */
+  const cursorRef = useRef<{ x: number; y: number } | null>(null);
+  /** The file shown before the current one (File ▸ Previous Data, `B`). */
+  const previousRef = useRef<string | null>(null);
   const keymap = useMemo(() => new KeymapEngine(store.getState().keymapMode), [store]);
   const jobLog = useMemo(() => new JobLog(), []);
 
@@ -144,6 +191,12 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
   const [mounted, setMounted] = useState<Record<DockTool, boolean>>({ script: false, trial: false });
   const [openDialog, setOpenDialog] = useState(false);
   const [colorsOpen, setColorsOpen] = useState(false);
+  /** The Information window's text, or null when it is closed. */
+  const [info, setInfo] = useState<string | null>(null);
+  const [nmrPipeCmd, setNmrPipeCmd] = useState<{ busy: boolean; error: string | null } | null>(null);
+  const [writeDialog, setWriteDialog] = useState<{ what: string; path: string; busy: boolean; error: string | null } | null>(
+    null,
+  );
 
   const drawMode = useSpexStore((s) => s.drawMode);
   const keymapMode = useSpexStore((s) => s.keymapMode);
@@ -218,7 +271,8 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
           const frame = await provider.fetchSlice1D(meta.id, { axis: physical, coords, complex: true });
           const cal = meta.axes[physical];
           if (cal && store.getState().activeId === meta.id) {
-            controller.slices.setSlice(axis, axis === 0 ? point.y : point.x, frame, cal);
+            const source = { path: meta.path, axis: physical, coords: coords.map((c) => Math.round(c)) };
+            controller.slices.setSlice(axis, axis === 0 ? point.y : point.x, frame, cal, { source, raw: source });
           }
         } catch (e) {
           flash(`Slice: ${errorText(e)}`);
@@ -341,7 +395,12 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         modeHint: hintRef.current,
         onSlicePick: (point, axes) => pickSlices(point, axes),
         onPivotDrag: (ppm, settled) => tools.pivotListener.get()?.(ppm, settled),
-        onCursor: (point) => cursorSlot.get()?.(point),
+        onCursor: (point) => {
+          if (point) {
+            cursorRef.current = point;
+          }
+          cursorSlot.get()?.(point);
+        },
       });
     } catch (e) {
       glCanvas.dataset.state = "error";
@@ -365,6 +424,10 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
           return data ? Array.from(data) : null;
         },
         comText: () => tools.editor.get()?.text() ?? null,
+        slices: () => {
+          const active = controller.slices.activeSlice;
+          return { active: active ? sliceInfo(active) : null, appended: controller.slices.appended.map(sliceInfo) };
+        },
       };
     }
     return () => {
@@ -434,6 +497,10 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
           return null;
         }
         planeRequestRef.current++;
+        const before = activeSpectrum(store.getState())?.path;
+        if (before && before !== meta.path) {
+          previousRef.current = before;
+        }
         store.getState().actions.openSpectrum(meta);
         if (!store.getState().nmrdraw.comPath) {
           store.getState().actions.setComPath(joinPath(dirname(meta.path), DEFAULT_COM_SCRIPT));
@@ -575,6 +642,230 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
     void tools.runJob(path, { scriptPath: path });
   }, [store, tools, flash, openTool]);
 
+  // ---- P1-25: nmrDraw's 1D, File and Proc menu commands ----
+
+  /** Where a key acts: the plane point under the pointer, else the last slice point, else the view centre. */
+  const actionPoint = useCallback((): { x: number; y: number } | null => {
+    return cursorRef.current ?? slicePointRef.current ?? controllerRef.current?.viewCenter() ?? null;
+  }, []);
+
+  /** Point indices of every physical axis at a plot point, inside the data. */
+  const coordsAt = useCallback((meta: SpectrumMetadata, sel: PlaneSelection, point: { x: number; y: number }) => {
+    return pointCoords(sel, point).map((c, i) => Math.min(Math.max(0, c), Math.max(0, (meta.axes[i]?.size ?? 1) - 1)));
+  }, []);
+
+  /** Shows the 1D file at `path` (a processed vector) in place of `slice`. */
+  const showProcessed = useCallback(
+    async (slice: Slice, path: string, by: string) => {
+      const c = controllerRef.current;
+      const meta = activeSpectrum(store.getState());
+      if (!c || !meta) {
+        return;
+      }
+      const out = await provider.openSpectrum(path);
+      try {
+        const frame = await provider.fetchSlice1D(out.id, { axis: 0, coords: [0, 0, 0, 0], complex: true });
+        const ax = out.axes[0];
+        if (!ax) {
+          throw new Error(`${path} has no X axis`);
+        }
+        const plane = meta.axes[phaseDim(store, slice.axis)];
+        // nmrDraw draws a processed FID row on the plot's point axis; spex
+        // registers it by ppm when both it and the plot are spectra.
+        const registered = ax.domain === "freq" && plane?.domain === "freq";
+        c.slices.setSlice(slice.axis, slice.at, frame, ax, {
+          source: { path, axis: 0, coords: [0, 0, 0, 0] },
+          ...(slice.raw && { raw: slice.raw }),
+          pointAxis: !registered,
+          processedBy: by,
+        });
+      } finally {
+        if (!(out.id in store.getState().spectra)) {
+          await provider.closeSpectrum(out.id).catch(() => {});
+        }
+      }
+    },
+    [provider, store],
+  );
+
+  /** Auto-Process 1D (`p`): the picked row or column through `proc1d.com`, shown in its place. */
+  const autoProcess1D = useCallback(async () => {
+    const c = controllerRef.current;
+    const slice = c?.slices.activeSlice;
+    if (!c || !slice?.raw) {
+      flash("Auto-Process 1D: show a 1D slice first (h or v, then click a row or column)");
+      return;
+    }
+    // nmrDraw's `set XP0 … AP1` lines: the phasing row's values on its axis.
+    const phase = store.getState().nmrdraw.phase;
+    const p0 = [0, 0, 0, 0];
+    const p1 = [0, 0, 0, 0];
+    const ps = c.slices.ps(phase);
+    if (ps) {
+      const dim = phaseDim(store, phase.axis);
+      p0[dim] = ps.p0;
+      p1[dim] = ps.p1;
+    }
+    try {
+      const job = await provider.proc1d({ input: slice.raw.path, axis: slice.raw.axis, coords: slice.raw.coords, p0, p1 });
+      const last = await tools.runJob("Auto-Process 1D", { text: job.text, cwd: job.cwd }, { showLog: false });
+      if (last?.kind !== "finished" || last.exitCode !== 0) {
+        flash("Auto-Process 1D failed: see the Job log");
+        return;
+      }
+      await showProcessed(slice, job.output, "proc1d.com");
+      flash(`Auto-Process 1D: ${job.macroPath}`);
+    } catch (e) {
+      flash(`Auto-Process 1D: ${errorText(e)}`);
+    }
+  }, [provider, store, tools, flash, showProcessed]);
+
+  /** NMRPipe Command (`N`) ▸ Execute: one `nmrPipe -fn` stage on the active slice, shown in its place. */
+  const runNmrPipeCommand = useCallback(
+    async (command: string) => {
+      const slice = controllerRef.current?.slices.activeSlice;
+      if (!slice?.source) {
+        setNmrPipeCmd({ busy: false, error: "Show a 1D slice first (h or v, then click a row or column)" });
+        return;
+      }
+      let step;
+      let text;
+      try {
+        step = parseNmrPipeCommand(command);
+        text = buildTrialScript({ input: CMD_INPUT, output: CMD_OUTPUT, steps: [step] });
+      } catch (e) {
+        setNmrPipeCmd({ busy: false, error: errorText(e) });
+        return;
+      }
+      setNmrPipeCmd({ busy: true, error: null });
+      try {
+        const dir = dirname(slice.source.path);
+        await provider.extract({
+          input: slice.source.path,
+          output: joinPath(dir, CMD_INPUT),
+          axes: [slice.source.axis],
+          coords: slice.source.coords,
+        });
+        const label = step.args ? `${step.fn} ${step.args}` : step.fn;
+        const last = await tools.runJob(`NMRPipe Command: ${label}`, { text, cwd: dir || "." }, { showLog: false });
+        if (last?.kind !== "finished" || last.exitCode !== 0) {
+          setNmrPipeCmd({ busy: false, error: `${label} failed: see the Job log` });
+          return;
+        }
+        await showProcessed(slice, joinPath(dir, CMD_OUTPUT), label);
+        setNmrPipeCmd({ busy: false, error: null });
+      } catch (e) {
+        setNmrPipeCmd({ busy: false, error: errorText(e) });
+      }
+    },
+    [provider, tools, showProcessed],
+  );
+
+  /** 1D Z-Axis / A-Axis (`Z`, `A`): the vector through the data at the pointer along a hidden axis. */
+  const axisVector = useCallback(
+    async (which: "z" | "a") => {
+      const s = store.getState();
+      const meta = activeSpectrum(s);
+      const c = controllerRef.current;
+      const point = actionPoint();
+      if (!meta || !c || !point) {
+        return;
+      }
+      const name = which.toUpperCase();
+      const axis = hiddenAxes(s.plane, meta.dims)[which === "z" ? 0 : 1];
+      if (axis === undefined) {
+        flash(`1D ${name}-Axis: ${meta.dims}D data has no ${name} axis`);
+        return;
+      }
+      try {
+        const coords = coordsAt(meta, s.plane, point);
+        const frame = await provider.fetchSlice1D(meta.id, { axis, coords, complex: false });
+        c.slices.setVector(which, point, frame.data);
+      } catch (e) {
+        flash(`1D ${name}-Axis: ${errorText(e)}`);
+      }
+    },
+    [provider, store, flash, actionPoint, coordsAt],
+  );
+
+  /** Extract 2D (`H`, `V`, `G`, `U`, `Y`): the plane through the pointer to `ext.dat`, then open it. */
+  const extract2D = useCallback(
+    async (kind: ExtractKind) => {
+      const s = store.getState();
+      const meta = activeSpectrum(s);
+      if (!meta) {
+        return;
+      }
+      try {
+        const axes = extractAxes(kind, s.plane, meta.dims);
+        const coords = coordsAt(meta, s.plane, actionPoint() ?? { x: 0, y: 0 });
+        const output = joinPath(dirname(meta.path), EXTRACT_OUTPUT);
+        const w = await provider.extract({ input: meta.path, output, axes, coords });
+        open(output);
+        flash(`Extract 2D ${kind}: ${w.path} (${w.width}x${w.height})`);
+      } catch (e) {
+        flash(`Extract 2D ${kind}: ${errorText(e)}`);
+      }
+    },
+    [provider, store, flash, actionPoint, coordsAt, open],
+  );
+
+  /** Parameters (`q`): the header block, appended to the Information window. */
+  const showParameters = useCallback(async () => {
+    const meta = activeSpectrum(store.getState());
+    if (!meta) {
+      flash("Parameters: no spectrum open");
+      return;
+    }
+    try {
+      const block = parametersText(dirname(meta.path) || ".", meta.path, await provider.headerText(meta.id));
+      setInfo((t) => (t ? `${t}\n${block}` : block));
+    } catch (e) {
+      flash(`Parameters: ${errorText(e)}`);
+    }
+  }, [provider, store, flash]);
+
+  /** Write (`w`): asks where to write the active 1D slice, or the plane shown. */
+  const openWrite = useCallback(() => {
+    const meta = activeSpectrum(store.getState());
+    if (!meta) {
+      flash("Write: no spectrum open");
+      return;
+    }
+    const slice = controllerRef.current?.slices.activeSlice;
+    const dir = dirname(meta.path);
+    setWriteDialog(
+      slice?.source
+        ? { what: "the 1D slice", path: joinPath(dir, "slice.ft1"), busy: false, error: null }
+        : { what: "the 2D plane", path: joinPath(dir, "plane.ft2"), busy: false, error: null },
+    );
+  }, [store, flash]);
+
+  const writeTo = useCallback(
+    async (output: string) => {
+      const s = store.getState();
+      const meta = activeSpectrum(s);
+      if (!meta) {
+        return;
+      }
+      const slice = controllerRef.current?.slices.activeSlice;
+      const sel = s.plane;
+      const req = slice?.source
+        ? { input: slice.source.path, output, axes: [slice.source.axis], coords: slice.source.coords }
+        : { input: meta.path, output, axes: meta.dims < 2 ? [0] : [sel.xAxis, sel.yAxis], coords: [0, 0, sel.z, sel.a] };
+      setWriteDialog((d) => d && { ...d, busy: true, error: null });
+      try {
+        const w = await provider.extract(req);
+        setWriteDialog(null);
+        viewerRef.current?.focus({ preventScroll: true });
+        flash(`Wrote ${w.path} (${w.dims}D, ${w.dims > 1 ? `${w.width}x${w.height}` : `${w.width}${w.complex ? " complex" : ""}`} points)`);
+      } catch (e) {
+        setWriteDialog((d) => d && { ...d, busy: false, error: errorText(e) });
+      }
+    },
+    [provider, store, flash],
+  );
+
   const setMouseMode = useCallback((mode: MouseMode) => controllerRef.current?.setMouseMode(mode), []);
   const previewPlane = useCallback((sel: PlaneSelection) => void showSelection(sel), [showSelection]);
   const placeCursor = useCallback((x: number, y: number) => controllerRef.current?.placeCursor(x, y), []);
@@ -603,6 +894,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       slice1DVertical: () => setMouseMode("sliceV"),
       slice1DBoth: () => setMouseMode("sliceBoth"),
       delete1D: () => {
+        // Delete 1D: every slice, appended ones and Z/A vectors included.
         controllerRef.current?.slices.clearSlices();
         controllerRef.current?.slices.clearTrial();
         slicePointRef.current = null;
@@ -617,7 +909,32 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         setPhaseOpen(true);
         flash("Phase pivot: drag the pivot line on the plot");
       },
-      autoProcess1D: () => toggleTool("trial"),
+      autoProcess1D: () => void autoProcess1D(),
+      trial1D: () => toggleTool("trial"),
+      nmrPipeCommand: () => setNmrPipeCmd((w) => w ?? { busy: false, error: null }),
+      append1D: () => {
+        const kept = controllerRef.current?.slices.append() ?? 0;
+        flash(kept ? `Append 1D: kept ${kept} slice${kept > 1 ? "s" : ""}; pick the next one` : "Append 1D: no 1D slice is shown");
+      },
+      slice1DZ: () => void axisVector("z"),
+      slice1DA: () => void axisVector("a"),
+      extract2DH: () => void extract2D(EXTRACT_COMMANDS.extract2DH),
+      extract2DV: () => void extract2D(EXTRACT_COMMANDS.extract2DV),
+      extract2DHA: () => void extract2D(EXTRACT_COMMANDS.extract2DHA),
+      extract2DVA: () => void extract2D(EXTRACT_COMMANDS.extract2DVA),
+      extract2DZA: () => void extract2D(EXTRACT_COMMANDS.extract2DZA),
+      parameters: () => void showParameters(),
+      infoWindow: () => setInfo((t) => t ?? ""),
+      write: openWrite,
+      previousData: () => {
+        if (previousRef.current) {
+          open(previousRef.current);
+        } else {
+          flash("Previous Data: no other file has been shown");
+        }
+      },
+      calibrateAxis: () => flash(`C) Calibrate Axis: ${CALIBRATE_TOOLTIP}`),
+      shellCommand: () => flash(`!) Shell Command: ${SHELL_TOOLTIP}`),
       macroEdit: () => toggleTool("script"),
       cancel: () => controllerRef.current?.cancelDrag(),
       read: reload,
@@ -643,7 +960,23 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       table.quit = () => void provider.quit?.();
     }
     return table;
-  }, [store, provider, reload, stepPlane, toggleTool, executeScript, onConvert, setMouseMode, flash]);
+  }, [
+    store,
+    provider,
+    reload,
+    open,
+    stepPlane,
+    toggleTool,
+    executeScript,
+    onConvert,
+    setMouseMode,
+    flash,
+    autoProcess1D,
+    axisVector,
+    extract2D,
+    showParameters,
+    openWrite,
+  ]);
 
   /** Runs a command; one without a handler reports that it is not available yet. */
   const dispatch = useCallback(
@@ -790,6 +1123,40 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
               onOpen={openFile}
               onClose={() => {
                 setOpenDialog(false);
+                viewerRef.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
+          {info !== null && (
+            <InfoWindow
+              text={info}
+              onClear={() => setInfo("")}
+              onClose={() => {
+                setInfo(null);
+                viewerRef.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
+          {nmrPipeCmd && (
+            <NmrPipeCommandWindow
+              busy={nmrPipeCmd.busy}
+              error={nmrPipeCmd.error}
+              onExecute={(command) => void runNmrPipeCommand(command)}
+              onClose={() => {
+                setNmrPipeCmd(null);
+                viewerRef.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
+          {writeDialog && (
+            <WriteDialog
+              what={writeDialog.what}
+              initialPath={writeDialog.path}
+              busy={writeDialog.busy}
+              error={writeDialog.error}
+              onWrite={(path) => void writeTo(path)}
+              onClose={() => {
+                setWriteDialog(null);
                 viewerRef.current?.focus({ preventScroll: true });
               }}
             />

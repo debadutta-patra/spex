@@ -432,6 +432,41 @@ impl ComScript {
         n
     }
 
+    /// Binds a filter macro's standard input and output to files (nmrDraw
+    /// pipes the 1D slice through `proc1d.com`; spex's runner stages files
+    /// instead): every pipeline that starts with an `nmrPipe` without
+    /// `-in` reads `input`, and every one that ends with an `nmrPipe`
+    /// without `-out` writes `output` (`-ov`). Returns how many inputs and
+    /// outputs were bound.
+    pub fn bind_stdio(&mut self, input: &str, output: &str) -> (usize, usize) {
+        let mut splices = Vec::new();
+        let (mut ins, mut outs) = (0, 0);
+        for p in &self.pipelines {
+            let (Some(first), Some(last)) = (p.stages.first(), p.stages.last()) else {
+                continue;
+            };
+            if first.program_name() == "nmrPipe" && !first.has_flag("-in") {
+                splices.push(Splice {
+                    start: first.program.end,
+                    end: first.program.end,
+                    text: format!(" -in {}", csh_quote(input)),
+                });
+                ins += 1;
+            }
+            if last.program_name() == "nmrPipe" && !last.has_flag("-out") {
+                let end = last.args.last().unwrap_or(&last.program).end;
+                splices.push(Splice {
+                    start: end,
+                    end,
+                    text: format!(" -ov -out {}", csh_quote(output)),
+                });
+                outs += 1;
+            }
+        }
+        self.apply(splices);
+        (ins, outs)
+    }
+
     /// Programs this script would run that spex refuses to execute:
     /// [`FORBIDDEN_TOOLS`] (`nmrDraw`, `nmrWish`, and NMRPipe scripts that
     /// always run under it) and `.tcl` scripts (which run under `nmrWish`),
@@ -655,9 +690,10 @@ impl std::fmt::Display for ComScript {
     }
 }
 
-/// Functions allowed in a single-vector 1D trial chain.
+/// Functions allowed in a single-vector 1D trial chain (and in nmrDraw's
+/// NMRPipe Command, `N`, whose presets add `EXT -left -sw` and `HT`).
 pub const TRIAL_FUNCTIONS: &[&str] = &[
-    "SOL", "SP", "EM", "GM", "ZF", "LP", "FT", "PS", "POLY", "CBF",
+    "SOL", "SP", "EM", "GM", "ZF", "LP", "FT", "PS", "POLY", "CBF", "EXT", "HT",
 ];
 
 /// One `nmrPipe -fn NAME args...` step.

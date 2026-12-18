@@ -1,5 +1,6 @@
 //! Processing-script routes: `basicFT`-form `nmrproc.com` defaults, emit
-//! and parse, nmrDraw's `procParm.txt` parameter files, and projections.
+//! and parse, nmrDraw's `procParm.txt` parameter files, projections,
+//! extracted slices and planes, and Auto-Process 1D.
 
 use axum::Json;
 use axum::extract::State;
@@ -7,7 +8,10 @@ use spex_service::processing::{
     self, ParsedProcScript, ProcParams, ProcParmLoaded, ProcParmReadRequest, ProcParmWriteRequest,
     ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
 };
-use spex_service::{ProjectionsRequest, ProjectionsWritten};
+use spex_service::{
+    ExtractRequest, ExtractWritten, Proc1dRequest, Proc1dScript, ProjectionsRequest,
+    ProjectionsWritten,
+};
 
 use crate::AppState;
 use crate::error::{ApiError, ErrorResponse, blocking};
@@ -149,5 +153,61 @@ pub async fn write_projections(
     let service = state.service.clone();
     Ok(Json(
         blocking(move || service.write_projections(&input, &out_dir, &req)).await?,
+    ))
+}
+
+/// Write the vector or plane through a point as an NMRPipe file: nmrDraw's
+/// Extract 2D (`ext.dat` in the working folder) and Write. Staged and
+/// renamed; open spectra under the path are reloaded.
+#[utoipa::path(
+    post,
+    path = "/processing/extract",
+    tag = "processing",
+    request_body = ExtractRequest,
+    responses(
+        (status = 200, description = "The file written", body = ExtractWritten),
+        (status = 400, description = "The axes or point do not fit the data", body = ErrorResponse),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "Spectrum not found", body = ErrorResponse),
+        (status = 422, description = "Not an NMRPipe file", body = ErrorResponse),
+    )
+)]
+pub async fn extract(
+    State(state): State<AppState>,
+    Json(req): Json<ExtractRequest>,
+) -> Result<Json<ExtractWritten>, ApiError> {
+    let input = state.resolve_spectrum(&req.input)?;
+    let output = state.sandbox.resolve_new(&req.output)?;
+    let service = state.service.clone();
+    Ok(Json(
+        blocking(move || service.extract(&input, &output, &req)).await?,
+    ))
+}
+
+/// nmrDraw's Auto-Process 1D: write the slice to `proc1D.dat` beside the
+/// data and return the job that pipes it through `proc1d.com` (the
+/// folder's, else NMRPipe's) into `proc1D.ft1`. Run it with `POST /jobs`.
+#[utoipa::path(
+    post,
+    path = "/processing/proc1d",
+    tag = "processing",
+    request_body = Proc1dRequest,
+    responses(
+        (status = 200, description = "The job to run", body = Proc1dScript),
+        (status = 400, description = "The axis or point do not fit the data", body = ErrorResponse),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "Spectrum or proc1d.com not found", body = ErrorResponse),
+        (status = 422, description = "Not an NMRPipe file, or the macro runs a forbidden program or has no pipeline to bind", body = ErrorResponse),
+        (status = 503, description = "NMRPipe is not configured and the folder has no proc1d.com", body = ErrorResponse),
+    )
+)]
+pub async fn proc1d(
+    State(state): State<AppState>,
+    Json(req): Json<Proc1dRequest>,
+) -> Result<Json<Proc1dScript>, ApiError> {
+    let input = state.resolve_spectrum(&req.input)?;
+    let service = state.service.clone();
+    Ok(Json(
+        blocking(move || service.proc1d_script(&input, &req)).await?,
     ))
 }

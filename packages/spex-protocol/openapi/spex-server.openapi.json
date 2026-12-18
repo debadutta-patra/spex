@@ -732,6 +732,77 @@
         }
       }
     },
+    "/api/v1/processing/extract": {
+      "post": {
+        "tags": [
+          "processing"
+        ],
+        "summary": "Write the vector or plane through a point as an NMRPipe file: nmrDraw's\nExtract 2D (`ext.dat` in the working folder) and Write. Staged and\nrenamed; open spectra under the path are reloaded.",
+        "operationId": "extract",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtractRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The file written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtractWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The axes or point do not fit the data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Spectrum not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not an NMRPipe file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/processing/parm/read": {
       "post": {
         "tags": [
@@ -888,6 +959,87 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ParsedProcScript"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/processing/proc1d": {
+      "post": {
+        "tags": [
+          "processing"
+        ],
+        "summary": "nmrDraw's Auto-Process 1D: write the slice to `proc1D.dat` beside the\ndata and return the job that pipes it through `proc1d.com` (the\nfolder's, else NMRPipe's) into `proc1D.ft1`. Run it with `POST /jobs`.",
+        "operationId": "proc1d",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Proc1dRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The job to run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proc1dScript"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The axis or point do not fit the data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Spectrum or proc1d.com not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not an NMRPipe file, or the macro runs a forbidden program or has no pipeline to bind",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "NMRPipe is not configured and the folder has no proc1d.com",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1088,6 +1240,48 @@
         "responses": {
           "204": {
             "description": "Closed"
+          },
+          "404": {
+            "description": "Unknown id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/spectra/{id}/header": {
+      "get": {
+        "tags": [
+          "spectra"
+        ],
+        "summary": "The header as NMRPipe's `showhdr` prints it (nmrDraw's Parameters, `q`).",
+        "operationId": "get_header",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Spectrum id from `POST /spectra/open`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The header summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HeaderText"
+                }
+              }
+            }
           },
           "404": {
             "description": "Unknown id",
@@ -1978,6 +2172,78 @@
           }
         }
       },
+      "ExtractRequest": {
+        "type": "object",
+        "description": "Body of `POST /processing/extract`.",
+        "required": [
+          "input",
+          "output",
+          "axes",
+          "coords"
+        ],
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "The spectrum (file or `%03d` template)."
+          },
+          "output": {
+            "type": "string",
+            "description": "The file to write (nmrDraw's Extract 2D: `ext.dat` in the working\nfolder). Replaced atomically."
+          },
+          "axes": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "One physical axis (0 = X .. 3 = A) for a 1D vector, or two\n(horizontal, vertical) for a 2D plane."
+          },
+          "coords": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Point index on each physical axis (X, Y, Z, A); the entries of\n`axes` are ignored, missing ones are 0."
+          }
+        }
+      },
+      "ExtractWritten": {
+        "type": "object",
+        "description": "What `POST /processing/extract` wrote.",
+        "required": [
+          "path",
+          "dims",
+          "width",
+          "height",
+          "complex"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "`output` as requested."
+          },
+          "dims": {
+            "type": "integer",
+            "description": "1 or 2.",
+            "minimum": 0
+          },
+          "width": {
+            "type": "integer",
+            "description": "Points along the first axis (complex points for a complex vector).",
+            "minimum": 0
+          },
+          "height": {
+            "type": "integer",
+            "description": "Rows (1 for a vector).",
+            "minimum": 0
+          },
+          "complex": {
+            "type": "boolean",
+            "description": "A vector kept its imaginary part."
+          }
+        }
+      },
       "FidComText": {
         "type": "object",
         "description": "A rendered `fid.com`.",
@@ -2108,6 +2374,18 @@
           "p1": {
             "type": "number",
             "format": "double"
+          }
+        }
+      },
+      "HeaderText": {
+        "type": "object",
+        "description": "nmrDraw's Parameters (`q`): the header as NMRPipe's `showhdr` prints it.",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
           }
         }
       },
@@ -2584,6 +2862,83 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "Proc1dRequest": {
+        "type": "object",
+        "description": "Body of `POST /processing/proc1d`.",
+        "required": [
+          "input",
+          "axis",
+          "coords"
+        ],
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "The spectrum the slice comes from (file or `%03d` template)."
+          },
+          "axis": {
+            "type": "integer",
+            "description": "Physical axis the slice runs along (0 = X .. 3 = A).",
+            "minimum": 0
+          },
+          "coords": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Point index on each physical axis (X, Y, Z, A); `axis`'s is ignored."
+          },
+          "p0": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "P0 of the X, Y, Z and A axes for the macro's `XP0 … AP0` (missing\nones are 0)."
+          },
+          "p1": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "P1 of the X, Y, Z and A axes (`XP1 … AP1`)."
+          }
+        }
+      },
+      "Proc1dScript": {
+        "type": "object",
+        "description": "The Auto-Process 1D job: run `text` in `cwd`, then open `output`.",
+        "required": [
+          "text",
+          "cwd",
+          "macroPath",
+          "input",
+          "output"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "nmrDraw's `set XP0 …` lines, `set argv`, then the macro bound to\n`proc1D.dat` and `proc1D.ft1`."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "The data's folder, as the client names it."
+          },
+          "macroPath": {
+            "type": "string",
+            "description": "The macro used: the folder's `proc1d.com`, else NMRPipe's."
+          },
+          "input": {
+            "type": "string",
+            "description": "The slice written for the macro (`cwd`/`proc1D.dat`)."
+          },
+          "output": {
+            "type": "string",
+            "description": "The processed slice the job writes (`cwd`/`proc1D.ft1`)."
           }
         }
       },

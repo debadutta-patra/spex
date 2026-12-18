@@ -183,7 +183,7 @@ describe("HttpDataProvider processing scripts", () => {
     const calls: [string, unknown][] = [];
     const fetchMock: typeof fetch = async (url, init) => {
       const u = String(url);
-      calls.push([u, JSON.parse(String(init?.body))]);
+      calls.push([u, init?.body === undefined ? undefined : JSON.parse(String(init.body))]);
       if (u.endsWith("/defaults")) {
         return Response.json({ params: { input: "test.fid" }, script: "hsqc/nmrproc.com", notes: [] });
       }
@@ -195,6 +195,9 @@ describe("HttpDataProvider processing scripts", () => {
       }
       if (u.endsWith("/parm/write")) {
         return Response.json({ text: "t", notes: [] });
+      }
+      if (u.endsWith("/header")) {
+        return Response.json({ text: "FILE: a" });
       }
       if (u.endsWith("/projections")) {
         return Response.json({ files: [{ pair: "XY", path: "hnco/ftproj/projXY.dat" }] });
@@ -218,6 +221,9 @@ describe("HttpDataProvider processing scripts", () => {
     await expect(p.writeProjections({ input: "hnco/ft/test%03d.ft3", outDir: "hnco/ftproj" })).resolves.toEqual({
       files: [{ pair: "XY", path: "hnco/ftproj/projXY.dat" }],
     });
+    await expect(p.headerText("s1")).resolves.toBe("FILE: a");
+    await p.extract({ input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] });
+    await p.proc1d({ input: "hsqc/test.fid", axis: 0, coords: [0, 16] });
     expect(calls).toEqual([
       ["/api/v1/processing/defaults", { fid: "hsqc/test.fid", script: null }],
       ["/api/v1/processing/emit", { input: "test.fid" }],
@@ -231,6 +237,9 @@ describe("HttpDataProvider processing scripts", () => {
         { path: "hsqc/procParm.txt", fid: "hsqc/test.fid", params: { input: "test.fid" }, ftScript: "nmrproc.com" },
       ],
       ["/api/v1/processing/projections", { input: "hnco/ft/test%03d.ft3", outDir: "hnco/ftproj" }],
+      ["/api/v1/spectra/s1/header", undefined],
+      ["/api/v1/processing/extract", { input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] }],
+      ["/api/v1/processing/proc1d", { input: "hsqc/test.fid", axis: 0, coords: [0, 16] }],
     ]);
   });
 });

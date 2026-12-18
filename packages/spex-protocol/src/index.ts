@@ -72,6 +72,12 @@ export type ProjectionsRequest = Schemas["ProjectionsRequest"];
 export type ProjectionsWritten = Schemas["ProjectionsWritten"];
 export type ProjectionFile = Schemas["ProjectionFile"];
 export type ProjectionKind = Schemas["ProjectionKind"];
+/** A vector or plane written as an NMRPipe file (Extract 2D, Write): P1-25. */
+export type ExtractRequest = Schemas["ExtractRequest"];
+export type ExtractWritten = Schemas["ExtractWritten"];
+/** nmrDraw's Auto-Process 1D (`proc1d.com`): P1-25. */
+export type Proc1dRequest = Schemas["Proc1dRequest"];
+export type Proc1dScript = Schemas["Proc1dScript"];
 /** Defaults for a FID, the suggested script path and notes. */
 export type ProcessingDefaults = Schemas["ProcessingDefaults"];
 
@@ -111,6 +117,8 @@ export interface SpectrumDataProvider {
   openSpectrum(path: string): Promise<SpectrumMetadata>;
   /** Fresh metadata, e.g. after a file-update event. */
   getSpectrum(id: string): Promise<SpectrumMetadata>;
+  /** The header as NMRPipe's `showhdr` prints it (nmrDraw's Parameters, `q`). */
+  headerText(id: string): Promise<string>;
   closeSpectrum(id: string): Promise<void>;
   /** A plane; without `req`, the real XY plane at the first Z/A point. */
   fetchPlane(id: string, req?: PlaneRequest): Promise<PlaneFrame>;
@@ -155,6 +163,17 @@ export interface SpectrumDataProvider {
    * `proj3D.tcl -axis -outDir ftproj`): skyline unless `mode` says `sum`.
    */
   writeProjections(req: ProjectionsRequest): Promise<ProjectionsWritten>;
+  /**
+   * Writes the vector (one axis) or real plane (two axes) through `coords`
+   * as an NMRPipe file at `output`: nmrDraw's Extract 2D (`ext.dat`) and Write.
+   */
+  extract(req: ExtractRequest): Promise<ExtractWritten>;
+  /**
+   * Auto-Process 1D: writes the slice to `proc1D.dat` beside the data and
+   * returns the job (run it with `runJob({ text, cwd })`) that pipes it
+   * through `proc1d.com` into `output`.
+   */
+  proc1d(req: Proc1dRequest): Promise<Proc1dScript>;
   /** The `nmrproc.com` text for processing parameters. */
   emitProcScript(params: ProcParams): Promise<string>;
   /** Parameters of a basicFT-form script; null when it was edited by hand. */

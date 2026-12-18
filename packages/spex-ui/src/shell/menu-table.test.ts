@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import { CLASSIC_BINDINGS, type KeyAction, MODERN_BINDINGS } from "../keymap/bindings";
-import { keyText, type MenuCommand, menuItemState, menuKey, MENUS, NOT_YET_TOOLTIP, PHASE2_TOOLTIP } from "./menu-table";
+import {
+  CALIBRATE_TOOLTIP,
+  keyText,
+  type MenuCommand,
+  menuItemState,
+  menuKey,
+  MENUS,
+  NOT_YET_TOOLTIP,
+  PHASE2_TOOLTIP,
+  SHELL_TOOLTIP,
+} from "./menu-table";
 
 const item = (command: MenuCommand) =>
   MENUS.flatMap((m) => m.items).find((i) => i.command === command) ?? { command, label: command };
@@ -34,6 +44,29 @@ describe("menuKey", () => {
     expect(menuKey("selectFile", "classic")).toBe("S");
     expect(menuKey("macroEdit", "classic")).toBe("m");
     expect(menuKey("zoomBack", "classic")).toBe("Backspace");
+    // P1-25: nmrDraw's letters for the 1D, File and Proc commands.
+    for (const [c, k] of [
+      ["autoProcess1D", "p"],
+      ["nmrPipeCommand", "N"],
+      ["append1D", "a"],
+      ["slice1DZ", "Z"],
+      ["slice1DA", "A"],
+      ["extract2DH", "H"],
+      ["extract2DV", "V"],
+      ["extract2DHA", "G"],
+      ["extract2DVA", "U"],
+      ["extract2DZA", "Y"],
+      ["parameters", "q"],
+      ["infoWindow", "I"],
+      ["write", "w"],
+      ["previousData", "B"],
+      ["calibrateAxis", "C"],
+      ["shellCommand", "!"],
+    ] as const) {
+      expect(menuKey(c, "classic"), c).toBe(k);
+    }
+    expect(menuKey("trial1D", "classic")).toBeNull();
+    expect(menuKey("trial1D", "modern")).toBe("t");
     expect(menuKey("convert", "classic")).toBeNull();
   });
 
@@ -76,6 +109,13 @@ describe("menuItemState", () => {
 
   it("disables commands the workspace does not implement", () => {
     expect(menuItemState(item("limits2D"), () => false, "L")).toEqual({ enabled: false, tooltip: NOT_YET_TOOLTIP });
+  });
+
+  it("shows Calibrate Axis and Shell Command disabled, with the reason", () => {
+    expect(menuItemState(item("calibrateAxis"), () => true, "C")).toEqual({ enabled: false, tooltip: CALIBRATE_TOOLTIP });
+    expect(menuItemState(item("shellCommand"), () => true, "!")).toEqual({ enabled: false, tooltip: SHELL_TOOLTIP });
+    expect(SHELL_TOOLTIP).toMatch(/invariant 1/);
+    expect(CALIBRATE_TOOLTIP).toMatch(/P2-01/);
   });
 
   it("names the key in the tooltip of an enabled item", () => {

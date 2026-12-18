@@ -203,6 +203,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/processing/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write the vector or plane through a point as an NMRPipe file: nmrDraw's
+         *     Extract 2D (`ext.dat` in the working folder) and Write. Staged and
+         *     renamed; open spectra under the path are reloaded.
+         */
+        post: operations["extract"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/processing/parm/read": {
         parameters: {
             query?: never;
@@ -254,6 +275,27 @@ export interface paths {
          *     not in basicFT form (edited by hand).
          */
         post: operations["parse_proc_script"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/proc1d": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * nmrDraw's Auto-Process 1D: write the slice to `proc1D.dat` beside the
+         *     data and return the job that pipes it through `proc1d.com` (the
+         *     folder's, else NMRPipe's) into `proc1D.ft1`. Run it with `POST /jobs`.
+         */
+        post: operations["proc1d"];
         delete?: never;
         options?: never;
         head?: never;
@@ -314,6 +356,23 @@ export interface paths {
         post?: never;
         /** Close an open spectrum. */
         delete: operations["close_spectrum"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spectra/{id}/header": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The header as NMRPipe's `showhdr` prints it (nmrDraw's Parameters, `q`). */
+        get: operations["get_header"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -566,6 +625,39 @@ export interface components {
             /** @description The file written, relative to the directory (`ser_full`). */
             file: string;
         };
+        /** @description Body of `POST /processing/extract`. */
+        ExtractRequest: {
+            /** @description The spectrum (file or `%03d` template). */
+            input: string;
+            /**
+             * @description The file to write (nmrDraw's Extract 2D: `ext.dat` in the working
+             *     folder). Replaced atomically.
+             */
+            output: string;
+            /**
+             * @description One physical axis (0 = X .. 3 = A) for a 1D vector, or two
+             *     (horizontal, vertical) for a 2D plane.
+             */
+            axes: number[];
+            /**
+             * @description Point index on each physical axis (X, Y, Z, A); the entries of
+             *     `axes` are ignored, missing ones are 0.
+             */
+            coords: number[];
+        };
+        /** @description What `POST /processing/extract` wrote. */
+        ExtractWritten: {
+            /** @description `output` as requested. */
+            path: string;
+            /** @description 1 or 2. */
+            dims: number;
+            /** @description Points along the first axis (complex points for a complex vector). */
+            width: number;
+            /** @description Rows (1 for a vector). */
+            height: number;
+            /** @description A vector kept its imaginary part. */
+            complex: boolean;
+        };
         /** @description A rendered `fid.com`. */
         FidComText: {
             text: string;
@@ -612,6 +704,10 @@ export interface components {
             p0: number;
             /** Format: double */
             p1: number;
+        };
+        /** @description nmrDraw's Parameters (`q`): the header as NMRPipe's `showhdr` prints it. */
+        HeaderText: {
+            text: string;
         };
         /** @description Liveness report, identical from both backends. */
         HealthResponse: {
@@ -787,6 +883,38 @@ export interface components {
             fixedIndices?: number[];
             component?: components["schemas"]["PlaneComponent"];
             region?: components["schemas"]["PlaneRegion"] | null;
+        };
+        /** @description Body of `POST /processing/proc1d`. */
+        Proc1dRequest: {
+            /** @description The spectrum the slice comes from (file or `%03d` template). */
+            input: string;
+            /** @description Physical axis the slice runs along (0 = X .. 3 = A). */
+            axis: number;
+            /** @description Point index on each physical axis (X, Y, Z, A); `axis`'s is ignored. */
+            coords: number[];
+            /**
+             * @description P0 of the X, Y, Z and A axes for the macro's `XP0 … AP0` (missing
+             *     ones are 0).
+             */
+            p0?: number[];
+            /** @description P1 of the X, Y, Z and A axes (`XP1 … AP1`). */
+            p1?: number[];
+        };
+        /** @description The Auto-Process 1D job: run `text` in `cwd`, then open `output`. */
+        Proc1dScript: {
+            /**
+             * @description nmrDraw's `set XP0 …` lines, `set argv`, then the macro bound to
+             *     `proc1D.dat` and `proc1D.ft1`.
+             */
+            text: string;
+            /** @description The data's folder, as the client names it. */
+            cwd: string;
+            /** @description The macro used: the folder's `proc1d.com`, else NMRPipe's. */
+            macroPath: string;
+            /** @description The slice written for the macro (`cwd`/`proc1D.dat`). */
+            input: string;
+            /** @description The processed slice the job writes (`cwd`/`proc1D.ft1`). */
+            output: string;
         };
         /**
          * @description Apodization. `SP`: q1/q2/q3 are `-off`/`-end`/`-pow`; other windows
@@ -1780,6 +1908,66 @@ export interface operations {
             };
         };
     };
+    extract: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtractRequest"];
+            };
+        };
+        responses: {
+            /** @description The file written */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractWritten"];
+                };
+            };
+            /** @description The axes or point do not fit the data */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Spectrum not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not an NMRPipe file */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     read_proc_parm: {
         parameters: {
             query?: never;
@@ -1911,6 +2099,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ParsedProcScript"];
+                };
+            };
+        };
+    };
+    proc1d: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Proc1dRequest"];
+            };
+        };
+        responses: {
+            /** @description The job to run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proc1dScript"];
+                };
+            };
+            /** @description The axis or point do not fit the data */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Spectrum or proc1d.com not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not an NMRPipe file, or the macro runs a forbidden program or has no pipeline to bind */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description NMRPipe is not configured and the folder has no proc1d.com */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -2076,6 +2333,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unknown id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_header: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Spectrum id from `POST /spectra/open` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The header summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeaderText"];
+                };
             };
             /** @description Unknown id */
             404: {
