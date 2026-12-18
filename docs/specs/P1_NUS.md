@@ -92,7 +92,7 @@ The other helpers these scripts call (`nusZF.com`, `rescale.com`, `specStat.com`
 - **Runner:** add the reconstruction scripts (`ist2D.com`, `ist3D.com`, `smile2D.com`, `smile3D.com`, plus `hmsIST2D/3D.com`, `nesta2D/3D.com`, `maxent3D.com`, allowed only when their external program is found) to the scripts resolved under `$NMRBASE/com`. Use the `P1-20` per-job folder, with the §2 stand-ins linked in, `-noprogress` forced, and `nmrWish`/`nmrDraw` as tripwires. Trace every path with a tripwire first (IST, RIST, SMILE; 2D and 3D; Extrapolate on and off) and record the result in §2. `AGENTS.md` rule 1 is extended to name the new scripts, helpers and stand-ins. The scripts' temporary files (`ist_inv.ft1`, `ist_tmp*`, …) go in the job folder, and outputs follow invariant 4.
 - **Script model:** `proc_script.rs` models `-nusZF` with `-yNUSZF/-zNUSZF` and the method flags for `basicFT2/3.com` (§0.3), plus a separate `nmr_nus.com` (`NusScript`: method, mask, schedule, output, Extrapolate on/off, the axis flags) that `emit` writes and `parse` reads back. `emit` must match the scripts in §0.1 apart from comments. Reference scripts: make them with `ist3D.com/smile3D.com … -noexec` if those take it, otherwise save nmrDraw's own `nmr_nus.com` for each menu entry (as recorded in §0.1) as fixtures. `procParm.txt` gains `NUS_FLAG`, `NUS_RECON_VAL`, `nusScriptName` and `EXTRAP_VAL` with nmrDraw's indices.
 - **API:** the NUS script on the processing parameters, and job events for IST progress (iteration count from the log).
-- **Gate:** §4 gates. `SPEX_NMRPIPE=1` jobs: IST on a cut of the demo HNCA (a few planes, few iterations), and SMILE on the same. Both finish without reaching a tripwire, and the output opens. Each also matches a reference made by running NMRPipe's own script once by hand (needs the user's OK to run it under `nmrWish`; see §5).
+- **Gate:** §4 gates. `SPEX_NMRPIPE=1` jobs: IST on a cut of the demo HNCA (a few planes, few iterations), and SMILE on the same. Both finish without reaching a tripwire, and the output opens. Each also matches a reference made by running NMRPipe's own script once by hand (approved: one hand run under `nmrWish`, §5.1).
 
 ### `P1-29`: NUS mode in the processing panel (`spex-ui`)
 
@@ -117,6 +117,6 @@ The other helpers these scripts call (`nusZF.com`, `rescale.com`, `specStat.com`
 
 ## 5. Open questions and hand checks
 
-1. **Reference runs under `nmrWish`:** to prove the stand-ins (`addPipe.tcl` → `addNMR`, the native `nusCompress`), NMRPipe's own `ist3D.com`/`resampleNMR.com` must run once as NMRPipe ships them, which runs `nmrWish`. That is a hand run, like the nmrDraw probes, never from spex. It needs the user's OK.
+1. **Reference runs under `nmrWish`:** to prove the stand-ins (`addPipe.tcl` → `addNMR`, the native `nusCompress`), NMRPipe's own `ist3D.com`/`resampleNMR.com` must run once as NMRPipe ships them, which runs `nmrWish`. That is a hand run, like the nmrDraw probes, never from spex. **Approved 2026-12-18:** `P1-28` may run NMRPipe's own `ist3D.com` once by hand under `nmrWish` to make the reference output (and keep it beside the other references in `~/spex-try/nus-ref/`).
 2. **Varian NUS** (`sampling.sch`): in scope only if `spex-conv` already reads Varian; otherwise a follow-up.
 3. **4D NUS** (`ist4D.com`, `hmsIST4D.com`, `nesta4D.com`): not covered by these tickets.
