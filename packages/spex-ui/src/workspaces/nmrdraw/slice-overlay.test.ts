@@ -114,3 +114,59 @@ describe("SliceOverlay slices (P1-25)", () => {
     expect(traces.has("slice-x")).toBe(true);
   });
 });
+
+describe("SliceOverlay joint phasing (P1-22)", () => {
+  const planeCal = { size: 64, swHz: 1000, origHz: 0, obsMhz: 100 };
+  function overlay() {
+    const traces = new Map<string, Float32Array>();
+    const fake = {
+      camera: { view: { x0: 0, x1: 63, y0: 0, y1: 31 }, calibration: [planeCal, planeCal], subscribe: () => () => {} },
+      hud: { setPivot: () => {} },
+      traces: {
+        setTrace: (id: string, spec: { data: Float32Array }) => traces.set(id, spec.data),
+        removeTrace: (id: string) => traces.delete(id),
+        setTraceData: (id: string, data: Float32Array) => traces.set(id, data),
+        updateTrace: () => {},
+      },
+    };
+    const o = new SliceOverlay(fake as unknown as ConstructorParameters<typeof SliceOverlay>[0]);
+    o.setDsp(dsp);
+    return { o, traces };
+  }
+  const n = 32;
+  const line = (at: number) => {
+    const re = new Float32Array(n).map((_, i) => Math.exp(-(((i - at) / 2) ** 2)));
+    return { width: n, height: 1, noiseMad: null, flags: 0, data: re };
+  };
+  const ownCal = { size: n, swHz: 500, origHz: 100, obsMhz: 100 };
+
+  it("phases the active and every appended slice with one setPhase", () => {
+    const { o, traces } = overlay();
+    for (const row of [3, 9, 15]) {
+      o.setSlice(0, row, line(row), ownCal);
+      o.append();
+    }
+    o.setSlice(0, 20, line(20), ownCal);
+    const before = new Map(traces);
+    o.setPhase({ p0: 90, p1: 0, pivotPpm: null, zfht: false, axis: 0 });
+    for (const id of ["slice-appended-1", "slice-appended-2", "slice-appended-3", "slice-x"]) {
+      expect(traces.get(id)).not.toEqual(before.get(id));
+      expect(traces.get(id)).toEqual(dsp.phase1d(before.get(id)!, undefined, 90, 0, undefined, false));
+    }
+  });
+
+  it("takes the pivot of a point-axis slice from the plot's points, and the newest appended slice when none is active", () => {
+    const { o } = overlay();
+    // A processed FID row drawn point for point: plot point 12 is point 12 of the row.
+    o.setSlice(0, 4, line(10), ownCal, { pointAxis: true });
+    const ppm = 1000 / 100 / 64 * (64 - 1 - 12) / 1; // Hz(12) / obs on the plane axis
+    const phase = { p0: 10, p1: 90, pivotPpm: ppm, zfht: false, axis: 0 as const };
+    expect(o.pivotPoint(phase)).toBeCloseTo(12, 6);
+    expect(o.pivotScale(0)).toEqual({ cal: planeCal, size: n });
+    expect(o.ps(phase)).toEqual({ p0: 10 - (90 * 12) / n, p1: 90, text: expect.any(String) });
+    o.append();
+    expect(o.activeSlice).toBeUndefined();
+    expect(o.pivotPoint(phase)).toBeCloseTo(12, 6);
+    expect(o.pivotScale(0)?.size).toBe(n);
+  });
+});

@@ -109,6 +109,7 @@ import {
   WINDOWS,
   withPhase,
 } from "./proc-form";
+import { fromScriptPs, toScriptPs } from "./phase-sync";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 
 export interface ProcPanelProps {
@@ -293,10 +294,12 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
         if (s.nmrdraw.phase === prev.nmrdraw.phase) {
           return;
         }
-        const ps = tools.controller()?.slices.ps(s.nmrdraw.phase);
-        if (!ps) {
+        const row = tools.controller()?.slices.ps(s.nmrdraw.phase);
+        if (!row) {
           return;
         }
+        // The row is relative to the data: the panel takes header phase + row correction.
+        const ps = toScriptPs(store, s.nmrdraw.phase.axis, row);
         const dim = phaseDim(store, s.nmrdraw.phase.axis);
         setParams((p) => (p ? withPhase(p, dim, ps.p0, ps.p1) : p));
       }),
@@ -318,11 +321,12 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
       const phase = store.getState().nmrdraw.phase;
       const dim = phaseDim(store, phase.axis);
       const overlay = tools.controller()?.slices;
-      const typed = phaseOf(next, dim);
+      const typedScript = phaseOf(next, dim);
       const current = overlay?.ps(phase);
-      if (dimAxisKey(next, dim) !== key || !typed || !overlay || !current) {
+      if (dimAxisKey(next, dim) !== key || !typedScript || !overlay || !current) {
         return;
       }
+      const typed = fromScriptPs(store, phase.axis, typedScript);
       if (samePhase(typed.p0, current.p0) && samePhase(typed.p1, current.p1)) {
         return;
       }

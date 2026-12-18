@@ -34,6 +34,7 @@ import { useSpexStore } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
 import { autoP0Text, autoPhaseBlock, nativeAutoPhase, zeroBand } from "./autophase";
 import { dirname, lineDiff } from "./com-script";
+import { rowPhaseForAxis, toScriptPs } from "./phase-sync";
 import { withXP0 } from "./proc-form";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 
@@ -138,10 +139,9 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
     /** Phasing On: the slice shows the phase. Off: the raw slice. */
     let enabled = els.onOff.getAttribute("aria-checked") !== "false";
 
-    const cal = (axis: PhaseAxis) => {
-      const c = tools.controller();
-      return c?.slices.getSlice(axis)?.cal ?? c?.camera.calibration?.[axis] ?? null;
-    };
+    /** The pivot's ppm <-> point mapping on `axis`, and the phased vector's size. */
+    const scale = (axis: PhaseAxis) => tools.controller()?.slices.pivotScale(axis) ?? null;
+    const cal = (axis: PhaseAxis) => scale(axis)?.cal ?? null;
 
     /** The phase the controls show (coarse + fine). */
     const read = (): PhaseSettings => {
@@ -184,8 +184,9 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
       split(els.p0, els.p0Fine, phase.p0, P0_RANGE, P0_FINE_RANGE);
       split(els.p1, els.p1Fine, phase.p1, P1_RANGE, P1_FINE_RANGE);
       els.zfht.checked = phase.zfht;
-      const c = cal(phase.axis);
-      els.pivot.max = String(Math.max(0, (c?.size ?? 1) - 1));
+      const sc = scale(phase.axis);
+      const c = sc?.cal ?? null;
+      els.pivot.max = String(Math.max(0, (sc?.size ?? 1) - 1));
       els.pivot.value = String(c && phase.pivotPpm !== null ? Math.round(ppmToPoint(phase.pivotPpm, c)) : 0);
     };
 
@@ -200,6 +201,7 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
       write(phase);
       show(read());
       readout(read());
+      syncAuto();
     };
 
     const start = store.getState().nmrdraw.phase;
@@ -214,11 +216,11 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
     });
 
     /** Auto is for X P0 of frequency-domain data: the H-axis must be X. */
-    const syncAuto = () => {
+    function syncAuto() {
       const off = !autoDataRef.current || els.axis.value !== "0" || els.auto.dataset.busy === "true";
       els.auto.disabled = off;
       els.autoPipe.disabled = off;
-    };
+    }
     syncAutoRef.current = syncAuto;
     syncAuto();
 
@@ -346,7 +348,8 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
       const axis = (Number(els.axis.value) === 1 ? 1 : 0) as PhaseAxis;
       void tools.ensureSlice(axis).then(() => {
         if (!disposed) {
-          const phase = { ...read(), axis, pivotPpm: null };
+          // The panel's (or script's) phase of that axis, less the header phase.
+          const phase = rowPhaseForAxis(store, { form: tools.procForm.get(), editor: tools.editor.get() }, axis, read());
           write(phase);
           live();
           commit();
@@ -445,7 +448,9 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
     const path = store.getState().nmrdraw.comPath;
     const c = tools.controller();
     const phase = store.getState().nmrdraw.phase;
-    const ps = c?.slices.ps(phase);
+    const row = c?.slices.ps(phase);
+    // The script's PS is absolute: the data's header phase plus the row's correction.
+    const ps = row && toScriptPs(store, phase.axis, row);
     if (!path || !ps) {
       setError(path ? "No slice to phase" : "Set the .com script in the macro editor first");
       return;
@@ -554,11 +559,10 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
             <span data-off="">Off</span>
           </button>
         </span>
-        <label style={styles.group} title="H-axis: which slice is phased">
-          H-axis
+        <label style={styles.group} title="The axis being phased: H-Axis for a row (h), V-Axis for a column (v)">
           <select ref={axisRef} aria-label="H-axis" defaultValue="0">
-            <option value="0">X: {xLabel}</option>
-            <option value="1">Y: {yLabel}</option>
+            <option value="0">H-Axis: {xLabel}</option>
+            <option value="1">V-Axis: {yLabel}</option>
           </select>
         </label>
         <label style={styles.group} title="Zero-fill to a power of two for the Hilbert transform (HT -zf)">

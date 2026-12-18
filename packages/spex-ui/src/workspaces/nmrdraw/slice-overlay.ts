@@ -267,32 +267,30 @@ export class SliceOverlay {
   }
 
   /**
-   * Append 1D: keeps the shown slices, drawn in the appended colour, so the
-   * next pick adds one. Returns how many were kept.
+   * Append 1D: keeps the current slice (the one picked last), drawn in the
+   * appended colour, so the next pick adds one (nmrDraw's `a`). A slice of
+   * the other axis stays as it is. Returns how many were kept (0 or 1).
    */
   append(): number {
-    let kept = 0;
-    for (const axis of [0, 1] as const) {
-      const slice = this.slices[axis];
-      if (!slice) {
-        continue;
-      }
-      this.traces.removeTrace(traceId(axis));
-      this.traces.removeTrace(zeroId(axis));
-      delete this.slices[axis];
-      const id = `slice-appended-${++this.appendCount}`;
-      this.appendedSlices.push({ id, slice });
-      this.traces.setTrace(id, {
-        axis: axis === 0 ? "x" : "y",
-        data: this.phasedData(slice) ?? slice.re,
-        color: axis === 0 ? this.colors.appended : this.colors.appendedY,
-        valueRange: this.sliceRange(slice),
-        along: this.alongFor(slice),
-      });
-      kept++;
-    }
+    const axis = this.lastAxis;
+    const slice = axis === null ? undefined : this.slices[axis];
     this.lastAxis = null;
-    return kept;
+    if (axis === null || !slice) {
+      return 0;
+    }
+    this.traces.removeTrace(traceId(axis));
+    this.traces.removeTrace(zeroId(axis));
+    delete this.slices[axis];
+    const id = `slice-appended-${++this.appendCount}`;
+    this.appendedSlices.push({ id, slice });
+    this.traces.setTrace(id, {
+      axis: axis === 0 ? "x" : "y",
+      data: this.phasedData(slice) ?? slice.re,
+      color: axis === 0 ? this.colors.appended : this.colors.appendedY,
+      valueRange: this.sliceRange(slice),
+      along: this.alongFor(slice),
+    });
+    return 1;
   }
 
   removeSlice(axis: PhaseAxis): void {
@@ -342,7 +340,7 @@ export class SliceOverlay {
   setPhase(phase: PhaseSettings | null): void {
     this.phase = phase ? { ...phase } : null;
     if (phase) {
-      const cal = this.slices[phase.axis]?.cal ?? this.camera.calibration?.[phase.axis] ?? null;
+      const cal = this.pivotCalOf(this.refSlice(phase.axis), phase.axis);
       const ppm = phase.pivotPpm ?? (cal ? pointToPpm(0, cal) : null);
       this.hud.setPivot(ppm === null ? null : { axis: phase.axis === 0 ? "x" : "y", ppm });
     } else {
@@ -357,16 +355,58 @@ export class SliceOverlay {
 
   /** Pivot point index for `phase` in its slice (or the plane axis), or undefined (point 0). */
   pivotPoint(phase: PhaseSettings | null = this.phase): undefined | number {
-    if (!phase || phase.pivotPpm === null) {
+    return phase ? this.pivotIn(this.refSlice(phase.axis), phase) : undefined;
+  }
+
+  /**
+   * How the pivot of `axis` maps to points: `cal` converts its ppm to a point
+   * index, `size` is the phased vector's length (the slider's range).
+   */
+  pivotScale(axis: PhaseAxis): { cal: AxisCalibration; size: number } | null {
+    const slice = this.refSlice(axis);
+    const cal = this.pivotCalOf(slice, axis);
+    return cal ? { cal, size: slice?.re.length ?? cal.size } : null;
+  }
+
+  /** The slice the phase's pivot and size refer to: the active one on `axis`, else the newest appended one. */
+  private refSlice(axis: PhaseAxis): Slice | undefined {
+    const active = this.slices[axis];
+    if (active) {
+      return active;
+    }
+    for (let i = this.appendedSlices.length - 1; i >= 0; i--) {
+      const { slice } = this.appendedSlices[i]!;
+      if (slice.axis === axis) {
+        return slice;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * The calibration that maps a pivot ppm to points of `slice`: its own, or
+   * the plane axis' for a slice drawn point for point (a processed FID row:
+   * the pivot clicked at plot point k is point k of the row, as in nmrDraw).
+   */
+  private pivotCalOf(slice: Slice | undefined, axis: PhaseAxis): AxisCalibration | null {
+    if (slice && !slice.pointAxis) {
+      return slice.cal;
+    }
+    return this.camera.calibration?.[axis] ?? slice?.cal ?? null;
+  }
+
+  /** `phase`'s pivot as a point of `slice`, or undefined (point 0). */
+  private pivotIn(slice: Slice | undefined, phase: PhaseSettings): number | undefined {
+    if (phase.pivotPpm === null) {
       return undefined;
     }
-    const cal = this.slices[phase.axis]?.cal ?? this.camera.calibration?.[phase.axis];
+    const cal = this.pivotCalOf(slice, phase.axis);
     return cal ? ppmToPoint(phase.pivotPpm, cal) : undefined;
   }
 
   /** Points in the vector `phase` acts on. */
   private vectorSize(axis: PhaseAxis): number {
-    return this.slices[axis]?.re.length ?? this.camera.calibration?.[axis]?.size ?? 0;
+    return this.refSlice(axis)?.re.length ?? this.camera.calibration?.[axis]?.size ?? 0;
   }
 
   /** `PS` values and text for `phase` (default: the live phase). */
@@ -419,7 +459,8 @@ export class SliceOverlay {
     if (!phase || phase.axis !== slice.axis || !this.dsp) {
       return null;
     }
-    const pivot = this.pivotPoint(phase);
+    // Each slice through its own pivot point: appended slices may differ in length.
+    const pivot = this.pivotIn(slice, phase);
     return this.dsp.phase1d(slice.re, slice.im ?? undefined, phase.p0, phase.p1, pivot, phase.zfht);
   }
 

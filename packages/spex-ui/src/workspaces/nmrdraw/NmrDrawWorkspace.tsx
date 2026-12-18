@@ -37,6 +37,7 @@ import { JobLog, JobLogPanel } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
 import { type ExtractKind, extractAxes, hiddenAxes, parametersText, parseNmrPipeCommand, pointCoords } from "./menu-commands";
 import { InfoWindow, NmrPipeCommandWindow, WriteDialog } from "./MenuWindows";
+import { rowPhaseForAxis } from "./phase-sync";
 import { PhasingRow } from "./PhasingRow";
 import { Colors2DWindow, Limits2DWindow, Settings1DWindow, Settings2DWindow } from "./SettingsWindows";
 import { ProcPanel } from "./ProcPanel";
@@ -120,6 +121,10 @@ export interface NmrDrawDebugHandle {
   comText(): string | null;
   /** The active slice and the appended ones (P1-25). */
   slices(): { active: SliceInfo | null; appended: SliceInfo[] };
+  /** Page coordinates of a plane point (P1-22: pick FID row 17). */
+  clientOfPoint(x: number, y: number): { x: number; y: number };
+  /** Ids of the traces that draw the active and appended slices, in that order. */
+  sliceTraceIds(): string[];
 }
 
 /** A slice as the debug handle reports it. */
@@ -398,7 +403,17 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         store,
         readout: readoutRef.current,
         modeHint: hintRef.current,
-        onSlicePick: (point, axes) => pickSlices(point, axes),
+        onSlicePick: (point, axes) => {
+          // h or v: the phasing row follows the picked slice's axis (H-Axis / V-Axis), keeping
+          // the panel's phase of that axis. b (both) keeps the axis being phased.
+          const phase = store.getState().nmrdraw.phase;
+          if (axes.length === 1 && axes[0] !== phase.axis) {
+            store.getState().actions.setPhase(
+              rowPhaseForAxis(store, { form: tools.procForm.get(), editor: tools.editor.get() }, axes[0]!, phase),
+            );
+          }
+          pickSlices(point, axes);
+        },
         onPivotDrag: (ppm, settled) => tools.pivotListener.get()?.(ppm, settled),
         // A border click set the pivot of an axis that is not being phased: the row takes it when phased.
         onPivotSet: (axis, ppm) => {
@@ -440,6 +455,8 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
           const active = controller.slices.activeSlice;
           return { active: active ? sliceInfo(active) : null, appended: controller.slices.appended.map(sliceInfo) };
         },
+        clientOfPoint: (x, y) => controller.clientOfPoint(x, y),
+        sliceTraceIds: () => controller.traces.ids.filter((id) => /^slice-(x|y|appended-\d+)$/.test(id)),
       };
     }
     return () => {
