@@ -6,6 +6,7 @@ pub mod dsp;
 pub mod error;
 pub mod fdata;
 pub mod gdb;
+pub mod project;
 pub mod reader;
 #[cfg(feature = "native-io")]
 pub mod storage;
@@ -19,6 +20,7 @@ pub use fdata::{
     ByteOrder, FDATA_BYTES, FDATA_FLOATS, FDFLTORDER_MAGIC, FdataHeader, PhysicalAxis, SizeReading,
 };
 pub use gdb::{GdbTable, GdbValue};
+pub use project::{Projection, ProjectionMode, ProjectionOptions, ProjectionPair, project};
 pub use reader::{
     DataLayout, MemorySpectrum, PackedStripsBuffer, PlaneBuffer, PlaneRequest, QuadComponent,
     Region2D, Slice1D, SpectrumReader, StripRequest,

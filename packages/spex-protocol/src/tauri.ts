@@ -31,6 +31,8 @@ import {
   type ProcParmReadRequest,
   type ProcParmWriteRequest,
   type ProcParmWritten,
+  type ProjectionsRequest,
+  type ProjectionsWritten,
   type ProcessingDefaults,
   type Slice1DFrame,
   type Slice1DRequest,
@@ -62,6 +64,7 @@ export type TauriCommands = Pick<
   | "spexParseProcScript"
   | "spexReadProcParm"
   | "spexWriteProcParm"
+  | "spexWriteProjections"
   | "spexRunJob"
   | "spexCancelJob"
   | "spexListJobs"
@@ -344,6 +347,10 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async writeProcParm(req: ProcParmWriteRequest): Promise<ProcParmWritten> {
     return await (await this.commands()).spexWriteProcParm(req);
+  }
+
+  async writeProjections(req: ProjectionsRequest): Promise<ProjectionsWritten> {
+    return await (await this.commands()).spexWriteProjections(req);
   }
 
   async emitProcScript(params: ProcParams): Promise<string> {

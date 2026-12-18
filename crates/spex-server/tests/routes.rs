@@ -579,6 +579,7 @@ async fn openapi_lists_every_route() {
         ("/api/v1/conversion/emit", "post"),
         ("/api/v1/processing/parm/read", "post"),
         ("/api/v1/processing/parm/write", "post"),
+        ("/api/v1/processing/projections", "post"),
         ("/api/v1/jobs", "post"),
         ("/api/v1/jobs", "get"),
         ("/api/v1/jobs/{id}", "delete"),
@@ -741,5 +742,53 @@ async fn proc_parm_files_are_written_and_read() {
             )
             .await;
         assert_eq!(status, expected, "{route} {body}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn projections_are_written_beside_the_cube() {
+    let f = Fixture::new("proj");
+    let (status, w) = f
+        .json(
+            Method::POST,
+            "/api/v1/processing/projections",
+            Some(json!({"input": "cube3d/test%03d.ft3", "outDir": "ftproj"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{w}");
+    assert_eq!(
+        w["files"],
+        json!([
+            {"pair": "XY", "path": "ftproj/projXY.dat"},
+            {"pair": "XZ", "path": "ftproj/projXZ.dat"},
+            {"pair": "YZ", "path": "ftproj/projYZ.dat"},
+        ])
+    );
+    // The projection opens as the 2D it is.
+    let meta = f.open("ftproj/projYZ.dat").await;
+    assert_eq!(meta["axes"].as_array().unwrap().len(), 2);
+
+    for (body, expected) in [
+        (
+            json!({"input": "2d_real.ft2", "outDir": "ftproj"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"input": "cube3d/test%03d.ft3", "outDir": "../../ftproj"}),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            json!({"input": "missing/test%03d.ft3", "outDir": "ftproj"}),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let (status, err) = f
+            .json(
+                Method::POST,
+                "/api/v1/processing/projections",
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(status, expected, "{body}: {err}");
     }
 }

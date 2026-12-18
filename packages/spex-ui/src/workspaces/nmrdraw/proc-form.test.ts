@@ -10,7 +10,10 @@ import {
   isNotFound,
   isNum,
   optionalInt,
+  ownsPath,
   phaseOf,
+  projectionDir,
+  projectionFiles,
   planeChoiceOf,
   planeChoices,
   sameParams,
@@ -347,6 +350,24 @@ describe("paths and data", () => {
     expect(planeChoices(null)).toEqual({ xy: false, xz: false, yz: false });
     expect(planeChoiceOf({ xAxis: 1, yAxis: 2 })).toBe("yz");
     expect(planeChoiceOf({ xAxis: 1, yAxis: 0 })).toBeNull();
+  });
+
+  it("names a 3D/4D script's projections as proj3D.tcl/proj4D.tcl -axis -outDir ftproj do", () => {
+    const d2 = defaults2d();
+    const d3: ProcParams = { ...d2, z: indirect("0.5"), output: "ft/test%03d.ft3" };
+    const d4: ProcParams = { ...d3, a: indirect("0.5"), output: "ft/test%02d%03d.ft4" };
+    expect(projectionFiles("hnco/nmrproc.com", d2)).toBeNull();
+    expect(projectionFiles("hnco/nmrproc.com", { ...d2, pseudo3d: true })).toBeNull();
+    expect(projectionFiles("hnco/nmrproc.com", d3)).toEqual([
+      { pair: "XY", path: "hnco/ftproj/projXY.dat" },
+      { pair: "XZ", path: "hnco/ftproj/projXZ.dat" },
+      { pair: "YZ", path: "hnco/ftproj/projYZ.dat" },
+    ]);
+    expect(projectionFiles("nmrproc.com", d4)?.map((f) => f.pair)).toEqual(["XY", "XZ", "XA", "YZ", "YA", "ZA"]);
+    expect(projectionDir("/data/hnco/nmrproc.com")).toBe("/data/hnco/ftproj");
+    expect(ownsPath("hnco/nmrproc.com", d3, "hnco/ftproj/projXZ.dat")).toBe(true);
+    expect(ownsPath("hnco/nmrproc.com", d3, "./hnco/ft/test%03d.ft3")).toBe(true);
+    expect(ownsPath("hnco/nmrproc.com", d3, "hnco/other.ft2")).toBe(false);
   });
 
   it("recognises a missing file from either transport", () => {

@@ -22,6 +22,8 @@ import {
   type ProcParmReadRequest,
   type ProcParmWriteRequest,
   type ProcParmWritten,
+  type ProjectionsRequest,
+  type ProjectionsWritten,
   type ProcessingDefaults,
   type ServiceEvent,
   type Slice1DFrame,
@@ -49,6 +51,7 @@ const P = {
   procParse: "/api/v1/processing/parse",
   procParmRead: "/api/v1/processing/parm/read",
   procParmWrite: "/api/v1/processing/parm/write",
+  projections: "/api/v1/processing/projections",
   jobs: "/api/v1/jobs",
   job: "/api/v1/jobs/{id}",
   ws: "/api/v1/ws",
@@ -378,6 +381,10 @@ export class HttpDataProvider implements SpectrumDataProvider {
 
   async writeProcParm(req: ProcParmWriteRequest): Promise<ProcParmWritten> {
     return this.json(P.procParmWrite, { json: req });
+  }
+
+  async writeProjections(req: ProjectionsRequest): Promise<ProjectionsWritten> {
+    return this.json(P.projections, { json: req });
   }
 
   async emitProcScript(params: ProcParams): Promise<string> {

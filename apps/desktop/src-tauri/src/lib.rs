@@ -21,8 +21,8 @@ use spex_service::processing::{
 };
 use spex_service::{
     FileUpdated, HealthResponse, JobInfo, JobRequest, JobUpdate, NmrPipeConfig, PlaneData,
-    PlaneRequest, ResolvedJob, ServiceError, ServiceEvent, Slice1DRequest, SpectrumMetadata,
-    SpexService, StripRequest,
+    PlaneRequest, ProjectionsRequest, ProjectionsWritten, ResolvedJob, ServiceError, ServiceEvent,
+    Slice1DRequest, SpectrumMetadata, SpexService, StripRequest,
 };
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -316,6 +316,22 @@ async fn spex_write_proc_parm(req: ProcParmWriteRequest) -> Result<ProcParmWritt
     .await
 }
 
+/// Writes the 2D projections of a 3D/4D spectrum (`ftproj/projXY.dat`, ...).
+#[tauri::command]
+async fn spex_write_projections(
+    service: Svc<'_>,
+    req: ProjectionsRequest,
+) -> Result<ProjectionsWritten, String> {
+    let service = Arc::clone(&service);
+    blocking(move || {
+        let root = data_root();
+        service
+            .write_projections(&root.join(&req.input), &root.join(&req.out_dir), &req)
+            .map_err(err)
+    })
+    .await
+}
+
 /// Starts a `.com` job; progress arrives as `spexJobEvent` events.
 #[tauri::command]
 async fn spex_run_job(service: Svc<'_>, req: JobRequest) -> Result<JobInfo, String> {
@@ -378,6 +394,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_write_proc_parm,
             spex_emit_proc_script,
             spex_parse_proc_script,
+            spex_write_projections,
             spex_run_job,
             spex_cancel_job,
             spex_list_jobs,

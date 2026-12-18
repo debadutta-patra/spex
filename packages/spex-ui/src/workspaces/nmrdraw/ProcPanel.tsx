@@ -3,7 +3,8 @@
 // `basicFT2.com -pseudo3D`), in nmrDraw's order:
 //
 //   Update Script / Edit Script / Execute Script
-//   Show FID / Show FT (/ Show XY / Show XZ / Show YZ for 3D data)
+//   Show FID / Show FT (/ Show XY / Show XZ / Show YZ and Strips for a 3D
+//   script; XA / YA / ZA too for 4D)
 //   Output, Settings…, then per axis X / Y / Z / A: Solvent Filter menu (X),
 //   window, Exp/Gauss, zero fill, FT Reverse/Rotate Halves, P0/P1 with the ▷
 //   preset menu (Auto on X only), Region with its ▷ presets (X), Baseline
@@ -21,6 +22,12 @@
 // parse was edited by hand: the panel says so, and Update replaces it only
 // after showing the diff. Update also shows the diff when the file changed
 // on disk since the panel last read or wrote it.
+//
+// A 3D/4D script's Show buttons open its projections, ftproj/proj*.dat, as
+// nmrDraw's do (P1-24): nmrDraw's script ends with proj3D.tcl, an nmrWish
+// script spex does not run, so after Execute succeeds the panel asks the
+// service for the same files. Choosing the plane axes of the cube is
+// Draw ▸ Plane XY/XZ/YZ. Strips is shown disabled until P2-03.
 //
 // Cold state only: the form is React state changed by typing and by the
 // phasing row's settled phase (the store), never per frame.
@@ -58,11 +65,10 @@ import {
   isFid,
   isNotFound,
   optionalInt,
-  PLANE_AXES,
-  type PlaneChoice,
-  planeChoiceOf,
-  planeChoices,
+  ownsPath,
   phaseOf,
+  projectionDir,
+  projectionFiles,
   sameParams,
   samePath,
   samePhase,
@@ -109,6 +115,7 @@ type Message = { kind: "info" | "error"; text: string } | null;
 /** Phase typed in the form settles into the phasing row after this many ms. */
 const PHASE_SETTLE_MS = 150;
 
+const STRIPS_TOOLTIP = "Phase 2 (P2-03)";
 const NUS_TOOLTIP = "NUS reconstruction runs nusPipe (IST, SMILE, ...), which spex does not run yet";
 const AUX_TOOLTIP = "Other Options: extra basicFT arguments, which spex does not pass yet";
 
@@ -116,8 +123,6 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
   const { store, provider } = tools;
   const meta = useSpexStore(activeSpectrum);
   const comPath = useSpexStore((s) => s.nmrdraw.comPath);
-  // Only the axis pair: Z/A stepping must not re-render the panel (invariant 5).
-  const shownPlane = useSpexStore((s) => planeChoiceOf(s.plane));
   const [docState, setDoc] = useState<ScriptDoc | null>(null);
   const [paramsState, setParams] = useState<ProcParams | null>(null);
   /** The spectrum the form was loaded for. */
@@ -131,11 +136,10 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   // The form belongs to the open data when it was loaded for it, or the data is
   // its script's input or output (Show FID / Show FT); otherwise it is hidden.
-  const ownFiles = docState && paramsState ? scriptFiles(docState.path, paramsState) : null;
   const showing =
     !!meta &&
     !!owner &&
-    (samePath(meta.path, owner) || (!!ownFiles && (samePath(meta.path, ownFiles.fid) || samePath(meta.path, ownFiles.ft))));
+    (samePath(meta.path, owner) || (!!docState && !!paramsState && ownsPath(docState.path, paramsState, meta.path)));
   const doc = showing ? docState : null;
   const params = showing ? paramsState : null;
   // The latest doc and form, for async handlers.
@@ -234,8 +238,7 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
     const current = docRef.current;
     const p = paramsRef.current;
     if (current && p) {
-      const files = scriptFiles(current.path, p);
-      if (samePath(target.path, files.fid) || samePath(target.path, files.ft)) {
+      if (ownsPath(current.path, p, target.path)) {
         return;
       }
     }
@@ -506,18 +509,31 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
     setBusy("execute");
     setMessage(null);
     const last = await tools.runJob(target.path, { scriptPath: target.path });
-    setBusy(null);
+    // What ran is the script on disk (a hand-edited one names no output we can read).
+    const ran = target.saved;
     if (last?.kind === "finished" && last.exitCode === 0) {
-      setMessage({ kind: "info", text: "Script finished: Show FT opens the result." });
+      if (ran && projectionFiles(target.path, ran)) {
+        // nmrDraw's script ends with proj3D.tcl / proj4D.tcl -axis -outDir ftproj.
+        const outDir = projectionDir(target.path);
+        try {
+          await provider.writeProjections({ input: scriptFiles(target.path, ran).ft, outDir });
+          setMessage({ kind: "info", text: `Script finished, projections written to ${outDir}: Show FT or Show XY… opens them.` });
+        } catch (e) {
+          setMessage({ kind: "error", text: `Script finished, but the projections were not written: ${errorText(e)}` });
+        }
+      } else {
+        setMessage({ kind: "info", text: "Script finished: Show FT opens the result." });
+      }
     } else if (last) {
       setMessage({ kind: "error", text: "Script did not finish: see the Job log." });
     }
+    setBusy(null);
   };
 
   // ---- view ----
 
   const files = doc && params ? scriptFiles(doc.path, params) : null;
-  const planes = planeChoices(meta);
+  const projections = doc && params ? projectionFiles(doc.path, params) : null;
   const dirty = !!doc && !!params && (doc.disk === null || doc.handEdited || !sameParams(params, doc.saved));
   const problems = params ? validate(params) : [];
   const labels = meta?.axes.map((a) => a.label) ?? [];
@@ -567,23 +583,24 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
           Show FT
         </button>
       </div>
-      {/* As nmrDraw: the plane buttons appear for data with a third axis. */}
-      {planes.xz && (
-        <div style={styles.buttons}>
-        {(["xy", "xz", "yz"] as const).map((c: PlaneChoice) => (
-          <button
-            key={c}
-            type="button"
-            style={{ ...styles.small, ...(shownPlane === c && planes[c] ? styles.pressed : null) }}
-            title={`Show ${c.toUpperCase()}: draw the ${c.toUpperCase()} plane`}
-            aria-label={`Show ${c.toUpperCase()}`}
-            aria-pressed={shownPlane === c}
-            disabled={!planes[c]}
-            onClick={() => store.getState().actions.selectPlane(PLANE_AXES[c])}
-          >
-            Show {c.toUpperCase()}
+      {/* As nmrDraw: a 3D/4D script's panel shows its projections and Strips. */}
+      {projections && (
+        <div style={styles.wrap} data-testid="spex-proc-projections">
+          {projections.map((f) => (
+            <button
+              key={f.pair}
+              type="button"
+              style={{ ...styles.small, ...(meta && samePath(meta.path, f.path) ? styles.pressed : null) }}
+              title={`Show ${f.pair}: open the ${f.pair} projection, ${f.path}`}
+              aria-pressed={!!meta && samePath(meta.path, f.path)}
+              onClick={() => onOpen(f.path)}
+            >
+              Show {f.pair}
+            </button>
+          ))}
+          <button type="button" style={styles.small} title={STRIPS_TOOLTIP} disabled>
+            Strips
           </button>
-        ))}
         </div>
       )}
 
@@ -1273,6 +1290,8 @@ const styles = {
   buttons: { display: "flex", gap: space.sm, flexWrap: "wrap" },
   button: { flex: 1, minWidth: 0 },
   small: { flex: 1, minWidth: 0, padding: "1px 2px" },
+  // Show XY / XZ / YZ / Strips: a row of four (4D wraps onto a second row).
+  wrap: { display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: space.sm },
   pressed: { background: color.hover },
   preset: { flex: "0 0 2.4em", minWidth: 0, fontSize: font.size.md },
   script: {

@@ -10,6 +10,8 @@ import {
   type ProcParmLoaded,
   type ProcParmReadRequest,
   type ProcParmWriteRequest,
+  type ProjectionsRequest,
+  type ProjectionsWritten,
   type ProcessingDefaults,
   type SpectrumMetadata,
 } from "./index";
@@ -75,6 +77,7 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
     spexParseProcScript: () => ({ params: null }),
     spexReadProcParm: () => ({ params: { input: "test.fid" }, ftScript: null, notes: [], text: "t" }),
     spexWriteProcParm: () => ({ text: "t", notes: ["n"] }),
+    spexWriteProjections: () => ({ files: [{ pair: "XZ", path: "ftproj/projXZ.dat" }] }),
     spexRunJob: () => JOB,
     spexCancelJob: () => ({ ...JOB, state: "cancelled" }),
     spexListJobs: () => [JOB],
@@ -214,6 +217,9 @@ describe("TauriDataProvider", () => {
     await expect(
       p.writeProcParm({ path: "procParm.txt", fid: "test.fid", params: d.params, ftScript: "nmrproc.com" }),
     ).resolves.toEqual({ text: "t", notes: ["n"] });
+    await expect(p.writeProjections({ input: "ft/test%03d.ft3", outDir: "ftproj", mode: "sum" })).resolves.toEqual({
+      files: [{ pair: "XZ", path: "ftproj/projXZ.dat" }],
+    });
     expect(calls).toEqual([
       ["spexProcessingDefaults", [{ fid: "test.fid", script: null }]],
       ["spexEmitProcScript", [{ input: "test.fid" }]],
@@ -225,6 +231,7 @@ describe("TauriDataProvider", () => {
         "spexWriteProcParm",
         [{ path: "procParm.txt", fid: "test.fid", params: { input: "test.fid" }, ftScript: "nmrproc.com" }],
       ],
+      ["spexWriteProjections", [{ input: "ft/test%03d.ft3", outDir: "ftproj", mode: "sum" }]],
     ]);
   });
 
@@ -329,6 +336,9 @@ describe("generated types", () => {
     expectTypeOf<TauriLoaded>().toExtend<ProcParmLoaded>();
     expectTypeOf<ProcParmWriteRequest>().toExtend<Parameters<typeof commands.spexWriteProcParm>[0]>();
     expectTypeOf<ProcParmReadRequest>().toExtend<Parameters<typeof commands.spexReadProcParm>[0]>();
+    expectTypeOf<ProjectionsRequest>().toExtend<Parameters<typeof commands.spexWriteProjections>[0]>();
+    type TauriProjections = Awaited<ReturnType<typeof commands.spexWriteProjections>>;
+    expectTypeOf<TauriProjections>().toExtend<ProjectionsWritten>();
   });
 
   it("narrow job updates to the OpenAPI shape", () => {

@@ -895,6 +895,77 @@
         }
       }
     },
+    "/api/v1/processing/projections": {
+      "post": {
+        "tags": [
+          "processing"
+        ],
+        "summary": "Write the 2D projections of a 3D/4D spectrum (nmrDraw's `proj3D.tcl\n-axis -outDir ftproj`): `projXY.dat`, `projXZ.dat`, `projYZ.dat`, and the\nA pairs for 4D, each staged and renamed.",
+        "operationId": "write_projections",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The files written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectionsWritten"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not 3D or 4D data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Spectrum not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not an NMRPipe file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/spectra/open": {
       "post": {
         "tags": [
@@ -3189,6 +3260,90 @@
               "null"
             ],
             "description": "A 3D FID template processed as a series of 2D planes\n(`basicFT2.com -pseudo3D`)."
+          }
+        }
+      },
+      "ProjectionFile": {
+        "type": "object",
+        "description": "One file written.",
+        "required": [
+          "pair",
+          "path"
+        ],
+        "properties": {
+          "pair": {
+            "type": "string",
+            "description": "`XY`, `XZ`, `YZ` (and `XA`, `YA`, `ZA` for 4D)."
+          },
+          "path": {
+            "type": "string",
+            "description": "`outDir` joined with `projXY.dat`, ..."
+          }
+        }
+      },
+      "ProjectionKind": {
+        "type": "string",
+        "description": "How points along the projected axes combine.",
+        "enum": [
+          "skyline",
+          "sum"
+        ]
+      },
+      "ProjectionsRequest": {
+        "type": "object",
+        "description": "Body of `POST /processing/projections`.",
+        "required": [
+          "input",
+          "outDir"
+        ],
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "The 3D/4D spectrum: a `%03d` template or a single file."
+          },
+          "outDir": {
+            "type": "string",
+            "description": "Where the files go (nmrDraw: `ftproj` beside the script); created if\nmissing."
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectionKind",
+                "description": "Skyline unless given."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "abs": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Project absolute values (`-abs`)."
+          },
+          "scale": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Divide a sum by the number of points added (`-scale`, the default)."
+          }
+        }
+      },
+      "ProjectionsWritten": {
+        "type": "object",
+        "description": "The projections written, in the scripts' order.",
+        "required": [
+          "files"
+        ],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectionFile"
+            }
           }
         }
       },

@@ -58,6 +58,8 @@ export const commands = {
 	 * is not in basicFT form).
 	 */
 	spexParseProcScript: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<ParsedProcScript_Serialize>("spex_parse_proc_script", { text }, options),
+	/** Writes the 2D projections of a 3D/4D spectrum (`ftproj/projXY.dat`, ...). */
+	spexWriteProjections: (req: ProjectionsRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProjectionsWritten>("spex_write_projections", { req }, options),
 	/** Starts a `.com` job; progress arrives as `spexJobEvent` events. */
 	spexRunJob: (req: JobRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobInfo_Serialize>("spex_run_job", { req }, options),
 	/** Cancels a running job. */
@@ -1111,6 +1113,63 @@ export type ProcessingDefaults_Serialize = {
 	script: string,
 	/**  What the defaults could not cover (NUS, a real Z axis ...). */
 	notes: string[],
+};
+
+/**  One file written. */
+export type ProjectionFile = {
+	/**  `XY`, `XZ`, `YZ` (and `XA`, `YA`, `ZA` for 4D). */
+	pair: string,
+	/**  `outDir` joined with `projXY.dat`, ... */
+	path: string,
+};
+
+/**  How points along the projected axes combine. */
+export type ProjectionKind = 
+/**  Largest magnitude, sign kept (`-skyline`, the default). */
+"skyline" | 
+/**  Summation (`-sum`). */
+"sum";
+
+/**  Body of `POST /processing/projections`. */
+export type ProjectionsRequest = ProjectionsRequest_Serialize | ProjectionsRequest_Deserialize;
+
+/**  Body of `POST /processing/projections`. */
+export type ProjectionsRequest_Deserialize = {
+	/**  The 3D/4D spectrum: a `%03d` template or a single file. */
+	input: string,
+	/**
+	 *  Where the files go (nmrDraw: `ftproj` beside the script); created if
+	 *  missing.
+	 */
+	outDir: string,
+	/**  Skyline unless given. */
+	mode?: ProjectionKind | null,
+	/**  Project absolute values (`-abs`). */
+	abs?: boolean | null,
+	/**  Divide a sum by the number of points added (`-scale`, the default). */
+	scale?: boolean | null,
+};
+
+/**  Body of `POST /processing/projections`. */
+export type ProjectionsRequest_Serialize = {
+	/**  The 3D/4D spectrum: a `%03d` template or a single file. */
+	input: string,
+	/**
+	 *  Where the files go (nmrDraw: `ftproj` beside the script); created if
+	 *  missing.
+	 */
+	outDir: string,
+	/**  Skyline unless given. */
+	mode: ProjectionKind | null,
+	/**  Project absolute values (`-abs`). */
+	abs: boolean | null,
+	/**  Divide a sum by the number of points added (`-scale`, the default). */
+	scale: boolean | null,
+};
+
+/**  The projections written, in the scripts' order. */
+export type ProjectionsWritten = {
+	files: ProjectionFile[],
 };
 
 /**  One `PS` stage of a script. */

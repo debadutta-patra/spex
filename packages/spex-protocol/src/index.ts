@@ -60,6 +60,11 @@ export type ProcParmReadRequest = Schemas["ProcParmReadRequest"];
 export type ProcParmLoaded = Schemas["ProcParmLoaded"];
 export type ProcParmWriteRequest = Schemas["ProcParmWriteRequest"];
 export type ProcParmWritten = Schemas["ProcParmWritten"];
+/** 2D projections of 3D/4D data (`ftproj/projXY.dat`, ...): P1-24. */
+export type ProjectionsRequest = Schemas["ProjectionsRequest"];
+export type ProjectionsWritten = Schemas["ProjectionsWritten"];
+export type ProjectionFile = Schemas["ProjectionFile"];
+export type ProjectionKind = Schemas["ProjectionKind"];
 /** Defaults for a FID, the suggested script path and notes. */
 export type ProcessingDefaults = Schemas["ProcessingDefaults"];
 
@@ -138,6 +143,11 @@ export interface SpectrumDataProvider {
    * `procParm.txt` (keys spex does not model are kept from the old file).
    */
   writeProcParm(req: ProcParmWriteRequest): Promise<ProcParmWritten>;
+  /**
+   * Writes the 2D projections of a 3D/4D spectrum into `outDir` (nmrDraw's
+   * `proj3D.tcl -axis -outDir ftproj`): skyline unless `mode` says `sum`.
+   */
+  writeProjections(req: ProjectionsRequest): Promise<ProjectionsWritten>;
   /** The `nmrproc.com` text for processing parameters. */
   emitProcScript(params: ProcParams): Promise<string>;
   /** Parameters of a basicFT-form script; null when it was edited by hand. */

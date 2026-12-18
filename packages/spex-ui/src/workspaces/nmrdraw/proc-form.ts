@@ -384,6 +384,44 @@ export function scriptFiles(script: string, p: ProcParams): { fid: string; ft: s
   return { fid: joinPath(dir, p.input), ft: joinPath(dir, p.output) };
 }
 
+/**
+ * Where nmrDraw's 3D/4D scripts put their projections (`proj3D.tcl -axis
+ * -outDir ftproj`, P1-24): spex writes the same files after Execute.
+ */
+export const PROJECTION_DIR = "ftproj";
+
+export interface ProjectionButton {
+  /** `XY`, `XZ`, ... as on nmrDraw's Show buttons. */
+  pair: string;
+  path: string;
+}
+
+/** The Show buttons of a 3D/4D script and the files they open; null for other shapes. */
+export function projectionFiles(script: string, p: ProcParams): ProjectionButton[] | null {
+  const shape = shapeOf(p);
+  const pairs = shape === "3D" ? ["XY", "XZ", "YZ"] : shape === "4D" ? ["XY", "XZ", "XA", "YZ", "YA", "ZA"] : null;
+  if (!pairs) {
+    return null;
+  }
+  const dir = projectionDir(script);
+  return pairs.map((pair) => ({ pair, path: joinPath(dir, `proj${pair}.dat`) }));
+}
+
+/** The projection directory beside `script`. */
+export function projectionDir(script: string): string {
+  return joinPath(dirname(script), PROJECTION_DIR);
+}
+
+/** True when `path` is the script's input, output or one of its projections. */
+export function ownsPath(script: string, p: ProcParams, path: string): boolean {
+  const files = scriptFiles(script, p);
+  return (
+    samePath(path, files.fid) ||
+    samePath(path, files.ft) ||
+    (projectionFiles(script, p) ?? []).some((f) => samePath(path, f.path))
+  );
+}
+
 /** Compares provider paths, ignoring `./` segments and doubled slashes. */
 export function samePath(a: string, b: string): boolean {
   const norm = (s: string) => s.replace(/\/+/g, "/").replace(/(^|\/)(\.\/)+/g, "$1").replace(/^\.\//, "");

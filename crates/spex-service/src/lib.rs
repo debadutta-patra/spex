@@ -15,6 +15,7 @@ pub mod events;
 pub mod files;
 pub mod jobs;
 pub mod processing;
+pub mod projections;
 pub mod spectra;
 
 use std::path::Path;
@@ -38,6 +39,7 @@ pub use processing::{
     ParsedProcScript, ProcParams, ProcParmLoaded, ProcParmReadRequest, ProcParmWriteRequest,
     ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
 };
+pub use projections::{ProjectionFile, ProjectionKind, ProjectionsRequest, ProjectionsWritten};
 pub use spectra::{
     AxisDomain, AxisMetadata, DataRange, PlaneComponent, PlaneData, PlaneRegion, PlaneRequest,
     Slice1DRequest, SpectrumMetadata, SpectrumService, StripRequest,
@@ -195,7 +197,7 @@ impl SpexService {
 }
 
 /// mtime (ms) and length of a file; for a `%03d` template, of its directory.
-fn file_stamp(path: &Path) -> (u64, u64) {
+pub(crate) fn file_stamp(path: &Path) -> (u64, u64) {
     let probe = if path
         .file_name()
         .is_some_and(|n| n.to_string_lossy().contains('%'))

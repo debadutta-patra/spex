@@ -147,6 +147,7 @@ Both workflows are in [`NMRDRAW_BEHAVIOR.md` §6a](../reference/NMRDRAW_BEHAVIOR
   - Show XY/XZ/YZ/XA/YA/ZA open those projections, as nmrDraw does; the current behaviour (choose the plane axes of the cube) moves to Draw ▸ plane axes.
   - **Strips** is shown and disabled with the tooltip "Phase 2 (`P2-03`)".
 - **Gate:** §4 gates. Each projection of the HNCO cut equals `proj3D.tcl`'s output (generated once by hand and committed).
+- **Done (2026-12-18):** `spex_core::project` (skyline, `-sum`, `-abs`, `-scale`; 3D and 4D) writes the files `proj3D.tcl`/`proj4D.tcl` write; `POST /processing/projections` and `spex_write_projections` stage and rename them into `ftproj/`. The panel calls it after a 3D/4D Execute succeeds; Show XY/XZ/YZ (XA/YA/ZA for 4D) open `ftproj/proj*.dat`; Strips is disabled ("Phase 2 (P2-03)"); Draw ▸ Plane XY/XZ/YZ chooses the cube's plane axes. Parity: `proj3D.tcl` runs under nmrWish, so the committed references (`fixtures/golden/projections`, HNCO cut and `cube3d`) were built with `addNMR -max`/`-add` folds instead; spex's files were also byte-identical to `proj3D.tcl`'s own output from earlier nmrDraw sessions on six local data sets (README there). Not observed: the `-sum -scale` factor (taken as dividing by the number of points added).
 
 ### `P1-25`: missing 1D and menu commands (`spex-ui`, service)
 
