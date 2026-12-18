@@ -179,6 +179,7 @@ Both workflows are in [`NMRDRAW_BEHAVIOR.md` §6a](../reference/NMRDRAW_BEHAVIOR
   - **Settings windows:** 2D Settings (Auto Read/Clear/Draw, Grid, Transpose, Auto Scale, Freeze Zoom/Levels, per-axis units), 1D Settings (vertical 1D, relative scaling, cursor bars, zero line, phase pivot bar, compression, and the twelve 1D colours with nmrDraw's defaults), 2D Colors (HSV origin and endpoint for positive and negative levels, nmrDraw's defaults), 2D Limits (horizontal and vertical ranges with a unit menu, Z, A, Draw, Reset). Options spex cannot honour are shown disabled with a tooltip, not left out.
   - Everything here is cold state except the drag and wheel paths (invariant 5).
 - **Gate:** §4 gates. e2e: each mode's status text; the wheel on the cube changes Z, and on an axis it changes First by ×1.3 per step; `T` changes only First, to 6 × the reported noise.
+- **Done (2026-12-18):** `e2e/nmrdraw-mouse-modes.spec.ts`. The titles were read off nmrDraw 12.6's title bar (Xvfb probe) and are kept word for word in `mouse-modes.ts`; in 2D Zoom the left button draws a box that stays, the middle button moves it and the right button zooms to it, and outside the right button gives Full 2D, as observed. One wheel notch is one step. The default Factor is now nmrDraw's 1.30 and the default contour colours are nmrDraw's HSV ramps (2D Colors window, H on a 0–100 scale). Peak Editing's buttons and 1D Location's Select Plane buttons only report that they come later (Phase 2, `P1-22`).
 
 ## 4. Order and parallel work
 

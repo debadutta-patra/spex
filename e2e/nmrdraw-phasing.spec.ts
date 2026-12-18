@@ -89,7 +89,7 @@ async function dragSlider(page: Page, label: string, fraction: number, during?: 
 async function phaseMiddleRow(page: Page) {
   await hoverPlot(page, 0.5, 0.5);
   await page.keyboard.press("h");
-  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/1D Horizontal/);
+  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/^Horizontal 1D\. /);
   await page.mouse.down();
   await page.mouse.up();
   await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.traces())).toContain("slice-x");
@@ -108,32 +108,34 @@ test.describe("plane stepping", () => {
   test("steps Z planes of cube3d with keys and the Z field, prefetching into a bounded pool", async ({ page }) => {
     const problems = await openWorkspace(page, "cube3d/test%03d.ft3");
     const canvas = page.getByTestId("spex-plane-canvas");
-    await expect(canvas).toHaveAttribute("data-plane", "0,0");
     const nz = await page.evaluate(() => {
       const s = (window as unknown as W).spexNmrDraw.store.getState();
       return s.spectra[s.activeId!]!.axes[2]!.size;
     });
     expect(nz).toBeGreaterThan(2);
+    // A 3D series opens at its middle plane, as nmrDraw does (P1-26).
+    const m = Math.floor((nz - 1) / 2);
+    await expect(canvas).toHaveAttribute("data-plane", `${m},0`);
     // The command row's Z field: 1-based, as nmrDraw shows it (P1-14).
-    await expect(page.getByTestId("spex-z-plane")).toHaveValue("1");
+    await expect(page.getByTestId("spex-z-plane")).toHaveValue(String(m + 1));
     await expect(page.getByTestId("spex-z-plane")).toHaveAttribute("max", String(nz));
-    // Z+1 and its neighbours were prefetched.
-    await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.residentPlanes().length)).toBe(2);
+    // Both neighbours were prefetched.
+    await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.residentPlanes().length)).toBe(3);
     const first = await pixels(page);
     const commits0 = await commits(page);
 
     await hoverPlot(page, 0.5, 0.5);
     await page.keyboard.press("PageDown");
-    await expect(canvas).toHaveAttribute("data-plane", "1,0");
-    await expect(page.getByTestId("spex-z-plane")).toHaveValue("2");
-    expect(await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().plane.z)).toBe(1);
+    await expect(canvas).toHaveAttribute("data-plane", `${m + 1},0`);
+    await expect(page.getByTestId("spex-z-plane")).toHaveValue(String(m + 2));
+    expect(await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().plane.z)).toBe(m + 1);
     await settle(page);
     expect(await pixels(page)).not.toBe(first);
     // Stepping is a texture switch and a store write; nothing re-renders.
     expect(await commits(page)).toBe(commits0);
 
     await page.keyboard.press("PageUp");
-    await expect(canvas).toHaveAttribute("data-plane", "0,0");
+    await expect(canvas).toHaveAttribute("data-plane", `${m},0`);
     await settle(page);
     expect(await pixels(page)).toBe(first);
 

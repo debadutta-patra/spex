@@ -7,7 +7,7 @@ import { type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode,
 import { color, font, radius, space } from "../../shell/tokens";
 import { NMRPIPE_PRESETS } from "./menu-commands";
 
-interface FrameProps {
+export interface FrameProps {
   label: string;
   testId: string;
   onClose(): void;
@@ -15,7 +15,16 @@ interface FrameProps {
   style?: CSSProperties;
 }
 
-function Frame({ label, testId, onClose, children, style }: FrameProps) {
+/** Stacking order of the windows: the last one opened or clicked is on top, as X windows are. */
+let topWindow = 40;
+
+export function Frame({ label, testId, onClose, children, style }: FrameProps) {
+  const [z, setZ] = useState(() => ++topWindow);
+  const raise = () => {
+    if (z !== topWindow) {
+      setZ(++topWindow);
+    }
+  };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
       e.preventDefault();
@@ -24,7 +33,14 @@ function Frame({ label, testId, onClose, children, style }: FrameProps) {
     }
   };
   return (
-    <div role="dialog" aria-label={label} data-testid={testId} style={{ ...styles.dialog, ...style }} onKeyDown={onKeyDown}>
+    <div
+      role="dialog"
+      aria-label={label}
+      data-testid={testId}
+      style={{ ...styles.dialog, ...style, zIndex: z }}
+      onKeyDown={onKeyDown}
+      onPointerDownCapture={raise}
+    >
       <strong style={styles.title}>{label}</strong>
       {children}
     </div>

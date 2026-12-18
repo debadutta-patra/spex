@@ -35,14 +35,20 @@ import { fmtPhase } from "./com-script";
 /** Fraction of the plot height (or width) the largest plane value spans. */
 export const SLICE_AMPLITUDE = 0.35;
 
-const COLORS: Record<"x" | "y" | "trial" | "appended" | "z" | "a", Rgba> = {
-  x: [0.98, 0.84, 0.25, 1],
-  y: [0.35, 0.85, 1, 1],
+/** The colours a SliceOverlay draws with (1D Settings sets them). */
+export type SliceColors = Record<"x" | "y" | "trial" | "appended" | "appendedY" | "z" | "a" | "zero", Rgba>;
+
+/** nmrDraw's defaults: Active 1D yellow, X/Y-Axis 1D green, Z violet, A magenta, Zero Line orange. */
+export const DEFAULT_SLICE_COLORS: SliceColors = {
+  x: [1, 1, 0, 1],
+  y: [1, 1, 0, 1],
   trial: [1, 0.45, 0.75, 0.95],
   // nmrDraw's 1D colours: X/Y-Axis 1D green, Z-Axis 1D violet, A-Axis 1D magenta.
   appended: [0.3, 0.88, 0.35, 1],
+  appendedY: [0.3, 0.88, 0.35, 1],
   z: [0.93, 0.51, 0.93, 1],
   a: [1, 0.2, 1, 1],
+  zero: [1, 0.65, 0, 0.8],
 };
 
 /** Where a slice's samples can be read back: a physical axis of a file, through `coords` (points). */
@@ -140,6 +146,15 @@ export class SliceOverlay {
   private readonly vectors: Partial<Record<"z" | "a", AxisVector>> = {};
   private trial: { data: Float32Array; cal: AxisCalibration | null; axis: PhaseAxis } | null = null;
   private span = 1;
+  private colors: SliceColors = { ...DEFAULT_SLICE_COLORS };
+  /** 1D modes' Scale (outside middle button): multiplies the slices' height. */
+  private gain = 1;
+  /** 1D modes' Offset (outside right button): moves the zero line, as a fraction of the pane. */
+  private offset = 0;
+  /** 1D Settings ▸ Relative Scaling: each slice scaled to its own largest value. */
+  private relative = false;
+  /** 1D Settings ▸ Zero Line. */
+  private zeroLines = true;
   private dsp: Dsp | null = null;
   private phase: PhaseSettings | null = null;
   private readonly unsubscribe: () => void;
@@ -154,6 +169,54 @@ export class SliceOverlay {
   /** Sets the value scale from the plane's largest magnitude. */
   setScale(maxAbs: number): void {
     this.span = maxAbs > 0 && Number.isFinite(maxAbs) ? maxAbs / SLICE_AMPLITUDE : 1;
+    this.updateRanges();
+  }
+
+  /** Scale and offset of the slices (hot: uniforms only). */
+  setGainOffset(gain: number, offset: number): void {
+    this.gain = gain > 0 && Number.isFinite(gain) ? gain : 1;
+    this.offset = Number.isFinite(offset) ? offset : 0;
+    this.updateRanges();
+  }
+
+  get gainOffset(): { gain: number; offset: number } {
+    return { gain: this.gain, offset: this.offset };
+  }
+
+  /** 1D Settings: colours, Relative Scaling and Zero Line. */
+  setDisplay({
+    colors,
+    relativeScaling,
+    zeroLine,
+  }: {
+    colors?: Partial<SliceColors>;
+    relativeScaling?: boolean;
+    zeroLine?: boolean;
+  }): void {
+    if (colors) {
+      this.colors = { ...this.colors, ...colors };
+      for (const axis of [0, 1] as const) {
+        if (this.slices[axis]) {
+          this.traces.updateTrace(traceId(axis), { color: this.colors[axis === 0 ? "x" : "y"] });
+          this.traces.updateTrace(zeroId(axis), { color: this.colors.zero });
+        }
+      }
+      for (const { id, slice } of this.appendedSlices) {
+        this.traces.updateTrace(id, { color: slice.axis === 0 ? this.colors.appended : this.colors.appendedY });
+      }
+      for (const v of Object.values(this.vectors)) {
+        this.traces.updateTrace(vectorId(v.which), { color: this.colors[v.which] });
+      }
+    }
+    if (relativeScaling !== undefined) {
+      this.relative = relativeScaling;
+    }
+    if (zeroLine !== undefined && zeroLine !== this.zeroLines) {
+      this.zeroLines = zeroLine;
+      for (const axis of [0, 1] as const) {
+        this.syncZeroLine(axis);
+      }
+    }
     this.updateRanges();
   }
 
@@ -196,10 +259,11 @@ export class SliceOverlay {
     this.traces.setTrace(traceId(axis), {
       axis: axis === 0 ? "x" : "y",
       data: this.phasedData(slice) ?? re,
-      color: COLORS[axis === 0 ? "x" : "y"],
-      valueRange: this.valueRange(axis, at),
+      color: this.colors[axis === 0 ? "x" : "y"],
+      valueRange: this.sliceRange(slice),
       along: this.alongFor(slice),
     });
+    this.syncZeroLine(axis);
   }
 
   /**
@@ -214,14 +278,15 @@ export class SliceOverlay {
         continue;
       }
       this.traces.removeTrace(traceId(axis));
+      this.traces.removeTrace(zeroId(axis));
       delete this.slices[axis];
       const id = `slice-appended-${++this.appendCount}`;
       this.appendedSlices.push({ id, slice });
       this.traces.setTrace(id, {
         axis: axis === 0 ? "x" : "y",
         data: this.phasedData(slice) ?? slice.re,
-        color: COLORS.appended,
-        valueRange: this.valueRange(axis, slice.at),
+        color: axis === 0 ? this.colors.appended : this.colors.appendedY,
+        valueRange: this.sliceRange(slice),
         along: this.alongFor(slice),
       });
       kept++;
@@ -236,6 +301,7 @@ export class SliceOverlay {
       this.lastAxis = null;
     }
     this.traces.removeTrace(traceId(axis));
+    this.traces.removeTrace(zeroId(axis));
   }
 
   /** Delete 1D: every slice, appended ones and Z/A vectors included. */
@@ -255,7 +321,7 @@ export class SliceOverlay {
     this.traces.setTrace(vectorId(which), {
       axis: "x",
       data,
-      color: COLORS[which],
+      color: this.colors[which],
       valueRange: this.vectorRange(this.vectors[which]),
       along: [-0.5, data.length - 0.5],
     });
@@ -326,7 +392,7 @@ export class SliceOverlay {
     this.traces.setTrace("trial", {
       axis: axis === 0 ? "x" : "y",
       data,
-      color: COLORS.trial,
+      color: this.colors.trial,
       valueRange: this.trialRange(),
       along: this.trialAlong(),
       lineWidth: 1.5,
@@ -374,7 +440,45 @@ export class SliceOverlay {
     const v = this.camera.view;
     const frac = axis === 0 ? (at - v.y0) / (v.y1 - v.y0) : (at - v.x0) / (v.x1 - v.x0);
     // The trace keeps its screen height while the other axis zooms.
-    return baselineRange(Number.isFinite(frac) ? frac : 0.5, this.span);
+    return this.scaledRange(frac, this.span);
+  }
+
+  /** A slice's value range: the plane's scale, or its own with Relative Scaling. */
+  private sliceRange(slice: Slice): [number, number] {
+    if (!this.relative) {
+      return this.valueRange(slice.axis, slice.at);
+    }
+    let max = 0;
+    for (const x of slice.re) {
+      const a = Math.abs(x);
+      if (a > max && Number.isFinite(a)) {
+        max = a;
+      }
+    }
+    const v = this.camera.view;
+    const frac = slice.axis === 0 ? (slice.at - v.y0) / (v.y1 - v.y0) : (slice.at - v.x0) / (v.x1 - v.x0);
+    return this.scaledRange(frac, max > 0 ? max / SLICE_AMPLITUDE : this.span);
+  }
+
+  /** Baseline at `frac` (plus the 1D Offset) for a pane spanning `span` (over the 1D Scale). */
+  private scaledRange(frac: number, span: number): [number, number] {
+    return baselineRange((Number.isFinite(frac) ? frac : 0.5) + this.offset, span / this.gain);
+  }
+
+  /** Shows or hides the zero line under the active slice on `axis`. */
+  private syncZeroLine(axis: PhaseAxis): void {
+    const slice = this.slices[axis];
+    if (!slice || !this.zeroLines) {
+      this.traces.removeTrace(zeroId(axis));
+      return;
+    }
+    this.traces.setTrace(zeroId(axis), {
+      axis: axis === 0 ? "x" : "y",
+      data: new Float32Array(2),
+      color: this.colors.zero,
+      valueRange: this.sliceRange(slice),
+      along: [0, 1],
+    });
   }
 
   /** The slice's own point range under the camera's view of the plane axis. */
@@ -428,14 +532,15 @@ export class SliceOverlay {
     for (const axis of [0, 1] as const) {
       const slice = this.slices[axis];
       if (slice) {
-        this.traces.updateTrace(traceId(axis), {
-          valueRange: this.valueRange(axis, slice.at),
-          along: this.alongFor(slice),
-        });
+        const valueRange = this.sliceRange(slice);
+        this.traces.updateTrace(traceId(axis), { valueRange, along: this.alongFor(slice) });
+        if (this.zeroLines) {
+          this.traces.updateTrace(zeroId(axis), { valueRange });
+        }
       }
     }
     for (const { id, slice } of this.appendedSlices) {
-      this.traces.updateTrace(id, { valueRange: this.valueRange(slice.axis, slice.at), along: this.alongFor(slice) });
+      this.traces.updateTrace(id, { valueRange: this.sliceRange(slice), along: this.alongFor(slice) });
     }
     for (const v of Object.values(this.vectors)) {
       this.traces.updateTrace(vectorId(v.which), { valueRange: this.vectorRange(v) });
@@ -448,6 +553,10 @@ export class SliceOverlay {
 
 function traceId(axis: PhaseAxis): string {
   return axis === 0 ? "slice-x" : "slice-y";
+}
+
+function zeroId(axis: PhaseAxis): string {
+  return axis === 0 ? "zero-x" : "zero-y";
 }
 
 function vectorId(which: "z" | "a"): string {

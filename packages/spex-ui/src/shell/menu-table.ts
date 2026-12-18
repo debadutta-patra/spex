@@ -13,7 +13,6 @@ export type ShellCommand =
   | "convert"
   | "units"
   | "peakMarks"
-  | "pan"
   | "phasePivot"
   | "peakPick"
   | "procPanel"
@@ -89,9 +88,10 @@ export const MENUS: readonly MenuSpec[] = [
       { command: "fullView", label: "2D Full", separator: true },
       { command: "zoomBack", label: "Back" },
       { command: "toggleAspectLock", label: "Aspect lock", check: "checkbox" },
-      { command: "colors2D", label: "Colours…", separator: true },
-      { command: "limits2D", label: "Limits…" },
-      { command: "estimateNoise", label: "Estimate noise" },
+      { command: "colors2D", label: "2D Colors…", separator: true },
+      { command: "limits2D", label: "2D Limits…" },
+      { command: "settings2D", label: "2D Settings…" },
+      { command: "estimateNoise", label: "Estimate Noise" },
       { command: "units", label: "Units (pts/Hz/ppm)" },
       // The plane axes of 3D/4D data (the panel's Show buttons open projections, P1-24).
       { command: "planeXY", label: "Plane XY", check: "radio", separator: true },
@@ -104,9 +104,6 @@ export const MENUS: readonly MenuSpec[] = [
     id: "1d",
     label: "1D",
     items: [
-      { command: "slice1DHorizontal", label: "Show X slice" },
-      { command: "slice1DVertical", label: "Show Y slice" },
-      { command: "slice1DBoth", label: "Show X and Y slices" },
       { command: "slice1DZ", label: "1D Z-Axis" },
       { command: "slice1DA", label: "1D A-Axis" },
       { command: "append1D", label: "Append 1D", separator: true },
@@ -117,6 +114,7 @@ export const MENUS: readonly MenuSpec[] = [
       { command: "extract2DVA", label: "Extract 2D VA (4D)" },
       { command: "extract2DZA", label: "Extract 2D ZA (4D)" },
       { command: "slice1DFull", label: "1D Full", separator: true },
+      { command: "settings1D", label: "1D Settings…" },
       { command: "peakMarks", label: "1D peak marks", phase2: true, separator: true },
     ],
   },
@@ -124,11 +122,16 @@ export const MENUS: readonly MenuSpec[] = [
     id: "mouse",
     label: "Mouse",
     items: [
+      // nmrDraw's Mouse menu; the title line names each mode's buttons.
+      { command: "slice1DHorizontal", label: "1D Horizontal", check: "radio" },
+      { command: "slice1DVertical", label: "1D Vertical", check: "radio" },
+      { command: "slice1DBoth", label: "1D Both", check: "radio" },
+      { command: "slice1DLocation", label: "1D Location", check: "radio" },
+      { command: "mouseLocation2D", label: "2D Location", check: "radio" },
+      { command: "slice1DZoom", label: "1D Zoom", check: "radio" },
       { command: "mouseZoom2D", label: "2D Zoom", check: "radio" },
-      { command: "pan", label: "Pan" },
-      { command: "phasePivot", label: "Phase pivot" },
-      { command: "mouseLocation2D", label: "Crosshair", check: "radio" },
-      { command: "mouseExit", label: "Exit mode", check: "radio" },
+      { command: "mouseExit", label: "Exit Mode", check: "radio" },
+      { command: "phasePivot", label: "Phase pivot", separator: true },
       { command: "peakPick", label: "Peak pick", phase2: true, separator: true },
     ],
   },

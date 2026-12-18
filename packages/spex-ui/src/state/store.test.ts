@@ -1,7 +1,7 @@
 import type { SpectrumMetadata } from "@spex/protocol";
 import { describe, expect, it } from "vitest";
 
-import { createSpexStore, initialSpexData, MAX_RECENT_FILES, planeSelected, recentFileAdded } from "./store";
+import { createSpexStore, initialPlane, initialSpexData, MAX_RECENT_FILES, planeSelected, recentFileAdded } from "./store";
 
 const axis = (label: string, size: number) => ({ label, size, swHz: 1000, origHz: 0, obsMhz: 600 });
 const meta = (id: string, sizes = [64, 32]): SpectrumMetadata =>
@@ -52,5 +52,30 @@ describe("spex store", () => {
     expect(s.recentFiles).toHaveLength(MAX_RECENT_FILES);
     expect(s.recentFiles[0]).toBe("f5");
     expect(new Set(s.recentFiles).size).toBe(MAX_RECENT_FILES);
+  });
+});
+
+describe("P1-26 store defaults", () => {
+  it("opens a 3D/4D series at its middle plane, as nmrDraw does (Z 4 of 8)", () => {
+    const axes = (...sizes: number[]) => ({ axes: sizes.map((size) => ({ size })) }) as never;
+    expect(initialPlane(axes(64, 32, 8))).toMatchObject({ z: 3, a: 0 });
+    expect(initialPlane(axes(64, 32, 5, 4))).toMatchObject({ z: 2, a: 1 });
+    expect(initialPlane(axes(64, 32))).toMatchObject({ z: 0, a: 0 });
+  });
+
+  it("starts with nmrDraw's 2D colours and display settings", () => {
+    const s = initialSpexData();
+    expect(s.contour.positiveRamp).toMatchObject({ hueStart: 0.5, hueEnd: 0.69, saturation: 1, value: 0.8, valueEnd: 1 });
+    expect(s.contour.negativeRamp).toMatchObject({ hueStart: 0, hueEnd: 0.2, value: 0.8, valueEnd: 1 });
+    expect(s.display.settings2D).toMatchObject({ autoRead: true, gridLines: false, freezeZoom: "sometimes" });
+    expect(s.display.settings1D).toMatchObject({ vertical1D: true, cursorBars: true, zeroLine: true, phasePivotBar: false });
+    expect(s.display.settings1D.colors).toMatchObject({ cursorBar: "magenta", active1D: "yellow", zeroLine: "orange" });
+  });
+
+  it("updates 1D settings without dropping colours", () => {
+    const store = createSpexStore();
+    store.getState().actions.setSettings1D({ colors: { active1D: "cyan" }, zeroLine: false });
+    expect(store.getState().display.settings1D.colors).toMatchObject({ active1D: "cyan", cursorBar: "magenta" });
+    expect(store.getState().display.settings1D.zeroLine).toBe(false);
   });
 });
