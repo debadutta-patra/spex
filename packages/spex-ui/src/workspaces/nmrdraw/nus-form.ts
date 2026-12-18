@@ -1,0 +1,244 @@
+// NUS in the processing panel (P1-29, docs/specs/P1_NUS.md §0.1 and §0.3):
+// pure functions for nmrDraw's NUS mode (`nmr_nus.com`, its menu and Show
+// buttons) and for the normal panel's Special ▸ NUS-Style Extrapolation.
+// The scripts themselves come from the service (`nusScript`,
+// `emitProcScript`); these only keep the form's names and defaults as
+// nmrDraw does.
+
+import type { NusScriptParams, ProcExtrapolation, ProcNusMethod, ProcParams } from "@spex/protocol";
+
+import { dirname, joinPath } from "./com-script";
+import { axisKeys, axisOf, type ProjectionButton, samePath, type ScriptShape, shapeOf, updateAxis } from "./proc-form";
+
+/** nmrDraw's NUS Reconstruction menu, in its order (`NUS_RECON_VAL`). */
+export const NUS_METHODS: readonly { value: ProcNusMethod; label: string; program: string }[] = [
+  { value: "ist", label: "NMRPipe IST", program: "ist" },
+  { value: "rist", label: "NMRPipe RIST", program: "ist -retain" },
+  { value: "smile", label: "SMILE", program: "smile (nusPipe)" },
+  { value: "hmsIst", label: "hmsIST", program: "hmsIST" },
+  { value: "nesta", label: "NESTA", program: "nestanmr" },
+  { value: "maxEnt", label: "RNMRTK MaxEnt", program: "RNMRTK msa2d" },
+];
+
+/** The normal panel's NUS-Style Extrapolation menu (`EXTRAP_VAL`: 0 None, then the methods). */
+export const EXTRAP_LABELS: Record<ProcNusMethod, string> = {
+  ist: "IST",
+  rist: "RIST",
+  smile: "SMILE",
+  hmsIst: "HMSIST",
+  nesta: "NESTA",
+  maxEnt: "MAXENT",
+};
+
+/** The methods spex writes as NUS-style extrapolation (`basicFT -nusZF`). */
+export const EXTRAP_WRITTEN: readonly ProcNusMethod[] = ["ist", "rist", "smile"];
+
+/** nmrDraw's default NUS Script name, beside the FT script. */
+export const NUS_SCRIPT = "nmr_nus.com";
+/** Where nmrDraw's `nmr_nus.com` puts its projections (`proj3D.tcl -outDir nusproj`). */
+export const NUS_PROJECTION_DIR = "nusproj";
+/** nmrDraw's Settings ▸ Strip Options default. */
+export const STRIP_ARGS = "-ns 128";
+
+/** Output directory or file stem of a method: `ist`, `rist`, `smile`, `hms_ist`, `nesta`, `maxent`. */
+export function methodStem(m: ProcNusMethod): string {
+  return { ist: "ist", rist: "rist", smile: "smile", hmsIst: "hms_ist", nesta: "nesta", maxEnt: "maxent" }[m];
+}
+
+export function usesMask(m: ProcNusMethod): boolean {
+  return m === "ist" || m === "rist" || m === "nesta" || m === "maxEnt";
+}
+
+export function usesSample(m: ProcNusMethod): boolean {
+  return m !== "ist" && m !== "rist";
+}
+
+/** NUS mode's default output (spex-runner `NusScript::default_output`): `_nonuszf` when Extrapolate is off. */
+export function nusDefaultOutput(m: ProcNusMethod, ndim: number, extrapolate: boolean): string {
+  const stem = extrapolate ? methodStem(m) : `${methodStem(m)}_nonuszf`;
+  return ndim === 3 ? `${stem}/test%03d.ft3` : `${stem}.ft2`;
+}
+
+/** NUS mode's form: what Update passes to `nusScript`. */
+export interface NusForm {
+  method: ProcNusMethod;
+  extrapolate: boolean;
+  output: string;
+  /** Settings ▸ NUS Mask (kept when the method takes none). */
+  mask: string;
+  /** Settings ▸ NUS Schedule (kept when the method takes none). */
+  sample: string;
+  /** 2 or 3. */
+  ndim: number;
+}
+
+/** nmrDraw's mask name beside the FID: `mask/test%03d.fid` (3D) or `mask.fid` (2D). */
+export function defaultMask(ndim: number): string {
+  return ndim === 3 ? "mask/test%03d.fid" : "mask.fid";
+}
+
+/** The form for a NUS script read back (or the service's defaults). */
+export function nusFormOf(n: NusScriptParams): NusForm {
+  return {
+    method: n.method,
+    extrapolate: n.extrapolate,
+    output: n.output,
+    mask: n.mask ?? defaultMask(n.ndim),
+    sample: n.sample ?? "nuslist",
+    ndim: n.ndim,
+  };
+}
+
+/**
+ * A menu choice: the method, or Extrapolate, changes. As nmrDraw does, the
+ * output follows while it is the default one (`ist/…` → `smile/…`, or
+ * `ist_nonuszf/…`); a typed output stays.
+ */
+export function withNusChoice(f: NusForm, patch: Partial<Pick<NusForm, "method" | "extrapolate">>): NusForm {
+  const next = { ...f, ...patch };
+  const wasDefault = f.output === nusDefaultOutput(f.method, f.ndim, f.extrapolate);
+  return wasDefault ? { ...next, output: nusDefaultOutput(next.method, next.ndim, next.extrapolate) } : next;
+}
+
+/** Whether the form differs from the script on disk (as parsed). */
+export function nusFormChanged(f: NusForm, saved: NusScriptParams | null): boolean {
+  if (!saved) {
+    return true;
+  }
+  return (
+    f.method !== saved.method ||
+    f.extrapolate !== saved.extrapolate ||
+    f.output !== saved.output ||
+    (usesMask(f.method) && f.mask !== (saved.mask ?? "")) ||
+    (usesSample(f.method) && f.sample !== (saved.sample ?? ""))
+  );
+}
+
+/** Problems Update would hit, one line each. */
+export function nusProblems(f: NusForm): string[] {
+  const out: string[] = [];
+  const bad = (v: string) =>
+    v.trim() === "" || v.startsWith("-") || [...v].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f);
+  if (bad(f.output)) out.push("NUS output: not a usable path");
+  if (f.ndim === 3 && !f.output.includes("%")) out.push("NUS output: a 3D reconstruction needs a file template such as ist/test%03d.ft3");
+  if (usesMask(f.method) && bad(f.mask)) out.push("NUS Mask: give the sampling mask, such as mask/test%03d.fid");
+  if (usesSample(f.method) && bad(f.sample)) out.push("NUS Schedule: give the schedule, such as nuslist");
+  if (f.method === "maxEnt" && f.ndim !== 3) out.push("RNMRTK MaxEnt reconstructs 3D data only");
+  return out;
+}
+
+/** The NUS script's files as paths the provider opens (relative to the script's directory). */
+export function nusFiles(script: string, f: NusForm): { mask: string; sample: string; output: string } {
+  const dir = dirname(script);
+  return { mask: joinPath(dir, f.mask), sample: joinPath(dir, f.sample), output: joinPath(dir, f.output) };
+}
+
+/** Show NUS XY/XZ/YZ: `nusproj/proj*.dat` of a 3D reconstruction; null in 2D. */
+export function nusProjectionFiles(script: string, f: NusForm): ProjectionButton[] | null {
+  if (f.ndim !== 3) {
+    return null;
+  }
+  const dir = nusProjectionDir(script);
+  return ["XY", "XZ", "YZ"].map((pair) => ({ pair, path: joinPath(dir, `proj${pair}.dat`) }));
+}
+
+export function nusProjectionDir(script: string): string {
+  return joinPath(dirname(script), NUS_PROJECTION_DIR);
+}
+
+/** True when `path` is the NUS script's mask, output or one of its projections. */
+export function nusOwnsPath(script: string, f: NusForm, path: string): boolean {
+  const files = nusFiles(script, f);
+  return (
+    samePath(path, files.mask) || samePath(path, files.output) || (nusProjectionFiles(script, f) ?? []).some((p) => samePath(path, p.path))
+  );
+}
+
+// ---- normal mode: Special ▸ NUS-Style Extrapolation ----
+
+/** basicFT's default outputs that the menu may rename (plain, and with LP). */
+const PLAIN_OUTPUTS: Partial<Record<ScriptShape, string[]>> = {
+  "2D": ["test.ft2", "lp.ft2"],
+  "3D": ["ft/test%03d.ft3", "lp/test%03d.ft3"],
+};
+
+/** The output nmrDraw names for an extrapolation (`ist.ft2`, `smile/test%03d.ft3`, …). */
+export function extrapOutput(shape: ScriptShape, m: ProcNusMethod): string {
+  return shape === "3D" ? `${methodStem(m)}/test%03d.ft3` : `${methodStem(m)}.ft2`;
+}
+
+/** Whether the menu applies: 2D (not one XY plane) and 3D. */
+export function canExtrapolate(p: ProcParams): boolean {
+  const shape = shapeOf(p);
+  return (shape === "2D" && !p.xyPlane) || shape === "3D";
+}
+
+/**
+ * The menu's choice (`null` is None). nmrDraw renames a default output to
+ * the method's (`ist.ft2`, `rist/test%03d.ft3` …) and back; LP and Exchange
+ * Y/Z are not written with `-nusZF`, so they go off. `args` and `td` are the
+ * service's (`nusScript`'s `extrapArgs`/`extrapTd`), refreshed before Update.
+ */
+export function setExtrap(p: ProcParams, m: ProcNusMethod | null): ProcParams {
+  const shape = shapeOf(p);
+  const plain = PLAIN_OUTPUTS[shape] ?? [];
+  const named = (["ist", "rist", "smile", "hmsIst", "nesta", "maxEnt"] as const).map((x) => extrapOutput(shape, x));
+  const isDefault = plain.includes(p.output) || named.includes(p.output);
+  const rest = withoutExtrap(p);
+  if (m === null) {
+    return isDefault && plain[0] ? { ...rest, output: plain[0] } : rest;
+  }
+  let next: ProcParams = {
+    ...rest,
+    exchangeYz: false,
+    extrap: { method: m, yZf: p.extrap?.yZf ?? null, zZf: shape === "3D" ? (p.extrap?.zZf ?? null) : null, args: p.extrap?.args ?? [], td: p.extrap?.td ?? [] },
+  };
+  for (const key of axisKeys(next)) {
+    if (axisOf(next, key)?.lp) next = updateAxis(next, key, (a) => ({ ...a, lp: null }));
+  }
+  return isDefault ? { ...next, output: extrapOutput(shape, m) } : next;
+}
+
+/** `p` without NUS-style extrapolation (the plain FT the service compares against). */
+export function withoutExtrap(p: ProcParams): ProcParams {
+  const next = { ...p };
+  delete next.extrap;
+  return next;
+}
+
+/** `-yNUSZF/-zNUSZF zf=N` fields: empty is basicFT's default (zf=1). */
+export function setNusZf(p: ProcParams, key: "yZf" | "zZf", text: string): ProcParams {
+  if (!p.extrap) {
+    return p;
+  }
+  const t = text.trim();
+  const n = /^\d+$/.test(t) ? Number(t) : null;
+  return { ...p, extrap: { ...p.extrap, [key]: n } };
+}
+
+/** The extrapolation with the service's flags and header sizes for these parameters. */
+export function withExtrapPlan(e: ProcExtrapolation, plan: { extrapArgs: string[]; extrapTd: number[] }): ProcExtrapolation {
+  return { ...e, args: e.method === "smile" ? [] : plan.extrapArgs, td: e.method === "smile" ? plan.extrapTd : [] };
+}
+
+/** Mirrors `ProcParams::validate_extrap` (the header sizes are checked by the service). */
+export function extrapProblems(p: ProcParams): string[] {
+  const e = p.extrap;
+  if (!e) {
+    return [];
+  }
+  const what = `NUS-Style Extrapolation ${EXTRAP_LABELS[e.method]}`;
+  const out: string[] = [];
+  if (!EXTRAP_WRITTEN.includes(e.method)) out.push(`${what}: spex writes IST, RIST and SMILE extrapolation only`);
+  if (!canExtrapolate(p)) out.push(`${what} applies to 2D and 3D processing`);
+  if (p.exchangeYz) out.push(`${what}: Exchange Y and Z is not written with it`);
+  if (p.x.p0 === "Auto") out.push(`${what}: X P0 Auto is not written with it`);
+  if (axisKeys(p).some((k) => !!axisOf(p, k)?.lp)) out.push(`${what}: LP is not used with -nusZF`);
+  for (const [k, v] of [
+    ["-yNUSZF", e.yZf],
+    ["-zNUSZF", e.zZf],
+  ] as const) {
+    if (v != null && (!Number.isInteger(v) || v < 0 || v > 16)) out.push(`${what}: ${k} zf=N takes a whole number up to 16`);
+  }
+  return out;
+}
