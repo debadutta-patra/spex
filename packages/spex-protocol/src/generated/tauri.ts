@@ -51,6 +51,11 @@ export const commands = {
 	spexWriteNusMask: (dir: string, spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NusMask>("spex_write_nus_mask", { dir, spec }, options),
 	/** basicFT's processing defaults for a FID (file or `%03d` template). */
 	spexProcessingDefaults: (req: ProcessingDefaultsRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcessingDefaults_Serialize>("spex_processing_defaults", { req }, options),
+	/**
+	 * NUS mode's Update: `nmr_nus.com` for the panel, and its parameters'
+	 * NUS-style extrapolation flags.
+	 */
+	spexNusScript: (req: NusScriptRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NusScriptPlan_Serialize>("spex_nus_script", { req }, options),
 	/** Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values. */
 	spexReadProcParm: (req: ProcParmReadRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcParmLoaded_Serialize>("spex_read_proc_parm", { req }, options),
 	/** Settings ▸ Save Parameters: writes the panel as an nmrDraw `procParm.txt`. */
@@ -483,6 +488,15 @@ export type JobEvent = { kind: "started" } | { kind: "log"; stream: LogStream; l
 /**  Degrees, as printed (one decimal). */
 p0: number | null } | 
 /**
+ *  An IST reconstruction iteration (`ist2D/3D.com`'s ` %4d. Threshold:
+ *  %7.3f%%` line, which also comes as a `log`).
+ */
+{ kind: "istProgress"; 
+/**  From 1. */
+iteration: number; 
+/**  Percent of the first iteration's threshold. */
+threshold: number | null } | 
+/**
  *  The script ran to completion. Outputs are committed only when
  *  `exitCode` is 0.
  */
@@ -559,6 +573,148 @@ export type NusSchedule = {
 	rows: number[][],
 };
 
+/**  `nmr_nus.com`: one reconstruction command (NUS mode). */
+export type NusScriptParams = NusScriptParams_Serialize | NusScriptParams_Deserialize;
+
+/**  `nmr_nus.com`: one reconstruction command (NUS mode). */
+export type NusScriptParams_Deserialize = {
+	method: ProcNusMethod,
+	/**  2 or 3. */
+	ndim: number,
+	/**  The expanded FID, relative to the script's directory. */
+	input: string,
+	/**  The sampling mask (IST, RIST, NESTA, MaxEnt). */
+	mask?: string | null,
+	/**  The schedule (SMILE, hmsIST, NESTA, MaxEnt). */
+	sample?: string | null,
+	output: string,
+	/**
+	 *  Special ▸ Extrapolate: `-nusZF`, else `-nonusZF` with no indirect
+	 *  zero fill.
+	 */
+	extrapolate: boolean,
+	/**  The axis settings as `basicFT` flags. */
+	axisArgs: string[],
+};
+
+/**  `nmr_nus.com`: one reconstruction command (NUS mode). */
+export type NusScriptParams_Serialize = {
+	method: ProcNusMethod,
+	/**  2 or 3. */
+	ndim: number,
+	/**  The expanded FID, relative to the script's directory. */
+	input: string,
+	/**  The sampling mask (IST, RIST, NESTA, MaxEnt). */
+	mask: string | null,
+	/**  The schedule (SMILE, hmsIST, NESTA, MaxEnt). */
+	sample: string | null,
+	output: string,
+	/**
+	 *  Special ▸ Extrapolate: `-nusZF`, else `-nonusZF` with no indirect
+	 *  zero fill.
+	 */
+	extrapolate: boolean,
+	/**  The axis settings as `basicFT` flags. */
+	axisArgs: string[],
+};
+
+/**
+ *  The NUS script for the panel, and the flags its parameters give an
+ *  extrapolation call.
+ */
+export type NusScriptPlan = NusScriptPlan_Serialize | NusScriptPlan_Deserialize;
+
+/**
+ *  The NUS script for the panel, and the flags its parameters give an
+ *  extrapolation call.
+ */
+export type NusScriptPlan_Deserialize = {
+	nus: NusScriptParams_Deserialize,
+	/**  `nmr_nus.com`'s text. */
+	text: string,
+	/**  `ProcExtrapolation.args` for `params` on this FID. */
+	extrapArgs: string[],
+	/**
+	 *  Whether this server can run the method (its program and spex's
+	 *  `spex-nus` stand-ins are installed).
+	 */
+	available: boolean,
+};
+
+/**
+ *  The NUS script for the panel, and the flags its parameters give an
+ *  extrapolation call.
+ */
+export type NusScriptPlan_Serialize = {
+	nus: NusScriptParams_Serialize,
+	/**  `nmr_nus.com`'s text. */
+	text: string,
+	/**  `ProcExtrapolation.args` for `params` on this FID. */
+	extrapArgs: string[],
+	/**
+	 *  Whether this server can run the method (its program and spex's
+	 *  `spex-nus` stand-ins are installed).
+	 */
+	available: boolean,
+};
+
+/**  Body of `POST /processing/nus/script`: NUS mode's Update for the panel. */
+export type NusScriptRequest = NusScriptRequest_Serialize | NusScriptRequest_Deserialize;
+
+/**  Body of `POST /processing/nus/script`: NUS mode's Update for the panel. */
+export type NusScriptRequest_Deserialize = {
+	/**  The expanded FID (file or `%03d` template). */
+	fid: string,
+	/**
+	 *  The panel's FT script path; the FID is relative to its directory
+	 *  (default as for `/processing/defaults`).
+	 */
+	script?: string | null,
+	/**  The panel's axis settings. */
+	params: ProcParams_Deserialize,
+	method: ProcNusMethod,
+	extrapolate: boolean,
+	/**
+	 *  Default `mask/test%03d.fid` (3D) or `mask.fid` (2D) when the method
+	 *  takes a mask.
+	 */
+	mask?: string | null,
+	/**  Default `nuslist` when the method takes a schedule. */
+	sample?: string | null,
+	/**
+	 *  Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or
+	 *  `ist.ft2` … (2D).
+	 */
+	output?: string | null,
+};
+
+/**  Body of `POST /processing/nus/script`: NUS mode's Update for the panel. */
+export type NusScriptRequest_Serialize = {
+	/**  The expanded FID (file or `%03d` template). */
+	fid: string,
+	/**
+	 *  The panel's FT script path; the FID is relative to its directory
+	 *  (default as for `/processing/defaults`).
+	 */
+	script: string | null,
+	/**  The panel's axis settings. */
+	params: ProcParams_Serialize,
+	method: ProcNusMethod,
+	extrapolate: boolean,
+	/**
+	 *  Default `mask/test%03d.fid` (3D) or `mask.fid` (2D) when the method
+	 *  takes a mask.
+	 */
+	mask: string | null,
+	/**  Default `nuslist` when the method takes a schedule. */
+	sample: string | null,
+	/**
+	 *  Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or
+	 *  `ist.ft2` … (2D).
+	 */
+	output: string | null,
+};
+
 /**
  *  Result of parse: `null` when the script is not in basicFT form (edited
  *  by hand).
@@ -571,6 +727,8 @@ export type ParsedProcScript = ParsedProcScript_Serialize | ParsedProcScript_Des
  */
 export type ParsedProcScript_Deserialize = {
 	params?: ProcParams_Deserialize | null,
+	/**  The script read as NUS mode's `nmr_nus.com` instead. */
+	nus?: NusScriptParams_Deserialize | null,
 };
 
 /**
@@ -579,6 +737,8 @@ export type ParsedProcScript_Deserialize = {
  */
 export type ParsedProcScript_Serialize = {
 	params: ProcParams_Serialize | null,
+	/**  The script read as NUS mode's `nmr_nus.com` instead. */
+	nus?: NusScriptParams_Serialize,
 };
 
 /**  Sets `PS -p0/-p1` on every stage acting on `dim`. */
@@ -974,6 +1134,39 @@ export type ProcExtract = {
 	sw: boolean,
 };
 
+/**  `basicFT2/3.com -nusZF -ist [-retain] [-yNUSZF zf=N] [-zNUSZF zf=N]`. */
+export type ProcExtrapolation = ProcExtrapolation_Serialize | ProcExtrapolation_Deserialize;
+
+/**  `basicFT2/3.com -nusZF -ist [-retain] [-yNUSZF zf=N] [-zNUSZF zf=N]`. */
+export type ProcExtrapolation_Deserialize = {
+	method: ProcNusMethod,
+	/**  `-yNUSZF zf=N` (default 1). */
+	yZf?: number | null,
+	/**  `-zNUSZF zf=N` (3D; default 1). */
+	zZf?: number | null,
+	/**
+	 *  The processing settings as `basicFT` flags for the `ist2D/3D.com`
+	 *  call (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of
+	 *  `/processing/nus/script` for these parameters.
+	 */
+	args: string[],
+};
+
+/**  `basicFT2/3.com -nusZF -ist [-retain] [-yNUSZF zf=N] [-zNUSZF zf=N]`. */
+export type ProcExtrapolation_Serialize = {
+	method: ProcNusMethod,
+	/**  `-yNUSZF zf=N` (default 1). */
+	yZf: number | null,
+	/**  `-zNUSZF zf=N` (3D; default 1). */
+	zZf: number | null,
+	/**
+	 *  The processing settings as `basicFT` flags for the `ist2D/3D.com`
+	 *  call (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of
+	 *  `/processing/nus/script` for these parameters.
+	 */
+	args: string[],
+};
+
 /**  `FT` flags. */
 export type ProcFt = {
 	neg: boolean,
@@ -1012,6 +1205,9 @@ export type ProcLp_Serialize = {
 	pred: number | null,
 	ord: number | null,
 };
+
+/**  nmrDraw's NUS Reconstruction menu, in its order (`NUS_RECON_VAL`). */
+export type ProcNusMethod = "ist" | "rist" | "smile" | "hmsIst" | "nesta" | "maxEnt";
 
 /**
  *  A `basicFT1.com` (1D: `y` null), `basicFT2.com` (2D, or a pseudo-3D
@@ -1055,6 +1251,12 @@ export type ProcParams_Deserialize = {
 	 *  (`basicFT2.com -xy`).
 	 */
 	xyPlane?: ProcXyPlane | null,
+	/**
+	 *  NUS-style extrapolation of uniform data (Special ▸ NUS-Style
+	 *  Extrapolation; 2D and 3D, IST and RIST): `output` is the
+	 *  reconstruction.
+	 */
+	extrap?: ProcExtrapolation_Deserialize | null,
 };
 
 /**
@@ -1092,6 +1294,12 @@ export type ProcParams_Serialize = {
 	 *  (`basicFT2.com -xy`).
 	 */
 	xyPlane?: ProcXyPlane,
+	/**
+	 *  NUS-style extrapolation of uniform data (Special ▸ NUS-Style
+	 *  Extrapolation; 2D and 3D, IST and RIST): `output` is the
+	 *  reconstruction.
+	 */
+	extrap?: ProcExtrapolation_Serialize,
 };
 
 /**  The panel loaded from a parameter file. */
@@ -1306,8 +1514,14 @@ export type ProcessingDefaults_Deserialize = {
 	params: ProcParams_Deserialize,
 	/**  The script path, in the same form as the request's `fid`. */
 	script: string,
-	/**  What the defaults could not cover (NUS, a real Z axis ...). */
+	/**  What the defaults could not cover (a real Z axis ...). */
 	notes: string[],
+	/**
+	 *  NUS data (a sampling mask or schedule beside the FID): NUS mode's
+	 *  `nmr_nus.com` for these defaults (IST with the mask, else SMILE with
+	 *  the schedule; Extrapolate on).
+	 */
+	nus?: NusScriptParams_Deserialize | null,
 };
 
 /**  `basicFT`'s defaults for a FID. */
@@ -1315,8 +1529,14 @@ export type ProcessingDefaults_Serialize = {
 	params: ProcParams_Serialize,
 	/**  The script path, in the same form as the request's `fid`. */
 	script: string,
-	/**  What the defaults could not cover (NUS, a real Z axis ...). */
+	/**  What the defaults could not cover (a real Z axis ...). */
 	notes: string[],
+	/**
+	 *  NUS data (a sampling mask or schedule beside the FID): NUS mode's
+	 *  `nmr_nus.com` for these defaults (IST with the mask, else SMILE with
+	 *  the schedule; Extrapolate on).
+	 */
+	nus?: NusScriptParams_Serialize,
 };
 
 /**  One file written. */

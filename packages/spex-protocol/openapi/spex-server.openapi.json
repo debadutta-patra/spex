@@ -874,6 +874,77 @@
         }
       }
     },
+    "/api/v1/processing/nus/script": {
+      "post": {
+        "tags": [
+          "processing"
+        ],
+        "summary": "NUS mode's Update: `nmr_nus.com` for the panel (its axis settings as\nnmrDraw passes them), and the parameters' NUS-style extrapolation flags.",
+        "operationId": "nus_script",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NusScriptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The NUS script",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NusScriptPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value does not fit the method or the FID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "FID not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The FID is not an NMRPipe file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/processing/parm/read": {
       "post": {
         "tags": [
@@ -2564,6 +2635,34 @@
           },
           {
             "type": "object",
+            "description": "An IST reconstruction iteration (`ist2D/3D.com`'s ` %4d. Threshold:\n%7.3f%%` line, which also comes as a `log`).",
+            "required": [
+              "iteration",
+              "threshold",
+              "kind"
+            ],
+            "properties": {
+              "iteration": {
+                "type": "integer",
+                "format": "int32",
+                "description": "From 1.",
+                "minimum": 0
+              },
+              "threshold": {
+                "type": "number",
+                "format": "double",
+                "description": "Percent of the first iteration's threshold."
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "istProgress"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "The script ran to completion. Outputs are committed only when\n`exitCode` is 0.",
             "required": [
               "exitCode",
@@ -2783,6 +2882,145 @@
           }
         }
       },
+      "NusScriptParams": {
+        "type": "object",
+        "description": "`nmr_nus.com`: one reconstruction command (NUS mode).",
+        "required": [
+          "method",
+          "ndim",
+          "input",
+          "output",
+          "extrapolate",
+          "axisArgs"
+        ],
+        "properties": {
+          "method": {
+            "$ref": "#/components/schemas/ProcNusMethod"
+          },
+          "ndim": {
+            "type": "integer",
+            "format": "int32",
+            "description": "2 or 3.",
+            "minimum": 0
+          },
+          "input": {
+            "type": "string",
+            "description": "The expanded FID, relative to the script's directory."
+          },
+          "mask": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sampling mask (IST, RIST, NESTA, MaxEnt)."
+          },
+          "sample": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The schedule (SMILE, hmsIST, NESTA, MaxEnt)."
+          },
+          "output": {
+            "type": "string"
+          },
+          "extrapolate": {
+            "type": "boolean",
+            "description": "Special ▸ Extrapolate: `-nusZF`, else `-nonusZF` with no indirect\nzero fill."
+          },
+          "axisArgs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The axis settings as `basicFT` flags."
+          }
+        }
+      },
+      "NusScriptPlan": {
+        "type": "object",
+        "description": "The NUS script for the panel, and the flags its parameters give an\nextrapolation call.",
+        "required": [
+          "nus",
+          "text",
+          "extrapArgs",
+          "available"
+        ],
+        "properties": {
+          "nus": {
+            "$ref": "#/components/schemas/NusScriptParams"
+          },
+          "text": {
+            "type": "string",
+            "description": "`nmr_nus.com`'s text."
+          },
+          "extrapArgs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`ProcExtrapolation.args` for `params` on this FID."
+          },
+          "available": {
+            "type": "boolean",
+            "description": "Whether this server can run the method (its program and spex's\n`spex-nus` stand-ins are installed)."
+          }
+        }
+      },
+      "NusScriptRequest": {
+        "type": "object",
+        "description": "Body of `POST /processing/nus/script`: NUS mode's Update for the panel.",
+        "required": [
+          "fid",
+          "params",
+          "method",
+          "extrapolate"
+        ],
+        "properties": {
+          "fid": {
+            "type": "string",
+            "description": "The expanded FID (file or `%03d` template)."
+          },
+          "script": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The panel's FT script path; the FID is relative to its directory\n(default as for `/processing/defaults`)."
+          },
+          "params": {
+            "$ref": "#/components/schemas/ProcParams",
+            "description": "The panel's axis settings."
+          },
+          "method": {
+            "$ref": "#/components/schemas/ProcNusMethod"
+          },
+          "extrapolate": {
+            "type": "boolean"
+          },
+          "mask": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default `mask/test%03d.fid` (3D) or `mask.fid` (2D) when the method\ntakes a mask."
+          },
+          "sample": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default `nuslist` when the method takes a schedule."
+          },
+          "output": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or\n`ist.ft2` … (2D)."
+          }
+        }
+      },
       "OpenSpectrumRequest": {
         "type": "object",
         "description": "Request to open a spectrum.",
@@ -2804,6 +3042,17 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ProcParams"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NusScriptParams",
+                "description": "The script read as NUS mode's `nmr_nus.com` instead."
               },
               {
                 "type": "null"
@@ -3357,6 +3606,44 @@
           }
         }
       },
+      "ProcExtrapolation": {
+        "type": "object",
+        "description": "`basicFT2/3.com -nusZF -ist [-retain] [-yNUSZF zf=N] [-zNUSZF zf=N]`.",
+        "required": [
+          "method",
+          "args"
+        ],
+        "properties": {
+          "method": {
+            "$ref": "#/components/schemas/ProcNusMethod"
+          },
+          "yZf": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "`-yNUSZF zf=N` (default 1).",
+            "minimum": 0
+          },
+          "zZf": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "`-zNUSZF zf=N` (3D; default 1).",
+            "minimum": 0
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The processing settings as `basicFT` flags for the `ist2D/3D.com`\ncall (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of\n`/processing/nus/script` for these parameters."
+          }
+        }
+      },
       "ProcFt": {
         "type": "object",
         "description": "`FT` flags.",
@@ -3419,6 +3706,18 @@
           "b",
           "ps90-180",
           "ps0-0"
+        ]
+      },
+      "ProcNusMethod": {
+        "type": "string",
+        "description": "nmrDraw's NUS Reconstruction menu, in its order (`NUS_RECON_VAL`).",
+        "enum": [
+          "ist",
+          "rist",
+          "smile",
+          "hmsIst",
+          "nesta",
+          "maxEnt"
         ]
       },
       "ProcParams": {
@@ -3509,6 +3808,17 @@
               {
                 "$ref": "#/components/schemas/ProcXyPlane",
                 "description": "2D only: process one XY plane of the 3D/4D plane series `input`\n(`basicFT2.com -xy`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extrap": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcExtrapolation",
+                "description": "NUS-style extrapolation of uniform data (Special ▸ NUS-Style\nExtrapolation; 2D and 3D, IST and RIST): `output` is the\nreconstruction."
               },
               {
                 "type": "null"
@@ -3748,7 +4058,18 @@
             "items": {
               "type": "string"
             },
-            "description": "What the defaults could not cover (NUS, a real Z axis ...)."
+            "description": "What the defaults could not cover (a real Z axis ...)."
+          },
+          "nus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NusScriptParams",
+                "description": "NUS data (a sampling mask or schedule beside the FID): NUS mode's\n`nmr_nus.com` for these defaults (IST with the mask, else SMILE with\nthe schedule; Extrapolate on)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

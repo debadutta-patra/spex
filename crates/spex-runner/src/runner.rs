@@ -23,7 +23,16 @@
 //!   the data: every mention of the plane file names the job-dir copy;
 //! - `copyTau.com` (`basicFT2.com -pseudo3D`) rewrites the staged output
 //!   planes' headers before they are committed; a `copyTau.com` aimed at
-//!   anything but this script's own outputs is refused.
+//!   anything but this script's own outputs is refused;
+//! - a NUS reconstruction script ([`RECON_SCRIPTS`]: `ist3D.com`,
+//!   `smile3D.com` …) runs in the job directory's `work/` folder, so its
+//!   fixed-name temporary files (`ist_ft1.ft1`, `istmult/`, SMILE's
+//!   `nmr.com`, `tmp/`, `ft1/` …) never land beside the data. Its `-in`,
+//!   `-mask`, `-sample` and (staged) `-out` become absolute paths, an
+//!   omitted `-in`/`-mask`/`-sample` is filled in as the script would find
+//!   it beside the data, and `-noprogress` is forced. The `nmrWish` scripts
+//!   it reaches are the `spex-nus` stand-ins ([`NUS_STANDINS`]); a stand-in
+//!   that refuses or fails fails the job.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -33,9 +42,12 @@ use tokio::sync::broadcast;
 
 use crate::RunnerError;
 use crate::atomic_io::{self, FileUpdatedEvent, StagedTarget};
-use crate::env::{ALLOWED_TOOLS, FORBIDDEN_TOOLS, SCRIPT_HELPERS, Toolchain};
+use crate::env::{
+    ALLOWED_TOOLS, FORBIDDEN_TOOLS, NUS_STANDINS, RECON_SCRIPTS, SCRIPT_HELPERS, Toolchain,
+    find_nus_standin,
+};
 use crate::executor::{CancelHandle, CommandSpec, LOG_CHANNEL_CAPACITY, LogLine, RunningProcess};
-use crate::script_ast::ComScript;
+use crate::script_ast::{ComScript, Stage};
 
 /// A script that only runs `basicAutoPhase.com`, `set`s its result and
 /// prints it with `nmrPrintf`
@@ -73,6 +85,178 @@ if [ "$1" = "-nocomment" ]; then
 fi
 printf '# %s\n' "$*"
 "#;
+
+/// Runs a reconstruction script (the arguments) in the job's `work/`
+/// folder.
+const IN_WORK_SHIM: &str = r#"#!/bin/sh
+# spex: runs an NMRPipe NUS reconstruction script in the job's work folder,
+# where its temporary files go.
+cd "$SPEX_JOB_WORK" || exit 1
+exec "$@"
+"#;
+
+/// The name of [`IN_WORK_SHIM`] in the job's `bin/`.
+const IN_WORK: &str = "spex-in-work";
+
+/// Path options of a reconstruction script that name its input files.
+const RECON_INPUT_FLAGS: &[&str] = &["-in", "-mask", "-sample"];
+
+/// `ist2D/3D.com -istName X` without `-out` (basicFT's NUS-style
+/// extrapolation) written as their `-out X`, which `-istName` overrides:
+/// spelled so, it is listed and staged like any output. `None` when the
+/// script has no such call.
+pub fn istname_as_out(script: &ComScript) -> Option<ComScript> {
+    let stages = script.all_stages();
+    let any = stages.iter().any(|s| {
+        RECON_SCRIPTS.contains(&s.program_name()) && s.has_flag("-istName") && !s.has_flag("-out")
+    });
+    any.then(|| {
+        let mut c = script.clone();
+        for n in RECON_SCRIPTS {
+            c.rename_call_flag(n, "-istName", "-out");
+        }
+        c
+    })
+}
+
+/// What `script` reads by default (`-in Auto`, `-mask`'s default, `-sample
+/// Auto`) when the call leaves it out: the scripts' own search lists, looked
+/// up beside the data, as absolute paths. `None` when there is nothing to
+/// add; an error when the script would find nothing.
+fn recon_defaults(name: &str, stage: &Stage, cwd: &Path) -> Result<Vec<String>, RunnerError> {
+    let given = |flag: &str| {
+        stage
+            .flag_value(flag)
+            .map(|t| t.value.clone())
+            .filter(|v| !v.eq_ignore_ascii_case("auto"))
+    };
+    let first_file = |t: &str| {
+        // nmrPrintf <template> 1: the first plane of a series.
+        let mut out = String::new();
+        let mut rest = t;
+        while let Some(i) = rest.find('%') {
+            out.push_str(&rest[..i]);
+            let tail = &rest[i + 1..];
+            let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+            let after = &tail[digits.len()..];
+            if let Some(a) = after.strip_prefix('d') {
+                let width: usize = digits.trim_start_matches('0').parse().unwrap_or(0);
+                out.push_str(&format!("{:0width$}", 1));
+                rest = a;
+            } else {
+                out.push('%');
+                rest = tail;
+            }
+        }
+        out.push_str(rest);
+        out
+    };
+    let find = |list: &[&str]| {
+        list.iter()
+            .find(|t| cwd.join(first_file(t)).exists())
+            .map(|t| cwd.join(t).to_string_lossy().into_owned())
+    };
+    let base = name.trim_end_matches(".com");
+    let three_d = base.ends_with("3D");
+    let mut extra = Vec::new();
+    let input = match given("-in") {
+        Some(v) => v,
+        None => {
+            let list: &[&str] = match (base, three_d) {
+                ("ist3D", _) => &[
+                    "nuszf.fid",
+                    "nuszf/test%03d.fid",
+                    "nuszf/spec%03d.fid",
+                    "nuszf/test%04d.fid",
+                    "nuszf/spec%04d.fid",
+                    "test.fid",
+                    "spec.fid",
+                    "fid/test%03d.fid",
+                    "data/test%03d.fid",
+                    "fid/spec%03d.fid",
+                    "data/spec%03d.fid",
+                    "fid/test%04d.fid",
+                    "data/test%04d.fid",
+                ],
+                ("ist2D", _) => &[
+                    "nuszf.fid",
+                    "test.fid",
+                    "spec.fid",
+                    "fid/test%03d.fid",
+                    "data/test%03d.fid",
+                    "fid/spec%03d.fid",
+                    "data/spec%03d.fid",
+                    "fid/test%04d.fid",
+                    "data/test%04d.fid",
+                ],
+                // basicFT3.com's list, then basicFT2.com's.
+                (_, true) => &[
+                    "fid/test%03d.fid",
+                    "data/test%03d.fid",
+                    "fid/spec%03d.fid",
+                    "data/spec%03d.fid",
+                    "fid/test%04d.fid",
+                    "data/test%04d.fid",
+                    "test.fid",
+                    "spec.fid",
+                ],
+                (_, false) => &[
+                    "test.fid",
+                    "spec.fid",
+                    "fid/test%03d.fid",
+                    "data/test%03d.fid",
+                    "fid/spec%03d.fid",
+                    "data/spec%03d.fid",
+                    "fid/test%04d.fid",
+                    "data/test%04d.fid",
+                ],
+            };
+            let found = find(list).ok_or_else(|| {
+                RunnerError::Script(format!("{name}: no input FID found; give -in"))
+            })?;
+            extra.extend(["-in".to_string(), found.clone()]);
+            found
+        }
+    };
+    if base.starts_with("ist") && stage.flag_value("-mask").is_none() {
+        let mask = if base == "ist3D" || input.contains('%') {
+            "mask/test%03d.fid"
+        } else {
+            "mask.fid"
+        };
+        extra.extend([
+            "-mask".to_string(),
+            cwd.join(mask).to_string_lossy().into_owned(),
+        ]);
+    }
+    if (base.starts_with("smile") || base.starts_with("nesta")) && given("-sample").is_none() {
+        let mut list = vec![
+            "nuslist.sort".to_string(),
+            "nuslist".into(),
+            "sampling.sch".into(),
+        ];
+        let mut found_extra: Vec<String> = std::fs::read_dir(cwd)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| {
+                n.strip_prefix("schedule")
+                    .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+                    || n.ends_with(".hdr_3")
+            })
+            .collect();
+        found_extra.sort();
+        list.extend(found_extra);
+        list.extend(["vclist".to_string(), "fake.nuslist".into()]);
+        let refs: Vec<&str> = list.iter().map(String::as_str).collect();
+        let sample = find(&refs).ok_or_else(|| {
+            RunnerError::Script(format!("{name}: no NUS schedule found; give -sample"))
+        })?;
+        extra.extend(["-sample".to_string(), sample]);
+    }
+    Ok(extra)
+}
 
 /// A tripwire standing in for a forbidden program.
 fn tripwire(name: &str) -> String {
@@ -115,19 +299,31 @@ impl JobDir {
         self.root.join("forbidden.log")
     }
 
+    /// Where reconstruction scripts run.
+    fn work(&self) -> PathBuf {
+        self.root.join("work")
+    }
+
+    /// Failures of the `spex-nus` stand-ins (`SPEX_FAIL_LOG`).
+    fn fail_log(&self) -> PathBuf {
+        self.root.join("standin-failures.log")
+    }
+
     /// Creates the directory in `cwd`: shims, symlinks to the resolved
-    /// tools, an empty home.
+    /// tools, an empty home, a work folder, and with `nus` the `spex-nus`
+    /// stand-ins ([`NUS_STANDINS`]) in place of their tripwires.
     fn create(
         cwd: &Path,
         tc: &Toolchain,
         tools: &[(String, PathBuf)],
+        nus: Option<&Path>,
     ) -> Result<Self, RunnerError> {
         let root = cwd.join(format!(".spex-job-{}", atomic_io::unique_tag()));
         std::fs::create_dir(&root).map_err(|e| RunnerError::io(&root, e))?;
         let dir = JobDir { root };
         let build = || -> Result<(), RunnerError> {
             let bin = dir.shims();
-            for d in [bin.clone(), dir.home()] {
+            for d in [bin.clone(), dir.home(), dir.work()] {
                 std::fs::create_dir(&d).map_err(|e| RunnerError::io(&d, e))?;
             }
             let write_exe = |name: &str, text: &str| -> Result<(), RunnerError> {
@@ -138,10 +334,21 @@ impl JobDir {
                     .map_err(|e| RunnerError::io(&p, e))
             };
             write_exe("prettyPrintCmnd.tcl", PRETTY_PRINT_SHIM)?;
+            write_exe(IN_WORK, IN_WORK_SHIM)?;
+            let mut links: Vec<(String, PathBuf)> = tools.to_vec();
             for name in FORBIDDEN_TOOLS {
+                if nus.is_some() && NUS_STANDINS.contains(name) {
+                    continue;
+                }
                 write_exe(name, &tripwire(name))?;
             }
-            let mut links: Vec<(String, PathBuf)> = tools.to_vec();
+            if let Some(nus) = nus {
+                links.extend(
+                    NUS_STANDINS
+                        .iter()
+                        .map(|n| (n.to_string(), nus.to_path_buf())),
+                );
+            }
             for name in ALLOWED_TOOLS.iter().chain(SCRIPT_HELPERS) {
                 let p = tc.nmrbin().join(name);
                 if p.is_file() {
@@ -164,6 +371,13 @@ impl JobDir {
         }
     }
 
+    /// What the `spex-nus` stand-ins reported as failed, if anything.
+    fn failed(&self) -> Option<String> {
+        let text = std::fs::read_to_string(self.fail_log()).ok()?;
+        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        (!lines.is_empty()).then(|| lines.join("; "))
+    }
+
     /// What reached a tripwire, if anything.
     fn tripped(&self) -> Option<String> {
         let text = std::fs::read_to_string(self.tripwire_log()).ok()?;
@@ -180,6 +394,7 @@ impl JobDir {
 #[derive(Debug, Clone)]
 pub struct ComRunner {
     toolchain: Toolchain,
+    nus_standin: Option<PathBuf>,
     events: broadcast::Sender<FileUpdatedEvent>,
     logs: broadcast::Sender<LogLine>,
 }
@@ -198,6 +413,7 @@ impl ComRunner {
     pub fn new(toolchain: Toolchain) -> Self {
         ComRunner {
             toolchain,
+            nus_standin: find_nus_standin(),
             events: broadcast::channel(256).0,
             logs: broadcast::channel(LOG_CHANNEL_CAPACITY).0,
         }
@@ -205,6 +421,18 @@ impl ComRunner {
 
     pub fn toolchain(&self) -> &Toolchain {
         &self.toolchain
+    }
+
+    /// Uses `path` as the `spex-nus` stand-in binary (default:
+    /// [`find_nus_standin`]); `None` refuses reconstruction scripts.
+    pub fn with_nus_standin(mut self, path: Option<PathBuf>) -> Self {
+        self.nus_standin = path;
+        self
+    }
+
+    /// The `spex-nus` stand-in binary, if found.
+    pub fn nus_standin(&self) -> Option<&Path> {
+        self.nus_standin.as_deref()
     }
 
     /// Atomic-swap notifications for every committed output.
@@ -241,6 +469,8 @@ impl ComRunner {
         spec.env.extend([
             ("SPEX_SHIMS".into(), dir.shims().into()),
             ("SPEX_TRIPWIRE_LOG".into(), dir.tripwire_log().into()),
+            ("SPEX_FAIL_LOG".into(), dir.fail_log().into()),
+            ("SPEX_JOB_WORK".into(), dir.work().into()),
             (OsString::from("HOME"), dir.home().into()),
         ]);
         spec
@@ -249,6 +479,8 @@ impl ComRunner {
     /// Validates and stages `script`, writes the patched copy next to the
     /// data in `cwd`, and starts it.
     pub fn start_script(&self, script: &ComScript, cwd: &Path) -> Result<ScriptJob, RunnerError> {
+        let renamed = istname_as_out(script);
+        let script = renamed.as_ref().unwrap_or(script);
         let forbidden = script.forbidden_programs();
         if let Some(name) = forbidden.first() {
             return Err(RunnerError::ForbiddenTool(name.clone()));
@@ -313,6 +545,49 @@ impl ComRunner {
             }
         }
 
+        // Reconstruction scripts: the stand-ins must exist, and only -out
+        // (which is staged) may name an output.
+        let recon: Vec<&str> = tools
+            .iter()
+            .map(|(n, _)| n.as_str())
+            .filter(|n| RECON_SCRIPTS.contains(n))
+            .collect();
+        let nus = if recon.is_empty() {
+            None
+        } else {
+            Some(self.nus_standin.clone().ok_or_else(|| {
+                RunnerError::Toolchain(format!(
+                    "{} needs spex's spex-nus stand-ins (beside the spex binary, or \
+                     $SPEX_NUS_BIN), which were not found",
+                    recon[0]
+                ))
+            })?)
+        };
+        let abs_cwd = std::path::absolute(cwd).map_err(|e| RunnerError::io(cwd, e))?;
+        let mut recon_extra: Vec<(String, Vec<Vec<String>>)> = Vec::new();
+        for name in &recon {
+            let mut per_call = Vec::new();
+            for s in script
+                .all_stages()
+                .iter()
+                .filter(|s| s.program_name() == *name)
+            {
+                for flag in ["-istName", "-ft1"] {
+                    if s.has_flag(flag) {
+                        return Err(RunnerError::Script(format!(
+                            "{name} {flag}: spex stages only the -out output of a \
+                             reconstruction script (-istName alone is taken as -out)"
+                        )));
+                    }
+                }
+                if !s.has_flag("-out") {
+                    return Err(RunnerError::Script(format!("{name} needs an -out target")));
+                }
+                per_call.push(recon_defaults(name, s, &abs_cwd)?);
+            }
+            recon_extra.push((name.to_string(), per_call));
+        }
+
         let mut patched = script.clone();
         patched.redirect_chained_inputs(&mut stage);
         patched.redirect_call_args("copyTau.com", 1, &mut stage);
@@ -322,11 +597,23 @@ impl ComRunner {
             staged.iter().for_each(atomic_io::discard);
             return Err(e);
         }
+        // They run in the job's work folder: every path they are given
+        // becomes absolute, and what they would find by default is added.
+        for (name, per_call) in &recon_extra {
+            patched.map_call_flag_values(name, &[RECON_INPUT_FLAGS, &["-out"]].concat(), |_, v| {
+                (!v.eq_ignore_ascii_case("auto")
+                    && !v.eq_ignore_ascii_case("none")
+                    && Path::new(v).is_relative())
+                .then(|| abs_cwd.join(v).to_string_lossy().into_owned())
+            });
+            let mut calls = per_call.iter();
+            patched.insert_call_args(name, |_| calls.next().cloned().unwrap_or_default());
+        }
 
         let job_dir = if tools.is_empty() {
             None
         } else {
-            match JobDir::create(cwd, &self.toolchain, &tools) {
+            match JobDir::create(cwd, &self.toolchain, &tools, nus.as_deref()) {
                 Ok(d) => {
                     // ext_xy.com's plane: a scratch FID in the job dir, not
                     // beside the data (where another job may use the name).
@@ -339,13 +626,24 @@ impl ComRunner {
                         patched.replace_word(&t.value, &scratch.to_string_lossy());
                     }
                     let prefix = d.root.join(AUTOPHASE_PREFIX).to_string_lossy().into_owned();
+                    let script_path = |name: &str| {
+                        let (_, p) = tools.iter().find(|(n, _)| n == name).expect("resolved");
+                        p.to_string_lossy().into_owned()
+                    };
+                    let in_work = d.shims().join(IN_WORK).to_string_lossy().into_owned();
                     patched.resolve_script_tools(
                         |name| {
-                            let (_, p) = tools.iter().find(|(n, _)| n == name).expect("resolved");
-                            p.to_string_lossy().into_owned()
+                            if RECON_SCRIPTS.contains(&name) {
+                                in_work.clone()
+                            } else {
+                                script_path(name)
+                            }
                         },
                         |name| match name {
                             "basicAutoPhase.com" => vec!["-prefix".into(), prefix.clone()],
+                            n if RECON_SCRIPTS.contains(&n) => {
+                                vec![script_path(n), "-noprogress".into()]
+                            }
                             _ => Vec::new(),
                         },
                     );
@@ -445,6 +743,7 @@ impl ScriptJob {
         let outcome = self.process.wait().await;
         let _ = std::fs::remove_file(&self.temp_script);
         let tripped = self.job_dir.as_ref().and_then(JobDir::tripped);
+        let failed = self.job_dir.as_ref().and_then(JobDir::failed);
         if let Some(d) = &self.job_dir {
             d.remove();
         }
@@ -459,6 +758,11 @@ impl ScriptJob {
             tracing::warn!(%name, "script reached a forbidden program; outputs discarded");
             self.staged.iter().for_each(atomic_io::discard);
             return Err(RunnerError::ForbiddenTool(name));
+        }
+        if let Some(msg) = failed {
+            tracing::warn!(%msg, "a spex-nus stand-in failed; outputs discarded");
+            self.staged.iter().for_each(atomic_io::discard);
+            return Err(RunnerError::Script(format!("spex stand-in failed: {msg}")));
         }
         tracing::debug!(status = ?outcome.status, cancelled = outcome.cancelled, "script exited");
         let events = atomic_io::finish(&self.staged, &outcome)?;

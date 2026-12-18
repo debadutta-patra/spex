@@ -141,7 +141,10 @@ fn expected_difference(name: &str) -> Option<&'static str> {
     match name {
         // nmrDraw passes no -xSOL for None, so its HN script keeps SOL.
         "sol3_none" => Some("SOL"),
-        // NUS-style extrapolation (-nusZF -ist …) is not supported.
+        // NUS-style extrapolation: nmrDraw's IST/RIST script removes its
+        // temporary tmp<pid>.ft2 (`tests/nus_script_fixtures.rs` compares
+        // them without that); SMILE, hmsIST, NESTA and MaxEnt are not
+        // written by spex.
         n if n.starts_with("extrap") => Some("NUS"),
         // Other Options (-scaleTo 100) add basicFT's rescale.com step.
         "aux" => Some("Other Options"),
@@ -210,7 +213,38 @@ fn menu_entries_map_to_the_script() {
     assert!(load("hnco_yz").params.exchange_yz);
     assert!(load("hnco_xauto").params.x.p0.is_auto());
     assert_eq!(load("readback").ft_script.as_deref(), Some("my_ft.com"));
-    let notes = load("extrap1").notes;
-    assert!(notes[0].contains("IST"), "{notes:?}");
+    assert_eq!(load("extrap2").params.output, "rist.ft2");
+    let notes = load("extrap3").notes;
+    assert!(notes[0].contains("SMILE"), "{notes:?}");
     assert!(load("aux").notes[0].contains("-scaleTo 100"));
+}
+
+/// nmrDraw's `basicFT%d.com` command for each probe (`NAME.args`, without
+/// Other Options, `-in/-out` and `-append -list -noexec`) is what `basicft_args` gives for
+/// its parameter file.
+#[test]
+fn every_probe_gives_nmrdraws_basicft_flags() {
+    let mut failures = Vec::new();
+    for name in pairs() {
+        let parm = ProcParm::parse(&read("proc_parm", &format!("{name}.procParm.txt"))).unwrap();
+        let (info, _) = data_for(&name);
+        let args = read("proc_parm", &format!("{name}.args"));
+        let words: Vec<&str> = args.split_whitespace().collect();
+        // Other Options come first (`basicFT2.com -scaleTo 100 -in …`).
+        let after_out = words.iter().position(|w| *w == "-out").unwrap() + 2;
+        let flags: Vec<String> = words[after_out..words.len() - 3]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(&words[words.len() - 3..], ["-append", "-list", "-noexec"]);
+        let ours = proc_parm::basicft_args(&parm, &info, false).unwrap();
+        if ours != flags {
+            failures.push(format!(
+                "{name}:\n  spex    {}\n  nmrDraw {}",
+                ours.join(" "),
+                flags.join(" ")
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

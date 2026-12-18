@@ -122,6 +122,7 @@ fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
                 .routes(routes!(files::expand_nus))
                 .routes(routes!(files::write_nus_mask))
                 .routes(routes!(processing::processing_defaults))
+                .routes(routes!(processing::nus_script))
                 .routes(routes!(processing::emit_proc_script))
                 .routes(routes!(processing::parse_proc_script))
                 .routes(routes!(processing::read_proc_parm))

@@ -30,6 +30,14 @@ pub enum JobEvent {
         /// Degrees, as printed (one decimal).
         p0: f64,
     },
+    /// An IST reconstruction iteration (`ist2D/3D.com`'s ` %4d. Threshold:
+    /// %7.3f%%` line, which also comes as a `log`).
+    IstProgress {
+        /// From 1.
+        iteration: u32,
+        /// Percent of the first iteration's threshold.
+        threshold: f64,
+    },
     /// The script ran to completion. Outputs are committed only when
     /// `exitCode` is 0.
     Finished {

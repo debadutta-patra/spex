@@ -48,6 +48,7 @@
 //! it, but 12.6 does not rewrite the file there.
 
 use crate::RunnerError;
+use crate::nus_script::{Extrapolation, NusMethod};
 use crate::proc_script::{
     AxisProc, Baseline, Extract, FidInfo, FtOptions, LinearPrediction, LpMode, Phase, ProcParams,
     Shape, Solvent, Window, ZeroFill, ZfMode,
@@ -64,6 +65,10 @@ const BASE_MENU: [&str; 6] = ["None", "ord=0", "ord=1", "ord=2", "ord=3", "ord=4
 const LP_MENU: [&str; 4] = ["fb", "f", "b", "mir"];
 const FT_MENU: [&str; 4] = ["None", "neg", "alt", "neg,alt"];
 const EXTRAP_MENU: [&str; 7] = ["None", "IST", "RIST", "SMILE", "HMSIST", "NESTA", "MAXENT"];
+/// The NUS Reconstruction menu ([`NusMethod`] order). nmrDraw shows "NMRPipe
+/// IST", "NMRPipe RIST", "SMILE", "hmsIST", "NESTA", "RNMRTK MaxEnt"; the
+/// file's text is not observed, so spex writes `EXTRAP_VAL`'s words.
+const NUS_RECON_MENU: [&str; 6] = ["IST", "RIST", "SMILE", "HMSIST", "NESTA", "MAXENT"];
 
 /// The keys before the per-axis block, in nmrDraw's order.
 const HEAD_KEYS: [&str; 12] = [
@@ -401,15 +406,46 @@ pub fn params_from_parm(
     }
 
     if let Some(i) = parm.index("EXTRAP_VAL", &EXTRAP_MENU)?
-        && i != 0
+        && let Some(method) = NusMethod::from_extrap_index(i)
     {
-        notes.push(format!(
-            "NUS-Style Extrapolation {} is not supported: the script does plain FT.",
-            EXTRAP_MENU[i]
-        ));
+        let shape = p.shape()?;
+        if !matches!(method, NusMethod::Ist | NusMethod::Rist) {
+            notes.push(format!(
+                "NUS-Style Extrapolation {}: spex writes IST and RIST only; the script does plain FT.",
+                method.label()
+            ));
+        } else if !matches!(shape, Shape::TwoD | Shape::ThreeD) {
+            notes.push("NUS-Style Extrapolation applies to 2D and 3D data: left off.".into());
+        } else {
+            if any_lp {
+                notes.push(
+                    "Linear prediction is not used with NUS-Style Extrapolation: left off.".into(),
+                );
+                for (_, a) in axes_mut(&mut p) {
+                    a.lp = None;
+                }
+            }
+            if p.exchange_yz {
+                notes.push(
+                    "Exchange Y and Z is not written with NUS-Style Extrapolation: left off."
+                        .into(),
+                );
+                p.exchange_yz = false;
+            }
+            p.output = match shape {
+                Shape::TwoD => format!("{}.ft2", method.stem()),
+                _ => format!("{}/test%03d.ft3", method.stem()),
+            };
+            let mut e = Extrapolation::new(method);
+            e.args = extrap_args_of(&basicft_args(parm, info, false)?);
+            p.extrap = Some(e);
+        }
     }
     if parm.get("NUS_FLAG").is_some_and(|v| v != "0") {
-        notes.push("NUS reconstruction is not supported: the script does plain FT.".into());
+        notes.push(
+            "NUS mode: the FT script is the plain one; the reconstruction is the NUS script."
+                .into(),
+        );
     }
     if let Some(aux) = parm
         .get("auxArgs")
@@ -492,6 +528,21 @@ pub fn parm_from_params(
     }
     parm.set("ftScriptName", ft_script);
     parm.set("yzFlag", if params.exchange_yz { "1" } else { "0" });
+    parm.set(
+        "EXTRAP_VAL",
+        menu(
+            &EXTRAP_MENU,
+            params
+                .extrap
+                .as_ref()
+                .map_or(0, |e| e.method.extrap_index()),
+        ),
+    );
+    if let Some(e) = &params.extrap
+        && (e.y_zf.is_some() || e.z_zf.is_some())
+    {
+        notes.push("-yNUSZF/-zNUSZF are not in the parameter file.".into());
+    }
     if params.exchange_ya {
         notes.push("Exchange Y and A Axis is not in the parameter file.".into());
     }
@@ -679,6 +730,199 @@ pub fn parm_from_params(
     Ok((parm, notes))
 }
 
+/// nmrDraw's `basicFT%d.com` flags for the panel in `parm` (its
+/// `appendAxisProcParams`), as it passes them on Update Script: `-yz`, then
+/// `-xSOL` and the X region, then per axis (the ones the data has) the
+/// fields that differ from the panel's defaults, in the order `Q1 Q2 Q3 ELB
+/// GLB GOFF ZFARG LP FTARG P0 P1` and X's `BASEARG`, then NUS-style
+/// extrapolation (`-nusZF -ist`, …). The format strings are nmrDraw 12.6's
+/// (`-%cQ3 %d`, `-%cZFARG zf=%d[,auto]`, `-%cLP %s,ord=%d`, `-xBASEARG%s
+/// POLY,auto,ord=%d`); `xSOL 3 NULL` passes nothing, as 12.6 does.
+///
+/// With `nus` (NUS mode's `nmr_nus.com`): no `-yz`, no LP (the panel hides
+/// it), no extrapolation flags, and the X baseline as `-xBASEARG_FINAL`
+/// (nmrDraw's `_FINAL` suffix; which mode uses it was not observed: the
+/// HNCA probe kept the default baseline).
+pub fn basicft_args(
+    parm: &ProcParm,
+    info: &FidInfo,
+    nus: bool,
+) -> Result<Vec<String>, RunnerError> {
+    let hn = info.is_hn();
+    let mut out: Vec<String> = Vec::new();
+    if !nus && info.ndim >= 3 && parm.get("yzFlag").is_some_and(|v| v != "0") {
+        out.push("-yz".into());
+    }
+    let push2 = |out: &mut Vec<String>, a: String, b: String| {
+        out.push(a);
+        out.push(b);
+    };
+    if parm.get("xSOL").is_some_and(|v| v != panel_sol(hn))
+        && let Some(i @ (1 | 2)) = parm.index("xSOL", &SOL_MENU)?
+    {
+        push2(&mut out, "-xSOL".into(), SOL_MENU[i].into());
+    }
+    push2(
+        &mut out,
+        "-xEXTX1".into(),
+        parm.get("xEXTX1").unwrap_or("0%").into(),
+    );
+    push2(
+        &mut out,
+        "-xEXTXN".into(),
+        parm.get("xEXTXN").unwrap_or("100%").into(),
+    );
+
+    for axis in AXES.into_iter().take(info.ndim.clamp(1, 4)) {
+        let key = |k: &str| format!("{axis}{k}");
+        let changed = |k: &str| {
+            parm.get(&key(k))
+                .filter(|v| *v != panel_default(axis, k, hn))
+                .map(str::to_string)
+        };
+        let flag = |k: &str| format!("-{axis}{k}");
+        for k in ["Q1", "Q2", "Q3", "ELB", "GLB", "GOFF"] {
+            if let Some(v) = changed(k) {
+                let v = if k == "Q3" {
+                    // `-%cQ3 %d`
+                    let n: f64 = v
+                        .parse()
+                        .map_err(|_| bad(format!("{}: {v:?} is not a number", key(k))))?;
+                    format!("{}", n.trunc() as i64)
+                } else {
+                    v
+                };
+                push2(&mut out, flag(k), v);
+            }
+        }
+        if changed("ZF").is_some() || changed("ZF_AUTO").is_some() {
+            let count = parm.get(&key("ZF")).unwrap_or("1");
+            let n: u32 = count
+                .parse()
+                .map_err(|_| bad(format!("{}: {count:?} is not a whole number", key("ZF"))))?;
+            let auto = parm.get(&key("ZF_AUTO")).unwrap_or("1") != "0";
+            push2(
+                &mut out,
+                flag("ZFARG"),
+                if auto {
+                    format!("zf={n},auto")
+                } else {
+                    format!("zf={n}")
+                },
+            );
+        }
+        if !nus && axis != 'x' && parm.get(&key("LP_FLAG_VAL")).is_some_and(|v| v != "0") {
+            let ord = parm.get(&key("LP_ORD")).unwrap_or("8");
+            let ord: u32 = ord
+                .parse()
+                .map_err(|_| bad(format!("{}: {ord:?} is not a whole number", key("LP_ORD"))))?;
+            let mode = match parm.index(&key("LP_VAL"), &LP_MENU)?.unwrap_or(0) {
+                i @ 0..=2 => LP_MENU[i],
+                _ => mirror_mode(parm.get(&key("P1")).unwrap_or("0.0")).name(),
+            };
+            push2(&mut out, flag("LP"), format!("{mode},ord={ord}"));
+        }
+        if let Some(i) = parm.index(&key("FT_VAL"), &FT_MENU)?
+            && i != 0
+        {
+            push2(&mut out, flag("FTARG"), FT_MENU[i].into());
+        }
+        for k in ["P0", "P1"] {
+            if let Some(v) = changed(k) {
+                push2(&mut out, flag(k), v);
+            }
+        }
+        if axis == 'x' && changed("BASE_VAL").is_some() {
+            let base = if nus { "-xBASEARG_FINAL" } else { "-xBASEARG" };
+            let v = match parm.index("xBASE_VAL", &BASE_MENU)? {
+                Some(0) | None => "NULL".to_string(),
+                Some(i) => format!("POLY,auto,ord={}", i - 1),
+            };
+            push2(&mut out, base.into(), v);
+        }
+    }
+    if !nus
+        && let Some(i) = parm.index("EXTRAP_VAL", &EXTRAP_MENU)?
+        && let Some(m) = NusMethod::from_extrap_index(i)
+    {
+        out.extend(Extrapolation::new(m).flags());
+    }
+    Ok(out)
+}
+
+/// The flags of an IST extrapolation call from `basicFT`'s: without
+/// `-xP0 V` (written apart) and the extrapolation flags.
+fn extrap_args_of(flags: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < flags.len() {
+        match flags[i].as_str() {
+            "-xP0" | "-yNUSZF" | "-zNUSZF" => i += 1,
+            f if Extrapolation::RESERVED.contains(&f) => {}
+            "-ist" | "-smile" | "-hmsIST" | "-nesta" | "-maxent" => {}
+            f => out.push(f.to_string()),
+        }
+        i += 1;
+    }
+    out
+}
+
+/// [`crate::nus_script::Extrapolation::args`] for `params` on this data, as
+/// nmrDraw passes them: the panel's changed fields as `basicFT` flags.
+/// Call it before writing a script whose extrapolation settings or axes
+/// changed.
+pub fn extrap_args(params: &ProcParams, info: &FidInfo) -> Result<Vec<String>, RunnerError> {
+    let mut plain = params.clone();
+    plain.extrap = None;
+    let (parm, _) = parm_from_params(&plain, info, "nmr_ft.com", None)?;
+    Ok(extrap_args_of(&basicft_args(&parm, info, false)?))
+}
+
+/// NUS mode's keys: `NUS_FLAG` (1 in NUS mode), `NUS_RECON_VAL` (the
+/// NUS Reconstruction menu, [`NusMethod::recon_index`]) and `nusScriptName`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NusParm {
+    pub nus: bool,
+    pub method: NusMethod,
+    pub script: String,
+}
+
+impl NusParm {
+    /// What `parm` holds (absent keys: nmrDraw's defaults, IST and
+    /// `nmr_nus.com`).
+    pub fn read(parm: &ProcParm) -> Result<Self, RunnerError> {
+        let i = parm.index("NUS_RECON_VAL", &NUS_RECON_MENU)?.unwrap_or(0);
+        Ok(NusParm {
+            nus: parm.get("NUS_FLAG").is_some_and(|v| v != "0"),
+            method: NusMethod::from_recon_index(i).unwrap_or(NusMethod::Ist),
+            script: parm
+                .get("nusScriptName")
+                .filter(|v| !v.is_empty())
+                .unwrap_or("nmr_nus.com")
+                .into(),
+        })
+    }
+
+    /// Writes the keys. `NUS_RECON_VAL` goes after `EXTRAP_VAL` when the
+    /// file lacks it (nmrDraw 12.6 reads it, but its normal-mode files do
+    /// not have it; where NUS mode writes it was not observed).
+    pub fn write(&self, parm: &mut ProcParm) {
+        parm.set("NUS_FLAG", if self.nus { "1" } else { "0" });
+        parm.set("nusScriptName", self.script.clone());
+        let value = menu(&NUS_RECON_MENU, self.method.recon_index());
+        if parm.get("NUS_RECON_VAL").is_some() {
+            parm.set("NUS_RECON_VAL", value);
+        } else {
+            let at = parm
+                .entries
+                .iter()
+                .position(|(k, _)| k == "EXTRAP_VAL")
+                .map_or(parm.entries.len(), |i| i + 1);
+            parm.entries.insert(at, ("NUS_RECON_VAL".into(), value));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -702,6 +946,33 @@ mod tests {
         );
         assert!(ProcParm::parse("\n\n").is_err());
         assert!(ProcParm::parse("xSOL 1\u{7}SOL").is_err());
+    }
+
+    #[test]
+    fn nus_keys_read_and_write() {
+        let mut parm = ProcParm::nmrdraw_defaults(&hn2d(), "nmr_ft.com");
+        let none = NusParm::read(&parm).unwrap();
+        assert_eq!(
+            none,
+            NusParm {
+                nus: false,
+                method: NusMethod::Ist,
+                script: "nmr_nus.com".into()
+            }
+        );
+        let smile = NusParm {
+            nus: true,
+            method: NusMethod::Smile,
+            script: "my_nus.com".into(),
+        };
+        smile.write(&mut parm);
+        assert_eq!(NusParm::read(&parm).unwrap(), smile);
+        let keys: Vec<&str> = parm.entries().map(|(k, _)| k).take(14).collect();
+        assert_eq!(&keys[11..13], ["EXTRAP_VAL", "NUS_RECON_VAL"]);
+        assert_eq!(parm.get("NUS_RECON_VAL"), Some("2 SMILE"));
+        assert_eq!(parm.get("NUS_FLAG"), Some("1"));
+        parm.set("NUS_RECON_VAL", "9 X");
+        assert!(NusParm::read(&parm).is_err());
     }
 
     #[test]

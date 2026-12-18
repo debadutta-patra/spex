@@ -401,6 +401,90 @@ impl ComScript {
         pairs
     }
 
+    /// Rewrites the value after each of `flags` in every call to `program`
+    /// (by name or path, also inside substitutions): `map(flag, value)`
+    /// returns the replacement or `None` to keep it. Returns `(old, new)`
+    /// pairs.
+    pub fn map_call_flag_values(
+        &mut self,
+        program: &str,
+        flags: &[&str],
+        mut map: impl FnMut(&str, &str) -> Option<String>,
+    ) -> Vec<(String, String)> {
+        let mut pairs = Vec::new();
+        let mut splices = Vec::new();
+        for s in self
+            .all_stages()
+            .into_iter()
+            .filter(|s| s.program_name() == program)
+        {
+            for flag in flags {
+                if let Some(t) = s.flag_value(flag)
+                    && let Some(new) = map(flag, &t.value)
+                {
+                    splices.push(Splice {
+                        start: t.start,
+                        end: t.end,
+                        text: csh_quote(&new),
+                    });
+                    pairs.push((t.value.clone(), new));
+                }
+            }
+        }
+        self.apply(splices);
+        pairs
+    }
+
+    /// Inserts `args(stage)` right after the program of every call to
+    /// `program` (where `getArgD` takes them over any later copy). Returns
+    /// how many calls got arguments.
+    pub fn insert_call_args(
+        &mut self,
+        program: &str,
+        mut args: impl FnMut(&Stage) -> Vec<String>,
+    ) -> usize {
+        let splices: Vec<Splice> = self
+            .all_stages()
+            .into_iter()
+            .filter(|s| s.program_name() == program)
+            .filter_map(|s| {
+                let a = args(&s);
+                (!a.is_empty()).then(|| Splice {
+                    start: s.program.end,
+                    end: s.program.end,
+                    text: a.iter().map(|x| format!(" {}", csh_quote(x))).collect(),
+                })
+            })
+            .collect();
+        let n = splices.len();
+        self.apply(splices);
+        n
+    }
+
+    /// Renames the flag `from` to `to` in every call to `program` that has
+    /// `from` and not `to`. Returns how many calls changed.
+    pub fn rename_call_flag(&mut self, program: &str, from: &str, to: &str) -> usize {
+        let splices: Vec<Splice> = self
+            .all_stages()
+            .into_iter()
+            .filter(|s| s.program_name() == program && !s.has_flag(to))
+            .flat_map(|s| {
+                s.args
+                    .iter()
+                    .filter(|t| t.value == from)
+                    .map(|t| Splice {
+                        start: t.start,
+                        end: t.end,
+                        text: to.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let n = splices.len();
+        self.apply(splices);
+        n
+    }
+
     /// Replaces every occurrence of the path `old` as a whole word (not
     /// part of a longer name; in commands, `if (-e …)` tests and `foreach`
     /// lists alike) with `new`, quoted for csh. Returns the count.

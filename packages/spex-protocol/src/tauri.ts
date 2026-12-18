@@ -26,6 +26,9 @@ import {
   type PatchPsRequest,
   type PatchPsResponse,
   type PlaneRequest,
+  type NusScriptParams,
+  type NusScriptPlan,
+  type NusScriptRequest,
   type ProcParams,
   type ProcParmLoaded,
   type ProcParmReadRequest,
@@ -68,6 +71,7 @@ export type TauriCommands = Pick<
   | "spexProcessingDefaults"
   | "spexEmitProcScript"
   | "spexParseProcScript"
+  | "spexNusScript"
   | "spexReadProcParm"
   | "spexWriteProcParm"
   | "spexWriteProjections"
@@ -147,13 +151,16 @@ export function toSpectrumMetadata(meta: TauriSpectrumMetadata): SpectrumMetadat
   };
 }
 
-/** Narrows specta's nullable float in an `autoPhase` job event (see {@link toSpectrumMetadata}). */
+/** Narrows specta's nullable floats in `autoPhase` and `istProgress` job events (see {@link toSpectrumMetadata}). */
 export function toJobUpdate(update: TauriJobUpdate): JobUpdate {
   const { event } = update;
-  if (event.kind !== "autoPhase") {
-    return { ...update, event };
+  if (event.kind === "autoPhase") {
+    return { ...update, event: { ...event, p0: finite(event.p0, "Auto-phase P0") } };
   }
-  return { ...update, event: { ...event, p0: finite(event.p0, "Auto-phase P0") } };
+  if (event.kind === "istProgress") {
+    return { ...update, event: { ...event, threshold: finite(event.threshold, "IST threshold") } };
+  }
+  return { ...update, event };
 }
 
 /** Narrows specta's nullable floats in a conversion spec (see {@link toSpectrumMetadata}). */
@@ -387,6 +394,14 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async parseProcScript(text: string): Promise<ProcParams | null> {
     return (await (await this.commands()).spexParseProcScript(text)).params;
+  }
+
+  async nusScript(req: NusScriptRequest): Promise<NusScriptPlan> {
+    return await (await this.commands()).spexNusScript(req);
+  }
+
+  async parseNusScript(text: string): Promise<NusScriptParams | null> {
+    return (await (await this.commands()).spexParseProcScript(text)).nus ?? null;
   }
 
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void {

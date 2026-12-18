@@ -217,6 +217,8 @@ describe("HttpDataProvider processing scripts", () => {
     await expect(p.parseProcScript("x")).resolves.toEqual({ input: "a" });
     // A hand-edited script: the server omits or nulls `params`.
     await expect(p.parseProcScript("y")).resolves.toBeNull();
+    // parse's `nus` field: absent here.
+    await expect(p.parseNusScript("z")).resolves.toBeNull();
     await p.processingDefaults("hnco/fid/test%03d.fid", "hnco/proc.com");
     await p.processingDefaults("hnco/fid/test%03d.fid", undefined, true);
     const loaded = await p.readProcParm({ path: "hsqc/procParm.txt", fid: "hsqc/test.fid", script: null });
@@ -235,6 +237,7 @@ describe("HttpDataProvider processing scripts", () => {
       ["/api/v1/processing/emit", { input: "test.fid" }],
       ["/api/v1/processing/parse", { text: "x" }],
       ["/api/v1/processing/parse", { text: "y" }],
+      ["/api/v1/processing/parse", { text: "z" }],
       ["/api/v1/processing/defaults", { fid: "hnco/fid/test%03d.fid", script: "hnco/proc.com" }],
       ["/api/v1/processing/defaults", { fid: "hnco/fid/test%03d.fid", script: null, pseudo3d: true }],
       ["/api/v1/processing/parm/read", { path: "hsqc/procParm.txt", fid: "hsqc/test.fid", script: null }],

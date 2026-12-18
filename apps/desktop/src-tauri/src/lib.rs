@@ -16,8 +16,9 @@ use spex_core::wire::{PlaneFrameHeader, StripFrameHeader, encode_plane_frame, en
 use spex_service::conversion::{self, ConversionSpec, ExpandedNus, FidComText, NusMask};
 use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
 use spex_service::processing::{
-    self, ParsedProcScript, ProcParams, ProcParmLoaded, ProcParmReadRequest, ProcParmWriteRequest,
-    ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
+    self, NusScriptPlan, NusScriptRequest, ParsedProcScript, ProcParams, ProcParmLoaded,
+    ProcParmReadRequest, ProcParmWriteRequest, ProcParmWritten, ProcScriptText, ProcessingDefaults,
+    ProcessingDefaultsRequest,
 };
 use spex_service::{
     ExtractRequest, ExtractWritten, FileUpdated, HeaderText, HealthResponse, JobInfo, JobRequest,
@@ -297,6 +298,20 @@ async fn spex_processing_defaults(
     blocking(move || processing::defaults(&data_root().join(&req.fid), &req).map_err(err)).await
 }
 
+/// NUS mode's Update: `nmr_nus.com` for the panel, and its parameters'
+/// NUS-style extrapolation flags.
+#[tauri::command]
+async fn spex_nus_script(service: Svc<'_>, req: NusScriptRequest) -> Result<NusScriptPlan, String> {
+    let service = Arc::clone(&service);
+    blocking(move || {
+        processing::nus_script(&data_root().join(&req.fid), &req, |s| {
+            service.jobs().recon_available(s)
+        })
+        .map_err(err)
+    })
+    .await
+}
+
 /// Renders `nmrproc.com` for processing parameters.
 #[tauri::command]
 fn spex_emit_proc_script(params: ProcParams) -> Result<ProcScriptText, String> {
@@ -433,6 +448,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_expand_nus,
             spex_write_nus_mask,
             spex_processing_defaults,
+            spex_nus_script,
             spex_read_proc_parm,
             spex_write_proc_parm,
             spex_emit_proc_script,

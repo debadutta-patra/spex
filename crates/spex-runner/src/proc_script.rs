@@ -31,6 +31,7 @@
 //! 3D/4D intermediate (spex writes the `-noclean` form and keeps it).
 
 use crate::RunnerError;
+use crate::nus_script::{Extrapolation, NusMethod, pretty_print};
 use crate::script_ast::{ComScript, Pipeline, Stage, csh_quote};
 
 /// Window function: `SP` (sine bell) or an `APOD -qName` window.
@@ -552,6 +553,11 @@ pub struct ProcParams {
     /// 2D only: process one XY plane of the 3D/4D plane series `input`
     /// (`basicFT2.com -xy`).
     pub xy_plane: Option<XyPlane>,
+    /// NUS-style extrapolation of uniform data (`basicFT2/3.com -nusZF
+    /// -ist`, …; 2D and 3D, IST and RIST): `output` is the reconstruction,
+    /// and the plain FT goes to [`IST_ESTIMATE_2D`] (2D) or
+    /// [`IST_ESTIMATE_3D`] (3D), which spex keeps.
+    pub extrap: Option<Extrapolation>,
 }
 
 /// What the defaults need from the FID header.
@@ -584,6 +590,13 @@ pub const DEFAULT_INTERMEDIATE_3D: &str = "ft2/test%05d.ft2";
 pub const DEFAULT_OUTPUT_4D: &str = "ft/test%04d.ft4";
 /// `basicFT4.com`'s default intermediate (`-ft3Dir ft3`).
 pub const DEFAULT_INTERMEDIATE_4D: &str = "ft3/test%05d.ft3";
+
+/// Where an IST extrapolation script writes the plain 2D FT that
+/// `specStat.com` estimates `-istMaxRes` from (`basicFT2.com`: `tmp<pid>.ft2`,
+/// removed at the end).
+pub const IST_ESTIMATE_2D: &str = "ist_estimate.ft2";
+/// The same for 3D (`basicFT3.com`: `ft3/test%05d.ft3`, removed).
+pub const IST_ESTIMATE_3D: &str = "ft3/test%05d.ft3";
 
 const ZERO: &str = "0.0";
 const AUTO: &str = "Auto";
@@ -675,6 +688,7 @@ impl ProcParams {
             pseudo3d: false,
             autophase: None,
             xy_plane: None,
+            extrap: None,
         };
         // basicFT3/4.com write their indirect-axis offsets as `0.50`.
         let nd = || Some(AxisProc::indirect("0.50"));
@@ -923,6 +937,55 @@ impl ProcParams {
             && let Some(ap) = &self.autophase
         {
             ap.validate(shape)?;
+        }
+        if let Some(e) = &self.extrap {
+            self.validate_extrap(shape, e)?;
+        }
+        Ok(())
+    }
+
+    fn validate_extrap(&self, shape: Shape, e: &Extrapolation) -> Result<(), RunnerError> {
+        let what = format!("NUS-style extrapolation {}", e.method.label());
+        if !matches!(e.method, NusMethod::Ist | NusMethod::Rist) {
+            return Err(bad(format!(
+                "{what}: spex writes IST and RIST extrapolation only"
+            )));
+        }
+        let estimate = match shape {
+            Shape::TwoD if self.xy_plane.is_none() => IST_ESTIMATE_2D,
+            Shape::ThreeD => IST_ESTIMATE_3D,
+            _ => return Err(bad(format!("{what} applies to 2D and 3D processing"))),
+        };
+        if [&self.input, &self.output].contains(&&estimate.to_string())
+            || self.intermediate.as_deref() == Some(estimate)
+        {
+            return Err(bad(format!(
+                "{what}: {estimate} is the threshold estimate's file"
+            )));
+        }
+        if self.exchange_yz {
+            return Err(bad(format!(
+                "{what}: Exchange Y and Z is not written with it"
+            )));
+        }
+        if self.x.p0.is_auto() {
+            return Err(bad(format!("{what}: X P0 Auto is not written with it")));
+        }
+        if self.axes().iter().any(|(_, a)| a.lp.is_some()) {
+            return Err(bad(format!("{what}: LP is not used with -nusZF")));
+        }
+        if e.z_zf.is_some() && shape != Shape::ThreeD {
+            return Err(bad(format!("{what}: -zNUSZF applies to 3D")));
+        }
+        for a in &e.args {
+            if Extrapolation::RESERVED.contains(&a.as_str()) {
+                return Err(bad(format!(
+                    "{what}: {a} is written by spex, not given in args"
+                )));
+            }
+            if a.contains('\n') || a.contains('`') {
+                return Err(bad(format!("{what}: {a:?} is not a flag or value")));
+            }
         }
         Ok(())
     }
@@ -1263,7 +1326,13 @@ pub fn emit(p: &ProcParams) -> Result<String, RunnerError> {
         l.0.push_str(&autophase_block(p));
     }
     let input = csh_quote(p.pipeline_input());
-    let output = csh_quote(&p.output);
+    // With extrapolation the pipeline writes the plain FT the threshold is
+    // estimated from; the reconstruction call writes the output.
+    let output = csh_quote(match (&p.extrap, shape) {
+        (None, _) => &p.output,
+        (Some(_), Shape::ThreeD) => IST_ESTIMATE_3D,
+        (Some(_), _) => IST_ESTIMATE_2D,
+    });
     match (shape, &p.y, &p.z, &p.a, &p.intermediate) {
         (Shape::OneD, ..) => {
             l.0.push_str(&format!("nmrPipe -in {input} \\\n"));
@@ -1328,7 +1397,54 @@ pub fn emit(p: &ProcParams) -> Result<String, RunnerError> {
         }
         _ => unreachable!("validated"),
     }
+    if let Some(e) = &p.extrap {
+        l.0.push_str(&ist_block(p, e, shape));
+    }
     Ok(l.0)
+}
+
+/// `basicFT2/3.com -nusZF -ist`'s lines after the plain FT: the threshold
+/// estimate and the IST call (nmrDraw's text but for the estimate's name;
+/// spex keeps the estimate).
+fn ist_block(p: &ProcParams, e: &Extrapolation, shape: Shape) -> String {
+    let three_d = shape == Shape::ThreeD;
+    let estimate = if three_d {
+        IST_ESTIMATE_3D
+    } else {
+        IST_ESTIMATE_2D
+    };
+    let mut words: Vec<String> = [
+        if three_d { "ist3D.com" } else { "ist2D.com" },
+        "-us",
+        "-istMaxRes",
+        "$istMaxRes",
+        "-nusZF",
+        "-in",
+    ]
+    .map(String::from)
+    .to_vec();
+    words.push(csh_quote(&p.input));
+    words.extend(["-istName".into(), csh_quote(&p.output)]);
+    words.extend([
+        "-mask".into(),
+        "Auto".into(),
+        "-xP0".into(),
+        csh_quote(p.x.p0.text()),
+    ]);
+    if !three_d {
+        words.push("-origArgs".into());
+    }
+    words.extend(e.args.iter().map(|a| csh_quote(a)));
+    if e.method == NusMethod::Rist {
+        words.push("-retain".into());
+    }
+    words.extend(e.zf_flags());
+    format!(
+        "\nset istMaxRes = (`specStat.com -in {} -brief -stat istMaxRes`)\n\n\
+         #\n# spex keeps {estimate}, the plain FT the threshold is estimated from.\n\n{}",
+        csh_quote(estimate),
+        pretty_print("", &words)
+    )
 }
 
 // ---------------------------------------------------------------- parse
@@ -1730,6 +1846,7 @@ fn params(input: &str, output: &str, x: AxisProc) -> ProcParams {
         pseudo3d: false,
         autophase: None,
         xy_plane: None,
+        extrap: None,
     }
 }
 
@@ -2157,10 +2274,106 @@ pub fn autophase_result(line: &str) -> Option<f64> {
     v.parse::<f64>().ok().filter(|p| p.is_finite())
 }
 
+/// `basicFT2/3.com -nusZF -ist [-retain]` (nmrDraw's listing or
+/// [`emit`]'s): the plain FT pipelines, `set istMaxRes = (`specStat.com -in
+/// ESTIMATE …`)`, the `ist2D/3D.com -us` call and, in nmrDraw's, the
+/// estimate's removal.
+fn parse_ist_extrap(pipes: &[Pipeline]) -> Option<ProcParams> {
+    let program = |p: &Pipeline| p.stages.first().map(|s| s.program_name().to_string());
+    let is_call = |p: &Pipeline| matches!(program(p).as_deref(), Some("ist2D.com" | "ist3D.com"));
+    let calls: Vec<&Pipeline> = pipes.iter().filter(|p| is_call(p)).collect();
+    let [call_pipe] = &calls[..] else {
+        return None;
+    };
+    let [call] = &call_pipe.stages[..] else {
+        return None;
+    };
+    let three_d = call.program_name() == "ist3D.com";
+    let is_estimate = |p: &Pipeline| {
+        program(p).as_deref() == Some("set")
+            && p.stages[0]
+                .args
+                .first()
+                .is_some_and(|t| t.value == "istMaxRes")
+    };
+    let estimate = pipes.iter().find(|p| is_estimate(p))?.stages[0]
+        .flag_value("-in")?
+        .value
+        .clone();
+    // nmrDraw's clean-up: `foreach i (TMP) / if (-e $i) then / /bin/rm -f
+    // $i / endif / end` (2D) or `/bin/rm -rf ft2 ft3` (3D).
+    let is_cleanup = |p: &Pipeline| {
+        let w = words(&p.stages[0]);
+        match program(p).as_deref() {
+            Some("foreach" | "if" | "endif" | "end") => true,
+            Some("/bin/rm" | "rm") => w == ["-f", "$i"] || w.first() == Some(&"-rf"),
+            _ => false,
+        }
+    };
+    let rest: Vec<Pipeline> = pipes
+        .iter()
+        .filter(|p| !is_call(p) && !is_estimate(p) && !is_cleanup(p))
+        .cloned()
+        .collect();
+    let mut p = if three_d {
+        parse_3d(&rest)?
+    } else {
+        parse_2d(&rest)?
+    };
+    (p.output == estimate).then_some(())?;
+
+    let w = words(call);
+    let head: [&str; 12] = [
+        "-us",
+        "-istMaxRes",
+        "$istMaxRes",
+        "-nusZF",
+        "-in",
+        &p.input,
+        "-istName",
+        w.get(7)?,
+        "-mask",
+        "Auto",
+        "-xP0",
+        p.x.p0.text(),
+    ];
+    (w.get(..12)? == head).then_some(())?;
+    let output = w[7].to_string();
+    let mut tail = &w[12..];
+    if !three_d {
+        tail = tail.strip_prefix(&["-origArgs"][..])?;
+    }
+    let mut e = Extrapolation::new(NusMethod::Ist);
+    let mut i = 0;
+    while i < tail.len() {
+        match tail[i] {
+            "-append" => {}
+            "-retain" => e.method = NusMethod::Rist,
+            f @ ("-yNUSZF" | "-zNUSZF") => {
+                let n: u32 = tail.get(i + 1)?.strip_prefix("zf=")?.parse().ok()?;
+                if f == "-yNUSZF" {
+                    e.y_zf = Some(n);
+                } else {
+                    e.z_zf = Some(n);
+                }
+                i += 1;
+            }
+            a => e.args.push(a.to_string()),
+        }
+        i += 1;
+    }
+    p.output = output;
+    p.extrap = Some(e);
+    Some(p)
+}
+
 /// Reads a script of [`emit`]'s (or `basicFT1/2/3/4.com`'s) form back into
 /// its parameters; `None` for anything else.
 pub fn parse(text: &str) -> Option<ProcParams> {
     let script = ComScript::parse(text);
+    if let Some(p) = parse_ist_extrap(script.pipelines()) {
+        return p.validate().ok().map(|_| p);
+    }
     let (mut xy, pipes) = split_xy(script.pipelines())?;
     let (mut call, mut pipes) = split_autophase(pipes)?;
     if let Some((_, plane)) = &mut xy

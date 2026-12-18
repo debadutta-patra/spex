@@ -5,8 +5,9 @@
 use axum::Json;
 use axum::extract::State;
 use spex_service::processing::{
-    self, ParsedProcScript, ProcParams, ProcParmLoaded, ProcParmReadRequest, ProcParmWriteRequest,
-    ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
+    self, NusScriptPlan, NusScriptRequest, ParsedProcScript, ProcParams, ProcParmLoaded,
+    ProcParmReadRequest, ProcParmWriteRequest, ProcParmWritten, ProcScriptText, ProcessingDefaults,
+    ProcessingDefaultsRequest,
 };
 use spex_service::{
     ExtractRequest, ExtractWritten, Proc1dRequest, Proc1dScript, ProjectionsRequest,
@@ -73,6 +74,36 @@ pub async fn emit_proc_script(
 )]
 pub async fn parse_proc_script(Json(req): Json<ProcScriptText>) -> Json<ParsedProcScript> {
     Json(processing::parse(&req.text))
+}
+
+/// NUS mode's Update: `nmr_nus.com` for the panel (its axis settings as
+/// nmrDraw passes them), and the parameters' NUS-style extrapolation flags.
+#[utoipa::path(
+    post,
+    path = "/processing/nus/script",
+    tag = "processing",
+    request_body = NusScriptRequest,
+    responses(
+        (status = 200, description = "The NUS script", body = NusScriptPlan),
+        (status = 400, description = "A value does not fit the method or the FID", body = ErrorResponse),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "FID not found", body = ErrorResponse),
+        (status = 422, description = "The FID is not an NMRPipe file", body = ErrorResponse),
+    )
+)]
+pub async fn nus_script(
+    State(state): State<AppState>,
+    Json(req): Json<NusScriptRequest>,
+) -> Result<Json<NusScriptPlan>, ApiError> {
+    let fid = state.resolve_spectrum(&req.fid)?;
+    if let Some(script) = &req.script {
+        state.sandbox.resolve_new(script)?;
+    }
+    let service = state.service.clone();
+    Ok(Json(
+        blocking(move || processing::nus_script(&fid, &req, |s| service.jobs().recon_available(s)))
+            .await?,
+    ))
 }
 
 /// Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values.
