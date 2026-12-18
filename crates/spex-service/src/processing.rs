@@ -258,6 +258,48 @@ pub struct ProcAutoPhase {
     pub a_plane: Option<u32>,
 }
 
+/// `basicFT2.com -xy`: one XY plane of a 3D/4D plane-series FID
+/// (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), copied out by
+/// `ext_xy.com` and processed as 2D.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ProcXyPlane {
+    /// The scratch FID `ext_xy.com` writes and the pipeline reads (the
+    /// runner keeps it in the job's own directory).
+    pub temp: String,
+    /// `-zPlane`: the Z coordinate, counting FID planes from 1 (1 and 2 are
+    /// the real and imaginary parts of the first increment).
+    pub z: u32,
+    /// `-aPlane`: the A coordinate (4D), from 1.
+    pub a: u32,
+    /// Remove the scratch FID at the end (`-noclean` keeps it).
+    pub clean: bool,
+}
+
+impl From<ps::XyPlane> for ProcXyPlane {
+    fn from(x: ps::XyPlane) -> Self {
+        Self {
+            temp: x.temp,
+            z: x.z,
+            a: x.a,
+            clean: x.clean,
+        }
+    }
+}
+
+impl From<ProcXyPlane> for ps::XyPlane {
+    fn from(x: ProcXyPlane) -> Self {
+        Self {
+            temp: x.temp,
+            z: x.z,
+            a: x.a,
+            clean: x.clean,
+        }
+    }
+}
+
 /// A `basicFT1.com` (1D: `y` null), `basicFT2.com` (2D, or a pseudo-3D
 /// series with `pseudo3d`), `basicFT3.com` (3D: `z` set) or `basicFT4.com`
 /// (4D: `z` and `a` set) processing script.
@@ -288,6 +330,11 @@ pub struct ProcParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub autophase: Option<ProcAutoPhase>,
+    /// 2D only: process one XY plane of the 3D/4D plane series `input`
+    /// (`basicFT2.com -xy`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub xy_plane: Option<ProcXyPlane>,
 }
 
 /// Body of `POST /processing/defaults`.
@@ -565,6 +612,7 @@ impl From<ps::ProcParams> for ProcParams {
             exchange_ya: p.exchange_ya,
             pseudo3d: p.pseudo3d,
             autophase: p.autophase.map(Into::into),
+            xy_plane: p.xy_plane.map(Into::into),
         }
     }
 }
@@ -583,6 +631,7 @@ impl From<ProcParams> for ps::ProcParams {
             exchange_ya: p.exchange_ya,
             pseudo3d: p.pseudo3d,
             autophase: p.autophase.map(Into::into),
+            xy_plane: p.xy_plane.map(Into::into),
         }
     }
 }

@@ -2959,6 +2959,17 @@
                 "type": "null"
               }
             ]
+          },
+          "xyPlane": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcXyPlane",
+                "description": "2D only: process one XY plane of the 3D/4D plane series `input`\n(`basicFT2.com -xy`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -3107,6 +3118,38 @@
           "TRI",
           "JMOD"
         ]
+      },
+      "ProcXyPlane": {
+        "type": "object",
+        "description": "`basicFT2.com -xy`: one XY plane of a 3D/4D plane-series FID\n(`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), copied out by\n`ext_xy.com` and processed as 2D.",
+        "required": [
+          "temp",
+          "z",
+          "a",
+          "clean"
+        ],
+        "properties": {
+          "temp": {
+            "type": "string",
+            "description": "The scratch FID `ext_xy.com` writes and the pipeline reads (the\nrunner keeps it in the job's own directory)."
+          },
+          "z": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`-zPlane`: the Z coordinate, counting FID planes from 1 (1 and 2 are\nthe real and imaginary parts of the first increment).",
+            "minimum": 0
+          },
+          "a": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`-aPlane`: the A coordinate (4D), from 1.",
+            "minimum": 0
+          },
+          "clean": {
+            "type": "boolean",
+            "description": "Remove the scratch FID at the end (`-noclean` keeps it)."
+          }
+        }
       },
       "ProcZeroFill": {
         "type": "object",

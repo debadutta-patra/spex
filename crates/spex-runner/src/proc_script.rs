@@ -15,19 +15,20 @@
 //! is unchanged. Every number is checked before it reaches a script.
 //!
 //! The script runs only allowed 64-bit tools: `nmrPipe` for 1D/2D, and
-//! `xyz2pipe … | pipe2xyz` for pseudo-3D, 3D and 4D (invariant 1). An X-axis
-//! P0 of [`Phase::Auto`] adds `basicFT`'s `-xP0 Auto` block: `set xP0 =
+//! `xyz2pipe … | pipe2xyz` for pseudo-3D, 3D and 4D (invariant 1), plus the
+//! NMRPipe scripts the runner resolves (see `env::SCRIPT_TOOLS`): an X-axis
+//! P0 of [`Phase::Auto`] adds `basicFT`'s `-xP0 Auto` block, `set xP0 =
 //! (`basicAutoPhase.com …`)` between two `nmrPrintf` lines, and `PS -p0
-//! $xP0` (ticket `P1-20`; the runner resolves the NMRPipe scripts it calls,
-//! see `env::SCRIPT_TOOLS`). Not modelled, because they need programs spex
-//! does not run or a different script shape:
-//! NUS reconstruction (`nusPipe` SMILE, IST, NESTA, hmsIST), `-inv` LP mode,
-//! 2D planes of 3D/4D data (`basicFT2.com -xy/-xz/-xa`, which call
-//! `ext_xy.com` and friends), magnitude mode (`MC`), the
-//! `-xPREFT`/`-xPOSTFT`/extra-baseline hooks, `rescale.com`, `sethdr.com`
-//! titles, pseudo-3D's `copyTau.com` header copy (spex reads a script with
-//! it and writes one without) and the `/bin/rm` clean-up of the 3D/4D
-//! intermediate (spex writes the `-noclean` form and keeps it).
+//! $xP0` (ticket `P1-20`); one XY plane of a 3D/4D plane series
+//! ([`XyPlane`], `basicFT2.com -xy`) is copied out by `ext_xy.com`; and the
+//! pseudo-3D script ends with `basicFT2.com`'s `copyTau.com` header copy
+//! (spec §5.7). Not modelled, because they need programs spex does not run
+//! or a different script shape: NUS reconstruction (`nusPipe` SMILE, IST,
+//! NESTA, hmsIST), `-inv` LP mode, `basicFT2.com -xz/-xa` (their
+//! `ext_xz.com`/`ext_xa.com` always run `readROI` under `nmrWish`),
+//! magnitude mode (`MC`), the `-xPREFT`/`-xPOSTFT`/extra-baseline hooks,
+//! `rescale.com`, `sethdr.com` titles and the `/bin/rm` clean-up of the
+//! 3D/4D intermediate (spex writes the `-noclean` form and keeps it).
 
 use crate::RunnerError;
 use crate::script_ast::{ComScript, Pipeline, Stage, csh_quote};
@@ -479,6 +480,47 @@ pub enum Shape {
     FourD,
 }
 
+/// `basicFT2.com -xy`: one XY plane of a 3D or 4D plane-series FID
+/// (`fid/test%03d.fid`, `fid/test%03d%03d.fid`), copied by `ext_xy.com` to
+/// a scratch FID and processed as 2D. (`ext_xy.com` copies the plane's file
+/// with `/bin/cp`; for a single-file 3D or cube-series 4D FID it would run
+/// `readROI` under `nmrWish`, which the runner refuses.)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XyPlane {
+    /// The scratch FID `ext_xy.com` writes and the pipeline reads
+    /// (`basicFT2.com`'s `tmp<pid>.fid`). The runner puts it in the job
+    /// directory.
+    pub temp: String,
+    /// `-zPlane`: the Z coordinate, counting FID planes from 1 (1 and 2 are
+    /// the real and imaginary parts of the first increment).
+    pub z: u32,
+    /// `-aPlane`: the A coordinate (4D), from 1.
+    pub a: u32,
+    /// Remove the scratch FID at the end (`basicFT2.com`'s default;
+    /// `-noclean` keeps it).
+    pub clean: bool,
+}
+
+/// spex's scratch FID for [`XyPlane`] (`basicFT2.com -tmpPrefix tmp_xy`).
+pub const DEFAULT_XY_TEMP: &str = "tmp_xy.fid";
+
+impl XyPlane {
+    /// The first plane, cleaned up afterwards.
+    pub fn first() -> Self {
+        XyPlane {
+            temp: DEFAULT_XY_TEMP.into(),
+            z: 1,
+            a: 1,
+            clean: true,
+        }
+    }
+}
+
+/// `%` formats in a file template (`ext_xy.com`'s count).
+fn format_count(t: &str) -> usize {
+    t.matches('%').count()
+}
+
 /// A `basicFT1.com` to `basicFT4.com` processing script.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcParams {
@@ -507,6 +549,9 @@ pub struct ProcParams {
     /// `basicAutoPhase.com` options, used when `x.p0` is [`Phase::Auto`]
     /// (`None` there means all defaults) and ignored otherwise.
     pub autophase: Option<AutoPhaseArgs>,
+    /// 2D only: process one XY plane of the 3D/4D plane series `input`
+    /// (`basicFT2.com -xy`).
+    pub xy_plane: Option<XyPlane>,
 }
 
 /// What the defaults need from the FID header.
@@ -629,6 +674,7 @@ impl ProcParams {
             exchange_ya: false,
             pseudo3d: false,
             autophase: None,
+            xy_plane: None,
         };
         // basicFT3/4.com write their indirect-axis offsets as `0.50`.
         let nd = || Some(AxisProc::indirect("0.50"));
@@ -679,6 +725,46 @@ impl ProcParams {
             pseudo3d: true,
             ..Self::defaults(&two, input)?
         })
+    }
+
+    /// `basicFT2.com -xy`'s defaults for one XY plane of a 3D or 4D
+    /// plane-series FID: the 2D defaults (from the X label of the FID's
+    /// first plane), reading the first plane.
+    pub fn xy_plane_defaults(info: &FidInfo, input: &str) -> Result<Self, RunnerError> {
+        if !(3..=4).contains(&info.ndim) {
+            return Err(bad(format!(
+                "an XY plane comes from 3D or 4D data; this FID has {} dimension(s)",
+                info.ndim
+            )));
+        }
+        if format_count(input) != info.ndim - 2 {
+            let example = if info.ndim == 3 {
+                "fid/test%03d.fid"
+            } else {
+                "fid/test%03d%03d.fid"
+            };
+            return Err(bad(format!(
+                "an XY plane needs a plane-series FID such as {example}; ext_xy.com reads \
+                 {input} with readROI, which runs under nmrWish"
+            )));
+        }
+        let two = FidInfo {
+            ndim: 2,
+            x_label: info.x_label.clone(),
+        };
+        Ok(ProcParams {
+            xy_plane: Some(XyPlane::first()),
+            ..Self::defaults(&two, input)?
+        })
+    }
+
+    /// The file the processing pipeline reads: `input`, or the extracted
+    /// plane's scratch FID.
+    pub fn pipeline_input(&self) -> &str {
+        match &self.xy_plane {
+            Some(xy) => &xy.temp,
+            None => &self.input,
+        }
     }
 
     /// The layout, or why the axes do not make one.
@@ -802,6 +888,35 @@ impl ProcParams {
                         "pseudo-3D {k} must be a file template such as ft/test%03d.ft2"
                     )));
                 }
+            }
+        }
+        if let Some(xy) = &self.xy_plane {
+            if shape != Shape::TwoD {
+                return Err(bad("xyPlane applies to 2D processing only".into()));
+            }
+            check_path("xyPlane.temp", &xy.temp)?;
+            if xy.temp.contains('%') || xy.temp == self.input || xy.temp == self.output {
+                return Err(bad(
+                    "xyPlane.temp must be one file, apart from input and output".into(),
+                ));
+            }
+            match format_count(&self.input) {
+                1 if xy.a != 1 => {
+                    return Err(bad(
+                        "xyPlane.a needs a 4D plane series such as fid/test%03d%03d.fid".into(),
+                    ));
+                }
+                1 | 2 => {}
+                _ => {
+                    return Err(bad(
+                        "xyPlane: the input must be a plane series such as fid/test%03d.fid \
+                         (ext_xy.com reads anything else with readROI, under nmrWish)"
+                            .into(),
+                    ));
+                }
+            }
+            if xy.z == 0 || xy.a == 0 {
+                return Err(bad("xyPlane planes count from 1".into()));
             }
         }
         if self.x.p0.is_auto()
@@ -977,7 +1092,7 @@ fn autophase_words(p: &ProcParams) -> Vec<String> {
     if p.pseudo3d {
         w.push("-pseudo3D".into());
     }
-    w.extend(["-in".into(), csh_quote(&p.input)]);
+    w.extend(["-in".into(), csh_quote(p.pipeline_input())]);
     if let Some(m) = ap.mode {
         w.extend(["-apMode".into(), m.name().into()]);
     }
@@ -995,6 +1110,14 @@ fn autophase_words(p: &ProcParams) -> Vec<String> {
     }
     if let Some(n) = ap.a_plane {
         w.extend(["-apaPlane".to_string(), n.to_string()]);
+    }
+    // basicFT2.com -xy passes its plane on, though the scratch FID is 2D.
+    if let Some(xy) = &p.xy_plane {
+        for (flag, n) in [("-apzPlane", xy.z), ("-apaPlane", xy.a)] {
+            if n != 1 {
+                w.extend([flag.to_string(), n.to_string()]);
+            }
+        }
     }
     match autophase_y_axis(p, &ap) {
         None => w.extend([
@@ -1118,6 +1241,7 @@ pub fn emit(p: &ProcParams) -> Result<String, RunnerError> {
     let shape = p.shape()?;
     let generator = match shape {
         Shape::OneD => "basicFT1.com",
+        Shape::TwoD if p.xy_plane.is_some() => "basicFT2.com -xy",
         Shape::TwoD => "basicFT2.com",
         Shape::Pseudo3D => "basicFT2.com -pseudo3D",
         Shape::ThreeD => "basicFT3.com -noclean",
@@ -1126,10 +1250,19 @@ pub fn emit(p: &ProcParams) -> Result<String, RunnerError> {
     let mut l = Lines(format!(
         "#!/bin/csh\n\n#\n# Generated by spex in {generator} form.\n#\n\n"
     ));
+    if let Some(xy) = &p.xy_plane {
+        let t = csh_quote(&xy.temp);
+        l.0.push_str(&format!(
+            "if (-e {t}) then\n   /bin/rm -f {t}\nendif\n\next_xy.com {} {t} {} {}\n\n",
+            csh_quote(&p.input),
+            xy.z,
+            xy.a
+        ));
+    }
     if p.x.p0.is_auto() {
         l.0.push_str(&autophase_block(p));
     }
-    let input = csh_quote(&p.input);
+    let input = csh_quote(p.pipeline_input());
     let output = csh_quote(&p.output);
     match (shape, &p.y, &p.z, &p.a, &p.intermediate) {
         (Shape::OneD, ..) => {
@@ -1144,12 +1277,18 @@ pub fn emit(p: &ProcParams) -> Result<String, RunnerError> {
             l.0.push_str(&format!("nmrPipe -in {input} \\\n"));
             l.xy(p, y, true, true);
             l.0.push_str(&format!("  -out {output} -ov\n"));
+            if let Some(xy) = p.xy_plane.as_ref().filter(|xy| xy.clean) {
+                l.0.push_str(&format!(
+                    "\nforeach i ({})\n   if (-e $i) then\n      /bin/rm -f $i\n   endif\nend\n",
+                    csh_quote(&xy.temp)
+                ));
+            }
         }
         (Shape::Pseudo3D, Some(y), ..) => {
             l.0.push_str(&format!("xyz2pipe -in {input} \\\n"));
             l.xy(p, y, true, true);
             l.0.push_str(&format!(
-                "| pipe2xyz -out {output} -ov\n\n#\n# spex leaves out basicFT2.com's copyTau.com header copy\n"
+                "| pipe2xyz -out {output} -ov\n\ncopyTau.com {input} {output} -noverb -all\n"
             ));
         }
         (Shape::ThreeD, Some(y), Some(z), _, Some(mid)) => {
@@ -1590,6 +1729,7 @@ fn params(input: &str, output: &str, x: AxisProc) -> ProcParams {
         exchange_ya: false,
         pseudo3d: false,
         autophase: None,
+        xy_plane: None,
     }
 }
 
@@ -1913,12 +2053,100 @@ fn attach_autophase(mut p: ProcParams, call: Option<AutoPhaseCall>) -> Option<Pr
         _ => false,
     };
     let matches = copied
-        && call.input == p.input
+        && call.input == p.pipeline_input()
         && call.x_p1 == p.x.p1
         && call.pseudo3d == p.pseudo3d
         && call.args.validate(shape).is_ok();
     matches.then_some(())?;
     p.autophase = Some(call.args);
+    Some(p)
+}
+
+/// A one-stage pipeline's words, program first.
+fn line_words(p: &Pipeline) -> Option<Vec<&str>> {
+    let [s] = &p.stages[..] else { return None };
+    let mut w = vec![s.program.value.as_str()];
+    w.extend(words(s));
+    Some(w)
+}
+
+/// The input template and plane of `basicFT2.com -xy`'s head.
+type XyHead = (String, XyPlane);
+
+/// `basicFT2.com -xy`'s head, `if (-e T) then`, `/bin/rm -f T`, `endif`,
+/// `ext_xy.com IN T Z A`: the input template and the plane (`clean` still
+/// to be settled from the tail), and the pipelines after it. A script
+/// without the head must not call `ext_xy.com` anywhere.
+fn split_xy(pipes: &[Pipeline]) -> Option<(Option<XyHead>, &[Pipeline])> {
+    let head: Option<Vec<Vec<&str>>> = pipes.iter().take(4).map(line_words).collect();
+    let head = head.filter(|h| h.len() == 4);
+    let Some(h) = head else {
+        return no_ext_xy(pipes).then_some((None, pipes));
+    };
+    let (["if", "(-e", temp_paren, "then"], [rm, "-f", temp_rm], ["endif"]) =
+        (&h[0][..], &h[1][..], &h[2][..])
+    else {
+        return no_ext_xy(pipes).then_some((None, pipes));
+    };
+    let ["ext_xy.com", input, temp, z, a] = &h[3][..] else {
+        return None;
+    };
+    let ok = temp_paren.strip_suffix(')') == Some(*temp)
+        && matches!(*rm, "/bin/rm" | "rm")
+        && temp_rm == temp;
+    ok.then_some(())?;
+    let plane = XyPlane {
+        temp: temp.to_string(),
+        z: z.parse().ok()?,
+        a: a.parse().ok()?,
+        clean: false,
+    };
+    Some((Some((input.to_string(), plane)), &pipes[4..]))
+}
+
+fn no_ext_xy(pipes: &[Pipeline]) -> bool {
+    !pipes
+        .iter()
+        .flat_map(|p| &p.stages)
+        .any(|s| s.program_name() == "ext_xy.com")
+}
+
+/// `basicFT2.com -xy`'s tail: `foreach i (T)`, `if (-e $i) then`, `/bin/rm
+/// -f $i`, `endif`, `end`. The pipelines before it, if it is there.
+fn strip_xy_cleanup<'a>(pipes: &'a [Pipeline], temp: &str) -> Option<&'a [Pipeline]> {
+    let n = pipes.len().checked_sub(5)?;
+    let tail: Option<Vec<Vec<&str>>> = pipes[n..].iter().map(line_words).collect();
+    let tail = tail?;
+    let list = format!("({temp})");
+    let ok = tail[0] == ["foreach", "i", list.as_str()]
+        && tail[1] == ["if", "(-e", "$i)", "then"]
+        && (tail[2] == ["/bin/rm", "-f", "$i"] || tail[2] == ["rm", "-f", "$i"])
+        && tail[3] == ["endif"]
+        && tail[4] == ["end"];
+    ok.then_some(&pipes[..n])
+}
+
+/// Ties `basicFT2.com -xy`'s plane to the 2D script read from the rest: the
+/// pipeline reads the scratch FID, and an auto-phase call carries the
+/// plane as `-apzPlane`/`-apaPlane` (when not 1).
+fn attach_xy(
+    mut p: ProcParams,
+    xy: Option<XyHead>,
+    call: &mut Option<AutoPhaseCall>,
+) -> Option<ProcParams> {
+    let Some((input, plane)) = xy else {
+        return Some(p);
+    };
+    (p.shape().ok()? == Shape::TwoD && p.input == plane.temp).then_some(())?;
+    if let Some(call) = call {
+        let ap = &mut call.args;
+        let want = |n: u32| (n != 1).then_some(n);
+        (ap.plane == want(plane.z) && ap.a_plane == want(plane.a) && !ap.xz).then_some(())?;
+        ap.plane = None;
+        ap.a_plane = None;
+    }
+    p.input = input;
+    p.xy_plane = Some(plane);
     Some(p)
 }
 
@@ -1933,15 +2161,24 @@ pub fn autophase_result(line: &str) -> Option<f64> {
 /// its parameters; `None` for anything else.
 pub fn parse(text: &str) -> Option<ProcParams> {
     let script = ComScript::parse(text);
-    let (call, pipes) = split_autophase(script.pipelines())?;
+    let (mut xy, pipes) = split_xy(script.pipelines())?;
+    let (mut call, mut pipes) = split_autophase(pipes)?;
+    if let Some((_, plane)) = &mut xy
+        && let Some(rest) = strip_xy_cleanup(pipes, &plane.temp)
+    {
+        plane.clean = true;
+        pipes = rest;
+    }
     let first = pipes.first()?.stages.first()?;
     let p = match first.program_name() {
+        "nmrPipe" if xy.is_some() => parse_2d(pipes)?,
         "nmrPipe" => parse_2d(pipes).or_else(|| parse_1d(pipes))?,
-        "xyz2pipe" => parse_3d(pipes)
+        "xyz2pipe" if xy.is_none() => parse_3d(pipes)
             .or_else(|| parse_4d(pipes))
             .or_else(|| parse_pseudo3d(pipes))?,
         _ => return None,
     };
+    let p = attach_xy(p, xy, &mut call)?;
     let p = attach_autophase(p, call)?;
     p.validate().ok()?;
     Some(p)

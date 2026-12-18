@@ -19,6 +19,7 @@ import {
   BASELINES,
   baseName,
   baselineChoice,
+  canTakeXyPlane,
   defaultParmPath,
   LP_MODES,
   mergeLoaded,
@@ -32,6 +33,7 @@ import {
   setExtract,
   setRegion,
   shapeOf,
+  toXyPlane,
   withScriptName,
   setFirstPoint,
   setLp,
@@ -353,5 +355,40 @@ describe("paths and data", () => {
     expect(isNotFound(Object.assign(new Error("HTTP 404"), { status: 404 }))).toBe(true);
     expect(isNotFound("No such file or directory (os error 2)")).toBe(true);
     expect(isNotFound(new Error("HTTP 500 from /api"))).toBe(false);
+  });
+});
+
+describe("XY plane (basicFT2.com -xy)", () => {
+  it("turns 3D parameters into one plane, keeping X and Y", () => {
+    const three = updateAxis(defaults3d(), "y", (a) => ({ ...a, p1: "180" }));
+    expect(canTakeXyPlane(three)).toBe(true);
+    const xy = toXyPlane({ ...three, exchangeYz: true });
+    expect(shapeOf(xy)).toBe("2D");
+    expect(xy.input).toBe("fid/test%03d.fid");
+    expect(xy.output).toBe("test.ft2");
+    expect(xy.y!.p1).toBe("180");
+    expect([xy.z, xy.intermediate, xy.exchangeYz]).toEqual([null, null, false]);
+    expect(xy.xyPlane).toEqual({ temp: "tmp_xy.fid", z: 1, a: 1, clean: true });
+    expect(validate(xy)).toEqual([]);
+    expect(canTakeXyPlane(xy)).toBe(true);
+  });
+
+  it("needs a plane-series FID and planes from 1", () => {
+    expect(canTakeXyPlane({ ...defaults3d(), input: "test.fid" })).toBe(false);
+    expect(canTakeXyPlane(defaults2d())).toBe(false);
+    const xy = toXyPlane(defaults3d());
+    expect(validate({ ...xy, input: "test.fid" })[0]).toMatch(/plane series/);
+    expect(validate({ ...xy, xyPlane: { ...xy.xyPlane!, a: 2 } })[0]).toMatch(/4D plane series/);
+    expect(validate({ ...xy, xyPlane: { ...xy.xyPlane!, z: 0 } })[0]).toMatch(/counts from 1/);
+    expect(validate({ ...xy, input: "fid/test%03d%03d.fid", xyPlane: { ...xy.xyPlane!, a: 2 } })).toEqual([]);
+  });
+
+  it("stays a plane when a parameter file is read", () => {
+    const current = toXyPlane(defaults3d(), { temp: "tmp_xy.fid", z: 3, a: 1, clean: true }, "xy.ft2");
+    const merged = mergeLoaded(updateAxis(defaults3d(), "x", (a) => ({ ...a, p1: "-30" })), current);
+    expect(merged.xyPlane!.z).toBe(3);
+    expect(merged.output).toBe("xy.ft2");
+    expect(merged.x.p1).toBe("-30");
+    expect(merged.z).toBeNull();
   });
 });

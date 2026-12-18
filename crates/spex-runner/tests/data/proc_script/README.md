@@ -80,9 +80,28 @@ repository).
    basicFT2.com -in fid/test%03d.fid -pseudo3D -xP0 Auto -noexec -script hnco_pseudo3d_auto.com
    ```
 
-   spex leaves out the pseudo-3D script's `copyTau.com` line (a csh script
-   the runner does not run) and does not model `basicFT2.com`'s
-   `-xy/-xz/-xa` plane extraction (it calls `ext_xy.com`).
+   and for `basicFT2.com -xy` (spec §5.7; written 2026-12-18 from a copy of
+   the same `fid/` with `PATH` led by a `prettyPrintCmnd.tcl` stand-in that
+   prints the comment, and `nmrWish`/`nmrDraw`/`readROI` tripwires that
+   were not reached, so nmrWish never ran; `HOME` was an empty directory):
+
+   ```csh
+   basicFT2.com -in fid/test%03d.fid -xy -noexec -script hnco_xy.com
+   basicFT2.com -in fid/test%03d.fid -out xy.ft2 -xy -zPlane 3 -xP0 92.0 \
+       -noexec -script hnco_xy_z3.com
+   basicFT2.com -in fid/test%03d.fid -xy -xP0 Auto -noexec -script hnco_xy_auto.com
+   basicFT2.com -in fid/test%03d.fid -xy -noclean -noexec -script hnco_xy_noclean.com
+   basicFT2.com -in fid/test%03d.fid -xy -zPlane 3 -xP0 Auto -apOrd 1 \
+       -noexec -script hnco_xy_z3_auto.com
+   basicFT2.com -in fid/test%03d.fid -xy -tmpPrefix xyplane -yFTARG alt \
+       -noexec -script hnco_xy_tmp.com
+   # not modelled: ext_xz.com always runs readROI under nmrWish
+   basicFT2.com -in fid/test%03d.fid -xz -noexec -script hnco_xz.com
+   ```
+
+   NMRPipe names the scratch plane `tmp<pid>.fid`; the tests take each
+   fixture's name. The pseudo-3D scripts end with `copyTau.com`, which spex
+   now writes too.
 
 3. The FID headers the defaults are derived from are the first 2048 bytes of
    each input: `head -c 2048 test.fid > hsqc_test.fid.hdr`, the same for

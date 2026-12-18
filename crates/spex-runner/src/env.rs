@@ -30,19 +30,39 @@ pub const ALLOWED_TOOLS: &[&str] = &[
 ];
 
 /// NMRPipe csh scripts a processing script may call, resolved only under
-/// `$NMRBASE/com` (never `PATH`): `basicFT`'s `-xP0 Auto` block runs
-/// `basicAutoPhase.com`, which runs `basicFT2.com` (2D–4D) or `basicFT1.com`
-/// (1D), `nmrPipe -fn HT` and [`ALLOWED_TOOLS`]' `phaseNMR`.
-pub const SCRIPT_TOOLS: &[&str] = &["basicAutoPhase.com", "basicFT1.com", "basicFT2.com"];
+/// `$NMRBASE/com` (never `PATH`):
+///
+/// - `basicFT`'s `-xP0 Auto` block runs `basicAutoPhase.com`, which runs
+///   `basicFT2.com` (2D–4D) or `basicFT1.com` (1D), `nmrPipe -fn HT` and
+///   [`ALLOWED_TOOLS`]' `phaseNMR` (P1-20);
+/// - `basicFT2.com -xy` runs `ext_xy.com`, which copies one plane of a
+///   plane-series FID with `/bin/cp` (its `readROI` branch, for single-file
+///   3D or cube-series 4D input, runs under `nmrWish` and trips);
+/// - `basicFT2.com -pseudo3D` ends with `copyTau.com`, which copies header
+///   values (`FDTAU`, titles …) into the output planes with `sethdr`.
+pub const SCRIPT_TOOLS: &[&str] = &[
+    "basicAutoPhase.com",
+    "basicFT1.com",
+    "basicFT2.com",
+    "ext_xy.com",
+    "copyTau.com",
+];
 
 /// NMRPipe's own helper programs in `nmrbin` that the generated auto-phase
 /// block (`nmrPrintf`) and [`SCRIPT_TOOLS`] call; checked to be 64-bit
-/// before such a script runs. (The other helpers they call, `getArgD`,
-/// `flagLoc` and so on, are csh scripts in `$NMRBASE/com`.)
-pub const SCRIPT_HELPERS: &[&str] = &["nmrPrintf", "getParm", "string"];
+/// before such a script runs: `sethdr` is `copyTau.com`'s header writer,
+/// `M` the calculator behind its `MATH` test. (The other helpers they
+/// call, `getArgD`, `flagLoc`, `getListArgD`, `MATH` and so on, are csh
+/// scripts in `$NMRBASE/com`; `ext_xy.com` also uses `sed`, `grep`, `wc`
+/// and `/bin/cp`.)
+pub const SCRIPT_HELPERS: &[&str] = &["nmrPrintf", "getParm", "string", "sethdr", "M"];
 
-/// Programs that must never be executed, directly or from a `.com` script.
-pub const FORBIDDEN_TOOLS: &[&str] = &["nmrDraw", "nmrWish"];
+/// Programs that must never be executed, directly or from a `.com` script:
+/// `nmrDraw`, `nmrWish`, and NMRPipe scripts that always run under
+/// `nmrWish`: `readROI` (a Tcl script started by `exec nmrWish`), and
+/// `ext_xz.com`/`ext_xa.com` (`basicFT2.com -xz/-xa`), which always call
+/// it. Scripts with a job directory also find a tripwire under each name.
+pub const FORBIDDEN_TOOLS: &[&str] = &["nmrDraw", "nmrWish", "readROI", "ext_xz.com", "ext_xa.com"];
 
 /// Known 32-bit NMRPipe bin trees.
 pub const LEGACY_32BIT_BINTYPES: &[&str] = &["linux9", "linux", "mac", "sgi6x", "sol", "winxp"];
@@ -345,7 +365,19 @@ mod tests {
         // Not a script; missing; not on the list.
         assert!(tc.script_tool("basicFT2.com").is_err());
         assert!(tc.script_tool("basicFT1.com").is_err());
-        for name in ["basicFT3.com", "nmrDraw", "prettyPrintCmnd.tcl"] {
+        std::fs::write(com.join("copyTau.com"), "#!/bin/csh\n").unwrap();
+        assert_eq!(
+            tc.script_tool("copyTau.com").unwrap(),
+            com.join("copyTau.com")
+        );
+        for name in [
+            "basicFT3.com",
+            "nmrDraw",
+            "prettyPrintCmnd.tcl",
+            "ext_xz.com",
+            "ext_xa.com",
+            "readROI",
+        ] {
             assert!(matches!(
                 tc.script_tool(name),
                 Err(RunnerError::ForbiddenTool(_))

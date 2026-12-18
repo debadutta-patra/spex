@@ -876,6 +876,11 @@ export type ProcParams_Deserialize = {
 	 *  all defaults) and ignored otherwise.
 	 */
 	autophase?: ProcAutoPhase_Deserialize | null,
+	/**
+	 *  2D only: process one XY plane of the 3D/4D plane series `input`
+	 *  (`basicFT2.com -xy`).
+	 */
+	xyPlane?: ProcXyPlane | null,
 };
 
 /**
@@ -908,6 +913,11 @@ export type ProcParams_Serialize = {
 	 *  all defaults) and ignored otherwise.
 	 */
 	autophase?: ProcAutoPhase_Serialize,
+	/**
+	 *  2D only: process one XY plane of the 3D/4D plane series `input`
+	 *  (`basicFT2.com -xy`).
+	 */
+	xyPlane?: ProcXyPlane,
 };
 
 /**  The panel loaded from a parameter file. */
@@ -1039,6 +1049,28 @@ export type ProcSolvent =
 
 /**  Window function (`SP`, or an `APOD -qName` window). */
 export type ProcWindow = "SP" | "EM" | "GM" | "GMB" | "TM" | "TRI" | "JMOD";
+
+/**
+ *  `basicFT2.com -xy`: one XY plane of a 3D/4D plane-series FID
+ *  (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), copied out by
+ *  `ext_xy.com` and processed as 2D.
+ */
+export type ProcXyPlane = {
+	/**
+	 *  The scratch FID `ext_xy.com` writes and the pipeline reads (the
+	 *  runner keeps it in the job's own directory).
+	 */
+	temp: string,
+	/**
+	 *  `-zPlane`: the Z coordinate, counting FID planes from 1 (1 and 2 are
+	 *  the real and imaginary parts of the first increment).
+	 */
+	z: number,
+	/**  `-aPlane`: the A coordinate (4D), from 1. */
+	a: number,
+	/**  Remove the scratch FID at the end (`-noclean` keeps it). */
+	clean: boolean,
+};
 
 /**  `ZF` stage. */
 export type ProcZeroFill = {
