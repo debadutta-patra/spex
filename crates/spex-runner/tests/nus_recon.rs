@@ -422,6 +422,7 @@ async fn ist_extrapolation_script_runs() {
     let info = spex_runner::proc_script::FidInfo {
         ndim: 2,
         x_label: "HN".into(),
+        td: Vec::new(),
     };
     let mut p = spex_runner::proc_script::ProcParams::defaults(&info, "test.fid").unwrap();
     p.output = "ist.ft2".into();
@@ -450,4 +451,47 @@ async fn ist_extrapolation_script_runs() {
     let bytes = std::fs::read(data.join("ist.ft2")).unwrap();
     let h = spex_core::fdata::FdataHeader::parse(&bytes).unwrap();
     assert_eq!(h.dim_count(), 2);
+}
+
+/// SMILE extrapolation of uniform data (`basicFT2/3.com -nusZF -smile`'s
+/// form, written by `proc_script::emit` from parameters read back from
+/// basicFT's own listing): it runs (`nusPipe -fn SMILE` in the pipeline,
+/// no `nmrWish` script on the way), and its output is byte-identical to the
+/// one of basicFT's listing (`tests/data/nus/basicft_list/`) run the same
+/// way.
+#[tokio::test]
+async fn smile_extrapolation_script_runs() {
+    let (Some(tc), Some(r)) = (nmrpipe(), ist_ref()) else {
+        eprintln!("skipped: needs SPEX_NMRPIPE=1 and the ist-ref cut");
+        return;
+    };
+    let listings = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/nus/basicft_list");
+    for (cut, listing, out) in [
+        ("hsqc_cut", "ft2_smile.com", "smile.ft2"),
+        ("hnca_cut", "ft3_smile.com", "smile"),
+    ] {
+        let input = r.join(cut);
+        let theirs = std::fs::read_to_string(listings.join(listing)).unwrap();
+        let p = spex_runner::proc_script::parse(&theirs).expect("listing read");
+        assert_eq!(
+            p.extrap.as_ref().unwrap().method,
+            spex_runner::nus_script::NusMethod::Smile
+        );
+        let ours = spex_runner::proc_script::emit(&p).unwrap();
+        let (a, log) = run_real(tc.clone(), &format!("smile-ours-{cut}"), &input, &ours).await;
+        let (b, _) = run_real(tc.clone(), &format!("smile-theirs-{cut}"), &input, &theirs).await;
+        let (got, want) = (a.0.join("data").join(out), b.0.join("data").join(out));
+        assert!(got.exists(), "{cut}: no {out}\n{}", log.join("\n"));
+        if got.is_dir() {
+            assert_same_dir(&got, &want);
+            let first = std::fs::read(got.join("test001.ft3")).unwrap();
+            let h = spex_core::fdata::FdataHeader::parse(&first).unwrap();
+            assert_eq!(h.dim_count(), 3);
+        } else {
+            let (x, y) = (std::fs::read(&got).unwrap(), std::fs::read(&want).unwrap());
+            assert!(x == y, "{cut}: {out} differs from basicFT's");
+            let h = spex_core::fdata::FdataHeader::parse(&x).unwrap();
+            assert_eq!(h.dim_count(), 2);
+        }
+    }
 }

@@ -2944,6 +2944,7 @@
           "nus",
           "text",
           "extrapArgs",
+          "extrapTd",
           "available"
         ],
         "properties": {
@@ -2960,6 +2961,15 @@
               "type": "string"
             },
             "description": "`ProcExtrapolation.args` for `params` on this FID."
+          },
+          "extrapTd": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "`ProcExtrapolation.td` for this FID: `NDAPOD` of Y (and Z)."
           },
           "available": {
             "type": "boolean",
@@ -3640,7 +3650,16 @@
             "items": {
               "type": "string"
             },
-            "description": "The processing settings as `basicFT` flags for the `ist2D/3D.com`\ncall (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of\n`/processing/nus/script` for these parameters."
+            "description": "The processing settings as `basicFT` flags for the `ist2D/3D.com`\ncall (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of\n`/processing/nus/script` for these parameters. IST and RIST only."
+          },
+          "td": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "SMILE: `NDAPOD` of the indirect axes (Y, then Z) from the FID header\n(`extrapTd` of `/processing/nus/script`); `-xT`/`-yT` are these after\nthe NUS zero fill."
           }
         }
       },

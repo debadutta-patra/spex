@@ -358,6 +358,7 @@ fn hnco_cut_xy_plane_job() {
     let info = FidInfo {
         ndim: first.header().dim_count(),
         x_label: first.header().label(PhysicalAxis::X).unwrap(),
+        td: Vec::new(),
     };
     assert_eq!(info.ndim, 3);
     let mut p = ps::ProcParams::xy_plane_defaults(&info, "fid/test%03d.fid").unwrap();

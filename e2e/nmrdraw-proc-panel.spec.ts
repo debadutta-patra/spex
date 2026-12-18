@@ -73,9 +73,16 @@ test.describe("processing panel", () => {
     await expect(p.getByLabel("X window")).toHaveValue("SP");
     await expect(p.getByLabel("X pow")).toHaveValue("2");
     await expect(p.getByLabel("Y pow")).toHaveValue("1");
-    // 2D data: no plane buttons (as nmrDraw); NUS and Other Options shown but disabled.
+    // 2D data: no plane buttons (as nmrDraw); Other Options shown but disabled.
     await expect(p.getByRole("button", { name: "Show XY" })).toHaveCount(0);
-    await expect(p.getByLabel("NUS-Style Extrapolation")).toBeDisabled();
+    // NUS-Style Extrapolation (P1-29) renames the default output as nmrDraw does, and back.
+    await expect(p.getByLabel("NUS-Style Extrapolation")).toHaveValue("");
+    await p.getByTestId("spex-proc-special").locator("summary").click();
+    await p.getByLabel("NUS-Style Extrapolation").selectOption("smile");
+    await expect(p.getByLabel("Output", { exact: true })).toHaveValue("smile.ft2");
+    await expect(p.getByLabel("Y NUS zero fill")).toBeVisible();
+    await p.getByLabel("NUS-Style Extrapolation").selectOption("");
+    await expect(p.getByLabel("Output", { exact: true })).toHaveValue("test.ft2");
     await expect(p.getByLabel("Other Options")).toBeDisabled();
     await expect(p.getByLabel("Exchange Y and Z Axis")).toBeDisabled();
     // One XY plane (basicFT2.com -xy) is for 3D/4D plane series only.
@@ -176,7 +183,9 @@ test.describe("processing panel", () => {
     await p.getByRole("button", { name: "Settings…" }).click();
     const settings = page.getByRole("dialog", { name: "Processing settings" });
     await expect(settings.getByLabel("FT Script")).toHaveValue("nmrproc.com");
-    await expect(settings.getByLabel("NUS Mask")).toBeDisabled();
+    // No mask beside this FID: NUS Mask and NUS Schedule are empty (naming one enters NUS mode, P1-29).
+    await expect(settings.getByLabel("NUS Mask")).toHaveValue("");
+    await expect(settings.getByLabel("NUS Schedule")).toHaveValue("");
     await expect(settings.getByLabel("Parameter file")).toHaveValue(`${SCRATCH}/procParm.txt`);
     await settings.getByRole("button", { name: "Save Parameters…" }).click();
     await expect(p.getByTestId("spex-proc-message")).toHaveText(`Saved parameters to ${SCRATCH}/procParm.txt`);

@@ -10,13 +10,26 @@
 //   preset menu (Auto on X only), Region with its ▷ presets (X), Baseline
 //   Correction menu; Linear Prediction per indirect axis (order, mode); and
 //   Special (exchange axes, pseudo-3D, one XY plane of 3D/4D plane-series
-//   data — `basicFT2.com -xy`, spec §5.7; NUS extrapolation and Other
+//   data — `basicFT2.com -xy`, spec §5.7; NUS-style extrapolation; Other
 //   Options shown disabled).
 //
-// Settings… is nmrDraw's window: FID Name, NUS mask/schedule (disabled), FT
-// Script (default `nmrproc.com`, spec §5.6), NUS Script (disabled), Read
+// Settings… is nmrDraw's window: FID Name, NUS Mask and NUS Schedule, Strip
+// Options, FT Script (default `nmrproc.com`, spec §5.6), NUS Script, Read
 // Parameters… and Save Parameters… (nmrDraw's `procParm.txt`). Once a
 // parameter file has been read or saved, Update Script writes it too.
+//
+// NUS (P1-29, docs/specs/P1_NUS.md): a FID with a sampling mask or schedule
+// beside it (or named in Settings) opens in nmrDraw's NUS mode: Update writes
+// the FT script and `nmr_nus.com` (one reconstruction command, from the
+// service's `nusScript`); Edit FT / Edit NUS open them in the Script tab;
+// Execute NUS asks first, shows IST progress from the job's `istProgress`
+// events, then writes `nusproj/proj*.dat` natively (nmrDraw's script ends
+// with proj3D.tcl). Show Mask, Show NUS and Show NUS XY/XZ/YZ open the mask,
+// the reconstruction and its projections. Special has the NUS
+// Reconstruction menu (hmsIST, NESTA and MaxEnt disabled unless installed)
+// and Extrapolate; there is no LP section. The normal panel's Special ▸
+// NUS-Style Extrapolation writes basicFT's `-nusZF` IST, RIST or SMILE form
+// with `-yNUSZF/-zNUSZF`, renaming the output as nmrDraw does.
 //
 // The form starts from the script beside the data (`parseProcScript`), or
 // from `processingDefaults` when a FID has none. A script that does not
@@ -41,10 +54,12 @@
 // phasing row's settled phase (the store), never per frame.
 
 import type {
+  NusScriptParams,
   ProcAutoPhase,
   ProcAutoPhaseMode,
   ProcAxis,
   ProcLpMode,
+  ProcNusMethod,
   ProcParams,
   ProcSolvent,
   ProcWindow,
@@ -109,6 +124,30 @@ import {
   WINDOWS,
   withPhase,
 } from "./proc-form";
+import {
+  canExtrapolate,
+  EXTRAP_LABELS,
+  EXTRAP_WRITTEN,
+  extrapProblems,
+  NUS_METHODS,
+  NUS_SCRIPT,
+  type NusForm,
+  nusFiles,
+  nusFormChanged,
+  nusFormOf,
+  nusOwnsPath,
+  nusProblems,
+  nusProjectionDir,
+  nusProjectionFiles,
+  setExtrap,
+  setNusZf,
+  STRIP_ARGS,
+  usesMask,
+  usesSample,
+  withExtrapPlan,
+  withNusChoice,
+  withoutExtrap,
+} from "./nus-form";
 import { fromScriptPs, toScriptPs } from "./phase-sync";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 
@@ -130,11 +169,26 @@ interface ScriptDoc {
   handEdited: boolean;
 }
 
+/** NUS mode's `nmr_nus.com`, as last read from or written to disk. */
+interface NusDoc {
+  path: string;
+  disk: string | null;
+  /** What that text means; null when there is no file or it was edited by hand. */
+  saved: NusScriptParams | null;
+  handEdited: boolean;
+}
+
 interface PendingWrite {
   text: string;
   params: ProcParams;
-  diff: DiffLine[];
+  /** The FT script's diff, or null when it is written without asking. */
+  diff: DiffLine[] | null;
+  /** NUS mode: `nmr_nus.com` too. */
+  nus: { text: string; params: NusScriptParams; diff: DiffLine[] | null } | null;
 }
+
+/** Per NUS method: null when it can run here, else why not (the menu's tooltip). */
+type MethodStates = Partial<Record<ProcNusMethod, string | null>>;
 
 type Message = { kind: "info" | "error"; text: string } | null;
 
@@ -142,7 +196,8 @@ type Message = { kind: "info" | "error"; text: string } | null;
 const PHASE_SETTLE_MS = 150;
 
 const STRIPS_TOOLTIP = "Phase 2 (P2-03)";
-const NUS_TOOLTIP = "NUS reconstruction runs nusPipe (IST, SMILE, ...), which spex does not run yet";
+/** Methods nmrDraw lists that need a program NMRPipe does not ship: disabled unless found. */
+const OPTIONAL_METHODS: readonly ProcNusMethod[] = ["hmsIst", "nesta", "maxEnt"];
 const AUX_TOOLTIP = "Other Options: extra basicFT arguments, which spex does not pass yet";
 
 export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
@@ -162,21 +217,38 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** X P0 as the last run of an `-xP0 Auto` script found it (the field shows it; the script keeps Auto). */
   const [autoFound, setAutoFound] = useState<string | null>(null);
+  /** NUS mode (nmrDraw's `-nus`): the NUS script and its form; null in the normal panel. */
+  const [nusDocState, setNusDoc] = useState<NusDoc | null>(null);
+  const [nusFormState, setNusForm] = useState<NusForm | null>(null);
+  /** Which reconstruction methods can run here (the menus' disabled entries). */
+  const [methods, setMethods] = useState<MethodStates>({});
+  /** Settings ▸ Strip Options (for Strips, P2-03). */
+  const [stripArgs, setStripArgs] = useState(STRIP_ARGS);
+  /** Execute NUS asks first, as nmrDraw does. */
+  const [confirmNus, setConfirmNus] = useState(false);
   // The form belongs to the open data when it was loaded for it, or the data is
   // its script's input or output (Show FID / Show FT); otherwise it is hidden.
   const showing =
     !!meta &&
     !!owner &&
-    (samePath(meta.path, owner) || (!!docState && !!paramsState && ownsPath(docState.path, paramsState, meta.path)));
+    (samePath(meta.path, owner) ||
+      (!!docState && !!paramsState && ownsPath(docState.path, paramsState, meta.path)) ||
+      (!!docState && !!nusFormState && nusOwnsPath(docState.path, nusFormState, meta.path)));
   const doc = showing ? docState : null;
   const params = showing ? paramsState : null;
+  const nusDoc = showing ? nusDocState : null;
+  const nusForm = showing && nusDocState ? nusFormState : null;
   // The latest doc and form, for async handlers.
   const docRef = useRef(doc);
   const paramsRef = useRef(params);
+  const nusDocRef = useRef(nusDoc);
+  const nusFormRef = useRef(nusForm);
   useEffect(() => {
     docRef.current = doc;
     paramsRef.current = params;
-  }, [doc, params]);
+    nusDocRef.current = nusDoc;
+    nusFormRef.current = nusForm;
+  }, [doc, params, nusDoc, nusForm]);
   // The phasing row's Auto reads the form's auto-phase options and script.
   useEffect(() => {
     tools.procForm.set({ params: () => paramsRef.current, script: () => docRef.current?.path ?? null });
@@ -201,6 +273,33 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
     [provider],
   );
 
+  /**
+   * Which reconstruction methods can run here: the service says, per
+   * method, whether NMRPipe's script and its program are installed.
+   */
+  const checkMethods = useCallback(
+    async (fid: string, script: string, p: ProcParams, request: number) => {
+    const out: MethodStates = {};
+    for (const m of NUS_METHODS) {
+      // maxent3D.com is the only MaxEnt script: nothing to ask for 2D data.
+      if (m.value === "maxEnt" && !p.z) {
+        out[m.value] = `${m.label} applies to 3D data only`;
+        continue;
+      }
+      try {
+        const plan = await provider.nusScript({ fid, script, params: p, method: m.value, extrapolate: true });
+        out[m.value] = plan.available ? null : `${m.label} is not installed here (needs ${m.program} and NMRPipe)`;
+      } catch (e) {
+        out[m.value] = errorText(e);
+      }
+    }
+    if (request === loadRef.current) {
+      setMethods(out);
+    }
+    },
+    [provider],
+  );
+
   /** Loads the form for `target`: its script if there is one, else the FID's defaults. */
   const load = useCallback(
     async (target: Pick<SpectrumMetadata, "path" | "axes">) => {
@@ -212,11 +311,13 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
       try {
         let script = store.getState().nmrdraw.comPath;
         let defaults: ProcParams | null = null;
+        let nusDefaults: NusScriptParams | null = null;
         let found: string[] = [];
         if (isFid(target)) {
           const d = await provider.processingDefaults(target.path);
           script = d.script;
           defaults = d.params;
+          nusDefaults = d.nus ?? null;
           found = d.notes;
         }
         if (!script) {
@@ -231,14 +332,33 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
         }
         const disk = await readScript(script);
         const parsed = disk === null ? null : await provider.parseProcScript(disk);
+        // NUS data (a mask or schedule beside the FID): NUS mode, with the
+        // nmr_nus.com beside the script when there is one.
+        let nus: { doc: NusDoc; form: NusForm } | null = null;
+        if (nusDefaults) {
+          const path = withScriptName(script, NUS_SCRIPT);
+          const text = await readScript(path);
+          const saved = text === null ? null : await provider.parseNusScript(text);
+          nus = {
+            doc: { path, disk: text, saved, handEdited: text !== null && saved === null },
+            form: nusFormOf(saved ?? nusDefaults),
+          };
+        }
         if (request !== loadRef.current) {
           return;
         }
         const handEdited = disk !== null && parsed === null;
         setDoc({ path: script, disk, saved: parsed, handEdited });
         setOwner(target.path);
-        setParams(parsed ?? defaults);
+        const loaded = parsed ?? defaults;
+        setParams(loaded);
+        setNusDoc(nus?.doc ?? null);
+        setNusForm(nus?.form ?? null);
         setNotes(found);
+        setMethods({});
+        if (defaults && loaded && canExtrapolate(loaded)) {
+          void checkMethods(target.path, script, loaded, request);
+        }
         setMessage(
           disk === null && !defaults
             ? { kind: "info", text: `No ${script} yet. Open its FID to start from the processing defaults.` }
@@ -258,7 +378,7 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
         }
       }
     },
-    [provider, store, readScript],
+    [provider, store, readScript, checkMethods],
   );
 
   // A newly opened spectrum loads its script, unless it is the input or the
@@ -271,8 +391,9 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
     }
     const current = docRef.current;
     const p = paramsRef.current;
+    const nf = nusFormRef.current;
     if (current && p) {
-      if (ownsPath(current.path, p, target.path)) {
+      if (ownsPath(current.path, p, target.path) || (nf && nusOwnsPath(current.path, nf, target.path))) {
         return;
       }
     }
@@ -349,11 +470,17 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
 
   // ---- Update / Edit / Execute ----
 
-  const write = async (target: ScriptDoc, text: string, written: ProcParams) => {
+  /** Writes the FT script (and, in NUS mode, `nmr_nus.com`), then the parameter file once one was chosen. */
+  const write = async (target: ScriptDoc, text: string, written: ProcParams, nus: PendingWrite["nus"]) => {
     const res = await provider.writeComScript(target.path, text);
     setDoc({ path: target.path, disk: res.text, saved: written, handEdited: false });
     setPending(null);
     let wrote = `Wrote ${target.path}`;
+    const nusTarget = nusDocRef.current;
+    if (nus && nusTarget) {
+      const n = await provider.writeComScript(nusTarget.path, nus.text);
+      setNusDoc({ path: nusTarget.path, disk: n.text, saved: nus.params, handEdited: false });
+    }
     if (parmPath) {
       // As nmrDraw's status line says ("Parameter Output: procParm.txt").
       const w = await provider.writeProcParm({
@@ -365,15 +492,178 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
       setNotes(w.notes);
       wrote += ` and ${parmPath}`;
     }
+    if (nus && nusTarget) {
+      // nmrDraw: "Created FT Script: nmr_ft.com NUS Script: nmr_nus.com Parameter Output: None".
+      wrote = `Created FT Script: ${baseName(target.path)} NUS Script: ${baseName(nusTarget.path)} Parameter Output: ${parmPath ? baseName(parmPath) : "None"}`;
+    }
     const editor = tools.editor.get();
-    if (editor?.path() === target.path) {
+    const shown = editor?.path();
+    const updated = shown === target.path ? res.text : nus && shown === nusTarget?.path ? nus.text : null;
+    if (editor && updated !== null) {
       if (editor.dirty()) {
-        setMessage({ kind: "info", text: `${wrote}. The Script tab still has unsaved edits of it.` });
+        setMessage({ kind: "info", text: `${wrote}. The Script tab still has unsaved edits of ${shown}.` });
         return;
       }
-      editor.setText(res.text, true);
+      editor.setText(updated, true);
     }
     setMessage({ kind: "info", text: wrote });
+  };
+
+  /** What Update replaces without asking: a file the panel wrote or read and nobody changed since. */
+  const needsDiff = (disk: string | null, text: string, known: { disk: string | null; handEdited: boolean }) =>
+    disk !== null && disk !== text && (disk !== known.disk || known.handEdited);
+
+  /**
+   * NUS-style extrapolation's flags and header sizes come from the service
+   * (`extrapArgs`/`extrapTd` of `nusScript`): refreshed before every write.
+   */
+  const refreshExtrap = async (target: ScriptDoc, p: ProcParams): Promise<ProcParams> => {
+    if (!p.extrap) {
+      return p;
+    }
+    const plain = withoutExtrap(p);
+    const plan = await provider.nusScript({
+      fid: scriptFiles(target.path, p).fid,
+      script: target.path,
+      params: plain,
+      method: "ist",
+      extrapolate: true,
+    });
+    return { ...p, extrap: withExtrapPlan(p.extrap, plan) };
+  };
+
+  const update = async () => {
+    const target = docRef.current;
+    const nusTarget = nusDocRef.current;
+    const nf = nusFormRef.current;
+    let p = paramsRef.current;
+    if (!target || !p) {
+      return;
+    }
+    const problems = [...validate(p), ...extrapProblems(p), ...(nusTarget && nf ? nusProblems(nf) : [])];
+    if (problems.length) {
+      setMessage({ kind: "error", text: problems.join("\n") });
+      return;
+    }
+    setBusy("update");
+    setMessage(null);
+    try {
+      p = await refreshExtrap(target, p);
+      paramsRef.current = p;
+      setParams(p);
+      const text = await provider.emitProcScript(p);
+      const disk = await readScript(target.path);
+      let nus: PendingWrite["nus"] = null;
+      if (nusTarget && nf) {
+        const plan = await provider.nusScript({
+          fid: scriptFiles(target.path, p).fid,
+          script: target.path,
+          params: p,
+          method: nf.method,
+          extrapolate: nf.extrapolate,
+          mask: usesMask(nf.method) ? nf.mask : null,
+          sample: usesSample(nf.method) ? nf.sample : null,
+          output: nf.output,
+        });
+        const nusDisk = await readScript(nusTarget.path);
+        nus = {
+          text: plan.text,
+          params: plan.nus,
+          diff: needsDiff(nusDisk, plan.text, nusTarget) ? diffLines(nusDisk ?? "", plan.text) : null,
+        };
+      }
+      const diff = needsDiff(disk, text, target) ? diffLines(disk ?? "", text) : null;
+      if (diff || nus?.diff) {
+        // Edited outside the panel: show what Update would replace.
+        setPending({ text, params: p, diff, nus });
+        return;
+      }
+      await write(target, text, p, nus);
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const confirmWrite = async () => {
+    const target = docRef.current;
+    const write_ = pending;
+    if (!target || !write_) {
+      return;
+    }
+    setBusy("update");
+    try {
+      await write(target, write_.text, write_.params, write_.nus);
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Edit FT / Edit NUS: the Script tab on that script. */
+  const editScript = (path: string) => {
+    store.getState().actions.setComPath(path);
+    onEditScript();
+  };
+
+  /** Execute NUS (after its Continue): runs `nmr_nus.com`, then writes `nusproj/` as its proj3D.tcl line would. */
+  const executeNus = async () => {
+    setConfirmNus(false);
+    const target = docRef.current;
+    const nusTarget = nusDocRef.current;
+    const nf = nusFormRef.current;
+    if (!target || !nusTarget || !nf) {
+      return;
+    }
+    const editor = tools.editor.get();
+    if (editor?.path() === nusTarget.path && editor.dirty()) {
+      setMessage({ kind: "error", text: `${nusTarget.path} has unsaved edits in the Script tab: save or run it there.` });
+      onEditScript();
+      return;
+    }
+    if (nusTarget.disk === null) {
+      setMessage({ kind: "error", text: `${nusTarget.path} does not exist yet: press Update first.` });
+      return;
+    }
+    setBusy("execute");
+    setMessage({ kind: "info", text: `Running ${baseName(nusTarget.path)}…` });
+    const last = await tools.runJob(
+      nusTarget.path,
+      { scriptPath: nusTarget.path },
+      {
+        onEvent: (ev) => {
+          // One event per IST iteration (cold state: a few per second at most).
+          if (ev.kind === "istProgress") {
+            const t = ev.threshold === null ? "" : `, threshold ${ev.threshold.toFixed(3)}%`;
+            setMessage({ kind: "info", text: `IST iteration ${ev.iteration}${t}` });
+          }
+        },
+      },
+    );
+    const ok = last?.kind === "finished" && last.exitCode === 0;
+    // What ran is the script on disk.
+    const ran = nusTarget.saved ? nusFormOf(nusTarget.saved) : nf;
+    if (ok) {
+      const output = nusFiles(target.path, ran).output;
+      if (nusProjectionFiles(target.path, ran)) {
+        const outDir = nusProjectionDir(target.path);
+        try {
+          await provider.writeProjections({ input: output, outDir });
+          setMessage({ kind: "info", text: `NUS script finished, projections written to ${outDir}: Show NUS or Show NUS XY… opens them.` });
+        } catch (e) {
+          setMessage({ kind: "error", text: `NUS script finished, but the projections were not written: ${errorText(e)}` });
+        }
+      } else {
+        setMessage({ kind: "info", text: "NUS script finished: Show NUS opens the result." });
+      }
+    } else if (last) {
+      setMessage({ kind: "error", text: "NUS script did not finish: see the Job log." });
+    } else {
+      setMessage(null);
+    }
+    setBusy(null);
   };
 
   // ---- Settings ----
@@ -398,6 +688,85 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
     setDoc({ path, disk, saved: parsed, handEdited: disk !== null && parsed === null });
     store.getState().actions.setComPath(path);
     return true;
+  };
+
+  /** Settings ▸ NUS Script: `nmr_nus.com` under another name (same directory). */
+  const renameNusScript = async (name: string): Promise<boolean> => {
+    const target = docRef.current;
+    const current = nusDocRef.current;
+    const problem = scriptNameProblem(name);
+    if (problem) {
+      setMessage({ kind: "error", text: problem.replace("FT Script", "NUS Script").replace("nmrproc.com", NUS_SCRIPT) });
+      return false;
+    }
+    if (!target || !current) {
+      return false;
+    }
+    const path = withScriptName(target.path, name);
+    if (path === current.path) {
+      return true;
+    }
+    const disk = await readScript(path);
+    const saved = disk === null ? null : await provider.parseNusScript(disk);
+    setNusDoc({ path, disk, saved, handEdited: disk !== null && saved === null });
+    return true;
+  };
+
+  /**
+   * Settings ▸ NUS Mask / NUS Schedule. Naming one for 2D/3D data switches
+   * the panel to NUS mode (nmrDraw's `-nus -mask … -sample …`); clearing
+   * both goes back to the normal panel.
+   */
+  const setNusFiles = async (mask: string, sample: string) => {
+    const target = docRef.current;
+    const p = paramsRef.current;
+    const nf = nusFormRef.current;
+    if (!target || !p) {
+      return;
+    }
+    const m = mask.trim();
+    const sch = sample.trim();
+    if (nf) {
+      if (!m && !sch) {
+        setNusDoc(null);
+        setNusForm(null);
+        return;
+      }
+      setNusForm({ ...nf, mask: m, sample: sch });
+      return;
+    }
+    if (!m && !sch) {
+      return;
+    }
+    if (!canExtrapolate(p)) {
+      setMessage({ kind: "error", text: "NUS mode applies to 2D and 3D data" });
+      return;
+    }
+    setBusy("load");
+    try {
+      const plain = withoutExtrap(p);
+      const plan = await provider.nusScript({
+        fid: scriptFiles(target.path, p).fid,
+        script: target.path,
+        params: plain,
+        method: m ? "ist" : "smile",
+        extrapolate: true,
+        ...(m ? { mask: m } : {}),
+        ...(sch ? { sample: sch } : {}),
+      });
+      const path = withScriptName(target.path, NUS_SCRIPT);
+      const disk = await readScript(path);
+      const saved = disk === null ? null : await provider.parseNusScript(disk);
+      paramsRef.current = plain;
+      setParams(plain);
+      setNusDoc({ path, disk, saved, handEdited: disk !== null && saved === null });
+      setNusForm({ ...nusFormOf(plan.nus), mask: m || nusFormOf(plan.nus).mask, sample: sch || "nuslist" });
+      setMessage({ kind: "info", text: "NUS mode: Update writes the FT script and the NUS script." });
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e) });
+    } finally {
+      setBusy(null);
+    }
   };
 
   const readParms = async (path: string) => {
@@ -476,51 +845,6 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
       setParams(d.params);
       setNotes(d.notes);
       setMessage(null);
-    } catch (e) {
-      setMessage({ kind: "error", text: errorText(e) });
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const update = async () => {
-    const target = docRef.current;
-    const p = paramsRef.current;
-    if (!target || !p) {
-      return;
-    }
-    const problems = validate(p);
-    if (problems.length) {
-      setMessage({ kind: "error", text: problems.join("\n") });
-      return;
-    }
-    setBusy("update");
-    setMessage(null);
-    try {
-      const text = await provider.emitProcScript(p);
-      const disk = await readScript(target.path);
-      if (disk !== null && disk !== text && (disk !== target.disk || target.handEdited)) {
-        // Edited outside the panel: show what Update would replace.
-        setPending({ text, params: p, diff: diffLines(disk, text) });
-        return;
-      }
-      await write(target, text, p);
-    } catch (e) {
-      setMessage({ kind: "error", text: errorText(e) });
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const confirmWrite = async () => {
-    const target = docRef.current;
-    const write_ = pending;
-    if (!target || !write_) {
-      return;
-    }
-    setBusy("update");
-    try {
-      await write(target, write_.text, write_.params);
     } catch (e) {
       setMessage({ kind: "error", text: errorText(e) });
     } finally {
@@ -619,55 +943,127 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
 
   const files = doc && params ? scriptFiles(doc.path, params) : null;
   const projections = doc && params ? projectionFiles(doc.path, params) : null;
-  const dirty = !!doc && !!params && (doc.disk === null || doc.handEdited || formChanged(params, doc.saved, autoFound));
-  const problems = params ? validate(params) : [];
+  const nusMode = !!doc && !!nusDoc && !!nusForm;
+  const nusPaths = doc && nusForm ? nusFiles(doc.path, nusForm) : null;
+  const nusProjections = doc && nusForm ? nusProjectionFiles(doc.path, nusForm) : null;
+  const nusDirty = nusMode && (nusDoc.disk === null || nusDoc.handEdited || nusFormChanged(nusForm, nusDoc.saved));
+  const dirty =
+    (!!doc && !!params && (doc.disk === null || doc.handEdited || formChanged(params, doc.saved, autoFound))) || nusDirty;
+  const problems = params ? [...validate(params), ...extrapProblems(params), ...(nusForm ? nusProblems(nusForm) : [])] : [];
+  const showButton = (label: string, path: string | null, what: string) => (
+    <button
+      type="button"
+      style={{ ...styles.small, ...(meta && path && samePath(meta.path, path) ? styles.pressed : null) }}
+      title={path ? `${label}: open ${what}, ${path}` : `${label}: open ${what}`}
+      aria-pressed={!!meta && !!path && samePath(meta.path, path)}
+      disabled={!path}
+      onClick={() => path && onOpen(path)}
+    >
+      {label}
+    </button>
+  );
   const labels = meta?.axes.map((a) => a.label) ?? [];
 
   return (
     <div style={styles.root} data-testid="spex-proc-panel" data-busy={busy ?? ""} data-dirty={dirty}>
-      <div style={styles.buttons}>
-        <button
-          type="button"
-          style={styles.button}
-          title="Update Script: write nmrproc.com from this form"
-          disabled={!params || !doc || busy !== null}
-          onClick={() => void update()}
-        >
-          Update Script{dirty ? " *" : ""}
-        </button>
-        <button type="button" style={styles.button} title="Edit Script: open the script in the Script tab (m)" onClick={onEditScript}>
-          Edit Script
-        </button>
-        <button
-          type="button"
-          style={styles.button}
-          title="Execute Script: run the script on disk (Proc ▸ Execute script)"
-          disabled={!doc || busy !== null}
-          onClick={() => void execute()}
-        >
-          Execute Script
-        </button>
-      </div>
-      <div style={styles.buttons}>
-        <button
-          type="button"
-          style={styles.small}
-          title={files ? `Show FID: open ${files.fid}` : "Show FID: open the script's input"}
-          disabled={!files}
-          onClick={() => files && onOpen(files.fid)}
-        >
-          Show FID
-        </button>
-        <button
-          type="button"
-          style={styles.small}
-          title={files ? `Show FT: open ${files.ft}` : "Show FT: open the script's output"}
-          disabled={!files}
-          onClick={() => files && onOpen(files.ft)}
-        >
-          Show FT
-        </button>
-      </div>
+      {nusMode ? (
+        // nmrDraw's NUS mode: Update writes both scripts; Edit/Execute FT and NUS.
+        <>
+          <div style={styles.buttons}>
+            <button
+              type="button"
+              style={styles.button}
+              title={`Update: write ${baseName(doc.path)} and ${baseName(nusDoc.path)} from this form`}
+              disabled={!params || busy !== null}
+              onClick={() => void update()}
+            >
+              Update{dirty ? " *" : ""}
+            </button>
+          </div>
+          <div style={styles.grid2}>
+            <button type="button" style={styles.small} title={`Edit FT: open ${doc.path} in the Script tab`} onClick={() => editScript(doc.path)}>
+              Edit FT
+            </button>
+            <button type="button" style={styles.small} title={`Edit NUS: open ${nusDoc.path} in the Script tab`} onClick={() => editScript(nusDoc.path)}>
+              Edit NUS
+            </button>
+            <button
+              type="button"
+              style={styles.small}
+              title={`Execute FT: run ${doc.path} (plain FT of the zero-filled data)`}
+              disabled={busy !== null}
+              onClick={() => void execute()}
+            >
+              Execute FT
+            </button>
+            <button
+              type="button"
+              style={styles.small}
+              title={`Execute NUS: run ${nusDoc.path} (the reconstruction)`}
+              disabled={busy !== null}
+              onClick={() => setConfirmNus(true)}
+            >
+              Execute NUS
+            </button>
+          </div>
+          <div style={styles.wrap} data-testid="spex-proc-show">
+            {showButton("Show FID", files?.fid ?? null, "the FID")}
+            {showButton("Show Mask", nusPaths?.mask ?? null, "the sampling mask")}
+            {showButton("Show FT", files?.ft ?? null, "the FT script's output")}
+          </div>
+        </>
+      ) : (
+        <>
+          <div style={styles.buttons}>
+            <button
+              type="button"
+              style={styles.button}
+              title="Update Script: write nmrproc.com from this form"
+              disabled={!params || !doc || busy !== null}
+              onClick={() => void update()}
+            >
+              Update Script{dirty ? " *" : ""}
+            </button>
+            <button
+              type="button"
+              style={styles.button}
+              title="Edit Script: open the script in the Script tab (m)"
+              onClick={() => (doc ? editScript(doc.path) : onEditScript())}
+            >
+              Edit Script
+            </button>
+            <button
+              type="button"
+              style={styles.button}
+              title="Execute Script: run the script on disk (Proc ▸ Execute script)"
+              disabled={!doc || busy !== null}
+              onClick={() => void execute()}
+            >
+              Execute Script
+            </button>
+          </div>
+          <div style={styles.buttons}>
+            <button
+              type="button"
+              style={styles.small}
+              title={files ? `Show FID: open ${files.fid}` : "Show FID: open the script's input"}
+              disabled={!files}
+              onClick={() => files && onOpen(files.fid)}
+            >
+              Show FID
+            </button>
+            <button
+              type="button"
+              style={styles.small}
+              title={files ? `Show FT: open ${files.ft}` : "Show FT: open the script's output"}
+              disabled={!files}
+              onClick={() => files && onOpen(files.ft)}
+            >
+              Show FT
+            </button>
+          </div>
+        </>
+      )}
       {/* As nmrDraw: a 3D/4D script's panel shows its projections and Strips. */}
       {projections && (
         <div style={styles.wrap} data-testid="spex-proc-projections">
@@ -682,6 +1078,21 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
             >
               Show {f.pair}
             </button>
+          ))}
+          {!nusMode && (
+            <button type="button" style={styles.small} title={STRIPS_TOOLTIP} disabled>
+              Strips
+            </button>
+          )}
+        </div>
+      )}
+      {nusMode && (
+        <div style={styles.wrap} data-testid="spex-proc-nus-show">
+          {showButton("Show NUS", nusPaths?.output ?? null, "the reconstruction")}
+          {(nusProjections ?? []).map((f) => (
+            <span key={f.pair} style={styles.cell}>
+              {showButton(`Show NUS ${f.pair}`, f.path, `the reconstruction's ${f.pair} projection`)}
+            </span>
           ))}
           <button type="button" style={styles.small} title={STRIPS_TOOLTIP} disabled>
             Strips
@@ -749,9 +1160,30 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
 
       {params && (
         <>
-          <Field label="Output" title="Output: the processed file (1D, 2D) or file template (pseudo-3D, 3D, 4D)">
-            <input aria-label="Output" style={styles.input} value={params.output} onChange={(e) => edit((p) => ({ ...p, output: e.target.value }))} />
-          </Field>
+          {nusForm ? (
+            <>
+              <Field label="Output" title="Output: the reconstruction (nmr_nus.com's -out); nmrDraw names it after the method">
+                <input
+                  aria-label="Output"
+                  style={styles.input}
+                  value={nusForm.output}
+                  onChange={(e) => setNusForm((f) => (f ? { ...f, output: e.target.value } : f))}
+                />
+              </Field>
+              <Field label="FT Out" title="The FT script's output: plain FT of the zero-filled data (Show FT)">
+                <input
+                  aria-label="FT Output"
+                  style={styles.input}
+                  value={params.output}
+                  onChange={(e) => edit((p) => ({ ...p, output: e.target.value }))}
+                />
+              </Field>
+            </>
+          ) : (
+            <Field label="Output" title="Output: the processed file (1D, 2D) or file template (pseudo-3D, 3D, 4D)">
+              <input aria-label="Output" style={styles.input} value={params.output} onChange={(e) => edit((p) => ({ ...p, output: e.target.value }))} />
+            </Field>
+          )}
           <div style={styles.buttons}>
             <button
               type="button"
@@ -795,7 +1227,8 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
             />
           )}
 
-          {params.y && (
+          {/* nmrDraw's NUS mode has no linear prediction section. */}
+          {params.y && !nusForm && (
             <Section title="Linear Prediction" testId="spex-proc-lp">
               {axisKeys(params)
                 .filter((key) => key !== "x")
@@ -806,8 +1239,13 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
                     <div key={key} style={styles.group}>
                       <Check
                         label={`Use ${K}-Axis Linear Prediction`}
-                        title={`LP on ${K}: linear prediction before the window (basicFT -${key}LP)`}
+                        title={
+                          params.extrap
+                            ? "LP is not used with NUS-Style Extrapolation (basicFT -nusZF)"
+                            : `LP on ${K}: linear prediction before the window (basicFT -${key}LP)`
+                        }
                         checked={!!a.lp}
+                        disabled={!!params.extrap}
                         onChange={(on) => edit((p) => setLp(p, key, on))}
                       />
                       {a.lp && <LpFields axisKey={key} lp={a.lp} p1={a.p1} editAxis={editAxis} />}
@@ -823,11 +1261,45 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
               const nd = shape === "3D" || shape === "4D";
               return (
                 <>
+                  {nusForm && (
+                    <>
+                      <Field label="NUS" title="NUS Reconstruction: the method nmr_nus.com runs">
+                        <select
+                          aria-label="NUS Reconstruction"
+                          style={styles.input}
+                          value={nusForm.method}
+                          onChange={(e) => setNusForm((f) => (f ? withNusChoice(f, { method: e.target.value as ProcNusMethod }) : f))}
+                        >
+                          {NUS_METHODS.map((m) => {
+                            const why = methods[m.value];
+                            const off = OPTIONAL_METHODS.includes(m.value) && why !== null;
+                            return (
+                              <option
+                                key={m.value}
+                                value={m.value}
+                                disabled={off}
+                                title={off ? (why ?? `${m.label}: not installed`) : (why ?? `${m.label} (${m.program})`)}
+                              >
+                                {m.label}
+                                {off ? " (not installed)" : ""}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </Field>
+                      <Check
+                        label="Extrapolate"
+                        title="Extrapolate: NUS zero-fill extrapolation of the indirect axes (-nusZF); off writes -nonusZF and the output _nonuszf"
+                        checked={nusForm.extrapolate}
+                        onChange={(on) => setNusForm((f) => (f ? withNusChoice(f, { extrapolate: on }) : f))}
+                      />
+                    </>
+                  )}
                   <Check
                     label="Exchange Y and Z Axis"
                     title={nd ? "Write the result with Y and Z exchanged (basicFT -yz)" : "Exchange Y and Z applies to 3D and 4D data"}
                     checked={params.exchangeYz}
-                    disabled={!nd}
+                    disabled={!nd || !!params.extrap}
                     onChange={(on) => edit((p) => ({ ...p, exchangeYz: on, exchangeYa: on ? false : p.exchangeYa }))}
                   />
                   {shape === "4D" && (
@@ -863,9 +1335,14 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
                       onChange={(on) => void setPseudo3d(on)}
                     />
                   )}
-                  <span title={NUS_TOOLTIP} style={styles.disabledWrap}>
-                    <Check label="NUS-Style Extrapolation" title={NUS_TOOLTIP} checked={false} disabled onChange={() => undefined} />
-                  </span>
+                  {!nusForm && (
+                    <ExtrapFields
+                      params={params}
+                      methods={methods}
+                      onMethod={(m) => edit((p) => setExtrap(p, m))}
+                      onZf={(key, text) => edit((p) => setNusZf(p, key, text))}
+                    />
+                  )}
                   <Field label="Other" title={AUX_TOOLTIP}>
                     <input aria-label="Other Options" style={styles.input} disabled placeholder="Other Options" />
                   </Field>
@@ -880,9 +1357,14 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
         <SettingsDialog
           doc={doc}
           params={params}
+          nus={nusForm && nusDoc ? { form: nusForm, script: baseName(nusDoc.path) } : null}
+          stripArgs={stripArgs}
           parmPath={parmPath ?? defaultParmPath(doc.path)}
           busy={busy !== null}
           onFid={(input) => edit((p) => ({ ...p, input }))}
+          onNusFiles={(mask, sample) => void setNusFiles(mask, sample)}
+          onNusScript={renameNusScript}
+          onStripArgs={setStripArgs}
           onRename={renameScript}
           onRead={(path) => void readParms(path)}
           onSave={(path) => void saveParms(path)}
@@ -891,15 +1373,113 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
       )}
       {pending && doc && (
         <DiffDialog
-          path={doc.path}
-          handEdited={doc.handEdited}
-          diff={pending.diff}
+          diffs={[
+            ...(pending.diff ? [{ path: doc.path, handEdited: doc.handEdited, diff: pending.diff }] : []),
+            ...(pending.nus?.diff && nusDoc ? [{ path: nusDoc.path, handEdited: nusDoc.handEdited, diff: pending.nus.diff }] : []),
+          ]}
           busy={busy !== null}
           onConfirm={() => void confirmWrite()}
           onCancel={() => setPending(null)}
         />
       )}
+      {confirmNus && nusDoc && (
+        <div role="dialog" aria-modal="true" aria-label="Execute NUS Script" style={styles.dialog} data-testid="spex-proc-confirm-nus">
+          <strong>Execute NUS Script {baseName(nusDoc.path)}</strong>
+          <p style={styles.info}>The reconstruction runs as a job; its progress shows here and in the Job log.</p>
+          <div style={styles.buttons}>
+            <button type="button" onClick={() => void executeNus()}>
+              Continue
+            </button>
+            <button type="button" onClick={() => setConfirmNus(false)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+// ---- NUS-style extrapolation (normal panel) ----
+
+/** Special ▸ NUS-Style Extrapolation (nmrDraw's menu) and spex's `-yNUSZF/-zNUSZF` fields. */
+function ExtrapFields({
+  params,
+  methods,
+  onMethod,
+  onZf,
+}: {
+  params: ProcParams;
+  methods: MethodStates;
+  onMethod(m: ProcNusMethod | null): void;
+  onZf(key: "yZf" | "zZf", text: string): void;
+}) {
+  const applies = canExtrapolate(params);
+  const e = params.extrap;
+  const threeD = shapeOf(params) === "3D";
+  return (
+    <>
+      <Field
+        label="NUS Ext."
+        title={
+          applies
+            ? "NUS-Style Extrapolation: reconstruct the indirect axes as NUS data zero-filled once more (basicFT -nusZF); the output is renamed after the method"
+            : "NUS-Style Extrapolation applies to 2D and 3D processing"
+        }
+      >
+        <select
+          aria-label="NUS-Style Extrapolation"
+          style={styles.input}
+          value={e?.method ?? ""}
+          disabled={!applies}
+          onChange={(ev) => onMethod(ev.target.value === "" ? null : (ev.target.value as ProcNusMethod))}
+        >
+          <option value="">None</option>
+          {NUS_METHODS.map((m) => {
+            const why = methods[m.value];
+            const installed = !OPTIONAL_METHODS.includes(m.value) || why === null;
+            const written = EXTRAP_WRITTEN.includes(m.value);
+            const title = !installed
+              ? (why ?? `${m.label}: not installed`)
+              : !written
+                ? `${m.label}: spex writes IST, RIST and SMILE extrapolation only`
+                : (why ?? `basicFT -nusZF ${m.value === "rist" ? "-ist -retain" : `-${m.value}`}`);
+            return (
+              <option key={m.value} value={m.value} disabled={!installed || !written} title={title}>
+                {EXTRAP_LABELS[m.value]}
+                {!installed ? " (not installed)" : ""}
+              </option>
+            );
+          })}
+        </select>
+      </Field>
+      {e && (
+        <div style={styles.triple}>
+          <label style={styles.mini} title="-yNUSZF zf=N: how many times SMILE/IST extends Y (empty is basicFT's zf=1)">
+            <span style={styles.miniLabel}>Y NUS ZF</span>
+            <input
+              aria-label="Y NUS zero fill"
+              style={styles.input}
+              placeholder="1"
+              value={intText(e.yZf)}
+              onChange={(ev) => onZf("yZf", ev.target.value)}
+            />
+          </label>
+          {threeD && (
+            <label style={styles.mini} title="-zNUSZF zf=N: how many times SMILE/IST extends Z (empty is basicFT's zf=1)">
+              <span style={styles.miniLabel}>Z NUS ZF</span>
+              <input
+                aria-label="Z NUS zero fill"
+                style={styles.input}
+                placeholder="1"
+                value={intText(e.zZf)}
+                onChange={(ev) => onZf("zZf", ev.target.value)}
+              />
+            </label>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -1383,9 +1963,14 @@ function Preset({
 function SettingsDialog({
   doc,
   params,
+  nus,
+  stripArgs,
   parmPath,
   busy,
   onFid,
+  onNusFiles,
+  onNusScript,
+  onStripArgs,
   onRename,
   onRead,
   onSave,
@@ -1393,9 +1978,16 @@ function SettingsDialog({
 }: {
   doc: ScriptDoc;
   params: ProcParams;
+  /** NUS mode's form and NUS Script name; null in the normal panel. */
+  nus: { form: NusForm; script: string } | null;
+  stripArgs: string;
   parmPath: string;
   busy: boolean;
   onFid(input: string): void;
+  /** NUS Mask / NUS Schedule, applied on Done (naming one enters NUS mode). */
+  onNusFiles(mask: string, sample: string): void;
+  onNusScript(name: string): Promise<boolean>;
+  onStripArgs(args: string): void;
   onRename(name: string): Promise<boolean>;
   onRead(path: string): void;
   onSave(path: string): void;
@@ -1403,6 +1995,15 @@ function SettingsDialog({
 }) {
   const [name, setName] = useState(baseName(doc.path));
   const [parm, setParm] = useState(parmPath);
+  const [mask, setMask] = useState(nus?.form.mask ?? "");
+  const [sample, setSample] = useState(nus?.form.sample ?? "");
+  const [nusName, setNusName] = useState(nus?.script ?? NUS_SCRIPT);
+  const applyNus = async () => {
+    if (mask.trim() !== (nus?.form.mask ?? "") || sample.trim() !== (nus?.form.sample ?? "")) {
+      onNusFiles(mask, sample);
+    }
+    return nus && nusName.trim() !== nus.script ? onNusScript(nusName) : true;
+  };
   // The script may be renamed by Read Parameters: follow it (adjusted while rendering).
   const [shownPath, setShownPath] = useState(doc.path);
   if (shownPath !== doc.path) {
@@ -1417,11 +2018,14 @@ function SettingsDialog({
       <Field label="FID Name" title="The FID the script reads, relative to the script's directory">
         <input aria-label="FID Name" style={styles.input} value={params.input} onChange={(e) => onFid(e.target.value)} />
       </Field>
-      <Field label="NUS Mask" title={NUS_TOOLTIP}>
-        <input aria-label="NUS Mask" style={styles.input} disabled />
+      <Field label="NUS Mask" title="NUS Mask: the sampling mask beside the expanded FID (mask/test%03d.fid, mask.fid); naming one switches to NUS mode">
+        <input aria-label="NUS Mask" style={styles.input} placeholder="None" value={mask} onChange={(e) => setMask(e.target.value)} />
       </Field>
-      <Field label="NUS Sched." title={NUS_TOOLTIP}>
-        <input aria-label="NUS Schedule" style={styles.input} disabled />
+      <Field label="NUS Sched." title="NUS Schedule: the sampled increments (nuslist); naming one switches to NUS mode">
+        <input aria-label="NUS Schedule" style={styles.input} placeholder="None" value={sample} onChange={(e) => setSample(e.target.value)} />
+      </Field>
+      <Field label="Strips" title="Strip Options: the Strips button's arguments (Strips: Phase 2, P2-03)">
+        <input aria-label="Strip Options" style={styles.input} value={stripArgs} onChange={(e) => onStripArgs(e.target.value)} />
       </Field>
       <Field label="FT Script" title="The script Update Script writes, in the same directory (nmrDraw's default is nmr_ft.com; spex's is nmrproc.com)">
         <input
@@ -1437,8 +2041,8 @@ function SettingsDialog({
         />
       </Field>
       {problem && <p style={styles.error}>{problem}</p>}
-      <Field label="NUS Script" title={NUS_TOOLTIP}>
-        <input aria-label="NUS Script" style={styles.input} disabled value="nmr_nus.com" readOnly />
+      <Field label="NUS Script" title={nus ? "NUS Script: the reconstruction script Update writes, in the same directory" : "NUS Script: written in NUS mode (name a mask or schedule first)"}>
+        <input aria-label="NUS Script" style={styles.input} disabled={!nus} value={nusName} onChange={(e) => setNusName(e.target.value)} />
       </Field>
       <Field label="Parameters" title="nmrDraw's parameter file (procParm.txt), relative to the workspace">
         <input aria-label="Parameter file" style={styles.input} value={parm} onChange={(e) => setParm(e.target.value)} />
@@ -1454,7 +2058,14 @@ function SettingsDialog({
         >
           Save Parameters…
         </button>
-        <button type="button" onClick={() => void applyName().then((ok) => ok && onDone())}>
+        <button
+          type="button"
+          onClick={() =>
+            void applyName()
+              .then((ok) => ok && applyNus())
+              .then((ok) => ok && onDone())
+          }
+        >
           Done
         </button>
       </div>
@@ -1508,35 +2119,36 @@ function Check({
 }
 
 function DiffDialog({
-  path,
-  handEdited,
-  diff,
+  diffs,
   busy,
   onConfirm,
   onCancel,
 }: {
-  path: string;
-  handEdited: boolean;
-  diff: DiffLine[];
+  /** One per script Update would replace (the FT script, and in NUS mode nmr_nus.com). */
+  diffs: { path: string; handEdited: boolean; diff: DiffLine[] }[];
   busy: boolean;
   onConfirm(): void;
   onCancel(): void;
 }) {
   return (
     <div role="dialog" aria-modal="true" aria-label="Replace processing script" style={styles.dialog} data-testid="spex-proc-diff">
-      <strong>Replace {path}?</strong>
-      <p style={styles.info}>
-        {handEdited ? "The script was edited by hand." : "The script changed on disk since the panel read it."} Update Script
-        replaces it with the form's script:
-      </p>
-      <pre style={styles.diff}>
-        {diff.map((d, i) => (
-          <div key={i} style={d.op === "add" ? styles.add : d.op === "del" ? styles.del : undefined} data-op={d.op}>
-            {d.op === "add" ? "+ " : d.op === "del" ? "- " : "  "}
-            {d.text}
-          </div>
-        ))}
-      </pre>
+      {diffs.map(({ path, handEdited, diff }) => (
+        <div key={path} style={styles.group}>
+          <strong>Replace {path}?</strong>
+          <p style={styles.info}>
+            {handEdited ? "The script was edited by hand." : "The script changed on disk since the panel read it."} Update
+            replaces it with the form's script:
+          </p>
+          <pre style={styles.diff}>
+            {diff.map((d, i) => (
+              <div key={i} style={d.op === "add" ? styles.add : d.op === "del" ? styles.del : undefined} data-op={d.op}>
+                {d.op === "add" ? "+ " : d.op === "del" ? "- " : "  "}
+                {d.text}
+              </div>
+            ))}
+          </pre>
+        </div>
+      ))}
       <div style={styles.buttons}>
         <button type="button" onClick={onConfirm} disabled={busy}>
           Replace script
@@ -1565,6 +2177,9 @@ const styles = {
   small: { flex: 1, minWidth: 0, padding: "1px 2px" },
   // Show XY / XZ / YZ / Strips: a row of four (4D wraps onto a second row).
   wrap: { display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: space.sm },
+  // Edit FT / Edit NUS / Execute FT / Execute NUS.
+  grid2: { display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: space.sm },
+  cell: { display: "flex", minWidth: 0 },
   pressed: { background: color.hover },
   preset: { flex: "0 0 2.4em", minWidth: 0, fontSize: font.size.md },
   script: {

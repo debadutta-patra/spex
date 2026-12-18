@@ -139,8 +139,13 @@ pub struct Extrapolation {
     /// The processing settings as `basicFT` flags for the reconstruction
     /// call (nmrDraw: the panel's changed fields, `-xEXTX1 3% -xEXTXN 47%
     /// …`, from [`crate::proc_parm::basicft_args`]), without `-xP0` (written
-    /// apart) and without the extrapolation flags.
+    /// apart) and without the extrapolation flags. IST and RIST only: the
+    /// SMILE form writes the axes itself.
     pub args: Vec<String>,
+    /// SMILE: `NDAPOD` of each indirect axis (Y, then Z in 3D), from the
+    /// FID header. `basicFT` writes `-xT`/`-yT` as these sizes after the NUS
+    /// zero fill ([`Extrapolation::smile_t`], `getZFSize.com`).
+    pub td: Vec<u32>,
 }
 
 impl Extrapolation {
@@ -150,7 +155,18 @@ impl Extrapolation {
             y_zf: None,
             z_zf: None,
             args: Vec::new(),
+            td: Vec::new(),
         }
+    }
+
+    /// SMILE's `-xT` (and `-yT`): `getZFSize.com FID CUR_YDIM zf=N`, each
+    /// indirect `NDAPOD` doubled `-yNUSZF`/`-zNUSZF` times (default once).
+    pub fn smile_t(&self) -> Vec<u32> {
+        self.td
+            .iter()
+            .zip([self.y_zf, self.z_zf])
+            .map(|(&td, zf)| td.saturating_mul(1u32 << zf.unwrap_or(1).min(16)))
+            .collect()
     }
 
     /// The extrapolation flags as `basicFT` takes them: `-nusZF`, the

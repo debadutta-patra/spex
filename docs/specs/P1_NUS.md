@@ -143,6 +143,13 @@ The scripts write fixed-name temporary files in their working folder (`ist_*.ft1
 - Conversion: the conversion workspace's NUS path writes the mask too (`P1-27`), and offers to open the panel in NUS mode.
 - **Gate:** e2e: the demo HNCA cut opens in NUS mode; Update writes `nmr_nus.com` equal to §0.1's for IST and SMILE; Show Mask shows the mask. With `SPEX_NMRPIPE=1`: Execute NUS (IST, few iterations) finishes, and Show NUS and Show NUS XY open the results.
 
+- **Done (2026-12-18):**
+  - **SMILE extrapolation** (`spex-runner`): `proc_script` writes and reads basicFT2/3's `-nusZF -smile` form (the `nusPipe -fn SMILE` pass with `-xT`/`-yT` = `getZFSize.com`, i.e. the indirect `NDAPOD` × 2^`NUSZF`). It matches nmrDraw's `extrap3` and the `basicFT -list` listings, and with `SPEX_NMRPIPE=1` its output is byte-identical to basicFT's own (`nus_recon::smile_extrapolation_script_runs`, HSQC and HNCA cuts). `FidInfo.td` / `ProcExtrapolation.td` / `NusScriptPlan.extrapTd` carry the sizes. In 3D spex keeps `tmp/`, `ft1/` and the intermediate (no `rm`). hmsIST, NESTA and MaxEnt extrapolation stay shown but not written.
+  - **Panel** (`spex-ui`, `nus-form.ts`, `ProcPanel.tsx`): NUS mode as above. Update writes both scripts (with one diff dialog for both when either was edited by hand); Execute NUS asks first, shows `istProgress` as "IST iteration N, threshold T%", and then writes `nusproj/proj{XY,XZ,YZ}.dat` natively; Settings' NUS Mask / NUS Schedule enter or leave NUS mode; the normal panel's NUS-Style Extrapolation menu with Y/Z NUS zero fill turns LP and Exchange Y/Z off and renames a default output (`ist.ft2`, `smile/test%03d.ft3`, …).
+  - **Conversion:** "Open in NUS mode" after a conversion that wrote a mask opens the result with the processing panel shown.
+  - **Gate:** `e2e/nmrdraw-nus.spec.ts` (a 128-plane HNCA cut built from the repo fixture; the `SPEX_NMRPIPE=1` run uses `~/spex-try/nus-ref/ist-ref/hnca_cut` with `-istIter 5` added to `nmr_nus.com`).
+  - **Left over:** Settings has no file choosers; Strip Options is kept for the Strips button (Phase 2); `writeProcParm` does not yet pass `NUS_FLAG`/`NUS_RECON_VAL`/`nusScriptName`; Edit NUS points the Script tab (the store's `comPath`) at `nmr_nus.com`.
+
 ### `P1-30`: resampling mode (`spex-ui`, service)
 
 - §0.2: a "NUS Resampling" mode for uniform data. Resample (native, `P1-27`) with an editable schedule, the NUS Resampling section's four fields, and reconstruction as in NUS mode. Output `ist_us.ft2`.

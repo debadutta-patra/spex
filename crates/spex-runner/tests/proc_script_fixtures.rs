@@ -30,6 +30,7 @@ fn info(hdr: &str) -> FidInfo {
     FidInfo {
         ndim: h.dim_count(),
         x_label: h.label(PhysicalAxis::X).unwrap(),
+        td: Vec::new(),
     }
 }
 
@@ -96,7 +97,8 @@ fn headers_describe_the_data() {
         info("hsqc_test.fid.hdr"),
         FidInfo {
             ndim: 2,
-            x_label: "HN".into()
+            x_label: "HN".into(),
+            td: Vec::new(),
         }
     );
     assert_eq!(info("hsqc_h1.fid.hdr").x_label, "H1");
@@ -619,6 +621,7 @@ fn xy_plane_limits() {
     let four = FidInfo {
         ndim: 4,
         x_label: "HN".into(),
+        td: Vec::new(),
     };
     assert!(ProcParams::xy_plane_defaults(&four, "fid/test%03d.fid").is_err());
     let mut p = ProcParams::xy_plane_defaults(&four, "fid/test%03d%03d.fid").unwrap();

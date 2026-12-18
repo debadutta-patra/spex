@@ -634,6 +634,8 @@ export type NusScriptPlan_Deserialize = {
 	text: string,
 	/**  `ProcExtrapolation.args` for `params` on this FID. */
 	extrapArgs: string[],
+	/**  `ProcExtrapolation.td` for this FID: `NDAPOD` of Y (and Z). */
+	extrapTd: number[],
 	/**
 	 *  Whether this server can run the method (its program and spex's
 	 *  `spex-nus` stand-ins are installed).
@@ -651,6 +653,8 @@ export type NusScriptPlan_Serialize = {
 	text: string,
 	/**  `ProcExtrapolation.args` for `params` on this FID. */
 	extrapArgs: string[],
+	/**  `ProcExtrapolation.td` for this FID: `NDAPOD` of Y (and Z). */
+	extrapTd: number[],
 	/**
 	 *  Whether this server can run the method (its program and spex's
 	 *  `spex-nus` stand-ins are installed).
@@ -1147,9 +1151,15 @@ export type ProcExtrapolation_Deserialize = {
 	/**
 	 *  The processing settings as `basicFT` flags for the `ist2D/3D.com`
 	 *  call (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of
-	 *  `/processing/nus/script` for these parameters.
+	 *  `/processing/nus/script` for these parameters. IST and RIST only.
 	 */
 	args: string[],
+	/**
+	 *  SMILE: `NDAPOD` of the indirect axes (Y, then Z) from the FID header
+	 *  (`extrapTd` of `/processing/nus/script`); `-xT`/`-yT` are these after
+	 *  the NUS zero fill.
+	 */
+	td?: number[],
 };
 
 /**  `basicFT2/3.com -nusZF -ist [-retain] [-yNUSZF zf=N] [-zNUSZF zf=N]`. */
@@ -1162,9 +1172,15 @@ export type ProcExtrapolation_Serialize = {
 	/**
 	 *  The processing settings as `basicFT` flags for the `ist2D/3D.com`
 	 *  call (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of
-	 *  `/processing/nus/script` for these parameters.
+	 *  `/processing/nus/script` for these parameters. IST and RIST only.
 	 */
 	args: string[],
+	/**
+	 *  SMILE: `NDAPOD` of the indirect axes (Y, then Z) from the FID header
+	 *  (`extrapTd` of `/processing/nus/script`); `-xT`/`-yT` are these after
+	 *  the NUS zero fill.
+	 */
+	td?: number[],
 };
 
 /**  `FT` flags. */
