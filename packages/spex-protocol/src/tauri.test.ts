@@ -76,6 +76,7 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
     spexInspectConversion: () => ({ dims: [{ n: 2, t: 1, mode: "DQD", swHz: 1, obsMhz: 2, carPpm: 3, label: "H" }] }),
     spexEmitFidCom: () => ({ text: "fid" }),
     spexExpandNus: () => ({ file: "ser_full" }),
+    spexWriteNusMask: () => ({ file: "./mask.fid" }),
     spexProcessingDefaults: () => ({ params: { input: "test.fid" }, script: "nmrproc.com", notes: [] }),
     spexEmitProcScript: () => ({ text: "proc" }),
     spexParseProcScript: () => ({ params: null }),
@@ -198,6 +199,7 @@ describe("TauriDataProvider", () => {
     expect(spec.dims[0]!.carPpm).toBe(3);
     await expect(p.emitFidCom(spec)).resolves.toBe("fid");
     await expect(p.expandNus("nus", spec)).resolves.toBe("ser_full");
+    await expect(p.writeNusMask("nus", spec)).resolves.toBe("./mask.fid");
     await expect(p.listJobs()).resolves.toEqual([JOB]);
     await expect(p.pickPath({ directory: true })).resolves.toBe("/picked");
     expect(calls.map(([name]) => name)).toEqual([
@@ -210,12 +212,14 @@ describe("TauriDataProvider", () => {
       "spexInspectConversion",
       "spexEmitFidCom",
       "spexExpandNus",
+      "spexWriteNusMask",
       "spexListJobs",
       "spexPickPath",
     ]);
     expect(calls[4]![1]).toEqual(["x.com", "text"]);
     expect(calls[8]![1]).toEqual(["nus", spec]);
-    expect(calls[10]![1]).toEqual([true]);
+    expect(calls[9]![1]).toEqual(["nus", spec]);
+    expect(calls[11]![1]).toEqual([true]);
   });
 
   it("maps processing defaults, emit and parse onto commands", async () => {

@@ -47,6 +47,8 @@ export const commands = {
 	spexEmitFidCom: (spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<FidComText>("spex_emit_fid_com", { spec }, options),
 	/** Expands a Bruker NUS `ser` into `ser_full` before its `fid.com` runs. */
 	spexExpandNus: (dir: string, spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ExpandedNus>("spex_expand_nus", { dir, spec }, options),
+	/** Writes the sampling mask of converted NUS data after its `fid.com` ran. */
+	spexWriteNusMask: (dir: string, spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NusMask>("spex_write_nus_mask", { dir, spec }, options),
 	/** basicFT's processing defaults for a FID (file or `%03d` template). */
 	spexProcessingDefaults: (req: ProcessingDefaultsRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcessingDefaults_Serialize>("spex_processing_defaults", { req }, options),
 	/** Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values. */
@@ -542,6 +544,15 @@ export type JobUpdate = {
 
 /**  Which stream a log line came from. */
 export type LogStream = "stdout" | "stderr";
+
+/**  Result of writing a NUS sampling mask. */
+export type NusMask = {
+	/**
+	 *  The mask written, relative to the directory, as `conv.tcl` names it
+	 *  (`./mask/test%03d.fid` beside `./fid/test%03d.fid`, else `./mask.fid`).
+	 */
+	file: string,
+};
 
 /**  A non-uniform sampling schedule: one row per sampled increment. */
 export type NusSchedule = {

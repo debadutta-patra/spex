@@ -1,6 +1,6 @@
 # P1-NUS: NUS processing and NUS-style extrapolation, as nmrDraw does them
 
-Status: **planned** (2026-12-18). Tickets `P1-27` to `P1-30`. Follows [`P1_PROC_PARITY.md`](P1_PROC_PARITY.md), where NUS was deferred (§5.5) until basic processing worked.
+Status: **planned** (2026-12-18); `P1-27` **done** (2026-12-18). Tickets `P1-27` to `P1-30`. Follows [`P1_PROC_PARITY.md`](P1_PROC_PARITY.md), where NUS was deferred (§5.5) until basic processing worked.
 
 Two things are in scope:
 
@@ -70,8 +70,8 @@ From `P1-23` (§6b of `NMRDRAW_BEHAVIOR.md`): the normal panel's Special ▸ NUS
 | --- | --- | --- |
 | `ist3D.com` (every iteration: `-mult` by the mask, `-add` to the running sum) | `addPipe.tcl` | A spex stand-in that runs `addNMR -in1 -in2 -out -add` or `-mul` (already allowed, 64-bit). Check that both give the same bytes on a small pair once. |
 | `ist2D.com`, `ist3D.com` (`-progress`), `maxent3D.com` | `nmrProgress.tcl` (a progress window) | Off: spex passes `-noprogress`, and calling it trips the job. spex shows progress from the job log. |
-| `ist2D/3D.com` text, `nusCompress.tcl`, `fid.com` of NUS data | `nusExpand.tcl` | Native (`spex-conv::nus`, extended in `P1-27`), behind a stand-in script with the same arguments where an NMRPipe script calls it. |
-| `resampleNMR.com` | `nusCompress.tcl` | Native (`P1-27`), behind a stand-in with the same arguments. |
+| `ist2D/3D.com` text, `nusCompress.tcl`, `fid.com` of NUS data | `nusExpand.tcl` | Native (`spex-conv::nus`, `P1-27`): `spex-nus` run as `nusExpand.tcl` (`-mode bruker`, `-mask -mode pipe`). |
+| `resampleNMR.com` | `nusCompress.tcl` | Native (`P1-27`): `spex-nus` run as `nusCompress.tcl` (`-mode pipe -nocompress`). `resampleNMR.com`'s other helper, `fakeNUS.com`, needs no stand-in with `-nus 1.0`. |
 | `nmr_nus.com` and `nmr_ft.com` | `proj3D.tcl` | Not run: spex writes the projections natively (`P1-24`), into `nusproj/` for the NUS script. |
 | `maxent3D.com` | `prettyPrintCmnd.tcl`, `getStat.tcl`, `getThreadCount.tcl`, `showMaxentProgress.tcl` | Only matters if RNMRTK is ever installed: `prettyPrintCmnd.tcl` has its `P1-20` stand-in; the others are left as tripwires until then. |
 
@@ -86,6 +86,10 @@ The other helpers these scripts call (`nusZF.com`, `rescale.com`, `specStat.com`
 - **Schedules:** read `nuslist` in Bruker form (one row per sample, 0-based increments per indirect axis) and the forms NMRPipe reads (`getNUSInfo.tcl`). Varian NUS (`sampling.sch`) if `spex-conv` reads Varian; otherwise list it as a follow-up.
 - **Stand-ins:** small executables (a `spex-nus` binary in `spex-runner` or `spex-conv`) with `nusExpand.tcl` and `nusCompress.tcl`'s argument lists, for the NMRPipe scripts that call them (`P1-28` wires them in).
 - **Gate:** §4 gates of `AGENTS.md`, the parity tests above, and the WASM check if `spex-core` changes.
+- **Done (2026-12-18):** `spex_conv::nus` (`schedule`, `pipe`, `expand`, `cli`), the `spex-nus` binary (`crates/spex-conv/src/bin/spex-nus.rs`), `spex_service::conversion::write_nus_mask` (`POST /conversion/nus-mask`, `spex_write_nus_mask`, `writeNusMask`; the conversion run writes the mask after `fid.com` succeeds) and `spex_service::nus::resample` (no transport yet; `P1-30`). `spex-core` is unchanged.
+  - Parity (`crates/spex-conv/tests/nus_reference.rs`, cuts made by `tests/data/nus/make_cuts.py`): the HNCA mask (file and `xyz2pipe` stdin input) and the HSQC `nus.fid`, `mask.fid` and `nuslist_us` are byte-identical to the references; with `SPEX_NUS_REF` the full-size files too. With `SPEX_NUS_DEMO` and `SPEX_NMRPIPE=1`, `spex-nus nusExpand.tcl -mode bruker` on the demo `ser`, then the demo's `bruk2pipe | pipe2xyz`, gives `fid/` byte-identical to `nusExpand.tcl`'s; a subsampled resample equals `addNMR -mult` bit for bit.
+  - Learned from the scripts and the references: the mask header is the FID's with `FDDIMCOUNT`, the Y/Z/A sizes, `NDAPOD`, quadrature flags, `NDCENTER` and `NDORIG` rewritten (`updateOrig`: `obs*car - sw*(T - (1 + T/2))/T` in double from the header's floats, which moves `NDORIG` by one float step), plus `FDPIPEFLAG`/`FDCUBEFLAG`/`FDFILECOUNT` per output file; `FDMIN`/`FDMAX` are kept. In `-mask` mode `nusExpand.tcl` reads only the header, so the `xyz2pipe` stream header (which differs from a plane's only in `FDPIPEFLAG` and `FDFILECOUNT`) gives the same mask. `nusCompress.tcl -nocompress` is the mask plus `addNMR -mult`: an `f32` product (negative values times 0 give `-0.0`), with `-in1`'s header and `FDSCALEFLAG` set to 0. `fakeNUS.com -nus 1.0` (`nuslist_us`, `" %4d"` per increment from `NDAPOD`) calls no `nmrWish` script.
+  - `spex-nus` refuses, with exit status 1, what it does not implement: `nusExpand.tcl -mode varian`, data expansion in `-mode pipe`, `-prof`/`-rpd`, and `nusCompress.tcl` without `-nocompress`.
 
 ### `P1-28`: reconstruction scripts in the runner and the script model (`spex-runner`, service, protocol)
 
@@ -118,5 +122,5 @@ The other helpers these scripts call (`nusZF.com`, `rescale.com`, `specStat.com`
 ## 5. Open questions and hand checks
 
 1. **Reference runs under `nmrWish`:** to prove the stand-ins (`addPipe.tcl` → `addNMR`, the native `nusCompress`), NMRPipe's own `ist3D.com`/`resampleNMR.com` must run once as NMRPipe ships them, which runs `nmrWish`. That is a hand run, like the nmrDraw probes, never from spex. **Approved 2026-12-18:** `P1-28` may run NMRPipe's own `ist3D.com` once by hand under `nmrWish` to make the reference output (and keep it beside the other references in `~/spex-try/nus-ref/`).
-2. **Varian NUS** (`sampling.sch`): in scope only if `spex-conv` already reads Varian; otherwise a follow-up.
+2. **Varian NUS** (`sampling.sch`): `spex-conv` reads Varian, and `P1-27` reads `sampling.sch` (and every schedule `findNUSInput` lists) as `nusExpand.tcl` does. Expanding Varian NUS data (`nusExpand.tcl -mode varian`, `vj2pipe.tcl`'s path) is a follow-up: no reference data here.
 3. **4D NUS** (`ist4D.com`, `hmsIST4D.com`, `nesta4D.com`): not covered by these tickets.

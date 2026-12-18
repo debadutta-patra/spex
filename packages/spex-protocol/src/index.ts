@@ -145,6 +145,12 @@ export interface SpectrumDataProvider {
    */
   expandNus(dir: string, spec: ConversionSpec): Promise<string>;
   /**
+   * Writes the sampling mask of converted NUS data beside it (`conv.tcl`'s
+   * `nusExpand.tcl -mask` step): run it after the spec's `fid.com` succeeded.
+   * Resolves to the mask written (`./mask/test%03d.fid` or `./mask.fid`).
+   */
+  writeNusMask(dir: string, spec: ConversionSpec): Promise<string>;
+  /**
    * basicFT's processing defaults for a FID (file or `%03d` template).
    * `script` is where `nmrproc.com` will be written; by default next to the
    * FID, or above a `fid/` template directory. `pseudo3d` reads a 3D FID

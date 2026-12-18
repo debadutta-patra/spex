@@ -6,6 +6,7 @@ use serde::Deserialize;
 use spex_service::WriteComRequest;
 use spex_service::conversion::{
     self, ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, InspectConversionRequest,
+    NusMask,
 };
 use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
 use utoipa::IntoParams;
@@ -174,6 +175,30 @@ pub async fn expand_nus(
     let dir = state.sandbox.resolve(&req.dir)?;
     Ok(Json(
         blocking(move || conversion::expand_nus(&dir, &req.spec)).await?,
+    ))
+}
+
+/// Write the sampling mask of converted NUS data after its `fid.com` ran.
+#[utoipa::path(
+    post,
+    path = "/conversion/nus-mask",
+    tag = "conversion",
+    request_body = ExpandNusRequest,
+    responses(
+        (status = 200, description = "The mask written", body = NusMask),
+        (status = 400, description = "The spec has no NUS schedule", body = ErrorResponse),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "Converted FID not found", body = ErrorResponse),
+        (status = 422, description = "The schedule does not fit the FID", body = ErrorResponse),
+    )
+)]
+pub async fn write_nus_mask(
+    State(state): State<AppState>,
+    Json(req): Json<ExpandNusRequest>,
+) -> Result<Json<NusMask>, ApiError> {
+    let dir = state.sandbox.resolve(&req.dir)?;
+    Ok(Json(
+        blocking(move || conversion::write_nus_mask(&dir, &req.spec)).await?,
     ))
 }
 

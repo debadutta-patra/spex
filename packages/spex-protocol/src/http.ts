@@ -51,6 +51,7 @@ const P = {
   inspect: "/api/v1/conversion/inspect",
   emit: "/api/v1/conversion/emit",
   expandNus: "/api/v1/conversion/expand-nus",
+  nusMask: "/api/v1/conversion/nus-mask",
   procDefaults: "/api/v1/processing/defaults",
   procEmit: "/api/v1/processing/emit",
   procParse: "/api/v1/processing/parse",
@@ -378,6 +379,10 @@ export class HttpDataProvider implements SpectrumDataProvider {
 
   async expandNus(dir: string, spec: ConversionSpec): Promise<string> {
     return (await this.json<{ file: string }>(P.expandNus, { json: { dir, spec } })).file;
+  }
+
+  async writeNusMask(dir: string, spec: ConversionSpec): Promise<string> {
+    return (await this.json<{ file: string }>(P.nusMask, { json: { dir, spec } })).file;
   }
 
   async processingDefaults(fid: string, script?: string, pseudo3d?: boolean): Promise<ProcessingDefaults> {

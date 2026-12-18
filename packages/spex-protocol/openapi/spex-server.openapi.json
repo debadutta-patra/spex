@@ -173,6 +173,77 @@
         }
       }
     },
+    "/api/v1/conversion/nus-mask": {
+      "post": {
+        "tags": [
+          "conversion"
+        ],
+        "summary": "Write the sampling mask of converted NUS data after its `fid.com` ran.",
+        "operationId": "write_nus_mask",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExpandNusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The mask written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NusMask"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The spec has no NUS schedule",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Converted FID not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The schedule does not fit the FID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/files/com": {
       "get": {
         "tags": [
@@ -2155,7 +2226,7 @@
       },
       "ExpandNusRequest": {
         "type": "object",
-        "description": "Body of `POST /conversion/expand-nus`.",
+        "description": "Body of `POST /conversion/expand-nus` and `POST /conversion/nus-mask`.",
         "required": [
           "dir",
           "spec"
@@ -2678,6 +2749,19 @@
           "stdout",
           "stderr"
         ]
+      },
+      "NusMask": {
+        "type": "object",
+        "description": "Result of writing a NUS sampling mask.",
+        "required": [
+          "file"
+        ],
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "The mask written, relative to the directory, as `conv.tcl` names it\n(`./mask/test%03d.fid` beside `./fid/test%03d.fid`, else `./mask.fid`)."
+          }
+        }
       },
       "NusSchedule": {
         "type": "object",

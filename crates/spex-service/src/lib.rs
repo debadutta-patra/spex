@@ -15,6 +15,7 @@ pub mod events;
 pub mod extract;
 pub mod files;
 pub mod jobs;
+pub mod nus;
 pub mod processing;
 pub mod projections;
 pub mod spectra;
@@ -28,7 +29,7 @@ use tokio::sync::broadcast;
 
 pub use config::NmrPipeConfig;
 pub use conversion::{
-    ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, InspectConversionRequest,
+    ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, InspectConversionRequest, NusMask,
 };
 pub use events::{FileUpdated, JobEvent, JobUpdate, LogStream, ServiceEvent};
 pub use extract::{ExtractRequest, ExtractWritten, Proc1dRequest, Proc1dScript};
@@ -37,6 +38,7 @@ pub use files::{
     WriteComRequest,
 };
 pub use jobs::{JobInfo, JobRequest, JobService, JobState, PreparedJob, ResolvedJob};
+pub use nus::{ResampleNusRequest, ResampledNus};
 pub use processing::{
     ParsedProcScript, ProcParams, ProcParmLoaded, ProcParmReadRequest, ProcParmWriteRequest,
     ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
