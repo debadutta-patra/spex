@@ -10,7 +10,7 @@ export type PhaseAxis = 0 | 1;
 export interface PhaseSettings {
   /** Zero-order phase (degrees) at the pivot. */
   p0: number;
-  /** First-order phase (degrees) across the vector. */
+  /** First-order phase (degrees) across the whole transformed vector, as a script's `PS -p1` (a slice that `EXT` cut shows part of it). */
   p1: number;
   /** Pivot position in ppm on `axis`; null means point 0 (p0 is then `PS -p0`). */
   pivotPpm: number | null;

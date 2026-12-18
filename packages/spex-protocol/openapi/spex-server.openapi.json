@@ -1795,6 +1795,18 @@
           "phase": {
             "$ref": "#/components/schemas/HeaderPhase",
             "description": "The phase `PS` recorded in the header (`NDP0`/`NDP1`), in degrees;\nabsent when it is not finite. An `-xP0 Auto` script's output holds\nthe P0 `basicAutoPhase.com` found here."
+          },
+          "ftSize": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`NDFTSIZE`: points the axis had when `FT` and `PS` ran, when the\nheader records it. With [`Self::ext_x1`] it maps a slice's phase to\nthe script's: `PS -p1` spreads over these points, not over `size`.",
+            "minimum": 0
+          },
+          "extX1": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`NDX1`: the first point `EXT` kept, 1-based, when the header records it.",
+            "minimum": 0
           }
         }
       },

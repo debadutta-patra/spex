@@ -3,7 +3,17 @@ import { existsSync, readFileSync } from "node:fs";
 import { type Dsp, loadDsp } from "@spex/dsp-wasm";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { baselineRange, psFromPivot, psText, SliceOverlay, sliceParts } from "./slice-overlay";
+import {
+  baselineRange,
+  fullPsToSlice,
+  psFrameOf,
+  psFromPivot,
+  psText,
+  SliceOverlay,
+  sliceP1,
+  sliceParts,
+  slicePsToFull,
+} from "./slice-overlay";
 
 const wasm = new URL("../../../../spex-dsp-wasm/pkg/spex_dsp_bg.wasm", import.meta.url);
 let dsp: Dsp;
@@ -168,5 +178,71 @@ describe("SliceOverlay joint phasing (P1-22)", () => {
     expect(o.activeSlice).toBeUndefined();
     expect(o.pivotPoint(phase)).toBeCloseTo(12, 6);
     expect(o.pivotScale(0)?.size).toBe(n);
+  });
+});
+
+describe("phase of an extracted slice (EXT before the slice)", () => {
+  // fixtures/golden/phase-ext: HSQC row 81, X points 32-482 of a 1024-point FT, from NMRPipe.
+  const dir = new URL("../../../../../fixtures/golden/phase-ext/", import.meta.url);
+  const f32 = (name: string) => {
+    const b = readFileSync(new URL(name, dir));
+    return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+  };
+  const xAxis = { size: 451, swHz: 3303.22265625, origHz: 3072.174072265625, obsMhz: 600.2369995117188, ftSize: 1024, extX1: 32 };
+  const relErr = (a: Float32Array, b: Float32Array) => {
+    let d = 0;
+    let s = 0;
+    for (let i = 0; i < a.length; i++) {
+      d += (a[i]! - b[i]!) ** 2;
+      s += b[i]! ** 2;
+    }
+    return Math.sqrt(d / s);
+  };
+
+  it("maps between the slice's PS and the script's, and back", () => {
+    const frame = psFrameOf(xAxis)!;
+    expect(frame).toEqual({ ftSize: 1024, offset: 31 });
+    expect(psFrameOf({})).toBeNull();
+    const full = slicePsToFull({ p0: 10, p1: -20 }, 451, frame);
+    expect(full.p1).toBeCloseTo((-20 * 1024) / 451, 9);
+    expect(full.p0).toBeCloseTo(10 - (full.p1 * 31) / 1024, 9);
+    const back = fullPsToSlice(full, 451, frame);
+    expect(back.p0).toBeCloseTo(10, 9);
+    expect(back.p1).toBeCloseTo(-20, 9);
+    expect(sliceP1(-30, 451, frame)).toBeCloseTo((-30 * 451) / 1024, 9);
+    // No frame, or one smaller than the slice: the slice is the whole vector.
+    expect(slicePsToFull({ p0: 1, p1: 2 }, 451, null)).toEqual({ p0: 1, p1: 2 });
+    expect(slicePsToFull({ p0: 1, p1: 2 }, 451, { ftSize: 100, offset: 0 })).toEqual({ p0: 1, p1: 2 });
+  });
+
+  it("undoes NMRPipe's X P1 error the way the script's PS would", () => {
+    const wrong = f32("row81_xp1_30.f32");
+    const ref = f32("row81_ref.f32");
+    expect(wrong.length).toBe(451);
+    // The data was phased with X P1 30 too many; the script's correction is PS -p0 0 -p1 -30.
+    const fake = {
+      camera: { view: { x0: 0, x1: 450, y0: 0, y1: 10 }, calibration: null, subscribe: () => () => {} },
+      hud: { setPivot: () => {} },
+      traces: { setTrace: () => {}, removeTrace: () => {}, setTraceData: () => {}, updateTrace: () => {} },
+    };
+    const o = new SliceOverlay(fake as unknown as ConstructorParameters<typeof SliceOverlay>[0]);
+    o.setDsp(dsp);
+    o.setSlice(0, 81, { width: 451, height: 1, noiseMad: null, flags: 0, data: wrong }, xAxis);
+    for (const pivotPpm of [null, 8.2]) {
+      const base = { p0: 0, p1: 0, pivotPpm, zfht: false, axis: 0 as const };
+      const phase = o.phaseFromPs(0, -30, base);
+      // The row keeps P1 in the script's units; P0 is the phase at the pivot.
+      expect(phase.p1).toBe(-30);
+      const ps = o.ps(phase)!;
+      expect(ps.p0).toBeCloseTo(0, 3);
+      expect(ps.p1).toBeCloseTo(-30, 3);
+      // What the row draws matches NMRPipe's correctly phased row.
+      const slice = o.activeSlice!;
+      const pivot = pivotPpm === null ? undefined : o.pivotPoint(phase);
+      const drawn = dsp.phase1d(slice.re, undefined, phase.p0, sliceP1(phase.p1, 451, slice.psFrame), pivot, false);
+      expect(relErr(drawn, ref)).toBeLessThan(0.01);
+    }
+    // Before this fix the row's -30 went across the 451 points as is: far off.
+    expect(relErr(dsp.phase1d(wrong, undefined, 0, -30, undefined, false), ref)).toBeGreaterThan(0.1);
   });
 });

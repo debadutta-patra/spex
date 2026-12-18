@@ -505,6 +505,18 @@ export interface components {
              *     the P0 `basicAutoPhase.com` found here.
              */
             phase?: components["schemas"]["HeaderPhase"];
+            /**
+             * Format: int32
+             * @description `NDFTSIZE`: points the axis had when `FT` and `PS` ran, when the
+             *     header records it. With [`Self::ext_x1`] it maps a slice's phase to
+             *     the script's: `PS -p1` spreads over these points, not over `size`.
+             */
+            ftSize?: number;
+            /**
+             * Format: int32
+             * @description `NDX1`: the first point `EXT` kept, 1-based, when the header records it.
+             */
+            extX1?: number;
         };
         /** @description `bruk2pipe` options. */
         BrukerOptions: {

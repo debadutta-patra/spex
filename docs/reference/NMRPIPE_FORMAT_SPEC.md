@@ -67,6 +67,8 @@ NMRPipe stores per-axis parameters by **dimension code**, not by physical axis. 
 | `NDQUADFLAG` | `0`=Complex, `1`=Real | `56` | `55` | `51` | `54` |
 | `NDP0` | Zero-order phase (deg) | `109` | `245` | `60` | `62` |
 | `NDP1` | First-order phase (deg) | `110` | `246` | `61` | `63` |
+| `NDFTSIZE` | Points when the axis was Fourier transformed (`PS` spreads `-p1` over these) | `96` | `98` | `200` | `201` |
+| `NDX1` | First point kept by `EXT` (1-based; 0 = never extracted) | `257` | `259` | `261` | `263` |
 | `NDLABEL` | 8-byte ASCII label (2 floats) | `16`–`17` | `18`–`19` | `20`–`21` | `22`–`23` |
 
 *(Note: sizes are **not** stored per dimension code. The size of physical X is `FDSIZE` (`99`), of Y `FDSPECNUM` (`219`), of Z `FDF3SIZE` (`15`) and of A `FDF4SIZE` (`32`), whichever dimensions are stored there. `FDSIZE` counts points (complex points when X is complex). `FDF3SIZE` and `FDF4SIZE` count stored planes/cubes, so a complex Z or A has half that many complex points. `FDSPECNUM` counts stored rows, except when X is real and Y complex, where it counts complex Y points: see the sizing rule in §4.)*

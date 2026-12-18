@@ -75,6 +75,58 @@ export interface Slice {
   pointAxis?: boolean;
   /** What processed it (`proc1d.com`, an NMRPipe Command), if anything. */
   processedBy?: string;
+  /** How the slice's points sit in the vector `PS` phased (null: the same points). */
+  psFrame?: PsFrame | null;
+}
+
+/**
+ * Where a slice's points sit in the vector NMRPipe's `PS` phased: `PS` runs
+ * right after `FT`, over all `ftSize` points, and `EXT` may keep only some of
+ * them, from 0-based `offset`. `PS -p1` spreads over `ftSize` points, so a
+ * slice of `n` points shows only `n / ftSize` of it, shifted by `offset`.
+ */
+export interface PsFrame {
+  ftSize: number;
+  offset: number;
+}
+
+/** The `PsFrame` of an axis whose header records `NDFTSIZE` (and `NDX1`), else null. */
+export function psFrameOf(axis: Partial<Pick<AxisMetadata, "ftSize" | "extX1">>): PsFrame | null {
+  const ftSize = axis.ftSize ?? 0;
+  if (!(ftSize > 0)) {
+    return null;
+  }
+  return { ftSize, offset: Math.max(0, (axis.extX1 ?? 1) - 1) };
+}
+
+/**
+ * The `PS` over the whole transformed vector (what a script's `PS` takes)
+ * for `ps` over a slice of `n` points: `p1 * ftSize / n`, and `p0` less the
+ * first-order phase the extracted-away points before the slice took. The
+ * slice's point `j` is the vector's point `offset + j`.
+ */
+export function slicePsToFull(ps: { p0: number; p1: number }, n: number, frame: PsFrame | null | undefined): { p0: number; p1: number } {
+  if (!frame || n <= 0 || frame.ftSize < n) {
+    return ps;
+  }
+  const p1 = (ps.p1 * frame.ftSize) / n;
+  return { p0: ps.p0 - (p1 * frame.offset) / frame.ftSize, p1 };
+}
+
+/**
+ * The row's P1 (kept in the script's units: degrees across the whole
+ * transformed vector) as degrees across a slice of `n` points.
+ */
+export function sliceP1(p1: number, n: number, frame: PsFrame | null | undefined): number {
+  return !frame || n <= 0 || frame.ftSize < n ? p1 : (p1 * n) / frame.ftSize;
+}
+
+/** Inverse of {@link slicePsToFull}: the slice's `PS` for the whole vector's. */
+export function fullPsToSlice(ps: { p0: number; p1: number }, n: number, frame: PsFrame | null | undefined): { p0: number; p1: number } {
+  if (!frame || n <= 0 || frame.ftSize < n) {
+    return ps;
+  }
+  return { p0: ps.p0 + (ps.p1 * frame.offset) / frame.ftSize, p1: (ps.p1 * n) / frame.ftSize };
 }
 
 /** What `setSlice` records besides the samples. */
@@ -252,6 +304,7 @@ export class SliceOverlay {
       re,
       im,
       cal: { size: re.length, swHz: cal.swHz, origHz: cal.origHz, obsMhz: cal.obsMhz },
+      psFrame: "ftSize" in cal ? psFrameOf(cal) : null,
       ...extra,
     };
     this.slices[axis] = slice;
@@ -414,16 +467,23 @@ export class SliceOverlay {
     if (!phase) {
       return null;
     }
-    const { p0, p1 } = psFromPivot(phase.p0, phase.p1, this.pivotPoint(phase), this.vectorSize(phase.axis));
+    // The row's P0 is the phase at the pivot, and its P1 is in the script's units (across the
+    // whole transformed vector); the slice may hold only part of that vector (EXT).
+    const n = this.vectorSize(phase.axis);
+    const frame = this.refSlice(phase.axis)?.psFrame;
+    const full = slicePsToFull(psFromPivot(phase.p0, sliceP1(phase.p1, n, frame), this.pivotPoint(phase), n), n, frame);
+    const p0 = round4(full.p0) || 0;
+    const p1 = round4(full.p1) || 0;
     return { p0, p1, text: psText(p0, p1, this.dsp) };
   }
 
-  /** The pivot-relative phase that gives `PS -p0 ps0 -p1 p1`, keeping `base`'s pivot and axis. */
-  phaseFromPs(ps0: number, p1: number, base: PhaseSettings): PhaseSettings {
+  /** The row phase (P0 at the pivot, P1 in the script's units) for a script's `PS -p0 ps0 -p1 ps1`, keeping `base`'s pivot and axis. */
+  phaseFromPs(ps0: number, ps1: number, base: PhaseSettings): PhaseSettings {
     const pivot = this.pivotPoint(base);
     const n = this.vectorSize(base.axis);
-    const p0 = pivot === undefined || n <= 0 ? ps0 : ps0 + (p1 * pivot) / n;
-    return { ...base, p0: Math.round(p0 * 1e4) / 1e4, p1 };
+    const { p0: s0, p1: s1 } = fullPsToSlice({ p0: ps0, p1: ps1 }, n, this.refSlice(base.axis)?.psFrame);
+    const p0 = pivot === undefined || n <= 0 ? s0 : s0 + (s1 * pivot) / n;
+    return { ...base, p0: Math.round(p0 * 1e4) / 1e4, p1: ps1 };
   }
 
   /** Overlays a trial result. `cal` registers it on the plane's ppm axis; null spreads it over the view. */
@@ -461,7 +521,8 @@ export class SliceOverlay {
     }
     // Each slice through its own pivot point: appended slices may differ in length.
     const pivot = this.pivotIn(slice, phase);
-    return this.dsp.phase1d(slice.re, slice.im ?? undefined, phase.p0, phase.p1, pivot, phase.zfht);
+    const p1 = sliceP1(phase.p1, slice.re.length, slice.psFrame);
+    return this.dsp.phase1d(slice.re, slice.im ?? undefined, phase.p0, p1, pivot, phase.zfht);
   }
 
   private redrawPhased(): void {

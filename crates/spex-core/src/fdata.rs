@@ -70,6 +70,10 @@ pub struct DimIndices {
     pub p0: usize,
     pub p1: usize,
     pub label: usize,
+    /// `NDX1`: first point kept by `EXT` (1-based; 0 when never extracted).
+    pub x1: usize,
+    /// `NDFTSIZE`: points the dimension had when it was Fourier transformed (0 when unset).
+    pub ft_size: usize,
 }
 
 /// Header indices of the per-dimension parameters of dimension `code`
@@ -88,6 +92,8 @@ pub const fn dim_indices(code: u8) -> Option<DimIndices> {
             p0: 109,
             p1: 110,
             label: 16,
+            x1: 257,
+            ft_size: 96,
         }),
         1 => Some(DimIndices {
             sw: 229,
@@ -101,6 +107,8 @@ pub const fn dim_indices(code: u8) -> Option<DimIndices> {
             p0: 245,
             p1: 246,
             label: 18,
+            x1: 259,
+            ft_size: 98,
         }),
         3 => Some(DimIndices {
             sw: 11,
@@ -114,6 +122,8 @@ pub const fn dim_indices(code: u8) -> Option<DimIndices> {
             p0: 60,
             p1: 61,
             label: 20,
+            x1: 261,
+            ft_size: 200,
         }),
         4 => Some(DimIndices {
             sw: 29,
@@ -127,6 +137,8 @@ pub const fn dim_indices(code: u8) -> Option<DimIndices> {
             p0: 62,
             p1: 63,
             label: 22,
+            x1: 263,
+            ft_size: 201,
         }),
         _ => None,
     }

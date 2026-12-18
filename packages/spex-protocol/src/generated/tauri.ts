@@ -156,6 +156,14 @@ export type AxisMetadata_Deserialize = {
 	 *  the P0 `basicAutoPhase.com` found here.
 	 */
 	phase?: HeaderPhase | null,
+	/**
+	 *  `NDFTSIZE`: points the axis had when `FT` and `PS` ran, when the
+	 *  header records it. With [`Self::ext_x1`] it maps a slice's phase to
+	 *  the script's: `PS -p1` spreads over these points, not over `size`.
+	 */
+	ftSize?: number | null,
+	/**  `NDX1`: the first point `EXT` kept, 1-based, when the header records it. */
+	extX1?: number | null,
 };
 
 /**  Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
@@ -180,6 +188,14 @@ export type AxisMetadata_Serialize = {
 	 *  the P0 `basicAutoPhase.com` found here.
 	 */
 	phase?: HeaderPhase,
+	/**
+	 *  `NDFTSIZE`: points the axis had when `FT` and `PS` ran, when the
+	 *  header records it. With [`Self::ext_x1`] it maps a slice's phase to
+	 *  the script's: `PS -p1` spreads over these points, not over `size`.
+	 */
+	ftSize?: number,
+	/**  `NDX1`: the first point `EXT` kept, 1-based, when the header records it. */
+	extX1?: number,
 };
 
 /**  `bruk2pipe` options. */

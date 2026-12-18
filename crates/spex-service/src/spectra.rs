@@ -58,6 +58,18 @@ pub struct AxisMetadata {
     #[cfg_attr(feature = "specta", specta(optional))]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub phase: Option<HeaderPhase>,
+    /// `NDFTSIZE`: points the axis had when `FT` and `PS` ran, when the
+    /// header records it. With [`Self::ext_x1`] it maps a slice's phase to
+    /// the script's: `PS -p1` spreads over these points, not over `size`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub ft_size: Option<u32>,
+    /// `NDX1`: the first point `EXT` kept, 1-based, when the header records it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub ext_x1: Option<u32>,
 }
 
 /// `NDP0`/`NDP1` of one axis (degrees).
@@ -665,7 +677,15 @@ fn describe(id: String, path: &Path, handle: &Handle) -> Result<SpectrumMetadata
         .take(dims)
         .map(|axis| {
             let a = s.axis(axis)?;
-            let phase = dim_indices(a.dim_code)
+            let idx = dim_indices(a.dim_code);
+            let count = |i: Option<usize>| {
+                i.map(|i| h.get(i))
+                    .filter(|v| v.is_finite() && *v >= 1.0 && *v < 1e9)
+                    .map(|v| v.round() as u32)
+            };
+            let ft_size = count(idx.as_ref().map(|i| i.ft_size));
+            let ext_x1 = count(idx.as_ref().map(|i| i.x1));
+            let phase = idx
                 .map(|idx| (h.get(idx.p0), h.get(idx.p1)))
                 .filter(|(p0, p1)| p0.is_finite() && p1.is_finite())
                 .map(|(p0, p1)| HeaderPhase {
@@ -685,6 +705,8 @@ fn describe(id: String, path: &Path, handle: &Handle) -> Result<SpectrumMetadata
                     AxisDomain::Time
                 },
                 phase,
+                ft_size,
+                ext_x1,
             })
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
@@ -754,7 +776,18 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("phased.ft2");
         let mut bytes = std::fs::read(golden("2d_real.ft2")).unwrap();
-        for (index, value) in [(109, -98.0f32), (110, 0.0), (245, 90.0), (246, 180.0)] {
+        // X also extracted from point 32 of a 1024-point FT (NDX1, NDFTSIZE); Y neither.
+        let fields = [
+            (109, -98.0f32),
+            (110, 0.0),
+            (245, 90.0),
+            (246, 180.0),
+            (257, 32.0),
+            (96, 1024.0),
+            (259, 0.0),
+            (98, 0.0),
+        ];
+        for (index, value) in fields {
             bytes[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
         }
         std::fs::write(&file, &bytes).unwrap();
@@ -768,8 +801,23 @@ mod tests {
                 p1: 180.0
             })
         );
+        assert_eq!(
+            (meta.axes[0].ft_size, meta.axes[0].ext_x1),
+            (Some(1024), Some(32))
+        );
+        assert_eq!((meta.axes[1].ft_size, meta.axes[1].ext_x1), (None, None));
         let json = serde_json::to_value(&meta.axes[0]).unwrap();
         assert_eq!(json["phase"], serde_json::json!({ "p0": -98.0, "p1": 0.0 }));
+        assert_eq!(
+            (json["ftSize"].clone(), json["extX1"].clone()),
+            (serde_json::json!(1024), serde_json::json!(32))
+        );
+        assert!(
+            serde_json::to_value(&meta.axes[1])
+                .unwrap()
+                .get("ftSize")
+                .is_none()
+        );
     }
 
     #[test]

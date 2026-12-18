@@ -36,6 +36,7 @@ import { autoP0Text, autoPhaseBlock, nativeAutoPhase, zeroBand } from "./autopha
 import { dirname, lineDiff } from "./com-script";
 import { rowPhaseForAxis, toScriptPs } from "./phase-sync";
 import { withXP0 } from "./proc-form";
+import { psFrameOf, slicePsToFull, sliceP1 } from "./slice-overlay";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 
 export interface PhasingRowProps {
@@ -268,7 +269,11 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
         const slice = c.slices.getSlice(0);
         const plane = frame && frame.height > 1 && frame.width === xCal.size ? frame : null;
         const yCal = plane ? (meta.axes[s.plane.yAxis] ?? null) : null;
-        const { opts, solvent, ignored } = nativeAutoPhase(form?.autophase, xCal, yCal && { ...yCal, size: plane!.height }, ps.p1);
+        // The plane and slice hold the X points EXT kept: search with P1 over them, then give
+        // the result in the script's units (P1-22 fix).
+        const psFrame = psFrameOf(xCal);
+        const fixedP1 = sliceP1(ps.p1, xCal.size, psFrame);
+        const { opts, solvent, ignored } = nativeAutoPhase(form?.autophase, xCal, yCal && { ...yCal, size: plane!.height }, fixedP1);
         let re: Float32Array;
         let im: Float32Array | undefined;
         let rows: number;
@@ -291,7 +296,8 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
         if (disposed) {
           return;
         }
-        setPsP0(res.p0, res.p1);
+        const full = slicePsToFull({ p0: res.p0, p1: res.p1 }, xCal.size, psFrame);
+        setPsP0(full.p0, full.p1);
         // The curve's best trial is the P0 before any 180° adjustment.
         curveData.current = { p0: res.curveP0, score: res.curveScore, best: res.adjusted180 ? res.p0 - 180 : res.p0 };
         const [x1, xn, y1, yn] = res.region;
