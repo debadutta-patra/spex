@@ -33,6 +33,8 @@ export interface MenuItemSpec {
   label: string;
   /** Belongs to a later phase: shown, disabled, tooltip "Phase 2". */
   phase2?: boolean;
+  /** Shown, always disabled, with this reason as the tooltip. */
+  disabled?: string;
   /** Hidden where the host cannot do it (Quit on the web). */
   hostOnly?: boolean;
   /** Radio group (one checked) or a checkbox item. */
@@ -47,6 +49,12 @@ export interface MenuSpec {
   items: readonly MenuItemSpec[];
 }
 
+/** File ▸ Calibrate Axis (`C`) belongs to P2-01, which owns calibration. */
+export const CALIBRATE_TOOLTIP = "Calibrate Axis comes with P2-01 (Phase 2), which owns axis calibration";
+/** File ▸ Shell Command (`!`) stays disabled (P1_PROC_PARITY.md §5, question 4). */
+export const SHELL_TOOLTIP =
+  "Disabled: a shell line could run nmrDraw, nmrWish or a 32-bit tool, which spex never runs (AGENTS.md invariant 1)";
+
 /**
  * Where File ▸ Recent's entries go: after the item with this command. The
  * workspace adds one item per recent file.
@@ -59,9 +67,15 @@ export const MENUS: readonly MenuSpec[] = [
     label: "File",
     items: [
       { command: "selectFile", label: "Open…" },
+      { command: "previousData", label: "Previous Data" },
       { command: "convert", label: "Convert spectrometer data…", separator: true },
+      { command: "parameters", label: "Parameters", separator: true },
+      { command: "infoWindow", label: "Info Window" },
+      { command: "calibrateAxis", label: "Calibrate Axis", disabled: CALIBRATE_TOOLTIP },
       { command: "macroEdit", label: "Read/Edit script" },
-      { command: "hardCopyPlot", label: "Print/Export…", phase2: true, separator: true },
+      { command: "write", label: "Write…", separator: true },
+      { command: "hardCopyPlot", label: "Print/Export…", phase2: true },
+      { command: "shellCommand", label: "Shell Command", disabled: SHELL_TOOLTIP, separator: true },
       { command: "quit", label: "Quit", hostOnly: true, separator: true },
     ],
   },
@@ -93,8 +107,16 @@ export const MENUS: readonly MenuSpec[] = [
       { command: "slice1DHorizontal", label: "Show X slice" },
       { command: "slice1DVertical", label: "Show Y slice" },
       { command: "slice1DBoth", label: "Show X and Y slices" },
+      { command: "slice1DZ", label: "1D Z-Axis" },
+      { command: "slice1DA", label: "1D A-Axis" },
+      { command: "append1D", label: "Append 1D", separator: true },
+      { command: "delete1D", label: "Delete 1D" },
+      { command: "extract2DH", label: "Extract 2D HZ", separator: true },
+      { command: "extract2DV", label: "Extract 2D VZ" },
+      { command: "extract2DHA", label: "Extract 2D HA (4D)" },
+      { command: "extract2DVA", label: "Extract 2D VA (4D)" },
+      { command: "extract2DZA", label: "Extract 2D ZA (4D)" },
       { command: "slice1DFull", label: "1D Full", separator: true },
-      { command: "delete1D", label: "Hide slices" },
       { command: "peakMarks", label: "1D peak marks", phase2: true, separator: true },
     ],
   },
@@ -126,7 +148,9 @@ export const MENUS: readonly MenuSpec[] = [
     items: [
       { command: "procPanel", label: "Processing panel" },
       { command: "phaseSettings", label: "Phasing row", check: "checkbox" },
-      { command: "autoProcess1D", label: "Auto-process 1D (trial)" },
+      { command: "autoProcess1D", label: "Auto-Process 1D" },
+      { command: "nmrPipeCommand", label: "NMRPipe Command…" },
+      { command: "trial1D", label: "1D trial chain…" },
       { command: "macroEdit", label: "Macro edit" },
       { command: "executeScript", label: "Execute script", separator: true },
       { command: "cancelJob", label: "Cancel job" },
@@ -166,6 +190,9 @@ export interface MenuItemState {
  * workspace implements the command (`available`).
  */
 export function menuItemState(item: MenuItemSpec, available: (c: MenuCommand) => boolean, key: string | null): MenuItemState {
+  if (item.disabled) {
+    return { enabled: false, tooltip: item.disabled };
+  }
   if (item.phase2) {
     return { enabled: false, tooltip: PHASE2_TOOLTIP };
   }

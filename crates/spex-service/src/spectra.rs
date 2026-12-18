@@ -206,6 +206,14 @@ pub struct StripRequest {
     pub y_range: [u32; 2],
 }
 
+/// nmrDraw's Parameters (`q`): the header as NMRPipe's `showhdr` prints it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct HeaderText {
+    pub text: String,
+}
+
 /// A plane, slice or strip ready for either wire framing (`spex_core::wire`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaneData {
@@ -385,6 +393,28 @@ impl SpectrumService {
     pub fn metadata(&self, id: &str) -> Result<SpectrumMetadata, ServiceError> {
         let (path, handle) = self.entry(id)?;
         Ok(describe(id.to_owned(), &path, &handle)?)
+    }
+
+    /// The header summary `showhdr` prints for an open spectrum (its first
+    /// file for a series). Blocking.
+    pub fn header_text(&self, id: &str) -> Result<HeaderText, ServiceError> {
+        let handle = self.handle(id)?;
+        let s = &handle.spectrum;
+        let file = s.plane_file(0);
+        let lay = s.layout();
+        let planes = if s.is_multi_file() {
+            1
+        } else {
+            lay.plane_count()
+        };
+        let predicted = (spex_core::FDATA_BYTES + lay.plane_bytes() * planes) as u64;
+        let bytes = std::fs::metadata(&file).map_or(0, |m| m.len());
+        let name = file
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        Ok(HeaderText {
+            text: spex_core::showhdr::showhdr_text(s.header(), &name, bytes, predicted),
+        })
     }
 
     /// Canonical paths of every open spectrum (for file watchers).

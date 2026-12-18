@@ -16,6 +16,8 @@ export const commands = {
 	spexGetSpectrum: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<SpectrumMetadata_Serialize>("spex_get_spectrum", { id }, options),
 	/** Closes an open spectrum. */
 	spexCloseSpectrum: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("spex_close_spectrum", { id }, options),
+	/** The header as NMRPipe's `showhdr` prints it (Parameters, `q`). */
+	spexGetHeader: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<HeaderText>("spex_get_header", { id }, options),
 	/**
 	 * Returns a plane of an open spectrum as a binary frame: the 16-byte
 	 * header from `SYSTEM_ARCHITECTURE.md` §3.1, then little-endian `f32`
@@ -60,6 +62,16 @@ export const commands = {
 	spexParseProcScript: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<ParsedProcScript_Serialize>("spex_parse_proc_script", { text }, options),
 	/** Writes the 2D projections of a 3D/4D spectrum (`ftproj/projXY.dat`, ...). */
 	spexWriteProjections: (req: ProjectionsRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProjectionsWritten>("spex_write_projections", { req }, options),
+	/**
+	 * Writes the vector or plane through a point as an NMRPipe file (Extract
+	 * 2D's `ext.dat`, Write).
+	 */
+	spexExtract: (req: ExtractRequest, options?: InvokeOptions) => __TAURI_INVOKE<ExtractWritten>("spex_extract", { req }, options),
+	/**
+	 * Auto-Process 1D: writes the slice to `proc1D.dat` and returns the job
+	 * that runs `proc1d.com` on it.
+	 */
+	spexProc1d: (req: Proc1dRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Proc1dScript>("spex_proc1d", { req }, options),
 	/** Starts a `.com` job; progress arrives as `spexJobEvent` events. */
 	spexRunJob: (req: JobRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobInfo_Serialize>("spex_run_job", { req }, options),
 	/** Cancels a running job. */
@@ -325,6 +337,41 @@ export type ExpandedNus = {
 	file: string,
 };
 
+/**  Body of `POST /processing/extract`. */
+export type ExtractRequest = {
+	/**  The spectrum (file or `%03d` template). */
+	input: string,
+	/**
+	 *  The file to write (nmrDraw's Extract 2D: `ext.dat` in the working
+	 *  folder). Replaced atomically.
+	 */
+	output: string,
+	/**
+	 *  One physical axis (0 = X .. 3 = A) for a 1D vector, or two
+	 *  (horizontal, vertical) for a 2D plane.
+	 */
+	axes: number[],
+	/**
+	 *  Point index on each physical axis (X, Y, Z, A); the entries of
+	 *  `axes` are ignored, missing ones are 0.
+	 */
+	coords: number[],
+};
+
+/**  What `POST /processing/extract` wrote. */
+export type ExtractWritten = {
+	/**  `output` as requested. */
+	path: string,
+	/**  1 or 2. */
+	dims: number,
+	/**  Points along the first axis (complex points for a complex vector). */
+	width: number,
+	/**  Rows (1 for a vector). */
+	height: number,
+	/**  A vector kept its imaginary part. */
+	complex: boolean,
+};
+
 /**  A rendered `fid.com`. */
 export type FidComText = {
 	text: string,
@@ -390,6 +437,11 @@ export type GdbTableDoc_Serialize = {
 export type HeaderPhase = {
 	p0: number | null,
 	p1: number | null,
+};
+
+/**  nmrDraw's Parameters (`q`): the header as NMRPipe's `showhdr` prints it. */
+export type HeaderText = {
+	text: string,
 };
 
 /**  Liveness report, identical from both backends. */
@@ -601,6 +653,60 @@ export type PlaneRequest_Serialize = {
 	fixedIndices: [number, number, number, number],
 	component: PlaneComponent,
 	region: PlaneRegion | null,
+};
+
+/**  Body of `POST /processing/proc1d`. */
+export type Proc1dRequest = Proc1dRequest_Serialize | Proc1dRequest_Deserialize;
+
+/**  Body of `POST /processing/proc1d`. */
+export type Proc1dRequest_Deserialize = {
+	/**  The spectrum the slice comes from (file or `%03d` template). */
+	input: string,
+	/**  Physical axis the slice runs along (0 = X .. 3 = A). */
+	axis: number,
+	/**  Point index on each physical axis (X, Y, Z, A); `axis`'s is ignored. */
+	coords: number[],
+	/**
+	 *  P0 of the X, Y, Z and A axes for the macro's `XP0 … AP0` (missing
+	 *  ones are 0).
+	 */
+	p0?: (number | null)[],
+	/**  P1 of the X, Y, Z and A axes (`XP1 … AP1`). */
+	p1?: (number | null)[],
+};
+
+/**  Body of `POST /processing/proc1d`. */
+export type Proc1dRequest_Serialize = {
+	/**  The spectrum the slice comes from (file or `%03d` template). */
+	input: string,
+	/**  Physical axis the slice runs along (0 = X .. 3 = A). */
+	axis: number,
+	/**  Point index on each physical axis (X, Y, Z, A); `axis`'s is ignored. */
+	coords: number[],
+	/**
+	 *  P0 of the X, Y, Z and A axes for the macro's `XP0 … AP0` (missing
+	 *  ones are 0).
+	 */
+	p0: (number | null)[],
+	/**  P1 of the X, Y, Z and A axes (`XP1 … AP1`). */
+	p1: (number | null)[],
+};
+
+/**  The Auto-Process 1D job: run `text` in `cwd`, then open `output`. */
+export type Proc1dScript = {
+	/**
+	 *  nmrDraw's `set XP0 …` lines, `set argv`, then the macro bound to
+	 *  `proc1D.dat` and `proc1D.ft1`.
+	 */
+	text: string,
+	/**  The data's folder, as the client names it. */
+	cwd: string,
+	/**  The macro used: the folder's `proc1d.com`, else NMRPipe's. */
+	macroPath: string,
+	/**  The slice written for the macro (`cwd`/`proc1D.dat`). */
+	input: string,
+	/**  The processed slice the job writes (`cwd`/`proc1D.ft1`). */
+	output: string,
 };
 
 /**

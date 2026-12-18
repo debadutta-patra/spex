@@ -20,8 +20,11 @@ export interface PhaseSettings {
   axis: PhaseAxis;
 }
 
-/** Functions a single-vector 1D trial chain may use (spex-runner `TRIAL_FUNCTIONS`). */
-export const TRIAL_FUNCTIONS = ["SOL", "SP", "EM", "GM", "ZF", "LP", "FT", "PS", "POLY", "CBF"] as const;
+/**
+ * Functions a single-vector 1D trial chain, or nmrDraw's NMRPipe Command (`N`),
+ * may use (spex-runner `TRIAL_FUNCTIONS`).
+ */
+export const TRIAL_FUNCTIONS = ["SOL", "SP", "EM", "GM", "ZF", "LP", "FT", "PS", "POLY", "CBF", "EXT", "HT"] as const;
 export type TrialFunction = (typeof TRIAL_FUNCTIONS)[number];
 
 export interface TrialStep {

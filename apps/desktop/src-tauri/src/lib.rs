@@ -20,8 +20,9 @@ use spex_service::processing::{
     ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
 };
 use spex_service::{
-    FileUpdated, HealthResponse, JobInfo, JobRequest, JobUpdate, NmrPipeConfig, PlaneData,
-    PlaneRequest, ProjectionsRequest, ProjectionsWritten, ResolvedJob, ServiceError, ServiceEvent,
+    ExtractRequest, ExtractWritten, FileUpdated, HeaderText, HealthResponse, JobInfo, JobRequest,
+    JobUpdate, NmrPipeConfig, PlaneData, PlaneRequest, Proc1dRequest, Proc1dScript,
+    ProjectionsRequest, ProjectionsWritten, ResolvedJob, ServiceError, ServiceEvent,
     Slice1DRequest, SpectrumMetadata, SpexService, StripRequest,
 };
 use tauri::{Manager, State};
@@ -172,6 +173,13 @@ async fn spex_open_spectrum(
 async fn spex_get_spectrum(service: Svc<'_>, id: String) -> Result<SpectrumMetadata, String> {
     let service = Arc::clone(&service);
     blocking(move || service.spectra().metadata(&id).map_err(err)).await
+}
+
+/// The header as NMRPipe's `showhdr` prints it (Parameters, `q`).
+#[tauri::command]
+async fn spex_get_header(service: Svc<'_>, id: String) -> Result<HeaderText, String> {
+    let service = Arc::clone(&service);
+    blocking(move || service.spectra().header_text(&id).map_err(err)).await
 }
 
 /// Closes an open spectrum.
@@ -332,6 +340,33 @@ async fn spex_write_projections(
     .await
 }
 
+/// Writes the vector or plane through a point as an NMRPipe file (Extract
+/// 2D's `ext.dat`, Write).
+#[tauri::command]
+async fn spex_extract(service: Svc<'_>, req: ExtractRequest) -> Result<ExtractWritten, String> {
+    let service = Arc::clone(&service);
+    blocking(move || {
+        let root = data_root();
+        service
+            .extract(&root.join(&req.input), &root.join(&req.output), &req)
+            .map_err(err)
+    })
+    .await
+}
+
+/// Auto-Process 1D: writes the slice to `proc1D.dat` and returns the job
+/// that runs `proc1d.com` on it.
+#[tauri::command]
+async fn spex_proc1d(service: Svc<'_>, req: Proc1dRequest) -> Result<Proc1dScript, String> {
+    let service = Arc::clone(&service);
+    blocking(move || {
+        service
+            .proc1d_script(&data_root().join(&req.input), &req)
+            .map_err(err)
+    })
+    .await
+}
+
 /// Starts a `.com` job; progress arrives as `spexJobEvent` events.
 #[tauri::command]
 async fn spex_run_job(service: Svc<'_>, req: JobRequest) -> Result<JobInfo, String> {
@@ -378,6 +413,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_open_spectrum,
             spex_get_spectrum,
             spex_close_spectrum,
+            spex_get_header,
             spex_get_plane,
             spex_get_slice1d,
             spex_get_strips,
@@ -395,6 +431,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_emit_proc_script,
             spex_parse_proc_script,
             spex_write_projections,
+            spex_extract,
+            spex_proc1d,
             spex_run_job,
             spex_cancel_job,
             spex_list_jobs,

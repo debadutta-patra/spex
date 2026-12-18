@@ -31,6 +31,10 @@ import {
   type ProcParmReadRequest,
   type ProcParmWriteRequest,
   type ProcParmWritten,
+  type ExtractRequest,
+  type ExtractWritten,
+  type Proc1dRequest,
+  type Proc1dScript,
   type ProjectionsRequest,
   type ProjectionsWritten,
   type ProcessingDefaults,
@@ -47,6 +51,7 @@ export type TauriCommands = Pick<
   | "spexHealth"
   | "spexOpenSpectrum"
   | "spexGetSpectrum"
+  | "spexGetHeader"
   | "spexCloseSpectrum"
   | "spexGetPlane"
   | "spexGetSlice1d"
@@ -65,6 +70,8 @@ export type TauriCommands = Pick<
   | "spexReadProcParm"
   | "spexWriteProcParm"
   | "spexWriteProjections"
+  | "spexExtract"
+  | "spexProc1d"
   | "spexRunJob"
   | "spexCancelJob"
   | "spexListJobs"
@@ -246,6 +253,10 @@ export class TauriDataProvider implements SpectrumDataProvider {
     return toSpectrumMetadata(await (await this.commands()).spexGetSpectrum(id));
   }
 
+  async headerText(id: string): Promise<string> {
+    return (await (await this.commands()).spexGetHeader(id)).text;
+  }
+
   async closeSpectrum(id: string): Promise<void> {
     await (await this.commands()).spexCloseSpectrum(id);
   }
@@ -355,6 +366,14 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async writeProjections(req: ProjectionsRequest): Promise<ProjectionsWritten> {
     return await (await this.commands()).spexWriteProjections(req);
+  }
+
+  async extract(req: ExtractRequest): Promise<ExtractWritten> {
+    return await (await this.commands()).spexExtract(req);
+  }
+
+  async proc1d(req: Proc1dRequest): Promise<Proc1dScript> {
+    return await (await this.commands()).spexProc1d(req);
   }
 
   async emitProcScript(params: ProcParams): Promise<string> {

@@ -12,6 +12,7 @@
 pub mod config;
 pub mod conversion;
 pub mod events;
+pub mod extract;
 pub mod files;
 pub mod jobs;
 pub mod processing;
@@ -30,6 +31,7 @@ pub use conversion::{
     ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, InspectConversionRequest,
 };
 pub use events::{FileUpdated, JobEvent, JobUpdate, LogStream, ServiceEvent};
+pub use extract::{ExtractRequest, ExtractWritten, Proc1dRequest, Proc1dScript};
 pub use files::{
     ComScriptDoc, DiffLine, GdbCell, GdbTableDoc, PatchPsRequest, PatchPsResponse, PsStage,
     WriteComRequest,
@@ -41,8 +43,8 @@ pub use processing::{
 };
 pub use projections::{ProjectionFile, ProjectionKind, ProjectionsRequest, ProjectionsWritten};
 pub use spectra::{
-    AxisDomain, AxisMetadata, DataRange, HeaderPhase, PlaneComponent, PlaneData, PlaneRegion,
-    PlaneRequest, Slice1DRequest, SpectrumMetadata, SpectrumService, StripRequest,
+    AxisDomain, AxisMetadata, DataRange, HeaderPhase, HeaderText, PlaneComponent, PlaneData,
+    PlaneRegion, PlaneRequest, Slice1DRequest, SpectrumMetadata, SpectrumService, StripRequest,
 };
 
 /// Capacity of the event broadcast channel. A client that falls further

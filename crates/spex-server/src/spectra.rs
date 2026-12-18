@@ -11,8 +11,8 @@ use spex_core::wire::{
     encode_strip_batch,
 };
 use spex_service::{
-    OpenSpectrumRequest, PlaneComponent, PlaneData, PlaneRegion, PlaneRequest, Slice1DRequest,
-    SpectrumMetadata, StripRequest,
+    HeaderText, OpenSpectrumRequest, PlaneComponent, PlaneData, PlaneRegion, PlaneRequest,
+    Slice1DRequest, SpectrumMetadata, StripRequest,
 };
 use utoipa::IntoParams;
 
@@ -71,6 +71,27 @@ pub async fn get_spectrum(
     let service = state.service.clone();
     let meta = blocking(move || service.spectra().metadata(&id)).await?;
     Ok(Json(for_display(&state, meta)))
+}
+
+/// The header as NMRPipe's `showhdr` prints it (nmrDraw's Parameters, `q`).
+#[utoipa::path(
+    get,
+    path = "/spectra/{id}/header",
+    tag = "spectra",
+    params(("id" = String, Path, description = "Spectrum id from `POST /spectra/open`")),
+    responses(
+        (status = 200, description = "The header summary", body = HeaderText),
+        (status = 404, description = "Unknown id", body = ErrorResponse),
+    )
+)]
+pub async fn get_header(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<HeaderText>, ApiError> {
+    let service = state.service.clone();
+    Ok(Json(
+        blocking(move || service.spectra().header_text(&id)).await?,
+    ))
 }
 
 /// Close an open spectrum.

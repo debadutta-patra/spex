@@ -5,6 +5,16 @@
 // An X slice is drawn along the plane's X axis with its zero line on the
 // row it was taken from; a Y slice runs bottom to top with its zero line on
 // its column. Both follow the camera, so they stay registered while zooming.
+//
+// Slices (P1-25): one active slice per axis (yellow X, cyan Y), and any
+// number of appended ones (Append 1D, `a`: nmrDraw keeps the current slice
+// in green and the next pick becomes the active one). Live phasing acts on
+// the active and appended slices of its axis alike, each through its own
+// trace buffer (P1-22 phases them together). A slice records where its
+// samples can be read back (`source`: Write, NMRPipe Command) and the raw
+// vector it came from (`raw`: Auto-Process 1D processes that one). The 1D
+// Z-Axis and A-Axis vectors (`Z`, `A`) are drawn across the plot at the
+// cursor row.
 
 import {
   type AxisCalibration,
@@ -25,11 +35,23 @@ import { fmtPhase } from "./com-script";
 /** Fraction of the plot height (or width) the largest plane value spans. */
 export const SLICE_AMPLITUDE = 0.35;
 
-const COLORS: Record<"x" | "y" | "trial", Rgba> = {
+const COLORS: Record<"x" | "y" | "trial" | "appended" | "z" | "a", Rgba> = {
   x: [0.98, 0.84, 0.25, 1],
   y: [0.35, 0.85, 1, 1],
   trial: [1, 0.45, 0.75, 0.95],
+  // nmrDraw's 1D colours: X/Y-Axis 1D green, Z-Axis 1D violet, A-Axis 1D magenta.
+  appended: [0.3, 0.88, 0.35, 1],
+  z: [0.93, 0.51, 0.93, 1],
+  a: [1, 0.2, 1, 1],
 };
+
+/** Where a slice's samples can be read back: a physical axis of a file, through `coords` (points). */
+export interface SliceSource {
+  path: string;
+  axis: number;
+  /** Point index on each physical axis (X, Y, Z, A); `axis`'s own is ignored. */
+  coords: number[];
+}
 
 export interface Slice {
   axis: PhaseAxis;
@@ -39,6 +61,24 @@ export interface Slice {
   /** Imaginary part when the axis is complex; null means rebuild it by HT. */
   im: Float32Array | null;
   cal: AxisCalibration;
+  /** The file vector these samples are (the dataset, or a processed result). */
+  source?: SliceSource;
+  /** The dataset vector the slice was picked from. */
+  raw?: SliceSource;
+  /** Drawn point for point on the plane axis rather than registered by ppm. */
+  pointAxis?: boolean;
+  /** What processed it (`proc1d.com`, an NMRPipe Command), if anything. */
+  processedBy?: string;
+}
+
+/** What `setSlice` records besides the samples. */
+export type SliceExtra = Pick<Slice, "source" | "raw" | "pointAxis" | "processedBy">;
+
+/** A 1D Z-Axis or A-Axis vector: through the cube at a plane point. */
+export interface AxisVector {
+  which: "z" | "a";
+  at: { x: number; y: number };
+  data: Float32Array;
 }
 
 /** Splits a slice frame into real and imaginary parts (flag bit 0: interleaved). */
@@ -94,6 +134,10 @@ export class SliceOverlay {
   private readonly hud: HudOverlay2D;
   private readonly traces: Trace1DRenderer;
   private readonly slices: Partial<Record<PhaseAxis, Slice>> = {};
+  private appendedSlices: { id: string; slice: Slice }[] = [];
+  private appendCount = 0;
+  private lastAxis: PhaseAxis | null = null;
+  private readonly vectors: Partial<Record<"z" | "a", AxisVector>> = {};
   private trial: { data: Float32Array; cal: AxisCalibration | null; axis: PhaseAxis } | null = null;
   private span = 1;
   private dsp: Dsp | null = null;
@@ -126,28 +170,106 @@ export class SliceOverlay {
     return this.slices[axis];
   }
 
-  /** Shows a slice along `axis` taken at point `at` of the other axis. */
-  setSlice(axis: PhaseAxis, at: number, frame: Slice1DFrame, cal: AxisMetadata | AxisCalibration): void {
+  /** The slice picked or processed last, if it is still shown. */
+  get activeSlice(): Slice | undefined {
+    return this.lastAxis === null ? undefined : this.slices[this.lastAxis];
+  }
+
+  /** The appended slices, oldest first. */
+  get appended(): readonly Slice[] {
+    return this.appendedSlices.map((a) => a.slice);
+  }
+
+  /** Shows a slice along `axis` taken at point `at` of the other axis; it becomes the active slice. */
+  setSlice(axis: PhaseAxis, at: number, frame: Slice1DFrame, cal: AxisMetadata | AxisCalibration, extra: SliceExtra = {}): void {
     const { re, im } = sliceParts(frame);
-    const slice: Slice = { axis, at, re, im, cal: { size: re.length, swHz: cal.swHz, origHz: cal.origHz, obsMhz: cal.obsMhz } };
+    const slice: Slice = {
+      axis,
+      at,
+      re,
+      im,
+      cal: { size: re.length, swHz: cal.swHz, origHz: cal.origHz, obsMhz: cal.obsMhz },
+      ...extra,
+    };
     this.slices[axis] = slice;
+    this.lastAxis = axis;
     this.traces.setTrace(traceId(axis), {
       axis: axis === 0 ? "x" : "y",
       data: this.phasedData(slice) ?? re,
       color: COLORS[axis === 0 ? "x" : "y"],
       valueRange: this.valueRange(axis, at),
-      along: this.alongFor(slice.cal, axis),
+      along: this.alongFor(slice),
     });
+  }
+
+  /**
+   * Append 1D: keeps the shown slices, drawn in the appended colour, so the
+   * next pick adds one. Returns how many were kept.
+   */
+  append(): number {
+    let kept = 0;
+    for (const axis of [0, 1] as const) {
+      const slice = this.slices[axis];
+      if (!slice) {
+        continue;
+      }
+      this.traces.removeTrace(traceId(axis));
+      delete this.slices[axis];
+      const id = `slice-appended-${++this.appendCount}`;
+      this.appendedSlices.push({ id, slice });
+      this.traces.setTrace(id, {
+        axis: axis === 0 ? "x" : "y",
+        data: this.phasedData(slice) ?? slice.re,
+        color: COLORS.appended,
+        valueRange: this.valueRange(axis, slice.at),
+        along: this.alongFor(slice),
+      });
+      kept++;
+    }
+    this.lastAxis = null;
+    return kept;
   }
 
   removeSlice(axis: PhaseAxis): void {
     delete this.slices[axis];
+    if (this.lastAxis === axis) {
+      this.lastAxis = null;
+    }
     this.traces.removeTrace(traceId(axis));
   }
 
+  /** Delete 1D: every slice, appended ones and Z/A vectors included. */
   clearSlices(): void {
     this.removeSlice(0);
     this.removeSlice(1);
+    for (const a of this.appendedSlices) {
+      this.traces.removeTrace(a.id);
+    }
+    this.appendedSlices = [];
+    this.clearVectors();
+  }
+
+  /** Shows the 1D Z-Axis or A-Axis vector through plane point `at`, across the plot at its row. */
+  setVector(which: "z" | "a", at: { x: number; y: number }, data: Float32Array): void {
+    this.vectors[which] = { which, at: { ...at }, data };
+    this.traces.setTrace(vectorId(which), {
+      axis: "x",
+      data,
+      color: COLORS[which],
+      valueRange: this.vectorRange(this.vectors[which]),
+      along: [-0.5, data.length - 0.5],
+    });
+  }
+
+  getVector(which: "z" | "a"): AxisVector | undefined {
+    return this.vectors[which];
+  }
+
+  clearVectors(): void {
+    for (const which of ["z", "a"] as const) {
+      delete this.vectors[which];
+      this.traces.removeTrace(vectorId(which));
+    }
   }
 
   /** Live phasing settings, or null to show the raw slices. Hot path: buffers and the HUD only. */
@@ -242,6 +364,9 @@ export class SliceOverlay {
         this.traces.setTraceData(traceId(axis), this.phasedData(slice) ?? slice.re);
       }
     }
+    for (const { id, slice } of this.appendedSlices) {
+      this.traces.setTraceData(id, this.phasedData(slice) ?? slice.re);
+    }
   }
 
   /** Zero line on the slice's row/column, following the camera. */
@@ -253,14 +378,27 @@ export class SliceOverlay {
   }
 
   /** The slice's own point range under the camera's view of the plane axis. */
-  private alongFor(cal: AxisCalibration, axis: PhaseAxis): TraceAlong {
+  private alongFor(slice: Pick<Slice, "cal" | "axis" | "pointAxis">): TraceAlong {
+    const { cal, axis } = slice;
     const plane = this.camera.calibration?.[axis];
-    if (!plane) {
+    if (!plane || slice.pointAxis) {
       return axis === 0 ? "camera-x" : "camera-y";
     }
     const v = this.camera.view;
     const [a, b] = axis === 0 ? [v.x0, v.x1] : [v.y0, v.y1];
     return [ppmToPoint(pointToPpm(a, plane), cal), ppmToPoint(pointToPpm(b, plane), cal)];
+  }
+
+  /** A Z/A vector: zero line on its row, scaled to its own largest value. */
+  private vectorRange(v: AxisVector | undefined): [number, number] {
+    let max = 0;
+    for (const x of v?.data ?? []) {
+      max = Math.max(max, Math.abs(x));
+    }
+    const span = max > 0 ? max / SLICE_AMPLITUDE : 1;
+    const view = this.camera.view;
+    const frac = v ? (v.at.y - view.y0) / (view.y1 - view.y0) : 0.5;
+    return baselineRange(Number.isFinite(frac) ? frac : 0.5, span);
   }
 
   private trialRange(): [number, number] {
@@ -281,7 +419,7 @@ export class SliceOverlay {
       return "camera-x";
     }
     if (t.cal) {
-      return this.alongFor(t.cal, t.axis);
+      return this.alongFor({ cal: t.cal, axis: t.axis });
     }
     return [-0.5, t.data.length - 0.5];
   }
@@ -292,9 +430,15 @@ export class SliceOverlay {
       if (slice) {
         this.traces.updateTrace(traceId(axis), {
           valueRange: this.valueRange(axis, slice.at),
-          along: this.alongFor(slice.cal, axis),
+          along: this.alongFor(slice),
         });
       }
+    }
+    for (const { id, slice } of this.appendedSlices) {
+      this.traces.updateTrace(id, { valueRange: this.valueRange(slice.axis, slice.at), along: this.alongFor(slice) });
+    }
+    for (const v of Object.values(this.vectors)) {
+      this.traces.updateTrace(vectorId(v.which), { valueRange: this.vectorRange(v) });
     }
     if (this.trial) {
       this.traces.updateTrace("trial", { valueRange: this.trialRange(), along: this.trialAlong() });
@@ -304,4 +448,8 @@ export class SliceOverlay {
 
 function traceId(axis: PhaseAxis): string {
   return axis === 0 ? "slice-x" : "slice-y";
+}
+
+function vectorId(which: "z" | "a"): string {
+  return `vector-${which}`;
 }

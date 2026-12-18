@@ -78,7 +78,7 @@ describe("P1-07b bindings", () => {
     expect(k.resolve({ key: "]" })).toBe("planeNextZ");
     expect(k.resolve({ key: "[" })).toBe("planePrevZ");
     expect(k.resolve({ key: "p" })).toBe("phaseSettings");
-    expect(k.resolve({ key: "t" })).toBe("autoProcess1D");
+    expect(k.resolve({ key: "t" })).toBe("trial1D");
     expect(k.resolve({ key: "M", shiftKey: true })).toBe("macroEdit");
     expect(k.resolve({ key: "Delete" })).toBe("delete1D");
   });

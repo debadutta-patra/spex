@@ -110,6 +110,7 @@ fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
                 .routes(routes!(health))
                 .routes(routes!(spectra::open_spectrum))
                 .routes(routes!(spectra::get_spectrum, spectra::close_spectrum))
+                .routes(routes!(spectra::get_header))
                 .routes(routes!(spectra::get_plane))
                 .routes(routes!(spectra::get_slice1d))
                 .routes(routes!(spectra::post_strips))
@@ -125,6 +126,8 @@ fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
                 .routes(routes!(processing::read_proc_parm))
                 .routes(routes!(processing::write_proc_parm))
                 .routes(routes!(processing::write_projections))
+                .routes(routes!(processing::extract))
+                .routes(routes!(processing::proc1d))
                 .routes(routes!(jobs::start_job, jobs::list_jobs))
                 .routes(routes!(jobs::cancel_job))
                 .routes(routes!(jobs::ws)),
