@@ -37,6 +37,7 @@ import { JobLog, JobLogPanel } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
 import { PhasingRow } from "./PhasingRow";
 import { ProcPanel } from "./ProcPanel";
+import { PLANE_AXES, type PlaneChoice, planeChoiceOf, planeChoices } from "./proc-form";
 import { type MouseMode, PLOT_MARGINS, PlaneController } from "./plane-controller";
 import { clampSelection, PlaneStepper } from "./plane-stepper";
 import { errorText, LatestQueue, type NmrDrawTools, Slot } from "./tools";
@@ -62,6 +63,13 @@ type Status =
 
 /** The script phasing and the macro editor use unless one was chosen: `nmrproc.com` beside the data. */
 export const DEFAULT_COM_SCRIPT = "nmrproc.com";
+
+/** Draw ▸ Plane XY/XZ/YZ: the plane axes of 3D/4D data. */
+const PLANE_MENU: Record<"planeXY" | "planeXZ" | "planeYZ", PlaneChoice> = {
+  planeXY: "xy",
+  planeXZ: "xz",
+  planeYZ: "yz",
+};
 
 export function NmrDrawWorkspace(props: NmrDrawWorkspaceProps) {
   const outer = useOptionalSpexStoreApi();
@@ -624,6 +632,9 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       },
       executeScript,
       cancelJob: () => void jobRef.current?.cancel(),
+      planeXY: () => store.getState().actions.selectPlane(PLANE_AXES.xy),
+      planeXZ: () => store.getState().actions.selectPlane(PLANE_AXES.xz),
+      planeYZ: () => store.getState().actions.selectPlane(PLANE_AXES.yz),
     };
     if (onConvert) {
       table.convert = onConvert;
@@ -685,6 +696,10 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         return !!store.getState().nmrdraw.comPath;
       case "cancelJob":
         return jobRef.current !== null;
+      case "planeXY":
+      case "planeXZ":
+      case "planeYZ":
+        return planeChoices(activeSpectrum(store.getState()))[PLANE_MENU[command]];
       default:
         return command in commands;
     }
@@ -708,6 +723,10 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         return mode === "location";
       case "mouseExit":
         return mode === "none";
+      case "planeXY":
+      case "planeXZ":
+      case "planeYZ":
+        return planeChoiceOf(store.getState().plane) === PLANE_MENU[command];
       default:
         return false;
     }

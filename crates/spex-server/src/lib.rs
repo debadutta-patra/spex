@@ -124,6 +124,7 @@ fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
                 .routes(routes!(processing::parse_proc_script))
                 .routes(routes!(processing::read_proc_parm))
                 .routes(routes!(processing::write_proc_parm))
+                .routes(routes!(processing::write_projections))
                 .routes(routes!(jobs::start_job, jobs::list_jobs))
                 .routes(routes!(jobs::cancel_job))
                 .routes(routes!(jobs::ws)),

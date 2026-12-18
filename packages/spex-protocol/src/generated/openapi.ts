@@ -260,6 +260,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/processing/projections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write the 2D projections of a 3D/4D spectrum (nmrDraw's `proj3D.tcl
+         *     -axis -outDir ftproj`): `projXY.dat`, `projXZ.dat`, `projYZ.dat`, and the
+         *     A pairs for 4D, each staged and renamed.
+         */
+        post: operations["write_projections"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/spectra/open": {
         parameters: {
             query?: never;
@@ -1022,6 +1043,37 @@ export interface components {
              *     (`basicFT2.com -pseudo3D`).
              */
             pseudo3d?: boolean | null;
+        };
+        /** @description One file written. */
+        ProjectionFile: {
+            /** @description `XY`, `XZ`, `YZ` (and `XA`, `YA`, `ZA` for 4D). */
+            pair: string;
+            /** @description `outDir` joined with `projXY.dat`, ... */
+            path: string;
+        };
+        /**
+         * @description How points along the projected axes combine.
+         * @enum {string}
+         */
+        ProjectionKind: "skyline" | "sum";
+        /** @description Body of `POST /processing/projections`. */
+        ProjectionsRequest: {
+            /** @description The 3D/4D spectrum: a `%03d` template or a single file. */
+            input: string;
+            /**
+             * @description Where the files go (nmrDraw: `ftproj` beside the script); created if
+             *     missing.
+             */
+            outDir: string;
+            mode?: components["schemas"]["ProjectionKind"] | null;
+            /** @description Project absolute values (`-abs`). */
+            abs?: boolean | null;
+            /** @description Divide a sum by the number of points added (`-scale`, the default). */
+            scale?: boolean | null;
+        };
+        /** @description The projections written, in the scripts' order. */
+        ProjectionsWritten: {
+            files: components["schemas"]["ProjectionFile"][];
         };
         /** @description One `PS` stage of a script. */
         PsStage: {
@@ -1833,6 +1885,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ParsedProcScript"];
+                };
+            };
+        };
+    };
+    write_projections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectionsRequest"];
+            };
+        };
+        responses: {
+            /** @description The files written */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectionsWritten"];
+                };
+            };
+            /** @description Not 3D or 4D data */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Spectrum not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not an NMRPipe file */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

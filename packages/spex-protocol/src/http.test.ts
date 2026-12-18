@@ -196,6 +196,9 @@ describe("HttpDataProvider processing scripts", () => {
       if (u.endsWith("/parm/write")) {
         return Response.json({ text: "t", notes: [] });
       }
+      if (u.endsWith("/projections")) {
+        return Response.json({ files: [{ pair: "XY", path: "hnco/ftproj/projXY.dat" }] });
+      }
       return Response.json(calls.length === 3 ? { params: { input: "a" } } : {});
     };
     const p = new HttpDataProvider({ fetch: fetchMock });
@@ -212,6 +215,9 @@ describe("HttpDataProvider processing scripts", () => {
     await expect(
       p.writeProcParm({ path: "hsqc/procParm.txt", fid: "hsqc/test.fid", params: d.params, ftScript: "nmrproc.com" }),
     ).resolves.toEqual({ text: "t", notes: [] });
+    await expect(p.writeProjections({ input: "hnco/ft/test%03d.ft3", outDir: "hnco/ftproj" })).resolves.toEqual({
+      files: [{ pair: "XY", path: "hnco/ftproj/projXY.dat" }],
+    });
     expect(calls).toEqual([
       ["/api/v1/processing/defaults", { fid: "hsqc/test.fid", script: null }],
       ["/api/v1/processing/emit", { input: "test.fid" }],
@@ -224,6 +230,7 @@ describe("HttpDataProvider processing scripts", () => {
         "/api/v1/processing/parm/write",
         { path: "hsqc/procParm.txt", fid: "hsqc/test.fid", params: { input: "test.fid" }, ftScript: "nmrproc.com" },
       ],
+      ["/api/v1/processing/projections", { input: "hnco/ft/test%03d.ft3", outDir: "hnco/ftproj" }],
     ]);
   });
 });

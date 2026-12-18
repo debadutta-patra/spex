@@ -1,5 +1,5 @@
 //! Processing-script routes: `basicFT`-form `nmrproc.com` defaults, emit
-//! and parse, and nmrDraw's `procParm.txt` parameter files.
+//! and parse, nmrDraw's `procParm.txt` parameter files, and projections.
 
 use axum::Json;
 use axum::extract::State;
@@ -7,6 +7,7 @@ use spex_service::processing::{
     self, ParsedProcScript, ProcParams, ProcParmLoaded, ProcParmReadRequest, ProcParmWriteRequest,
     ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
 };
+use spex_service::{ProjectionsRequest, ProjectionsWritten};
 
 use crate::AppState;
 use crate::error::{ApiError, ErrorResponse, blocking};
@@ -120,5 +121,33 @@ pub async fn write_proc_parm(
     let parm = state.sandbox.resolve_new(&req.path)?;
     Ok(Json(
         blocking(move || processing::write_parm(&fid, &parm, &req)).await?,
+    ))
+}
+
+/// Write the 2D projections of a 3D/4D spectrum (nmrDraw's `proj3D.tcl
+/// -axis -outDir ftproj`): `projXY.dat`, `projXZ.dat`, `projYZ.dat`, and the
+/// A pairs for 4D, each staged and renamed.
+#[utoipa::path(
+    post,
+    path = "/processing/projections",
+    tag = "processing",
+    request_body = ProjectionsRequest,
+    responses(
+        (status = 200, description = "The files written", body = ProjectionsWritten),
+        (status = 400, description = "Not 3D or 4D data", body = ErrorResponse),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "Spectrum not found", body = ErrorResponse),
+        (status = 422, description = "Not an NMRPipe file", body = ErrorResponse),
+    )
+)]
+pub async fn write_projections(
+    State(state): State<AppState>,
+    Json(req): Json<ProjectionsRequest>,
+) -> Result<Json<ProjectionsWritten>, ApiError> {
+    let input = state.resolve_spectrum(&req.input)?;
+    let out_dir = state.sandbox.resolve_new(&req.out_dir)?;
+    let service = state.service.clone();
+    Ok(Json(
+        blocking(move || service.write_projections(&input, &out_dir, &req)).await?,
     ))
 }

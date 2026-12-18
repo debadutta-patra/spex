@@ -18,7 +18,10 @@ export type ShellCommand =
   | "peakPick"
   | "procPanel"
   | "executeScript"
-  | "cancelJob";
+  | "cancelJob"
+  | "planeXY"
+  | "planeXZ"
+  | "planeYZ";
 
 /** What a menu item dispatches: a keymap action or a menu-only command. */
 export type MenuCommand = KeyAction | ShellCommand;
@@ -76,6 +79,10 @@ export const MENUS: readonly MenuSpec[] = [
       { command: "limits2D", label: "Limits…" },
       { command: "estimateNoise", label: "Estimate noise" },
       { command: "units", label: "Units (pts/Hz/ppm)" },
+      // The plane axes of 3D/4D data (the panel's Show buttons open projections, P1-24).
+      { command: "planeXY", label: "Plane XY", check: "radio", separator: true },
+      { command: "planeXZ", label: "Plane XZ", check: "radio" },
+      { command: "planeYZ", label: "Plane YZ", check: "radio" },
       { command: "dotPlot", label: "Dot plot", phase2: true, separator: true },
     ],
   },

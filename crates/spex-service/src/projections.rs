@@ -1,0 +1,210 @@
+//! 2D projections of 3D/4D spectra (`P1-24`): `ftproj/projXY.dat`, ...
+//!
+//! nmrDraw's 3D/4D scripts end with `proj3D.tcl -in … -axis -outDir ftproj`
+//! (or `proj4D.tcl`), an nmrWish script spex never runs. After such a script
+//! succeeds, the client asks for the same files here; `spex_core::project`
+//! computes them. Each file is staged and renamed (invariant 4), and open
+//! spectra under a replaced path are reloaded and announced.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use spex_core::storage::Spectrum;
+use spex_core::{ProjectionMode, ProjectionOptions, project};
+
+use crate::{ServiceError, SpexService};
+
+/// How points along the projected axes combine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum ProjectionKind {
+    /// Largest magnitude, sign kept (`-skyline`, the default).
+    #[default]
+    Skyline,
+    /// Summation (`-sum`).
+    Sum,
+}
+
+/// Body of `POST /processing/projections`.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectionsRequest {
+    /// The 3D/4D spectrum: a `%03d` template or a single file.
+    pub input: String,
+    /// Where the files go (nmrDraw: `ftproj` beside the script); created if
+    /// missing.
+    pub out_dir: String,
+    /// Skyline unless given.
+    #[serde(default)]
+    pub mode: Option<ProjectionKind>,
+    /// Project absolute values (`-abs`).
+    #[serde(default)]
+    pub abs: Option<bool>,
+    /// Divide a sum by the number of points added (`-scale`, the default).
+    #[serde(default)]
+    pub scale: Option<bool>,
+}
+
+/// One file written.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ProjectionFile {
+    /// `XY`, `XZ`, `YZ` (and `XA`, `YA`, `ZA` for 4D).
+    pub pair: String,
+    /// `outDir` joined with `projXY.dat`, ...
+    pub path: String,
+}
+
+/// The projections written, in the scripts' order.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ProjectionsWritten {
+    pub files: Vec<ProjectionFile>,
+}
+
+impl ProjectionsRequest {
+    fn options(&self) -> ProjectionOptions {
+        let d = ProjectionOptions::default();
+        ProjectionOptions {
+            mode: match self.mode.unwrap_or_default() {
+                ProjectionKind::Skyline => ProjectionMode::Skyline,
+                ProjectionKind::Sum => ProjectionMode::Sum,
+            },
+            abs: self.abs.unwrap_or(d.abs),
+            scale: self.scale.unwrap_or(d.scale),
+        }
+    }
+}
+
+impl SpexService {
+    /// Writes every projection of the spectrum at `input` into `out_dir`
+    /// (both resolved by the adapter). Blocking.
+    pub fn write_projections(
+        &self,
+        input: &Path,
+        out_dir: &Path,
+        req: &ProjectionsRequest,
+    ) -> Result<ProjectionsWritten, ServiceError> {
+        let spectrum = Spectrum::open(input)?;
+        let dims = spectrum.layout().dims;
+        if dims < 3 {
+            return Err(ServiceError::BadRequest(format!(
+                "{} is {dims}D: projections need 3D or 4D data",
+                req.input
+            )));
+        }
+        let projections = project(&spectrum, &req.options())?;
+        drop(spectrum);
+        std::fs::create_dir_all(out_dir)
+            .map_err(|e| ServiceError::Io(format!("{}: {e}", out_dir.display())))?;
+        let prefix = req.out_dir.trim_end_matches('/');
+        let mut files = Vec::with_capacity(projections.len());
+        for p in &projections {
+            let name = p.pair.file_name();
+            let path = out_dir.join(&name);
+            let bytes = p.to_bytes();
+            crate::files::write_atomic(&path, &bytes)?;
+            let (mtime_ms, _) = crate::file_stamp(&path);
+            self.file_replaced(&path, mtime_ms, bytes.len() as u64);
+            files.push(ProjectionFile {
+                pair: p.pair.name().to_owned(),
+                path: if prefix.is_empty() {
+                    name
+                } else {
+                    format!("{prefix}/{name}")
+                },
+            });
+        }
+        Ok(ProjectionsWritten { files })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::ServiceEvent;
+
+    fn golden() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/golden")
+    }
+
+    fn request(out: &str) -> ProjectionsRequest {
+        ProjectionsRequest {
+            input: "cube3d/test%03d.ft3".into(),
+            out_dir: out.into(),
+            mode: None,
+            abs: None,
+            scale: None,
+        }
+    }
+
+    #[test]
+    fn writes_the_three_files_and_reloads_open_ones() {
+        let tmp = std::env::temp_dir().join(format!("spex-proj-{}", std::process::id()));
+        let out = tmp.join("ftproj");
+        let service = SpexService::new(None);
+        let input = golden().join("cube3d/test%03d.ft3");
+        let written = service
+            .write_projections(&input, &out, &request("ftproj/"))
+            .unwrap();
+        let paths: Vec<_> = written.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "ftproj/projXY.dat",
+                "ftproj/projXZ.dat",
+                "ftproj/projYZ.dat"
+            ]
+        );
+        let xz = Spectrum::open(out.join("projXZ.dat")).unwrap();
+        assert_eq!(xz.layout().dims, 2);
+        assert_eq!((xz.layout().points(0), xz.layout().points(1)), (64, 8));
+        // No staging file is left behind.
+        let names: Vec<_> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names.len(), 3, "{names:?}");
+
+        // An open projection is reloaded when it is written again.
+        let id = service.spectra().open(&out.join("projXY.dat")).unwrap().id;
+        let mut events = service.subscribe();
+        let sum = ProjectionsRequest {
+            mode: Some(ProjectionKind::Sum),
+            ..request("ftproj")
+        };
+        service.write_projections(&input, &out, &sum).unwrap();
+        let mut reloaded = false;
+        while let Ok(e) = events.try_recv() {
+            if let ServiceEvent::FileUpdated(f) = e {
+                reloaded |= f.spectrum_ids.contains(&id);
+            }
+        }
+        assert!(reloaded);
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn two_d_input_is_a_bad_request() {
+        let service = SpexService::new(None);
+        let err = service
+            .write_projections(
+                &golden().join("2d_real.ft2"),
+                &std::env::temp_dir().join("spex-proj-unused"),
+                &ProjectionsRequest {
+                    input: "2d_real.ft2".into(),
+                    ..request("x")
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, ServiceError::BadRequest(_)), "{err}");
+    }
+}
