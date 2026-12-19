@@ -1558,6 +1558,12 @@ export type ProcessingDefaults_Deserialize = {
 	 *  the schedule; Extrapolate on).
 	 */
 	nus?: NusScriptParams_Deserialize | null,
+	/**
+	 *  A resampling schedule (`nuslist_us`) beside uniform data: nmrDraw's
+	 *  NUS Resampling mode (`-resample`, `P1-30`), not NUS mode, though a
+	 *  resample left `mask.fid` there.
+	 */
+	resample?: boolean,
 };
 
 /**  `basicFT`'s defaults for a FID. */
@@ -1573,6 +1579,12 @@ export type ProcessingDefaults_Serialize = {
 	 *  the schedule; Extrapolate on).
 	 */
 	nus?: NusScriptParams_Serialize,
+	/**
+	 *  A resampling schedule (`nuslist_us`) beside uniform data: nmrDraw's
+	 *  NUS Resampling mode (`-resample`, `P1-30`), not NUS mode, though a
+	 *  resample left `mask.fid` there.
+	 */
+	resample?: boolean,
 };
 
 /**  One file written. */
@@ -1673,8 +1685,8 @@ export type ResampleNusRequest_Deserialize = {
 	/**  `-in`: uniform time-domain data (`test.fid`, `fid/test%03d.fid`). */
 	input: string,
 	/**
-	 *  `-sample`: the schedule (`nuslist_us`). Written with every increment
-	 *  first when it does not exist.
+	 *  `-sample`: the schedule (`nuslist_us`). Written first from `pattern`,
+	 *  or with every increment when it does not exist.
 	 */
 	schedule: string,
 	/**  `-out`; default `nus.fid` (2D) or `nus/test%03d.fid`. */
@@ -1699,8 +1711,8 @@ export type ResampleNusRequest_Serialize = {
 	/**  `-in`: uniform time-domain data (`test.fid`, `fid/test%03d.fid`). */
 	input: string,
 	/**
-	 *  `-sample`: the schedule (`nuslist_us`). Written with every increment
-	 *  first when it does not exist.
+	 *  `-sample`: the schedule (`nuslist_us`). Written first from `pattern`,
+	 *  or with every increment when it does not exist.
 	 */
 	schedule: string,
 	/**  `-out`; default `nus.fid` (2D) or `nus/test%03d.fid`. */
@@ -1720,7 +1732,10 @@ export type ResampledNus = {
 	output: string,
 	mask: string,
 	schedule: string,
-	/**  True when the schedule was written (it did not exist). */
+	/**
+	 *  True when the schedule was written (from the pattern, or because it
+	 *  did not exist).
+	 */
 	scheduleWritten: boolean,
 	/**  Sampled increments. */
 	sampled: number,

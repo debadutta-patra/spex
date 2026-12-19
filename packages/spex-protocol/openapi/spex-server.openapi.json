@@ -4253,6 +4253,10 @@
                 "type": "null"
               }
             ]
+          },
+          "resample": {
+            "type": "boolean",
+            "description": "A resampling schedule (`nuslist_us`) beside uniform data: nmrDraw's\nNUS Resampling mode (`-resample`, `P1-30`), not NUS mode, though a\nresample left `mask.fid` there."
           }
         }
       },
@@ -4417,7 +4421,7 @@
           },
           "schedule": {
             "type": "string",
-            "description": "`-sample`: the schedule (`nuslist_us`). Written with every increment\nfirst when it does not exist."
+            "description": "`-sample`: the schedule (`nuslist_us`). Written first from `pattern`,\nor with every increment when it does not exist."
           },
           "output": {
             "type": [
@@ -4470,7 +4474,7 @@
           },
           "scheduleWritten": {
             "type": "boolean",
-            "description": "True when the schedule was written (it did not exist)."
+            "description": "True when the schedule was written (from the pattern, or because it\ndid not exist)."
           },
           "sampled": {
             "type": "integer",

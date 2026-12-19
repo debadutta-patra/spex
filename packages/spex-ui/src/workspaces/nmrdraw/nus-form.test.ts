@@ -12,6 +12,9 @@ import {
   nusOwnsPath,
   nusProblems,
   nusProjectionFiles,
+  patternOf,
+  resampleFormOf,
+  resampleProblems,
   setExtrap,
   setNusZf,
   usesMask,
@@ -19,6 +22,8 @@ import {
   withExtrapPlan,
   withNusChoice,
   withoutExtrap,
+  withResampled,
+  withResampleFiles,
 } from "./nus-form";
 
 function indirect(off: string): ProcAxis {
@@ -136,6 +141,36 @@ describe("NUS mode", () => {
     expect(nusOwnsPath("data/hnca/nmrproc.com", f, "data/hnca/./nusproj/projXZ.dat")).toBe(true);
     expect(nusOwnsPath("data/hnca/nmrproc.com", f, "data/hnca/mask/test%03d.fid")).toBe(true);
     expect(nusOwnsPath("data/hnca/nmrproc.com", f, "data/hnca/ft/test%03d.ft3")).toBe(false);
+  });
+});
+
+describe("NUS Resampling mode", () => {
+  it("names its outputs _us, as nmrDraw's ist_us.ft2", () => {
+    expect(nusDefaultOutput("ist", 2, true, true)).toBe("ist_us.ft2");
+    expect(nusDefaultOutput("smile", 3, true, true)).toBe("smile_us/test%03d.ft3");
+    expect(nusDefaultOutput("ist", 2, false, true)).toBe("ist_nonuszf_us.ft2");
+    const f = { method: "ist" as const, extrapolate: true, output: "ist_us.ft2", mask: "mask.fid", sample: "nuslist_us", ndim: 2, resample: true };
+    expect(withNusChoice(f, { method: "rist" }).output).toBe("rist_us.ft2");
+    expect(withNusChoice({ ...f, output: "mine.ft2" }, { method: "rist" }).output).toBe("mine.ft2");
+  });
+
+  it("starts from resampleNMR.com's names and makes patterns", () => {
+    const r = resampleFormOf("test.fid", 2);
+    expect([r.schedule, r.fid, r.resampled, r.mask]).toEqual(["nuslist_us", "test.fid", "nus.fid", "mask.fid"]);
+    expect(resampleFormOf("fid/test%03d.fid", 3).resampled).toBe("nus/test%03d.fid");
+    expect(patternOf(r)).toEqual({ kind: "all" });
+    const done = withResampled(r, { output: "nus.fid", mask: "mask.fid", schedule: "nuslist_us", scheduleWritten: true, sampled: 256, increments: 256, scheduleText: "    0\n" });
+    expect([done.sampled, done.increments, done.count, done.text]).toEqual([256, 256, 128, "    0\n"]);
+    expect(patternOf({ ...done, choice: "every", step: 2, offset: 1 })).toEqual({ kind: "every", step: 2, offset: 1 });
+    expect(patternOf({ ...done, choice: "random", count: 64, seed: 9 })).toEqual({ kind: "random", count: 64, seed: 9 });
+    expect(patternOf({ ...done, choice: "text", text: " 0\n 5\n" })).toEqual({ kind: "text", text: " 0\n 5\n" });
+    expect(resampleProblems(done)).toEqual([]);
+    expect(resampleProblems({ ...done, choice: "every", step: 0 })).toHaveLength(1);
+    expect(resampleProblems({ ...done, choice: "random", count: 300 })).toHaveLength(1);
+    expect(resampleProblems({ ...done, choice: "text", text: " " })).toHaveLength(1);
+    expect(resampleProblems({ ...done, resampled: "../nus.fid", mask: "/abs" })).toHaveLength(2);
+    const n = { method: "ist" as const, extrapolate: true, output: "ist_us.ft2", mask: "x", sample: "y", ndim: 2 };
+    expect(withResampleFiles(n, { ...done, mask: "m2.fid", schedule: "s2" })).toMatchObject({ mask: "m2.fid", sample: "s2", resample: true });
   });
 });
 

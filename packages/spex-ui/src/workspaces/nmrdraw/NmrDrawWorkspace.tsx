@@ -36,6 +36,7 @@ import { ContourPanel } from "./ContourPanel";
 import { JobLog, JobLogPanel } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
 import { type ExtractKind, extractAxes, hiddenAxes, parametersText, parseNmrPipeCommand, pointCoords } from "./menu-commands";
+import { ComparePane } from "./ComparePane";
 import { InfoWindow, NmrPipeCommandWindow, WriteDialog } from "./MenuWindows";
 import { rowPhaseForAxis } from "./phase-sync";
 import { PhasingRow } from "./PhasingRow";
@@ -216,6 +217,9 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
   const actions = useSpexStore((s) => s.actions);
 
   const getController = useCallback(() => controllerRef.current, []);
+  /** NUS Resampling's Compare: the spectrum shown beside the view (P1-30). */
+  const [compare, setCompare] = useState<string | null>(null);
+  const isSpectrumOpen = useCallback((id: string) => id in store.getState().spectra, [store]);
 
   const flash = useCallback((text: string) => {
     if (messageRef.current) {
@@ -1205,7 +1209,15 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
 
       <div style={styles.middle}>
         <LeftPanel layout={layout.leftPanel} setLayout={actions.setLayout}>
-          <ProcPanel tools={tools} onOpen={openFile} onEditScript={() => openTool("script")} />
+          <ProcPanel
+            tools={tools}
+            onOpen={openFile}
+            onEditScript={() => openTool("script")}
+            onCompare={(path, beside) => {
+              openFile(path);
+              setCompare(beside);
+            }}
+          />
         </LeftPanel>
         <div style={styles.plotArea}>
           {openDialog && (
@@ -1273,6 +1285,16 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
             <canvas ref={glRef} data-testid="spex-plane-canvas" data-state="idle" style={styles.gl} />
             <canvas ref={hudRef} data-testid="spex-hud-canvas" style={styles.hud} />
           </div>
+          {compare && (
+            <ComparePane
+              key={compare}
+              path={compare}
+              provider={provider}
+              controller={getController}
+              isOpen={isSpectrumOpen}
+              onClose={() => setCompare(null)}
+            />
+          )}
         </div>
       </div>
 

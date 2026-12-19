@@ -481,7 +481,16 @@ pub struct ProcessingDefaults {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub nus: Option<NusScriptParams>,
+    /// A resampling schedule (`nuslist_us`) beside uniform data: nmrDraw's
+    /// NUS Resampling mode (`-resample`, `P1-30`), not NUS mode, though a
+    /// resample left `mask.fid` there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub resample: bool,
 }
+
+/// The resampling schedule nmrDraw's `-resample` writes beside the data.
+pub const RESAMPLE_SCHEDULE: &str = "nuslist_us";
 
 /// Script text: the result of emit, the body of parse.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -907,7 +916,16 @@ pub fn defaults(
     for _ in 0..Path::new(&input).components().count() {
         data_dir.pop();
     }
-    let nus = if pseudo3d || !matches!(info.ndim, 2 | 3) {
+    // Uniform data that was resampled (not the resampled FID itself).
+    let resampled_input = Path::new(&input)
+        .components()
+        .next()
+        .is_some_and(|c| c.as_os_str().to_string_lossy().starts_with("nus"));
+    let resample = !pseudo3d
+        && matches!(info.ndim, 2 | 3)
+        && !resampled_input
+        && data_dir.join(RESAMPLE_SCHEDULE).is_file();
+    let nus = if resample || pseudo3d || !matches!(info.ndim, 2 | 3) {
         None
     } else {
         let mask = if info.ndim == 3 {
@@ -957,6 +975,7 @@ pub fn defaults(
         script: script.to_string_lossy().into_owned(),
         notes,
         nus,
+        resample,
     })
 }
 
@@ -1177,6 +1196,44 @@ mod tests {
         );
         assert!(l("a/test.fid", Some("b/proc.com")).is_err());
         assert!(l("../x/test.fid", None).is_err());
+    }
+
+    /// After a resample (`nuslist_us`, `nus.fid`, `mask.fid` beside the
+    /// uniform `test.fid`) the FID opens in NUS Resampling mode, not NUS
+    /// mode; `nus.fid` itself opens in NUS mode.
+    #[test]
+    fn resampled_data_opens_in_resampling_mode() {
+        let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../spex-conv/tests/data/nus/hsqc_resample_cut");
+        let dir =
+            std::env::temp_dir().join(format!("spex-resample-defaults-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(src.join("test.fid"), dir.join("test.fid")).unwrap();
+        let req = |fid: &str| ProcessingDefaultsRequest {
+            fid: fid.into(),
+            script: None,
+            pseudo3d: None,
+        };
+        let d = defaults(&dir.join("test.fid"), &req("test.fid")).unwrap();
+        assert!(!d.resample && d.nus.is_none(), "uniform data: normal panel");
+        crate::nus::resample(
+            &dir,
+            &crate::nus::ResampleNusRequest {
+                dir: String::new(),
+                input: "test.fid".into(),
+                schedule: RESAMPLE_SCHEDULE.into(),
+                output: None,
+                mask: None,
+                pattern: None,
+            },
+        )
+        .unwrap();
+        let d = defaults(&dir.join("test.fid"), &req("test.fid")).unwrap();
+        assert!(d.resample && d.nus.is_none());
+        let d = defaults(&dir.join("nus.fid"), &req("nus.fid")).unwrap();
+        assert!(!d.resample && d.nus.is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The NUS demo's HNCA cut (`spex-conv`'s test data: `fid/`, `mask/`,

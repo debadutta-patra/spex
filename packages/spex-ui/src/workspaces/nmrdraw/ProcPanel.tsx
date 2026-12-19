@@ -31,6 +31,18 @@
 // NUS-Style Extrapolation writes basicFT's `-nusZF` IST, RIST or SMILE form
 // with `-yNUSZF/-zNUSZF`, renaming the output as nmrDraw does.
 //
+// NUS Resampling (P1-30, §0.2): Special ▸ NUS Resampling on uniform 2D/3D
+// data (or a `nuslist_us` beside it) opens nmrDraw's "NUS Resampling Mode".
+// Like `resampleNMR.com` at start-up, it writes the schedule (every
+// increment) when there is none, then `nus.fid` and `mask.fid`, natively
+// (`resampleNus`). The NUS Resampling section has nmrDraw's four files
+// (NUS Schedule, FID Name, Resampled FID, NUS Mask) and spex's schedule
+// editor: every increment, every n-th, random with a seed, or the text
+// itself; a change resamples again. The panel is then NUS mode's, with
+// `nus.fid` as the NUS script's input and `ist_us.ft2` as its output; the FT
+// script keeps processing the full data. Compare opens the reconstruction
+// with the full-data FT beside it.
+//
 // The form starts from the script beside the data (`parseProcScript`), or
 // from `processingDefaults` when a FID has none. A script that does not
 // parse was edited by hand: the panel says so, and Update replaces it only
@@ -54,6 +66,7 @@
 // phasing row's settled phase (the store), never per frame.
 
 import type {
+  NusPattern,
   NusScriptParams,
   ProcAutoPhase,
   ProcAutoPhaseMode,
@@ -73,6 +86,7 @@ import { useSpexStore } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
 import { type DiffLine, diffLines } from "../conversion/line-diff";
 import { AUTOPHASE_DEFAULTS, AUTOPHASE_MODES, autoP0Text, autoPhaseRegion } from "./autophase";
+import { dirname, joinPath } from "./com-script";
 import {
   type AxisKey,
   type AutoPhaseTextField,
@@ -132,6 +146,7 @@ import {
   NUS_METHODS,
   NUS_SCRIPT,
   type NusForm,
+  nusDefaultOutput,
   nusFiles,
   nusFormChanged,
   nusFormOf,
@@ -139,6 +154,11 @@ import {
   nusProblems,
   nusProjectionDir,
   nusProjectionFiles,
+  type PatternChoice,
+  patternOf,
+  type ResampleForm,
+  resampleFormOf,
+  resampleProblems,
   setExtrap,
   setNusZf,
   STRIP_ARGS,
@@ -147,6 +167,8 @@ import {
   withExtrapPlan,
   withNusChoice,
   withoutExtrap,
+  withResampled,
+  withResampleFiles,
 } from "./nus-form";
 import { fromScriptPs, toScriptPs } from "./phase-sync";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
@@ -157,6 +179,8 @@ export interface ProcPanelProps {
   onOpen(path: string): void;
   /** Shows the dock's Script tab (Edit Script). */
   onEditScript(): void;
+  /** Opens `path` in the view with `beside` next to it (NUS Resampling's Compare). */
+  onCompare?(path: string, beside: string): void;
 }
 
 /** The script the form belongs to, as last read from or written to disk. */
@@ -200,7 +224,10 @@ const STRIPS_TOOLTIP = "Phase 2 (P2-03)";
 const OPTIONAL_METHODS: readonly ProcNusMethod[] = ["hmsIst", "nesta", "maxEnt"];
 const AUX_TOOLTIP = "Other Options: extra basicFT arguments, which spex does not pass yet";
 
-export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
+/** A pattern number typed in the NUS Resampling section resamples after this many ms. */
+const RESAMPLE_SETTLE_MS = 400;
+
+export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelProps) {
   const { store, provider } = tools;
   const meta = useSpexStore(activeSpectrum);
   const comPath = useSpexStore((s) => s.nmrdraw.comPath);
@@ -210,7 +237,7 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
   const [owner, setOwner] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [message, setMessage] = useState<Message>(null);
-  const [busy, setBusy] = useState<"load" | "update" | "execute" | "parm" | null>(null);
+  const [busy, setBusy] = useState<"load" | "update" | "execute" | "parm" | "resample" | null>(null);
   const [pending, setPending] = useState<PendingWrite | null>(null);
   /** The parameter file Update Script also writes, once one was read or saved. */
   const [parmPath, setParmPath] = useState<string | null>(null);
@@ -220,6 +247,8 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
   /** NUS mode (nmrDraw's `-nus`): the NUS script and its form; null in the normal panel. */
   const [nusDocState, setNusDoc] = useState<NusDoc | null>(null);
   const [nusFormState, setNusForm] = useState<NusForm | null>(null);
+  /** NUS Resampling mode (nmrDraw's `-resample`): its section; null otherwise. */
+  const [resampleState, setResample] = useState<ResampleForm | null>(null);
   /** Which reconstruction methods can run here (the menus' disabled entries). */
   const [methods, setMethods] = useState<MethodStates>({});
   /** Settings ▸ Strip Options (for Strips, P2-03). */
@@ -233,22 +262,26 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
     !!owner &&
     (samePath(meta.path, owner) ||
       (!!docState && !!paramsState && ownsPath(docState.path, paramsState, meta.path)) ||
-      (!!docState && !!nusFormState && nusOwnsPath(docState.path, nusFormState, meta.path)));
+      (!!docState && !!nusFormState && nusOwnsPath(docState.path, nusFormState, meta.path)) ||
+      (!!docState && !!resampleState && samePath(meta.path, joinPath(dirname(docState.path), resampleState.resampled))));
   const doc = showing ? docState : null;
   const params = showing ? paramsState : null;
   const nusDoc = showing ? nusDocState : null;
   const nusForm = showing && nusDocState ? nusFormState : null;
+  const resample = showing && nusDocState ? resampleState : null;
   // The latest doc and form, for async handlers.
   const docRef = useRef(doc);
   const paramsRef = useRef(params);
   const nusDocRef = useRef(nusDoc);
   const nusFormRef = useRef(nusForm);
+  const resampleRef = useRef(resample);
   useEffect(() => {
     docRef.current = doc;
     paramsRef.current = params;
     nusDocRef.current = nusDoc;
     nusFormRef.current = nusForm;
-  }, [doc, params, nusDoc, nusForm]);
+    resampleRef.current = resample;
+  }, [doc, params, nusDoc, nusForm, resample]);
   // The phasing row's Auto reads the form's auto-phase options and script.
   useEffect(() => {
     tools.procForm.set({ params: () => paramsRef.current, script: () => docRef.current?.path ?? null });
@@ -257,6 +290,9 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
   const visibleMessage = showing || (!docState && !paramsState) ? message : null;
   const loadRef = useRef(0);
   const settleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resampleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The latest enterResample, for load (declared before it). */
+  const enterResampleRef = useRef<((target: ScriptDoc, p: ProcParams, request: number) => Promise<void>) | null>(null);
 
   /** The script's text, or null when it does not exist. */
   const readScript = useCallback(
@@ -312,12 +348,14 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
         let script = store.getState().nmrdraw.comPath;
         let defaults: ProcParams | null = null;
         let nusDefaults: NusScriptParams | null = null;
+        let resampled = false;
         let found: string[] = [];
         if (isFid(target)) {
           const d = await provider.processingDefaults(target.path);
           script = d.script;
           defaults = d.params;
           nusDefaults = d.nus ?? null;
+          resampled = !!d.resample;
           found = d.notes;
         }
         if (!script) {
@@ -354,6 +392,7 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
         setParams(loaded);
         setNusDoc(nus?.doc ?? null);
         setNusForm(nus?.form ?? null);
+        setResample(null);
         setNotes(found);
         setMethods({});
         if (defaults && loaded && canExtrapolate(loaded)) {
@@ -367,6 +406,10 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
         if (defaults) {
           // Phasing, the Script tab and Proc ▸ Execute script use the same file.
           store.getState().actions.setComPath(script);
+        }
+        if (resampled && loaded) {
+          // A nuslist_us beside the data: NUS Resampling mode, as nmrDraw -resample.
+          await enterResampleRef.current?.({ path: script, disk, saved: parsed, handEdited }, loaded, request);
         }
       } catch (e) {
         if (request === loadRef.current) {
@@ -430,6 +473,7 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
   useEffect(
     () => () => {
       if (settleRef.current !== null) clearTimeout(settleRef.current);
+      if (resampleTimer.current !== null) clearTimeout(resampleTimer.current);
     },
     [],
   );
@@ -555,8 +599,10 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
       const disk = await readScript(target.path);
       let nus: PendingWrite["nus"] = null;
       if (nusTarget && nf) {
+        const rs = resampleRef.current;
         const plan = await provider.nusScript({
-          fid: scriptFiles(target.path, p).fid,
+          // NUS Resampling: the NUS script reconstructs the resampled FID.
+          fid: rs ? joinPath(dirname(target.path), rs.resampled) : scriptFiles(target.path, p).fid,
           script: target.path,
           params: p,
           method: nf.method,
@@ -655,6 +701,8 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
         } catch (e) {
           setMessage({ kind: "error", text: `NUS script finished, but the projections were not written: ${errorText(e)}` });
         }
+      } else if (resampleRef.current) {
+        setMessage({ kind: "info", text: "NUS script finished: Show NUS opens the result, Compare shows it beside the full-data FT." });
       } else {
         setMessage({ kind: "info", text: "NUS script finished: Show NUS opens the result." });
       }
@@ -728,8 +776,13 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
     const sch = sample.trim();
     if (nf) {
       if (!m && !sch) {
-        setNusDoc(null);
-        setNusForm(null);
+        leaveResample();
+        return;
+      }
+      const rs = resampleRef.current;
+      if (rs) {
+        // NUS Resampling: the section's files, written by the next resample.
+        void resampleNow({ mask: m || rs.mask, schedule: sch || rs.schedule });
         return;
       }
       setNusForm({ ...nf, mask: m, sample: sch });
@@ -766,6 +819,149 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
       setMessage({ kind: "error", text: errorText(e) });
     } finally {
       setBusy(null);
+    }
+  };
+
+  // ---- NUS Resampling (P1-30) ----
+
+  /** `resampleNMR.com`, natively: the schedule (from `pattern`; null keeps the file), then the resampled FID and mask. */
+  const runResample = async (script: string, r: ResampleForm, pattern: NusPattern | null): Promise<ResampleForm> => {
+    const res = await provider.resampleNus({
+      dir: dirname(script) || ".",
+      input: r.fid,
+      schedule: r.schedule,
+      output: r.resampled,
+      mask: r.mask,
+      pattern,
+    });
+    return withResampled({ ...r, resampled: res.output, mask: res.mask }, res);
+  };
+
+  const resampledText = (r: ResampleForm) =>
+    `Resampled: ${r.sampled} of ${r.increments} increments sampled (${r.schedule}, ${r.resampled}, ${r.mask}).`;
+
+  /**
+   * Enters NUS Resampling mode for uniform data, as nmrDraw's `-resample`
+   * start-up: the schedule is written when missing (every increment), then
+   * `nus.fid` and `mask.fid`; `nmr_nus.com` is read when it exists.
+   */
+  const enterResample = async (target: ScriptDoc, p: ProcParams, request = loadRef.current) => {
+    const ndim = p.z ? 3 : 2;
+    setBusy("resample");
+    try {
+      const r = await runResample(target.path, resampleFormOf(p.input, ndim), null);
+      const plain = withoutExtrap(p);
+      const plan = await provider.nusScript({
+        fid: joinPath(dirname(target.path), r.resampled),
+        script: target.path,
+        params: plain,
+        method: "ist",
+        extrapolate: true,
+        mask: r.mask,
+        output: nusDefaultOutput("ist", ndim, true, true),
+      });
+      const path = withScriptName(target.path, NUS_SCRIPT);
+      const disk = await readScript(path);
+      const saved = disk === null ? null : await provider.parseNusScript(disk);
+      if (request !== loadRef.current) {
+        return;
+      }
+      paramsRef.current = plain;
+      setParams(plain);
+      setNusDoc({ path, disk, saved, handEdited: disk !== null && saved === null });
+      setNusForm(withResampleFiles(nusFormOf(saved ?? plan.nus, true), r));
+      setResample(r);
+      setMessage({ kind: "info", text: `NUS Resampling Mode. ${resampledText(r)}` });
+      void checkMethods(scriptFiles(target.path, plain).fid, target.path, plain, request);
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  useEffect(() => {
+    enterResampleRef.current = enterResample;
+  });
+
+  /** Back to the normal panel; the files written stay. */
+  const leaveResample = () => {
+    if (resampleTimer.current !== null) clearTimeout(resampleTimer.current);
+    setResample(null);
+    setNusDoc(null);
+    setNusForm(null);
+  };
+
+  /** Resamples with the section's files and pattern (after `patch`), then follows the new mask and schedule. */
+  const resampleNow = async (patch: Partial<ResampleForm> = {}) => {
+    if (resampleTimer.current !== null) {
+      clearTimeout(resampleTimer.current);
+      resampleTimer.current = null;
+    }
+    const target = docRef.current;
+    const current = resampleRef.current;
+    if (!target || !current) {
+      return;
+    }
+    const next = { ...current, ...patch };
+    resampleRef.current = next;
+    setResample(next);
+    const problems = resampleProblems(next);
+    if (problems.length) {
+      setMessage({ kind: "error", text: problems.join("\n") });
+      return;
+    }
+    setBusy("resample");
+    try {
+      const r = await runResample(target.path, next, patternOf(next));
+      if (resampleRef.current !== next) {
+        return;
+      }
+      resampleRef.current = r;
+      setResample(r);
+      setNusForm((f) => (f ? withResampleFiles(f, r) : f));
+      setMessage({ kind: "info", text: resampledText(r) });
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** A pattern field typed: the form now, the resample once typing settles. */
+  const editPattern = (patch: Partial<ResampleForm>) => {
+    const current = resampleRef.current;
+    if (!current) {
+      return;
+    }
+    const next = { ...current, ...patch };
+    resampleRef.current = next;
+    setResample(next);
+    if (resampleTimer.current !== null) clearTimeout(resampleTimer.current);
+    resampleTimer.current = setTimeout(() => void resampleNow(), RESAMPLE_SETTLE_MS);
+  };
+
+  /** Switching to the text editor keeps the file: no resample until Resample. */
+  const editPatternNow = (patch: Partial<ResampleForm>) => {
+    const current = resampleRef.current;
+    if (current) {
+      const next = { ...current, ...patch };
+      resampleRef.current = next;
+      setResample(next);
+    }
+  };
+
+  /** Special ▸ NUS Resampling. */
+  const toggleResample = (on: boolean) => {
+    const target = docRef.current;
+    const p = paramsRef.current;
+    if (!on) {
+      leaveResample();
+      setMessage(null);
+      return;
+    }
+    if (target && p) {
+      void enterResample(target, p);
     }
   };
 
@@ -949,7 +1145,10 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
   const nusDirty = nusMode && (nusDoc.disk === null || nusDoc.handEdited || nusFormChanged(nusForm, nusDoc.saved));
   const dirty =
     (!!doc && !!params && (doc.disk === null || doc.handEdited || formChanged(params, doc.saved, autoFound))) || nusDirty;
-  const problems = params ? [...validate(params), ...extrapProblems(params), ...(nusForm ? nusProblems(nusForm) : [])] : [];
+  const problems = params
+    ? [...validate(params), ...extrapProblems(params), ...(nusForm ? nusProblems(nusForm) : []), ...(resample ? resampleProblems(resample) : [])]
+    : [];
+  const resampledPath = doc && resample ? joinPath(dirname(doc.path), resample.resampled) : null;
   const showButton = (label: string, path: string | null, what: string) => (
     <button
       type="button"
@@ -965,7 +1164,13 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
   const labels = meta?.axes.map((a) => a.label) ?? [];
 
   return (
-    <div style={styles.root} data-testid="spex-proc-panel" data-busy={busy ?? ""} data-dirty={dirty}>
+    <div style={styles.root} data-testid="spex-proc-panel" data-busy={busy ?? ""} data-dirty={dirty} data-mode={resample ? "resample" : nusMode ? "nus" : "ft"}>
+      {/* nmrDraw's title bar in this mode. */}
+      {resample && (
+        <strong style={styles.mode} data-testid="spex-proc-mode">
+          NUS Resampling Mode
+        </strong>
+      )}
       {nusMode ? (
         // nmrDraw's NUS mode: Update writes both scripts; Edit/Execute FT and NUS.
         <>
@@ -1010,6 +1215,7 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
             {showButton("Show FID", files?.fid ?? null, "the FID")}
             {showButton("Show Mask", nusPaths?.mask ?? null, "the sampling mask")}
             {showButton("Show FT", files?.ft ?? null, "the FT script's output")}
+            {resample && showButton("Show Resampled", resampledPath, "the resampled FID (the NUS script's input)")}
           </div>
         </>
       ) : (
@@ -1089,6 +1295,21 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
       {nusMode && (
         <div style={styles.wrap} data-testid="spex-proc-nus-show">
           {showButton("Show NUS", nusPaths?.output ?? null, "the reconstruction")}
+          {resample && onCompare && (
+            <button
+              type="button"
+              style={styles.small}
+              title={
+                files && nusPaths
+                  ? `Compare: open the reconstruction ${nusPaths.output} with the full-data FT ${files.ft} beside it (run Execute FT and Execute NUS first)`
+                  : "Compare: the reconstruction beside the full-data FT"
+              }
+              disabled={!files || !nusPaths}
+              onClick={() => files && nusPaths && onCompare(nusPaths.output, files.ft)}
+            >
+              Compare
+            </button>
+          )}
           {(nusProjections ?? []).map((f) => (
             <span key={f.pair} style={styles.cell}>
               {showButton(`Show NUS ${f.pair}`, f.path, `the reconstruction's ${f.pair} projection`)}
@@ -1195,6 +1416,20 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
               Settings…
             </button>
           </div>
+          {resample && (
+            <ResampleSection
+              form={resample}
+              busy={busy !== null}
+              onFiles={(patch) => {
+                const next = { ...resample, ...patch };
+                resampleRef.current = next;
+                setResample(next);
+              }}
+              onPattern={editPattern}
+              onChoice={(choice) => (choice === "text" ? editPatternNow({ choice }) : void resampleNow({ choice }))}
+              onResample={() => void resampleNow()}
+            />
+          )}
           {params.z && (
             <Field label="Interm." title="3D/4D: the template the first pass writes and the second reads (basicFT3.com -ft2, basicFT4.com -ft3)">
               <input
@@ -1335,6 +1570,15 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
                       onChange={(on) => void setPseudo3d(on)}
                     />
                   )}
+                  {(!nusForm || resample) && canExtrapolate(params) && (
+                    <Check
+                      label="NUS Resampling"
+                      title="NUS Resampling Mode (nmrDraw -resample): subsample this uniform data with a schedule, reconstruct it as NUS data, and compare with the full data"
+                      checked={!!resample}
+                      disabled={busy !== null}
+                      onChange={toggleResample}
+                    />
+                  )}
                   {!nusForm && (
                     <ExtrapFields
                       params={params}
@@ -1397,6 +1641,101 @@ export function ProcPanel({ tools, onOpen, onEditScript }: ProcPanelProps) {
         </div>
       )}
     </div>
+  );
+}
+
+// ---- NUS Resampling (P1-30) ----
+
+const PATTERN_CHOICES: { value: PatternChoice; label: string; title: string }[] = [
+  { value: "all", label: "Every increment", title: "Every increment: nmrDraw's default nuslist_us (the full data, resampled)" },
+  { value: "every", label: "Every n-th", title: "Every n-th increment, from the first one given (0 is the first)" },
+  { value: "random", label: "Random", title: "Increments chosen at random (the first always kept), the same for the same seed" },
+  { value: "text", label: "Edit schedule", title: "The schedule's text, one sampled increment per line; Resample writes it" },
+];
+
+interface ResampleSectionProps {
+  form: ResampleForm;
+  busy: boolean;
+  onFiles(patch: Partial<Pick<ResampleForm, "schedule" | "fid" | "resampled" | "mask">>): void;
+  onPattern(patch: Partial<ResampleForm>): void;
+  onChoice(choice: PatternChoice): void;
+  onResample(): void;
+}
+
+/** nmrDraw's NUS Resampling section (its four files) and spex's schedule editor. */
+function ResampleSection({ form: f, busy, onFiles, onPattern, onChoice, onResample }: ResampleSectionProps) {
+  const num = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text.trim()) : Number.NaN);
+  const file = (key: "schedule" | "fid" | "resampled" | "mask", label: string, short: string, title: string) => (
+    <Field label={short} title={title}>
+      <input
+        aria-label={label}
+        style={styles.input}
+        value={f[key]}
+        onChange={(e) => onFiles({ [key]: e.target.value })}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") onResample();
+        }}
+      />
+    </Field>
+  );
+  const number = (key: "step" | "offset" | "count" | "seed", label: string, title: string) => (
+    <label style={styles.mini} title={title}>
+      <span style={styles.miniLabel}>{label}</span>
+      <input
+        aria-label={label}
+        style={styles.input}
+        inputMode="numeric"
+        value={Number.isNaN(f[key]) ? "" : String(f[key])}
+        onChange={(e) => onPattern({ [key]: num(e.target.value) })}
+      />
+    </label>
+  );
+  return (
+    <Section title="NUS Resampling" testId="spex-proc-resample" open>
+      {file("schedule", "NUS Schedule", "Schedule", "NUS Schedule: the sampled increments (nuslist_us); an existing file is read, a missing one gets the pattern")}
+      {file("fid", "FID Name", "FID", "FID Name: the uniform data to resample (also the FT script's input)")}
+      {file("resampled", "Resampled FID", "Resampled", "Resampled FID: the data with unsampled increments zeroed (nus.fid), the NUS script's input")}
+      {file("mask", "Resample Mask", "Mask", "NUS Mask: 1 where an increment was sampled (mask.fid)")}
+      <Field label="Pattern" title="How the schedule is made; a change resamples">
+        <select aria-label="Schedule pattern" style={styles.input} value={f.choice} disabled={busy} onChange={(e) => onChoice(e.target.value as PatternChoice)}>
+          {PATTERN_CHOICES.map((c) => (
+            <option key={c.value} value={c.value} title={c.title}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {f.choice === "every" && (
+        <div style={styles.triple}>
+          {number("step", "Every n", "Keep every n-th increment")}
+          {number("offset", "First", "The first increment kept (0 is the first)")}
+        </div>
+      )}
+      {f.choice === "random" && (
+        <div style={styles.triple}>
+          {number("count", "Count", `How many increments to keep, of ${f.increments}`)}
+          {number("seed", "Seed", "The same seed gives the same schedule")}
+        </div>
+      )}
+      {f.choice === "text" && (
+        <textarea
+          aria-label="Schedule text"
+          style={styles.schedule}
+          rows={6}
+          spellCheck={false}
+          value={f.text}
+          onChange={(e) => onPattern({ text: e.target.value })}
+        />
+      )}
+      <div style={styles.buttons}>
+        <span style={styles.info} data-testid="spex-proc-resample-count">
+          {f.increments > 0 ? `${f.sampled} of ${f.increments} sampled` : "Not resampled yet"}
+        </span>
+        <button type="button" style={styles.small} title="Resample: write the schedule, the resampled FID and the mask now" disabled={busy} onClick={onResample}>
+          Resample
+        </button>
+      </div>
+    </Section>
   );
 }
 
@@ -2172,6 +2511,8 @@ const input: CSSProperties = {
 
 const styles = {
   root: { display: "flex", flexDirection: "column", gap: space.sm, fontSize: font.size.md, minWidth: 0 },
+  mode: { color: color.text, fontSize: font.size.md },
+  schedule: { width: "100%", boxSizing: "border-box", fontFamily: font.mono, fontSize: font.size.sm, resize: "vertical" },
   buttons: { display: "flex", gap: space.sm, flexWrap: "wrap" },
   button: { flex: 1, minWidth: 0 },
   small: { flex: 1, minWidth: 0, padding: "1px 2px" },

@@ -1401,6 +1401,12 @@ export interface components {
             /** @description What the defaults could not cover (a real Z axis ...). */
             notes: string[];
             nus?: components["schemas"]["NusScriptParams"] | null;
+            /**
+             * @description A resampling schedule (`nuslist_us`) beside uniform data: nmrDraw's
+             *     NUS Resampling mode (`-resample`, `P1-30`), not NUS mode, though a
+             *     resample left `mask.fid` there.
+             */
+            resample?: boolean;
         };
         /** @description Body of `POST /processing/defaults`. */
         ProcessingDefaultsRequest: {
@@ -1471,8 +1477,8 @@ export interface components {
             /** @description `-in`: uniform time-domain data (`test.fid`, `fid/test%03d.fid`). */
             input: string;
             /**
-             * @description `-sample`: the schedule (`nuslist_us`). Written with every increment
-             *     first when it does not exist.
+             * @description `-sample`: the schedule (`nuslist_us`). Written first from `pattern`,
+             *     or with every increment when it does not exist.
              */
             schedule: string;
             /** @description `-out`; default `nus.fid` (2D) or `nus/test%03d.fid`. */
@@ -1486,7 +1492,10 @@ export interface components {
             output: string;
             mask: string;
             schedule: string;
-            /** @description True when the schedule was written (it did not exist). */
+            /**
+             * @description True when the schedule was written (from the pattern, or because it
+             *     did not exist).
+             */
             scheduleWritten: boolean;
             /** @description Sampled increments. */
             sampled: number;
