@@ -481,7 +481,16 @@ pub struct ProcessingDefaults {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub nus: Option<NusScriptParams>,
+    /// A resampling schedule (`nuslist_us`) beside uniform data: nmrDraw's
+    /// NUS Resampling mode (`-resample`, `P1-30`), not NUS mode, though a
+    /// resample left `mask.fid` there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub resample: bool,
 }
+
+/// The resampling schedule nmrDraw's `-resample` writes beside the data.
+pub const RESAMPLE_SCHEDULE: &str = "nuslist_us";
 
 /// Script text: the result of emit, the body of parse.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -554,6 +563,23 @@ pub struct ProcParmWriteRequest {
     pub params: ProcParams,
     /// Settings ▸ FT Script (`ftScriptName`).
     pub ft_script: String,
+    /// NUS mode: `NUS_FLAG 1`, the reconstruction (`NUS_RECON_VAL`) and
+    /// Settings ▸ NUS Script (`nusScriptName`). Absent in the normal panel,
+    /// which writes `NUS_FLAG 0` over a file that had it.
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub nus: Option<ProcParmNus>,
+}
+
+/// NUS mode's keys of `procParm.txt`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ProcParmNus {
+    pub method: ProcNusMethod,
+    /// The NUS Script's file name (`nmr_nus.com`).
+    pub script: String,
 }
 
 /// The parameter file as written.
@@ -907,7 +933,16 @@ pub fn defaults(
     for _ in 0..Path::new(&input).components().count() {
         data_dir.pop();
     }
-    let nus = if pseudo3d || !matches!(info.ndim, 2 | 3) {
+    // Uniform data that was resampled (not the resampled FID itself).
+    let resampled_input = Path::new(&input)
+        .components()
+        .next()
+        .is_some_and(|c| c.as_os_str().to_string_lossy().starts_with("nus"));
+    let resample = !pseudo3d
+        && matches!(info.ndim, 2 | 3)
+        && !resampled_input
+        && data_dir.join(RESAMPLE_SCHEDULE).is_file();
+    let nus = if resample || pseudo3d || !matches!(info.ndim, 2 | 3) {
         None
     } else {
         let mask = if info.ndim == 3 {
@@ -957,6 +992,7 @@ pub fn defaults(
         script: script.to_string_lossy().into_owned(),
         notes,
         nus,
+        resample,
     })
 }
 
@@ -1031,8 +1067,26 @@ pub fn write_parm(
         .ok()
         .and_then(|t| pp::ProcParm::parse(&t).ok());
     let params: ps::ProcParams = req.params.clone().into();
-    let (parm, notes) =
+    let (mut parm, notes) =
         pp::parm_from_params(&params, &info, name, base.as_ref()).map_err(parm_error)?;
+    match &req.nus {
+        Some(n) => {
+            let script = n.script.trim();
+            if script.is_empty() || script.chars().any(char::is_control) || script.contains('/') {
+                return Err(ServiceError::BadRequest(format!(
+                    "NUS Script {script:?}: give a file name, such as nmr_nus.com"
+                )));
+            }
+            pp::NusParm {
+                nus: true,
+                method: n.method.into(),
+                script: script.into(),
+            }
+            .write(&mut parm);
+        }
+        None if parm.get("NUS_FLAG").is_some_and(|v| v != "0") => parm.set("NUS_FLAG", "0"),
+        None => {}
+    }
     let text = parm.to_text();
     crate::files::write_atomic(parm_path, text.as_bytes())?;
     Ok(ProcParmWritten { text, notes })
@@ -1177,6 +1231,44 @@ mod tests {
         );
         assert!(l("a/test.fid", Some("b/proc.com")).is_err());
         assert!(l("../x/test.fid", None).is_err());
+    }
+
+    /// After a resample (`nuslist_us`, `nus.fid`, `mask.fid` beside the
+    /// uniform `test.fid`) the FID opens in NUS Resampling mode, not NUS
+    /// mode; `nus.fid` itself opens in NUS mode.
+    #[test]
+    fn resampled_data_opens_in_resampling_mode() {
+        let src = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../spex-conv/tests/data/nus/hsqc_resample_cut");
+        let dir =
+            std::env::temp_dir().join(format!("spex-resample-defaults-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(src.join("test.fid"), dir.join("test.fid")).unwrap();
+        let req = |fid: &str| ProcessingDefaultsRequest {
+            fid: fid.into(),
+            script: None,
+            pseudo3d: None,
+        };
+        let d = defaults(&dir.join("test.fid"), &req("test.fid")).unwrap();
+        assert!(!d.resample && d.nus.is_none(), "uniform data: normal panel");
+        crate::nus::resample(
+            &dir,
+            &crate::nus::ResampleNusRequest {
+                dir: String::new(),
+                input: "test.fid".into(),
+                schedule: RESAMPLE_SCHEDULE.into(),
+                output: None,
+                mask: None,
+                pattern: None,
+            },
+        )
+        .unwrap();
+        let d = defaults(&dir.join("test.fid"), &req("test.fid")).unwrap();
+        assert!(d.resample && d.nus.is_none());
+        let d = defaults(&dir.join("nus.fid"), &req("nus.fid")).unwrap();
+        assert!(!d.resample && d.nus.is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The NUS demo's HNCA cut (`spex-conv`'s test data: `fid/`, `mask/`,
@@ -1372,6 +1464,7 @@ mod tests {
                 fid: "2d_hypercomplex.fid".into(),
                 params: params.clone(),
                 ft_script: "nmrproc.com".into(),
+                nus: None,
             },
         )
         .unwrap();
@@ -1403,8 +1496,9 @@ mod tests {
         let bad = ProcParmWriteRequest {
             path: "procParm.txt".into(),
             fid: "2d_hypercomplex.fid".into(),
-            params,
+            params: params.clone(),
             ft_script: "../x.com".into(),
+            nus: None,
         };
         assert!(matches!(
             write_parm(&fid, &parm, &bad),
@@ -1422,6 +1516,43 @@ mod tests {
             },
         );
         assert!(matches!(err, Err(ServiceError::BadRequest(_))));
+
+        // NUS mode's Save Parameters: NUS_FLAG, NUS_RECON_VAL, nusScriptName;
+        // the normal panel then turns NUS_FLAG off again.
+        std::fs::remove_file(&parm).unwrap();
+        let nus = |nus| ProcParmWriteRequest {
+            path: "procParm.txt".into(),
+            fid: "2d_hypercomplex.fid".into(),
+            params: params.clone(),
+            ft_script: "nmr_ft.com".into(),
+            nus,
+        };
+        let w = write_parm(
+            &fid,
+            &parm,
+            &nus(Some(ProcParmNus {
+                method: ProcNusMethod::Smile,
+                script: "my_nus.com".into(),
+            })),
+        )
+        .unwrap();
+        let back = pp::NusParm::read(&pp::ProcParm::parse(&w.text).unwrap()).unwrap();
+        assert!(back.nus);
+        assert_eq!(back.method, NusMethod::Smile);
+        assert_eq!(back.script, "my_nus.com");
+        assert!(w.text.contains("NUS_RECON_VAL"));
+        let w = write_parm(&fid, &parm, &nus(None)).unwrap();
+        let back = pp::NusParm::read(&pp::ProcParm::parse(&w.text).unwrap()).unwrap();
+        assert!(!back.nus);
+        assert_eq!(back.script, "my_nus.com", "kept from the file");
+        let bad = nus(Some(ProcParmNus {
+            method: ProcNusMethod::Ist,
+            script: "a/b.com".into(),
+        }));
+        assert!(matches!(
+            write_parm(&fid, &parm, &bad),
+            Err(ServiceError::BadRequest(_))
+        ));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

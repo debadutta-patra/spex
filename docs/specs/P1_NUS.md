@@ -1,6 +1,6 @@
 # P1-NUS: NUS processing and NUS-style extrapolation, as nmrDraw does them
 
-Status: **planned** (2026-12-18); `P1-27` **done** (2026-12-18). Tickets `P1-27` to `P1-30`. Follows [`P1_PROC_PARITY.md`](P1_PROC_PARITY.md), where NUS was deferred (§5.5) until basic processing worked.
+Status: **done** (2026-12-19): `P1-27` to `P1-30`. Tickets `P1-27` to `P1-30`. Follows [`P1_PROC_PARITY.md`](P1_PROC_PARITY.md), where NUS was deferred (§5.5) until basic processing worked.
 
 Two things are in scope:
 
@@ -148,12 +148,19 @@ The scripts write fixed-name temporary files in their working folder (`ist_*.ft1
   - **Panel** (`spex-ui`, `nus-form.ts`, `ProcPanel.tsx`): NUS mode as above. Update writes both scripts (with one diff dialog for both when either was edited by hand); Execute NUS asks first, shows `istProgress` as "IST iteration N, threshold T%", and then writes `nusproj/proj{XY,XZ,YZ}.dat` natively; Settings' NUS Mask / NUS Schedule enter or leave NUS mode; the normal panel's NUS-Style Extrapolation menu with Y/Z NUS zero fill turns LP and Exchange Y/Z off and renames a default output (`ist.ft2`, `smile/test%03d.ft3`, …).
   - **Conversion:** "Open in NUS mode" after a conversion that wrote a mask opens the result with the processing panel shown.
   - **Gate:** `e2e/nmrdraw-nus.spec.ts` (a 128-plane HNCA cut built from the repo fixture; the `SPEX_NMRPIPE=1` run uses `~/spex-try/nus-ref/ist-ref/hnca_cut` with `-istIter 5` added to `nmr_nus.com`).
-  - **Left over:** Settings has no file choosers; Strip Options is kept for the Strips button (Phase 2); `writeProcParm` does not yet pass `NUS_FLAG`/`NUS_RECON_VAL`/`nusScriptName`; Edit NUS points the Script tab (the store's `comPath`) at `nmr_nus.com`.
+  - **Left over:** Settings has no file choosers; Strip Options is kept for the Strips button (Phase 2). Closed in `P1-30` (2026-12-19): Save Parameters in NUS mode writes `NUS_FLAG 1`, `NUS_RECON_VAL` and `nusScriptName` (`ProcParmWriteRequest.nus`; the normal panel writes `NUS_FLAG 0` over a file that had it); Edit NUS shows `nmr_nus.com` in the Script tab through the store's new `editPath`, so phasing and Trial keep the FT script (`comPath`); 3D SMILE extrapolation's `tmp/` and `ft1/` go in a per-job scratch folder (`.spex-scratch-*`, removed when the job ends), and only the intermediate stays beside the data.
 
 ### `P1-30`: resampling mode (`spex-ui`, service)
 
 - §0.2: a "NUS Resampling" mode for uniform data. Resample (native, `P1-27`) with an editable schedule, the NUS Resampling section's four fields, and reconstruction as in NUS mode. Output `ist_us.ft2`.
 - **Gate:** e2e on the HSQC: resample with every second increment, then reconstruct with IST (`SPEX_NMRPIPE=1`). The output opens next to the full-data spectrum.
+- **Done (2026-12-19):**
+  - **Transport:** `spex_service::nus::resample` takes `dir` and an optional `pattern` (`NusPattern`: `all`, `every {step, offset}`, `random {count, seed}` with row 0 always kept and a splitmix64 shuffle, or `text`), and returns the schedule's text and the increment count. Paths must stay inside `dir`. `POST /processing/nus/resample`, Tauri `spex_resample_nus`, provider `resampleNus`. `ProcessingDefaults.resample` is set when `nuslist_us` is beside uniform 2D/3D data that is not itself the resampled FID: that data opens in resampling mode, not NUS mode, though a resample left `mask.fid` there.
+  - **Panel** (`nus-form.ts`, `ProcPanel.tsx`): Special ▸ NUS Resampling (or a `nuslist_us` beside the FID) enters "NUS Resampling Mode". As `resampleNMR.com` at start-up, it writes `nuslist_us` (every increment) when missing, then `nus.fid` and `mask.fid`. The panel is then NUS mode's, with `nus.fid` as the NUS script's `-in` and the outputs named `…_us` (`ist_us.ft2`, `ist_nonuszf_us.ft2`, `smile_us/…`). The NUS Resampling section has nmrDraw's four files (NUS Schedule, FID Name, Resampled FID, NUS Mask) and spex's schedule editor: every increment, every n-th (from a first increment), random with a seed, or the text itself. A pattern change resamples at once, typed numbers after 400 ms, and the text on Resample. The FT script keeps processing the full data. Show Resampled opens `nus.fid`.
+  - **Compare:** opens the reconstruction in the view and the full-data FT (the FT script's output) in a pane beside it (`ComparePane`, `compare-view.ts`: its own WebGL2 context, read-only). Follow view maps the main camera's view through ppm onto it, outside React.
+  - **Parity:** the default resample through the service equals nmrDraw's `hsqc-resample` byte for byte: `nus::full_size` with `SPEX_NUS_REF`, and the e2e, which compares the files the panel wrote with the full reference when it is on disk (the repo cut otherwise).
+  - **Gate:** `e2e/nmrdraw-nus-resample.spec.ts`. With `SPEX_NMRPIPE=1`: every second increment, Execute FT, Execute NUS (`ist2D.com`, `-istIter 5`), then Compare shows `ist_us.ft2` with `test.ft2` beside it.
+  - **Not observed or not done:** nmrDraw also writes `resample.log`; spex does not. Which file nmrDraw's FT script processes in this mode was not checked; spex processes the full data, which is what Compare needs. Whether nmrDraw names Extrapolate-off output `ist_nonuszf_us.ft2` is spex's guess. Settings' NUS Mask and NUS Schedule edit the section's files in this mode.
 
 ## 4. Order
 

@@ -34,6 +34,21 @@ describe("nmrdraw store slice", () => {
     expect(store.getState().nmrdraw.comPath).toBeNull();
   });
 
+  it("shows another file in the Script tab without moving the processing script (Edit NUS)", () => {
+    const store = createSpexStore();
+    const { actions } = store.getState();
+    actions.setComPath("hnca/nmrproc.com");
+    actions.setEditPath("hnca/nmr_nus.com");
+    expect(store.getState().nmrdraw).toMatchObject({ comPath: "hnca/nmrproc.com", editPath: "hnca/nmr_nus.com" });
+    // The processing script itself is no separate file.
+    actions.setEditPath("hnca/nmrproc.com");
+    expect(store.getState().nmrdraw.editPath).toBeNull();
+    // Edit FT (setComPath) shows the processing script again.
+    actions.setEditPath("hnca/nmr_nus.com");
+    actions.setComPath("hnca/nmrproc.com");
+    expect(store.getState().nmrdraw).toMatchObject({ comPath: "hnca/nmrproc.com", editPath: null });
+  });
+
   it("keeps only trial functions and positive rows", () => {
     const store = createSpexStore();
     const { actions } = store.getState();

@@ -5,7 +5,7 @@
 // `emitProcScript`); these only keep the form's names and defaults as
 // nmrDraw does.
 
-import type { NusScriptParams, ProcExtrapolation, ProcNusMethod, ProcParams } from "@spex/protocol";
+import type { NusPattern, NusScriptParams, ProcExtrapolation, ProcNusMethod, ProcParams, ResampledNus } from "@spex/protocol";
 
 import { dirname, joinPath } from "./com-script";
 import { axisKeys, axisOf, type ProjectionButton, samePath, type ScriptShape, shapeOf, updateAxis } from "./proc-form";
@@ -53,9 +53,13 @@ export function usesSample(m: ProcNusMethod): boolean {
   return m !== "ist" && m !== "rist";
 }
 
-/** NUS mode's default output (spex-runner `NusScript::default_output`): `_nonuszf` when Extrapolate is off. */
-export function nusDefaultOutput(m: ProcNusMethod, ndim: number, extrapolate: boolean): string {
-  const stem = extrapolate ? methodStem(m) : `${methodStem(m)}_nonuszf`;
+/**
+ * NUS mode's default output (spex-runner `NusScript::default_output`):
+ * `_nonuszf` when Extrapolate is off. NUS Resampling mode adds `_us`
+ * (nmrDraw's `ist_us.ft2`).
+ */
+export function nusDefaultOutput(m: ProcNusMethod, ndim: number, extrapolate: boolean, resample = false): string {
+  const stem = `${methodStem(m)}${extrapolate ? "" : "_nonuszf"}${resample ? "_us" : ""}`;
   return ndim === 3 ? `${stem}/test%03d.ft3` : `${stem}.ft2`;
 }
 
@@ -70,6 +74,8 @@ export interface NusForm {
   sample: string;
   /** 2 or 3. */
   ndim: number;
+  /** NUS Resampling mode: the outputs are named `…_us`. */
+  resample?: boolean;
 }
 
 /** nmrDraw's mask name beside the FID: `mask/test%03d.fid` (3D) or `mask.fid` (2D). */
@@ -78,8 +84,9 @@ export function defaultMask(ndim: number): string {
 }
 
 /** The form for a NUS script read back (or the service's defaults). */
-export function nusFormOf(n: NusScriptParams): NusForm {
+export function nusFormOf(n: NusScriptParams, resample = false): NusForm {
   return {
+    ...(resample ? { resample: true } : {}),
     method: n.method,
     extrapolate: n.extrapolate,
     output: n.output,
@@ -96,8 +103,9 @@ export function nusFormOf(n: NusScriptParams): NusForm {
  */
 export function withNusChoice(f: NusForm, patch: Partial<Pick<NusForm, "method" | "extrapolate">>): NusForm {
   const next = { ...f, ...patch };
-  const wasDefault = f.output === nusDefaultOutput(f.method, f.ndim, f.extrapolate);
-  return wasDefault ? { ...next, output: nusDefaultOutput(next.method, next.ndim, next.extrapolate) } : next;
+  const r = !!f.resample;
+  const wasDefault = f.output === nusDefaultOutput(f.method, f.ndim, f.extrapolate, r);
+  return wasDefault ? { ...next, output: nusDefaultOutput(next.method, next.ndim, next.extrapolate, r) } : next;
 }
 
 /** Whether the form differs from the script on disk (as parsed). */
@@ -152,6 +160,110 @@ export function nusOwnsPath(script: string, f: NusForm, path: string): boolean {
   return (
     samePath(path, files.mask) || samePath(path, files.output) || (nusProjectionFiles(script, f) ?? []).some((p) => samePath(path, p.path))
   );
+}
+
+// ---- NUS Resampling mode (P1-30, §0.2) ----
+
+/** The schedule nmrDraw's `-resample` writes (every increment) and reads. */
+export const RESAMPLE_SCHEDULE = "nuslist_us";
+
+/** `resampleNMR.com`'s resampled FID: `nus.fid` (2D) or `nus/test%03d.fid`. */
+export function defaultResampled(ndim: number): string {
+  return ndim === 3 ? "nus/test%03d.fid" : "nus.fid";
+}
+
+/** How the schedule is made: spex's editor (nmrDraw has the file edited by hand). */
+export type PatternChoice = "all" | "every" | "random" | "text";
+
+/** The NUS Resampling section: its four files and the schedule editor. */
+export interface ResampleForm {
+  /** NUS Schedule (`nuslist_us`). */
+  schedule: string;
+  /** FID Name: the uniform data (`test.fid`). */
+  fid: string;
+  /** Resampled FID (`nus.fid`): the NUS script's input. */
+  resampled: string;
+  /** NUS Mask (`mask.fid`). */
+  mask: string;
+  choice: PatternChoice;
+  /** Every n-th increment, from `offset` (row numbers start at 0). */
+  step: number;
+  offset: number;
+  /** Random: how many increments, and the seed that makes them reproducible. */
+  count: number;
+  seed: number;
+  /** The schedule as last written or read, then as edited. */
+  text: string;
+  /** From the last resample: increments kept, of all. */
+  sampled: number;
+  increments: number;
+}
+
+/** The section for uniform `fid`, before the first resample. */
+export function resampleFormOf(fid: string, ndim: number): ResampleForm {
+  return {
+    schedule: RESAMPLE_SCHEDULE,
+    fid,
+    resampled: defaultResampled(ndim),
+    mask: defaultMask(ndim),
+    choice: "all",
+    step: 2,
+    offset: 0,
+    count: 0,
+    seed: 1,
+    text: "",
+    sampled: 0,
+    increments: 0,
+  };
+}
+
+/** The form after a resample wrote (or kept) the schedule. */
+export function withResampled(f: ResampleForm, r: ResampledNus): ResampleForm {
+  return {
+    ...f,
+    text: r.scheduleText,
+    sampled: r.sampled,
+    increments: r.increments,
+    count: f.count > 0 ? f.count : Math.max(1, Math.round(r.increments / 2)),
+  };
+}
+
+/** The pattern a resample writes the schedule from; null keeps the file as it is. */
+export function patternOf(f: ResampleForm): NusPattern | null {
+  switch (f.choice) {
+    case "all":
+      return { kind: "all" };
+    case "every":
+      return { kind: "every", step: f.step, offset: f.offset };
+    case "random":
+      return { kind: "random", count: f.count, seed: f.seed };
+    case "text":
+      return { kind: "text", text: f.text };
+  }
+}
+
+/** Problems a resample would hit, one line each. */
+export function resampleProblems(f: ResampleForm): string[] {
+  const out: string[] = [];
+  const bad = (v: string) => v.trim() === "" || v.startsWith("/") || v.split("/").includes("..");
+  if (bad(f.schedule)) out.push("NUS Schedule: give a file beside the data, such as nuslist_us");
+  if (bad(f.fid)) out.push("FID Name: give the uniform FID, such as test.fid");
+  if (bad(f.resampled)) out.push("Resampled FID: give a file beside the data, such as nus.fid");
+  if (bad(f.mask)) out.push("NUS Mask: give a file beside the data, such as mask.fid");
+  const whole = (n: number, lo: number) => Number.isInteger(n) && n >= lo;
+  if (f.choice === "every" && (!whole(f.step, 1) || !whole(f.offset, 0) || (f.increments > 0 && f.offset >= f.increments))) {
+    out.push("Every n-th: n is a whole number from 1, the first increment from 0 to the last");
+  }
+  if (f.choice === "random" && (!whole(f.count, 1) || !whole(f.seed, 0) || (f.increments > 0 && f.count > f.increments))) {
+    out.push(`Random: choose 1 to ${f.increments || "all"} increments, with a whole-number seed`);
+  }
+  if (f.choice === "text" && f.text.trim() === "") out.push("Schedule: give at least one increment");
+  return out;
+}
+
+/** The NUS form for resampling: its mask and schedule follow the section. */
+export function withResampleFiles(n: NusForm, r: ResampleForm): NusForm {
+  return { ...n, mask: r.mask, sample: r.schedule, resample: true };
 }
 
 // ---- normal mode: Special ▸ NUS-Style Extrapolation ----

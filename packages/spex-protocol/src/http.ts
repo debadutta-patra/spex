@@ -20,6 +20,8 @@ import {
   type NusScriptParams,
   type NusScriptPlan,
   type NusScriptRequest,
+  type ResampledNus,
+  type ResampleNusRequest,
   type ProcParams,
   type ProcParmLoaded,
   type ProcParmReadRequest,
@@ -57,6 +59,7 @@ const P = {
   nusMask: "/api/v1/conversion/nus-mask",
   procDefaults: "/api/v1/processing/defaults",
   nusScript: "/api/v1/processing/nus/script",
+  resampleNus: "/api/v1/processing/nus/resample",
   procEmit: "/api/v1/processing/emit",
   procParse: "/api/v1/processing/parse",
   procParmRead: "/api/v1/processing/parm/read",
@@ -425,6 +428,10 @@ export class HttpDataProvider implements SpectrumDataProvider {
 
   async nusScript(req: NusScriptRequest): Promise<NusScriptPlan> {
     return this.json(P.nusScript, { json: req });
+  }
+
+  async resampleNus(req: ResampleNusRequest): Promise<ResampledNus> {
+    return this.json(P.resampleNus, { json: req });
   }
 
   async parseNusScript(text: string): Promise<NusScriptParams | null> {

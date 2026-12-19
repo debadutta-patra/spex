@@ -117,12 +117,36 @@ test.describe("processing panel, NUS mode", () => {
     expect(readFileSync(path.join(scratch, "nmr_nus.com"), "utf8")).toBe(IST_SCRIPT);
     expect(readFileSync(path.join(scratch, "nmrproc.com"), "utf8")).toContain("-out ft/test%03d.ft3");
 
+    // Edit NUS opens nmr_nus.com in the Script tab; the phasing row keeps the FT script.
+    await p.getByRole("button", { name: "Edit NUS", exact: true }).click();
+    await expect(page.getByLabel("Script path")).toHaveValue(`${SCRATCH}/nmr_nus.com`);
+    const box = (await page.getByTestId("spex-plane-canvas").boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.keyboard.press("$");
+    await expect(page.getByTestId("spex-phasing-row")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Apply to/ })).toHaveText(`Apply to ${SCRATCH}/nmrproc.com`);
+    await page.keyboard.press("$");
+    // Edit FT shows the FT script again.
+    await p.getByRole("button", { name: "Edit FT", exact: true }).click();
+    await expect(page.getByLabel("Script path")).toHaveValue(`${SCRATCH}/nmrproc.com`);
+
     // SMILE: renamed output, the schedule instead of the mask.
     await p.getByLabel("NUS Reconstruction").selectOption("smile");
     await expect(p.getByLabel("Output", { exact: true })).toHaveValue("smile/test%03d.ft3");
     await p.getByRole("button", { name: /^Update/ }).click();
     await expect(p).toHaveAttribute("data-dirty", "false");
     expect(readFileSync(path.join(scratch, "nmr_nus.com"), "utf8")).toBe(SMILE_SCRIPT);
+
+    // Save Parameters in NUS mode writes NUS mode's keys too.
+    await p.getByRole("button", { name: "Settings…" }).click();
+    const settings = page.getByRole("dialog", { name: "Processing settings" });
+    await settings.getByRole("button", { name: "Save Parameters…" }).click();
+    await expect(p.getByTestId("spex-proc-message")).toHaveText(`Saved parameters to ${SCRATCH}/procParm.txt`);
+    const parm = readFileSync(path.join(scratch, "procParm.txt"), "utf8");
+    expect(parm).toMatch(/^NUS_FLAG\s+1$/m);
+    expect(parm).toMatch(/^NUS_RECON_VAL\s+2 SMILE$/m);
+    expect(parm).toMatch(/^nusScriptName\s+nmr_nus\.com$/m);
+    await settings.getByRole("button", { name: "Done" }).click();
 
     // Show Mask opens the sampling mask.
     await p.getByRole("button", { name: "Show Mask" }).click();

@@ -42,6 +42,7 @@ import {
 import { initialLayout, type LayoutPatch, type LayoutSettings, layoutSet } from "./layout";
 import {
   comPathSet,
+  editPathSet,
   initialNmrDrawSettings,
   type NmrDrawSettings,
   type PhaseSettings,
@@ -282,6 +283,8 @@ export interface SpexActions {
   addRecentFile(path: string): void;
   setPhase(phase: Partial<PhaseSettings>): void;
   setComPath(path: string | null): void;
+  /** The Script tab on `path`, while phasing keeps the processing script. */
+  setEditPath(path: string | null): void;
   setTrial(trial: Partial<TrialSettings>): void;
   /** Resizes, opens or closes the left panel and the dock. */
   setLayout(patch: LayoutPatch): void;
@@ -320,6 +323,7 @@ export function createSpexStore(initial: Partial<SpexData> = {}): SpexStore {
         addRecentFile: apply(recentFileAdded),
         setPhase: apply(phaseSet),
         setComPath: apply(comPathSet),
+        setEditPath: apply(editPathSet),
         setTrial: apply(trialSet),
         setLayout: apply(layoutSet),
         setSettings2D: apply(settings2DSet),

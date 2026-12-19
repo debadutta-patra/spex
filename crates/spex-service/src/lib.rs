@@ -38,7 +38,7 @@ pub use files::{
     WriteComRequest,
 };
 pub use jobs::{JobInfo, JobRequest, JobService, JobState, PreparedJob, ResolvedJob};
-pub use nus::{ResampleNusRequest, ResampledNus};
+pub use nus::{NusPattern, ResampleNusRequest, ResampledNus};
 pub use processing::{
     ParsedProcScript, ProcParams, ProcParmLoaded, ProcParmReadRequest, ProcParmWriteRequest,
     ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,

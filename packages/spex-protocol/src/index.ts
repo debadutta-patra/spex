@@ -88,6 +88,9 @@ export type ProcExtrapolation = Schemas["ProcExtrapolation"];
 export type NusScriptParams = Schemas["NusScriptParams"];
 export type NusScriptRequest = Schemas["NusScriptRequest"];
 export type NusScriptPlan = Schemas["NusScriptPlan"];
+export type ResampleNusRequest = Schemas["ResampleNusRequest"];
+export type ResampledNus = Schemas["ResampledNus"];
+export type NusPattern = Schemas["NusPattern"];
 
 /** `{ scriptPath }` runs a script file in its directory; `{ text, cwd }`
  * runs script text in `cwd`. */
@@ -198,6 +201,12 @@ export interface SpectrumDataProvider {
    * NUS-style extrapolation flags (`ProcExtrapolation.args`).
    */
   nusScript(req: NusScriptRequest): Promise<NusScriptPlan>;
+  /**
+   * NUS Resampling mode (`resampleNMR.com`, natively): writes the schedule
+   * (from `pattern`, or every increment when there is none), then the
+   * resampled FID with unsampled increments zeroed, and its mask.
+   */
+  resampleNus(req: ResampleNusRequest): Promise<ResampledNus>;
   /** The NUS settings of an `nmr_nus.com`; null when it is not one. */
   parseNusScript(text: string): Promise<NusScriptParams | null>;
   /** Calls `onChange` for every replaced file; returns an unsubscribe function. */

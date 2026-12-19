@@ -241,6 +241,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/processing/nus/resample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * NUS Resampling mode: write the schedule (from a pattern, or every
+         *     increment when there is none), then the resampled FID and its mask
+         *     (`resampleNMR.com`, natively).
+         */
+        post: operations["resample_nus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/processing/nus/script": {
         parameters: {
             query?: never;
@@ -867,6 +888,33 @@ export interface components {
              */
             file: string;
         };
+        /**
+         * @description A subsampling pattern for the schedule (spex's editor; nmrDraw has the
+         *     user edit `nuslist_us` by hand). Rows are the uniform schedule's
+         *     (`fakeNUS.com -nus 1.0`: Y fastest), so a 3D pattern picks (Y, Z) pairs.
+         */
+        NusPattern: {
+            /** @enum {string} */
+            kind: "all";
+        } | {
+            /** Format: int32 */
+            step: number;
+            /** Format: int32 */
+            offset: number;
+            /** @enum {string} */
+            kind: "every";
+        } | {
+            /** Format: int32 */
+            count: number;
+            /** Format: int32 */
+            seed: number;
+            /** @enum {string} */
+            kind: "random";
+        } | {
+            text: string;
+            /** @enum {string} */
+            kind: "text";
+        };
         /** @description A non-uniform sampling schedule: one row per sampled increment. */
         NusSchedule: {
             rows: number[][];
@@ -1257,6 +1305,12 @@ export interface components {
             /** @description The file as read. */
             text: string;
         };
+        /** @description NUS mode's keys of `procParm.txt`. */
+        ProcParmNus: {
+            method: components["schemas"]["ProcNusMethod"];
+            /** @description The NUS Script's file name (`nmr_nus.com`). */
+            script: string;
+        };
         /**
          * @description Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
          *     Parameters.
@@ -1286,6 +1340,7 @@ export interface components {
             params: components["schemas"]["ProcParams"];
             /** @description Settings ▸ FT Script (`ftScriptName`). */
             ftScript: string;
+            nus?: components["schemas"]["ProcParmNus"] | null;
         };
         /** @description The parameter file as written. */
         ProcParmWritten: {
@@ -1353,6 +1408,12 @@ export interface components {
             /** @description What the defaults could not cover (a real Z axis ...). */
             notes: string[];
             nus?: components["schemas"]["NusScriptParams"] | null;
+            /**
+             * @description A resampling schedule (`nuslist_us`) beside uniform data: nmrDraw's
+             *     NUS Resampling mode (`-resample`, `P1-30`), not NUS mode, though a
+             *     resample left `mask.fid` there.
+             */
+            resample?: boolean;
         };
         /** @description Body of `POST /processing/defaults`. */
         ProcessingDefaultsRequest: {
@@ -1412,6 +1473,43 @@ export interface components {
             p0: number | null;
             /** Format: double */
             p1: number | null;
+        };
+        /**
+         * @description What to resample, as `resampleNMR.com`'s options. Paths are relative to
+         *     the request's directory.
+         */
+        ResampleNusRequest: {
+            /** @description The directory the other paths are relative to (the FID's). */
+            dir: string;
+            /** @description `-in`: uniform time-domain data (`test.fid`, `fid/test%03d.fid`). */
+            input: string;
+            /**
+             * @description `-sample`: the schedule (`nuslist_us`). Written first from `pattern`,
+             *     or with every increment when it does not exist.
+             */
+            schedule: string;
+            /** @description `-out`; default `nus.fid` (2D) or `nus/test%03d.fid`. */
+            output?: string | null;
+            /** @description `-mask`; default `mask.fid` (2D) or `mask/test%03d.fid`. */
+            mask?: string | null;
+            pattern?: components["schemas"]["NusPattern"] | null;
+        };
+        /** @description The files a resample wrote. */
+        ResampledNus: {
+            output: string;
+            mask: string;
+            schedule: string;
+            /**
+             * @description True when the schedule was written (from the pattern, or because it
+             *     did not exist).
+             */
+            scheduleWritten: boolean;
+            /** @description Sampled increments. */
+            sampled: number;
+            /** @description Rows of the uniform schedule (every increment). */
+            increments: number;
+            /** @description The schedule's text as written or read. */
+            scheduleText: string;
         };
         /** @description Everything pushed to clients (the `/ws` JSON messages). */
         ServiceEvent: (components["schemas"]["JobUpdate"] & {
@@ -2189,6 +2287,66 @@ export interface operations {
                 };
             };
             /** @description Not an NMRPipe file */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    resample_nus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResampleNusRequest"];
+            };
+        };
+        responses: {
+            /** @description The files written */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResampledNus"];
+                };
+            };
+            /** @description A path or pattern does not fit, or the schedule does not fit the FID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description FID not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The FID is not uniform NMRPipe data */
             422: {
                 headers: {
                     [name: string]: unknown;

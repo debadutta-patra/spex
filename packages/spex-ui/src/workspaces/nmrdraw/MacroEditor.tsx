@@ -58,7 +58,8 @@ const theme = EditorView.theme(
 
 export function MacroEditor({ tools, onClose }: MacroEditorProps) {
   const { store, provider } = tools;
-  const comPath = useSpexStore((s) => s.nmrdraw.comPath);
+  // The Script tab's file: Edit NUS's nmr_nus.com, else the processing script.
+  const comPath = useSpexStore((s) => s.nmrdraw.editPath ?? s.nmrdraw.comPath);
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const loadedPath = useRef<string | null>(null);
