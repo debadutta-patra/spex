@@ -120,6 +120,18 @@ Run on 2026-12-16 with `nmrDraw -process -fid test.fid -in test.fid` on the HSQC
 - **Parameter files:** Save Parameters reports "Saved 72 Entries", Read Parameters "Read 71 Entries" (VERSION is not counted). The Read chooser has no file-name field (typing the folder path and Return refreshes its list). After Read or Save, the status line says "Parameter Output: procParm.txt", but **Update Script does not rewrite the file** in 12.6 (spex writes it on Update once a file is set, as the status line promises). Settings ▸ FT Script renamed the script Update writes (`my_ft.com`). spex takes a file's `ftScriptName` on Read, except nmrDraw's default `nmr_ft.com` (spex keeps `nmrproc.com`).
 - One child process core-dumped once during the probes; nmrDraw itself kept running.
 
+## 6c. NUS modes and Auto Process 1D (probed for `P1-32`, 2026-12-19)
+
+Fixtures are in `fixtures/nmrdraw-probes-2026-12-19/` (README there). spex writes the same files; the tests are named in `P1_NUS.md` §0.2.
+
+- **NUS mode, Save Parameters:** `NUS_FLAG 1` comes right after `VERSION`, `nusScriptName` after `ftScriptName`, and `NUS_RECON_VAL <i> <IST|RIST|…>` after `EXTRAP_VAL`. In this mode `EXTRAP_VAL` is the Extrapolate checkbox (`1`/`0`), not the normal panel's method index. Update does not rewrite the file.
+- **NUS mode, X baseline:** `nmr_nus.com` passes `-xBASEARG_FINAL POLY,auto,ord=N`, while `nmr_ft.com`'s comment has `-xBASEARG`.
+- **Resampling mode (`-resample`):**
+  - Both scripts start with `resampleNMR.com -in test.fid -sample nuslist_us -out nus.fid -mask mask.fid`. The FT script processes `nus.fid` (the subsampled data, not reconstructed) into `test.ft2`.
+  - Start-up writes `resample.log` (`resampleNMR.com`'s stderr) and `profY.dat` (`nusExpand.tcl`'s sampling profile; see `P1_NUS.md` §0.2).
+  - With Extrapolate off, the output is `ist_nonuszf_us.ft2`.
+- **Auto Process 1D:** before `$NMRTXT/proc1d.com`, nmrDraw runs a `proc1d.com` from the working folder, with `<axis label> <Complex|Real> <Time|Freq>`. For example, `HN Complex Time` on a FID row and `15N Real Freq` on a processed column. spex passes the same (test `proc1d_passes_nmrdraws_arguments` in `spex-service`).
+
 ## 7. Related NMRPipe files (from files, not nmrDraw features)
 
 - `$NMRTXT/aph.M`, `aph1D.M`, `autoP0.M`, `aph1DRMS.M`, `aphP1_1D.M`, … are nmrPipe `MAC` macros for per-slice auto-phase (P0 grid search maximising sum or minimum). They are used by `ezProc1D.tcl`, `autoProc.tcl` and other Tcl tools, **not by nmrDraw**.

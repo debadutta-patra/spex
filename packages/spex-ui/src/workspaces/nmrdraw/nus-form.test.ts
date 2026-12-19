@@ -5,6 +5,8 @@ import {
   canExtrapolate,
   extrapOutput,
   extrapProblems,
+  fullDataName,
+  fullDataParams,
   nusDefaultOutput,
   nusFiles,
   nusFormChanged,
@@ -13,8 +15,10 @@ import {
   nusProblems,
   nusProjectionFiles,
   patternOf,
+  resampleCall,
   resampleFormOf,
   resampleProblems,
+  sameResample,
   setExtrap,
   setNusZf,
   usesMask,
@@ -22,6 +26,7 @@ import {
   withExtrapPlan,
   withNusChoice,
   withoutExtrap,
+  withResampleCall,
   withResampled,
   withResampleFiles,
 } from "./nus-form";
@@ -159,7 +164,7 @@ describe("NUS Resampling mode", () => {
     expect([r.schedule, r.fid, r.resampled, r.mask]).toEqual(["nuslist_us", "test.fid", "nus.fid", "mask.fid"]);
     expect(resampleFormOf("fid/test%03d.fid", 3).resampled).toBe("nus/test%03d.fid");
     expect(patternOf(r)).toEqual({ kind: "all" });
-    const done = withResampled(r, { output: "nus.fid", mask: "mask.fid", schedule: "nuslist_us", scheduleWritten: true, sampled: 256, increments: 256, scheduleText: "    0\n" });
+    const done = withResampled(r, { output: "nus.fid", mask: "mask.fid", schedule: "nuslist_us", scheduleWritten: true, sampled: 256, increments: 256, scheduleText: "    0\n", log: "" });
     expect([done.sampled, done.increments, done.count, done.text]).toEqual([256, 256, 128, "    0\n"]);
     expect(patternOf({ ...done, choice: "every", step: 2, offset: 1 })).toEqual({ kind: "every", step: 2, offset: 1 });
     expect(patternOf({ ...done, choice: "random", count: 64, seed: 9 })).toEqual({ kind: "random", count: 64, seed: 9 });
@@ -168,6 +173,7 @@ describe("NUS Resampling mode", () => {
     expect(resampleProblems({ ...done, choice: "every", step: 0 })).toHaveLength(1);
     expect(resampleProblems({ ...done, choice: "random", count: 300 })).toHaveLength(1);
     expect(resampleProblems({ ...done, choice: "text", text: " " })).toHaveLength(1);
+    expect(resampleProblems({ ...done, mask: "nus.fid" })).toHaveLength(1);
     expect(resampleProblems({ ...done, resampled: "../nus.fid", mask: "/abs" })).toHaveLength(2);
     const n = { method: "ist" as const, extrapolate: true, output: "ist_us.ft2", mask: "x", sample: "y", ndim: 2 };
     expect(withResampleFiles(n, { ...done, mask: "m2.fid", schedule: "s2" })).toMatchObject({ mask: "m2.fid", sample: "s2", resample: true });
@@ -216,5 +222,25 @@ describe("NUS-style extrapolation", () => {
     expect(extrapProblems({ ...p, extrap: { ...p.extrap!, yZf: 40 } })[0]).toMatch(/up to 16/);
     expect(extrapProblems({ ...p, extrap: { ...p.extrap!, method: "nesta" } })[0]).toMatch(/IST, RIST and SMILE/);
     expect(withoutExtrap(p).extrap).toBeUndefined();
+  });
+
+  it("writes nmrDraw's resampleNMR.com line and the full-data FT's names (P1-32)", () => {
+    const r = resampleFormOf("test.fid", 2);
+    const call = resampleCall(r);
+    expect(call).toEqual({ input: "test.fid", sample: "nuslist_us", output: "nus.fid", mask: "mask.fid" });
+    expect(sameResample(call, { ...call })).toBe(true);
+    expect(sameResample(call, null)).toBe(false);
+    expect(sameResample(null, null)).toBe(true);
+    expect(fullDataName("test.ft2")).toBe("full_test.ft2");
+    expect(fullDataName("ft/test%03d.ft3")).toBe("full_ft/test%03d.ft3");
+    const p = { input: "test.fid", output: "test.ft2", intermediate: null } as unknown as ProcParams;
+    const withCall = withResampleCall(p, r);
+    expect(withCall.resample).toEqual(call);
+    expect("resample" in withResampleCall(withCall, null)).toBe(false);
+    const full = fullDataParams(withCall);
+    expect([full.input, full.output, full.resample]).toEqual(["test.fid", "full_test.ft2", undefined]);
+    expect(fullDataParams({ ...p, output: "ft/test%03d.ft3", intermediate: "ft2/test%05d.ft2" }).intermediate).toBe(
+      "full_ft2/test%05d.ft2",
+    );
   });
 });

@@ -48,6 +48,15 @@ Run by hand on display `:99` (recipe in the `nmrdraw-headless-probe` memory) on 
 - Purpose: edit the schedule to subsample good uniform data and compare the reconstruction with the full data.
 
 - **Probed again 2026-12-19** ([`P1_CLOSEOUT.md`](P1_CLOSEOUT.md) §5.2): both scripts start with `resampleNMR.com`; **the FT script processes `nus.fid`**, not the full data; start-up also writes `profY.dat`; `ist_nonuszf_us.ft2` is confirmed.
+- **Made so in spex (`P1-32`, 2026-12-19):**
+  - Both scripts start with `resampleNMR.com -in test.fid -sample nuslist_us -out nus.fid -mask mask.fid`. spex's `nmr_ft.com` processes `nus.fid` into `test.ft2`, and its `nmr_nus.com` reconstructs it into `ist_us.ft2` (`ist_nonuszf_us.ft2` with Extrapolate off). Both equal nmrDraw's (fixtures `fixtures/nmrdraw-probes-2026-12-19/rs-ist*`, test `crates/spex-runner/tests/nmrdraw_probes.rs`). The 2D NUS script has no projection line.
+  - The runner allows `resampleNMR.com`, with the `nusCompress.tcl` stand-in. A tripwire trace found that it calls `flagLoc`, `getArgD`, `getParm`, `nmrPrintf`, `string` and `nusCompress.tcl`, plus `fakeNUS.com`, `IMATH` and `MATH` when there is no schedule. It never reaches `nmrWish`.
+  - nmrDraw has no full-data spectrum in this mode. spex runs its own full-data FT of `test.fid` with the same settings on Execute FT, writing `full_test.ft2` (`full_ft/…` in 3D). Compare puts the reconstruction beside either that or the FT script's `test.ft2`.
+  - Start-up writes `resample.log` (`resampleNMR.com`'s stderr: four `resampleNMR.` lines, then `nusCompress.tcl`'s report) and `profY.dat`. Both are byte-equal to nmrDraw's for the default schedule.
+    - `profY.dat` comes from `nusExpand.tcl`'s `saveProf`. Its header is what `bruk2pipe` builds from the indirect axes' `-xN -xT -xSW -xOBS -xCAR -xLAB` (all Real/Time), with `FDMIN`, `FDMAX` and `FDSCALEFLAG` set to 1. It holds one point per complex increment: 1.0 where sampled, else 0.0.
+    - Checked on a subsampled schedule against `bruk2pipe` (header) and `nmrPipe -fn TP` of the mask (data).
+    - 3D data writes `profYZ.dat` (a 2D profile). 4D writes none (deferred with 4D NUS).
+  - In NUS mode, `procParm.txt`'s `EXTRAP_VAL` is the Extrapolate checkbox (`1`/`0`). spex's file equals nmrDraw's (`nus-ist/`, `nus-rist-noext/`) apart from `VERSION`.
 
 ### 0.3 NUS-style extrapolation of uniform data (normal mode)
 

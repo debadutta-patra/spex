@@ -348,6 +348,17 @@ impl NusScript {
         }
     }
 
+    /// NUS Resampling mode's default: `_us` after the stem
+    /// (`ist_us.ft2`, `ist_nonuszf_us.ft2`, as nmrDraw 12.6 writes them;
+    /// 3D `ist_us/test%03d.ft3` by the same rule, not observed).
+    pub fn resampled_output(method: NusMethod, ndim: usize, extrapolate: bool) -> String {
+        let out = Self::default_output(method, ndim, extrapolate);
+        match out.split_once(['/', '.']) {
+            Some((stem, _)) => format!("{stem}_us{}", &out[stem.len()..]),
+            None => out,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), RunnerError> {
         let bad = |m: String| Err(RunnerError::Script(format!("NUS script: {m}")));
         if self.method.script(self.ndim).is_none() {

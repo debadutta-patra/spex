@@ -86,6 +86,7 @@ export type ProcessingDefaults = Schemas["ProcessingDefaults"];
  * `nmr_nus.com`, and NUS-style extrapolation of uniform data. */
 export type ProcNusMethod = Schemas["ProcNusMethod"];
 export type ProcExtrapolation = Schemas["ProcExtrapolation"];
+export type ProcResample = Schemas["ProcResample"];
 export type NusScriptParams = Schemas["NusScriptParams"];
 export type NusScriptRequest = Schemas["NusScriptRequest"];
 export type NusScriptPlan = Schemas["NusScriptPlan"];

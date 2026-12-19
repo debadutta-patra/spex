@@ -57,7 +57,7 @@ export const commands = {
 	 */
 	spexNusScript: (req: NusScriptRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NusScriptPlan_Serialize>("spex_nus_script", { req }, options),
 	/** NUS Resampling mode: writes the schedule, the resampled FID and its mask. */
-	spexResampleNus: (req: ResampleNusRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ResampledNus>("spex_resample_nus", { req }, options),
+	spexResampleNus: (req: ResampleNusRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ResampledNus_Serialize>("spex_resample_nus", { req }, options),
 	/** Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values. */
 	spexReadProcParm: (req: ProcParmReadRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcParmLoaded_Serialize>("spex_read_proc_parm", { req }, options),
 	/** Settings ▸ Save Parameters: writes the panel as an nmrDraw `procParm.txt`. */
@@ -615,6 +615,11 @@ export type NusScriptParams_Deserialize = {
 	extrapolate: boolean,
 	/**  The axis settings as `basicFT` flags. */
 	axisArgs: string[],
+	/**
+	 *  NUS Resampling mode: the script resamples first; `input` and `mask`
+	 *  are this call's `output` and `mask`.
+	 */
+	resample?: ProcResample | null,
 };
 
 /**  `nmr_nus.com`: one reconstruction command (NUS mode). */
@@ -636,6 +641,11 @@ export type NusScriptParams_Serialize = {
 	extrapolate: boolean,
 	/**  The axis settings as `basicFT` flags. */
 	axisArgs: string[],
+	/**
+	 *  NUS Resampling mode: the script resamples first; `input` and `mask`
+	 *  are this call's `output` and `mask`.
+	 */
+	resample?: ProcResample,
 };
 
 /**
@@ -707,9 +717,15 @@ export type NusScriptRequest_Deserialize = {
 	sample?: string | null,
 	/**
 	 *  Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or
-	 *  `ist.ft2` … (2D).
+	 *  `ist.ft2` … (2D); in NUS Resampling mode with `_us` after the stem
+	 *  (`ist_us.ft2`, `ist_nonuszf_us.ft2`).
 	 */
 	output?: string | null,
+	/**
+	 *  NUS Resampling mode: `fid` is the uniform FID, the script resamples
+	 *  it first and reconstructs the call's `output` with its `mask`.
+	 */
+	resample?: ProcResample | null,
 };
 
 /**  Body of `POST /processing/nus/script`: NUS mode's Update for the panel. */
@@ -734,9 +750,15 @@ export type NusScriptRequest_Serialize = {
 	sample: string | null,
 	/**
 	 *  Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or
-	 *  `ist.ft2` … (2D).
+	 *  `ist.ft2` … (2D); in NUS Resampling mode with `_us` after the stem
+	 *  (`ist_us.ft2`, `ist_nonuszf_us.ft2`).
 	 */
 	output: string | null,
+	/**
+	 *  NUS Resampling mode: `fid` is the uniform FID, the script resamples
+	 *  it first and reconstructs the call's `output` with its `mask`.
+	 */
+	resample?: ProcResample | null,
 };
 
 /**
@@ -1293,6 +1315,12 @@ export type ProcParams_Deserialize = {
 	 *  reconstruction.
 	 */
 	extrap?: ProcExtrapolation_Deserialize | null,
+	/**
+	 *  NUS Resampling mode (2D and 3D): the script first runs
+	 *  `resampleNMR.com` on `input` (the uniform FID) and processes its
+	 *  `output` (`nus.fid`), as nmrDraw's `-resample` writes it.
+	 */
+	resample?: ProcResample | null,
 };
 
 /**
@@ -1336,6 +1364,12 @@ export type ProcParams_Serialize = {
 	 *  reconstruction.
 	 */
 	extrap?: ProcExtrapolation_Serialize,
+	/**
+	 *  NUS Resampling mode (2D and 3D): the script first runs
+	 *  `resampleNMR.com` on `input` (the uniform FID) and processes its
+	 *  `output` (`nus.fid`), as nmrDraw's `-resample` writes it.
+	 */
+	resample?: ProcResample,
 };
 
 /**  The panel loaded from a parameter file. */
@@ -1372,10 +1406,30 @@ export type ProcParmLoaded_Serialize = {
 };
 
 /**  NUS mode's keys of `procParm.txt`. */
-export type ProcParmNus = {
+export type ProcParmNus = ProcParmNus_Serialize | ProcParmNus_Deserialize;
+
+/**  NUS mode's keys of `procParm.txt`. */
+export type ProcParmNus_Deserialize = {
 	method: ProcNusMethod,
 	/**  The NUS Script's file name (`nmr_nus.com`). */
 	script: string,
+	/**
+	 *  Special ▸ Extrapolate, which NUS mode writes as `EXTRAP_VAL` (`1`
+	 *  or `0`). Default on, as nmrDraw's.
+	 */
+	extrapolate?: boolean,
+};
+
+/**  NUS mode's keys of `procParm.txt`. */
+export type ProcParmNus_Serialize = {
+	method: ProcNusMethod,
+	/**  The NUS Script's file name (`nmr_nus.com`). */
+	script: string,
+	/**
+	 *  Special ▸ Extrapolate, which NUS mode writes as `EXTRAP_VAL` (`1`
+	 *  or `0`). Default on, as nmrDraw's.
+	 */
+	extrapolate?: boolean,
 };
 
 /**
@@ -1440,7 +1494,7 @@ export type ProcParmWriteRequest_Deserialize = {
 	 *  Settings ▸ NUS Script (`nusScriptName`). Absent in the normal panel,
 	 *  which writes `NUS_FLAG 0` over a file that had it.
 	 */
-	nus?: ProcParmNus | null,
+	nus?: ProcParmNus_Deserialize | null,
 };
 
 /**  Body of `POST /processing/parm/write`: Settings ▸ Save Parameters. */
@@ -1460,7 +1514,7 @@ export type ProcParmWriteRequest_Serialize = {
 	 *  Settings ▸ NUS Script (`nusScriptName`). Absent in the normal panel,
 	 *  which writes `NUS_FLAG 0` over a file that had it.
 	 */
-	nus?: ProcParmNus | null,
+	nus?: ProcParmNus_Serialize | null,
 };
 
 /**  The parameter file as written. */
@@ -1475,6 +1529,22 @@ export type ProcParmWritten = {
  *  (`-xz`, `ext_xz.com`) or `xa` (`-xa`, `ext_xa.com`, 4D only).
  */
 export type ProcPlaneAxes = "xy" | "xz" | "xa";
+
+/**
+ *  `resampleNMR.com -in <input> -sample <sample> -out <output> -mask
+ *  <mask>`: NUS Resampling mode's first line (nmrDraw's defaults: `test.fid`,
+ *  `nuslist_us`, `nus.fid`, `mask.fid`).
+ */
+export type ProcResample = {
+	/**  The uniform FID. */
+	input: string,
+	/**  The schedule. */
+	sample: string,
+	/**  The resampled FID the script then processes. */
+	output: string,
+	/**  The sampling mask it writes. */
+	mask: string,
+};
 
 /**  Script text: the result of emit, the body of parse. */
 export type ProcScriptText = {
@@ -1796,7 +1866,10 @@ export type ResampleNusRequest_Serialize = {
 };
 
 /**  The files a resample wrote. */
-export type ResampledNus = {
+export type ResampledNus = ResampledNus_Serialize | ResampledNus_Deserialize;
+
+/**  The files a resample wrote. */
+export type ResampledNus_Deserialize = {
 	output: string,
 	mask: string,
 	schedule: string,
@@ -1811,6 +1884,32 @@ export type ResampledNus = {
 	increments: number,
 	/**  The schedule's text as written or read. */
 	scheduleText: string,
+	/**  The log nmrDraw keeps of the resample ([`RESAMPLE_LOG`]). */
+	log: string,
+	/**  The sampling profile (`profY.dat`, `profYZ.dat`), when written. */
+	profile?: string | null,
+};
+
+/**  The files a resample wrote. */
+export type ResampledNus_Serialize = {
+	output: string,
+	mask: string,
+	schedule: string,
+	/**
+	 *  True when the schedule was written (from the pattern, or because it
+	 *  did not exist).
+	 */
+	scheduleWritten: boolean,
+	/**  Sampled increments. */
+	sampled: number,
+	/**  Rows of the uniform schedule (every increment). */
+	increments: number,
+	/**  The schedule's text as written or read. */
+	scheduleText: string,
+	/**  The log nmrDraw keeps of the resample ([`RESAMPLE_LOG`]). */
+	log: string,
+	/**  The sampling profile (`profY.dat`, `profYZ.dat`), when written. */
+	profile: string | null,
 };
 
 /**  A request for one 1D vector. */
