@@ -4,11 +4,17 @@
 //! `fakeNUS.com -nus 1.0` when there is none, then calls `nusCompress.tcl
 //! -mode pipe -nocompress` (an `nmrWish` script). spex does both here with
 //! `spex_conv::nus` (byte-identical, `spex-conv/tests/nus_reference.rs`).
+//!
+//! Like nmrDraw's start-up (probed 2026-12-19, `P1-32`), a resample also
+//! leaves `resample.log` (`resampleNMR.com`'s error output: its four lines
+//! and `nusCompress.tcl`'s report) and the sampling profile `profY.dat`
+//! (`profYZ.dat` for 3D data) that `nusExpand.tcl` writes.
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use spex_conv::nus::pipe::{self, MaskOptions, ResampleRequest};
+use spex_conv::nus::report;
 use spex_conv::nus::schedule::ScheduleOptions;
 
 use crate::ServiceError;
@@ -76,7 +82,14 @@ pub struct ResampledNus {
     pub increments: usize,
     /// The schedule's text as written or read.
     pub schedule_text: String,
+    /// The log nmrDraw keeps of the resample ([`RESAMPLE_LOG`]).
+    pub log: String,
+    /// The sampling profile (`profY.dat`, `profYZ.dat`), when written.
+    pub profile: Option<String>,
 }
+
+/// nmrDraw's name for `resampleNMR.com`'s log, beside the data.
+pub const RESAMPLE_LOG: &str = "resample.log";
 
 /// The rows of `uniform` (one per line) that `pattern` keeps, as text.
 pub fn pattern_schedule(uniform: &str, pattern: &NusPattern) -> Result<String, ServiceError> {
@@ -210,6 +223,18 @@ pub fn resample(dir: &Path, req: &ResampleNusRequest) -> Result<ResampledNus, Se
             mask_opts: MaskOptions::default(),
         },
     )?;
+    let log = report::resample_log(
+        &header,
+        &report::CompressNames {
+            input: &req.input,
+            sample: &req.schedule,
+            out: &r.out,
+            mask: &r.mask,
+            bin_type: &report::nmr_bin_type(spex_runner::env::DEFAULT_BINTYPE),
+        },
+        r.sample_count,
+    )?;
+    write_atomic(&dir.join(RESAMPLE_LOG), log.as_bytes())?;
     Ok(ResampledNus {
         output: r.out,
         mask: r.mask,
@@ -217,6 +242,12 @@ pub fn resample(dir: &Path, req: &ResampleNusRequest) -> Result<ResampledNus, Se
         schedule_written,
         sampled: r.sampled,
         increments,
+        log: RESAMPLE_LOG.into(),
+        profile: r
+            .profile
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned()),
         schedule_text: match text {
             Some(t) => t,
             None => std::fs::read_to_string(&schedule_path)
@@ -232,6 +263,12 @@ mod tests {
     fn fixture(name: &str) -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../spex-conv/tests/data/nus/hsqc_resample_cut")
+            .join(name)
+    }
+
+    fn probe(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/nmrdraw-probes-2026-12-19/rs-start")
             .join(name)
     }
 
@@ -270,6 +307,28 @@ mod tests {
                 "{f} differs from nmrDraw's"
             );
         }
+        // nmrDraw's start-up files (P1-32): the cut keeps the HSQC's Y axis,
+        // so its profile is the probe's; the log has the cut's X size.
+        assert_eq!(r.log, "resample.log");
+        assert_eq!(r.profile.as_deref(), Some("profY.dat"));
+        assert!(
+            std::fs::read(dir.join("profY.dat")).unwrap()
+                == std::fs::read(probe("profY.dat")).unwrap()
+        );
+        let log = std::fs::read_to_string(dir.join("resample.log")).unwrap();
+        let probe_log = std::fs::read_to_string(probe("resample.log")).unwrap();
+        let differing: Vec<(&str, &str)> = log
+            .lines()
+            .zip(probe_log.lines())
+            .filter(|(a, b)| a != b)
+            .collect();
+        assert_eq!(log.lines().count(), probe_log.lines().count());
+        assert!(
+            differing.iter().all(|(a, _)| a.contains("X-Size")
+                || a.contains("Words Per Sample")
+                || a.contains("Binary Type")),
+            "{differing:?}"
+        );
         // An edited schedule is kept.
         std::fs::write(dir.join("nuslist_us"), "    0\n    3\n").unwrap();
         let r = resample(&dir, &req).unwrap();
@@ -328,6 +387,15 @@ mod full_size {
         for f in ["nuslist_us", "nus.fid", "mask.fid"] {
             assert!(
                 std::fs::read(dir.join(f)).unwrap() == std::fs::read(r.join(f)).unwrap(),
+                "{f} differs from nmrDraw's"
+            );
+        }
+        // The start-up files nmrDraw wrote in the 2026-12-19 probe (P1-32).
+        let probe = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/nmrdraw-probes-2026-12-19/rs-start");
+        for f in ["resample.log", "profY.dat"] {
+            assert!(
+                std::fs::read(dir.join(f)).unwrap() == std::fs::read(probe.join(f)).unwrap(),
                 "{f} differs from nmrDraw's"
             );
         }

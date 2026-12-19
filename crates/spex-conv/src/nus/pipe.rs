@@ -504,6 +504,11 @@ pub struct Resampled {
     pub mask_files: Vec<PathBuf>,
     /// Number of sampled increments.
     pub sampled: usize,
+    /// Samples in the schedule (`nusCompress.tcl`'s Sample Count).
+    pub sample_count: usize,
+    /// The sampling profile `nusExpand.tcl` leaves in the working
+    /// directory (`profY.dat`, `profYZ.dat`), when one is written.
+    pub profile: Option<PathBuf>,
 }
 
 /// `nusCompress.tcl -mode pipe -nocompress`, with names relative to `cwd`.
@@ -550,6 +555,17 @@ pub fn resample(cwd: &Path, req: &ResampleRequest) -> Result<Resampled, ConvErro
     let schedule = parse_schedule(&text, &req.schedule)?;
     let plan = plan_mask(&header, &schedule, &req.mask_opts)?;
     let mask_files = write_mask(&plan, cwd, &mask)?;
+    // nusExpand.tcl, which makes the mask, writes its sampling kernel too.
+    let profile = match super::report::sampling_profile(&header, &schedule, plan.sizes())? {
+        Some(p) => {
+            let path = cwd.join(p.name);
+            write_staged(&path, |w| {
+                w.write_all(&p.bytes).map_err(|e| ConvError::io(&path, e))
+            })?;
+            Some(path)
+        }
+        None => None,
+    };
 
     let mut out_files = Vec::with_capacity(mask_files.len());
     for mf in &mask_files {
@@ -564,6 +580,8 @@ pub fn resample(cwd: &Path, req: &ResampleRequest) -> Result<Resampled, ConvErro
         out_files,
         mask_files: mask_files.into_iter().map(|m| m.path).collect(),
         sampled: plan.sampled(),
+        sample_count: schedule.samples.len(),
+        profile,
     })
 }
 
