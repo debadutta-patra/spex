@@ -74,7 +74,7 @@ relative to `~/spex-try`.
 
 **Convert**
 
-1. Directory: `hsqc`, then **Scan**.
+1. Directory: click **Browse…**, enter `hsqc/`, and click **Choose** (scans automatically) — or type `hsqc` and click **Scan**.
    - The table shows X `HN` DQD, `1024 / 512`, and Y `15N` Complex, `512 / 256`.
    - CAR is `4.740` for X and `116.541` for Y (water at 301.46 K).
    - The preview ends with `| nmrPipe -fn MULT -c 9.76562e-01` and `-out ./test.fid -ov`.
