@@ -46,7 +46,15 @@ pub const ALLOWED_TOOLS: &[&str] = &[
 /// - the NUS reconstruction scripts ([`RECON_SCRIPTS`], P1-28), and
 ///   `specStat.com`, which basicFT's IST extrapolation script (spex's
 ///   included) calls itself for `-istMaxRes` (it reads the spectrum with
-///   `readROI -vec`, the `spex-nus` stand-in).
+///   `readROI -vec`, the `spex-nus` stand-in);
+/// - `resampleNMR.com`, the first line of both scripts in nmrDraw's NUS
+///   Resampling mode (P1-32). Traced with tripwires (2026-12-19), it runs
+///   `flagLoc`, `getArgD` (csh, `$NMRBASE/com`), `getParm`, `nmrPrintf`,
+///   `string` ([`SCRIPT_HELPERS`]), `sed`/`grep`/`wc`/`ls`, and
+///   `nusCompress.tcl -mode pipe -nocompress` (an `nmrWish` script: the job
+///   gets the `spex-nus` stand-in, [`NUS_STANDINS`]); with no schedule it
+///   first writes one with `fakeNUS.com -nus 1.0` (csh, which runs `IMATH`
+///   and `MATH`, csh too). Nothing it runs reaches `nmrWish` otherwise.
 ///
 /// A script calling any other `.com` script of `$NMRBASE/com` is refused
 /// before it runs (P1-31).
@@ -68,6 +76,7 @@ pub const SCRIPT_TOOLS: &[&str] = &[
     "nesta3D.com",
     "maxent3D.com",
     "specStat.com",
+    "resampleNMR.com",
 ];
 
 /// NMRPipe's NUS reconstruction scripts (`docs/specs/P1_NUS.md`, P1-28).
@@ -121,7 +130,8 @@ pub fn recon_program(script: &str) -> Option<&'static [&'static str]> {
 /// `ext_xa.com`; every job gets that stand-in, P1-31); anything else fails
 /// the job.
 /// `nusExpand.tcl`/`nusCompress.tcl` are not reached by these scripts
-/// (traced), but hand-written scripts may call them.
+/// (traced), but hand-written scripts may call them, and `resampleNMR.com`
+/// calls `nusCompress.tcl` (a job that calls it gets these stand-ins too).
 pub const NUS_STANDINS: &[&str] = &["addPipe.tcl", "readROI", "nusExpand.tcl", "nusCompress.tcl"];
 
 /// The `spex-nus` stand-in binary: `$SPEX_NUS_BIN`, else `spex-nus` beside

@@ -628,6 +628,15 @@ pub struct ProcParmNus {
     pub method: ProcNusMethod,
     /// The NUS Script's file name (`nmr_nus.com`).
     pub script: String,
+    /// Special ▸ Extrapolate, which NUS mode writes as `EXTRAP_VAL` (`1`
+    /// or `0`). Default on, as nmrDraw's.
+    #[serde(default = "default_true")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub extrapolate: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// The parameter file as written.
@@ -1129,6 +1138,7 @@ pub fn write_parm(
                 nus: true,
                 method: n.method.into(),
                 script: script.into(),
+                extrapolate: n.extrapolate,
             }
             .write(&mut parm);
         }
@@ -1581,6 +1591,7 @@ mod tests {
             &nus(Some(ProcParmNus {
                 method: ProcNusMethod::Smile,
                 script: "my_nus.com".into(),
+                extrapolate: true,
             })),
         )
         .unwrap();
@@ -1596,6 +1607,7 @@ mod tests {
         let bad = nus(Some(ProcParmNus {
             method: ProcNusMethod::Ist,
             script: "a/b.com".into(),
+            extrapolate: true,
         }));
         assert!(matches!(
             write_parm(&fid, &parm, &bad),
