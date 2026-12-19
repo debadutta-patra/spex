@@ -487,6 +487,19 @@ async fn smile_extrapolation_script_runs() {
             let first = std::fs::read(got.join("test001.ft3")).unwrap();
             let h = spex_core::fdata::FdataHeader::parse(&first).unwrap();
             assert_eq!(h.dim_count(), 3);
+            // basicFT's tmp/ and ft1/ went in the job's scratch folder, which
+            // is gone; the intermediate stays beside the data.
+            let data = a.0.join("data");
+            for gone in ["tmp", "ft1"] {
+                assert!(!data.join(gone).exists(), "{cut}: {gone}/ left beside the data");
+            }
+            let left: Vec<String> = std::fs::read_dir(&data)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| n.starts_with(".spex"))
+                .collect();
+            assert!(left.is_empty(), "{cut}: left {left:?}");
+            assert!(data.join("ft2/test00001.ft2").exists(), "{cut}: the intermediate is kept");
         } else {
             let (x, y) = (std::fs::read(&got).unwrap(), std::fs::read(&want).unwrap());
             assert!(x == y, "{cut}: {out} differs from basicFT's");

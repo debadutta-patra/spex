@@ -47,6 +47,7 @@ use crate::env::{
     find_nus_standin,
 };
 use crate::executor::{CancelHandle, CommandSpec, LOG_CHANNEL_CAPACITY, LogLine, RunningProcess};
+use crate::proc_script::{SMILE_FT1_3D, SMILE_TMP_3D};
 use crate::script_ast::{ComScript, Stage};
 
 /// A script that only runs `basicAutoPhase.com`, `set`s its result and
@@ -406,6 +407,9 @@ pub struct ScriptJob {
     staged: Vec<StagedTarget>,
     temp_script: PathBuf,
     job_dir: Option<JobDir>,
+    /// Working files only this script reads (3D SMILE extrapolation's
+    /// `tmp/` and `ft1/`), removed when it ends.
+    scratch: Option<JobDir>,
     events: broadcast::Sender<FileUpdatedEvent>,
 }
 
@@ -490,13 +494,38 @@ impl ComRunner {
             return Err(RunnerError::Script("script has no -out target".into()));
         }
 
+        // basicFT3.com -nusZF -smile's working files (spex's script keeps
+        // basicFT's names): written and read only by this script, so they go
+        // in a scratch folder of the job, not beside the data, and are not
+        // committed.
+        let norm = |p: &str| p.trim_start_matches("./").to_string();
+        let reads: Vec<String> = script
+            .all_stages()
+            .iter()
+            .filter_map(|s| s.flag_value("-in").map(|t| norm(&t.value)))
+            .collect();
+        let scratch_names: Vec<&str> = [SMILE_TMP_3D, SMILE_FT1_3D]
+            .into_iter()
+            .filter(|n| outputs.iter().any(|o| norm(&o.path) == *n) && reads.iter().any(|r| r == n))
+            .collect();
+        let scratch_root = (!scratch_names.is_empty())
+            .then(|| cwd.join(format!(".spex-scratch-{}", atomic_io::unique_tag())));
+        let abs_scratch = match &scratch_root {
+            Some(r) => Some(std::path::absolute(r).map_err(|e| RunnerError::io(r, e))?),
+            None => None,
+        };
+
         // (path as written, staging) for every output, so a later pipeline
         // that reads an output (a 3D script's `ft2/` pass) reads the staged
         // copy, and both targets share one staging location.
         let mut keyed: Vec<(String, StagedTarget)> = Vec::new();
         let mut failure = None;
         let mut stage = |out: &str| -> Option<String> {
-            if failure.is_some() {
+            if failure.is_some()
+                || abs_scratch
+                    .as_ref()
+                    .is_some_and(|r| Path::new(out).starts_with(r))
+            {
                 return None;
             }
             let key = out.trim_start_matches("./").to_string();
@@ -589,6 +618,11 @@ impl ComRunner {
         }
 
         let mut patched = script.clone();
+        if let Some(root) = &abs_scratch {
+            for name in &scratch_names {
+                patched.replace_word(name, &root.join(name).to_string_lossy());
+            }
+        }
         patched.redirect_chained_inputs(&mut stage);
         patched.redirect_call_args("copyTau.com", 1, &mut stage);
         patched.redirect_outputs(&mut stage);
@@ -655,9 +689,29 @@ impl ComRunner {
                 }
             }
         };
+        let scratch = match &abs_scratch {
+            Some(root) => {
+                let dir = JobDir { root: root.clone() };
+                let made = scratch_names.iter().try_for_each(|n| {
+                    let d = root.join(n);
+                    let d = d.parent().unwrap_or(root);
+                    std::fs::create_dir_all(d).map_err(|e| RunnerError::io(d, e))
+                });
+                if let Err(e) = made {
+                    dir.remove();
+                    staged.iter().for_each(atomic_io::discard);
+                    if let Some(d) = &job_dir {
+                        d.remove();
+                    }
+                    return Err(e);
+                }
+                Some(dir)
+            }
+            None => None,
+        };
         let cleanup = |staged: &[StagedTarget]| {
             staged.iter().for_each(atomic_io::discard);
-            if let Some(d) = &job_dir {
+            for d in job_dir.iter().chain(&scratch) {
                 d.remove();
             }
         };
@@ -695,6 +749,7 @@ impl ComRunner {
             staged,
             temp_script,
             job_dir,
+            scratch,
             events: self.events.clone(),
         })
     }
@@ -744,7 +799,7 @@ impl ScriptJob {
         let _ = std::fs::remove_file(&self.temp_script);
         let tripped = self.job_dir.as_ref().and_then(JobDir::tripped);
         let failed = self.job_dir.as_ref().and_then(JobDir::failed);
-        if let Some(d) = &self.job_dir {
+        for d in self.job_dir.iter().chain(&self.scratch) {
             d.remove();
         }
         let outcome = match outcome {

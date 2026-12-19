@@ -601,10 +601,12 @@ pub const IST_ESTIMATE_2D: &str = "ist_estimate.ft2";
 /// The same for 3D (`basicFT3.com`: `ft3/test%05d.ft3`, removed).
 pub const IST_ESTIMATE_3D: &str = "ft3/test%05d.ft3";
 /// SMILE extrapolation in 3D: the X-processed planes SMILE reads
-/// (`basicFT3.com`'s `tmp/test%05d.ft1`, removed there; spex keeps it).
+/// (`basicFT3.com`'s `tmp/test%05d.ft1`, removed there; spex's runner puts
+/// it in the job's scratch folder).
 pub const SMILE_TMP_3D: &str = "tmp/test%05d.ft1";
 /// SMILE extrapolation in 3D: SMILE's result, which the Y pass reads
-/// (`basicFT3.com`'s `ft1/test%05d.ft1`, removed there; spex keeps it).
+/// (`basicFT3.com`'s `ft1/test%05d.ft1`, removed there; spex's runner puts
+/// it in the job's scratch folder).
 pub const SMILE_FT1_3D: &str = "ft1/test%05d.ft1";
 
 const ZERO: &str = "0.0";
@@ -1509,8 +1511,8 @@ fn smile_stage(p: &ProcParams, e: &Extrapolation, three_d: bool) -> String {
 
 /// `basicFT2/3.com -nusZF -smile` (nmrDraw's Special ▸ NUS-Style
 /// Extrapolation ▸ SMILE), as `basicFT` lists it but for the header and the
-/// clean-up: spex keeps the 3D form's working files (`tmp/`, `ft1/` and the
-/// intermediate).
+/// clean-up: spex keeps the 3D form's intermediate; its runner writes `tmp/`
+/// and `ft1/` in the job's scratch folder.
 fn smile_script(p: &ProcParams, e: &Extrapolation, shape: Shape) -> String {
     let three_d = shape == Shape::ThreeD;
     let generator = if three_d {
@@ -1558,7 +1560,8 @@ fn smile_script(p: &ProcParams, e: &Extrapolation, shape: Shape) -> String {
     ));
     l.indirect_after_smile(z, false);
     l.0.push_str(&format!(
-        "| pipe2xyz -out {output} -z -ov\n\n#\n# spex keeps {SMILE_TMP_3D}, {SMILE_FT1_3D} and {}\n",
+        "| pipe2xyz -out {output} -z -ov\n\n#\n# spex keeps the intermediate {}; {SMILE_TMP_3D} and {SMILE_FT1_3D}\n\
+         # go in the job's scratch folder\n",
         p.intermediate.as_deref().unwrap_or_default()
     ));
     l.0
