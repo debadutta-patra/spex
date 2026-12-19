@@ -47,6 +47,8 @@ Run by hand on display `:99` (recipe in the `nmrdraw-headless-probe` memory) on 
 - The title bar reads "NUS Resampling Mode". The output defaults to `ist_us.ft2`. The panel looks like NUS mode (2D: X and Y sections, Special with NUS Reconstruction + Extrapolate). It adds a **NUS Resampling** section with NUS Schedule `nuslist_us`, FID Name `test.fid`, Resampled FID `nus.fid` and NUS Mask `mask.fid`, each with a file chooser.
 - Purpose: edit the schedule to subsample good uniform data and compare the reconstruction with the full data.
 
+- **Probed again 2026-12-19** ([`P1_CLOSEOUT.md`](P1_CLOSEOUT.md) §5.2): both scripts start with `resampleNMR.com`; **the FT script processes `nus.fid`**, not the full data; start-up also writes `profY.dat`; `ist_nonuszf_us.ft2` is confirmed.
+
 ### 0.3 NUS-style extrapolation of uniform data (normal mode)
 
 From `P1-23` (§6b of `NMRDRAW_BEHAVIOR.md`): the normal panel's Special ▸ NUS-Style Extrapolation menu has the entries `0 None, 1 IST, 2 RIST, 3 SMILE, 4 HMSIST, 5 NESTA, 6 MAXENT`. They pass `-nusZF -ist`, `-ist -retain`, `-smile`, `-hmsIST`, `-nesta` and `-maxent` to `basicFT2/3.com`, and the output becomes `ist.ft2`, `rist.ft2`, `smile.ft2`, `hms_ist.ft2`, `nesta.ft2` or `maxent.ft2`. `basicFT3.com -help` adds `-yNUSZF/-zNUSZF zf=N` (default `zf=1`): how much to extend each indirect axis. LP is not used with `-nusZF`. `procParm.txt` stores this as `EXTRAP_VAL`, with `NUS_FLAG`, `NUS_RECON_VAL` and `nusScriptName` for NUS mode.

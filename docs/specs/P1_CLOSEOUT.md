@@ -40,19 +40,19 @@ User decisions (2026-12-19):
 - **C3 (projection scale):** settle the `-sum -scale` factor from NMRPipe's own documentation of `readROI`/`proj3D.tcl` (the `ref/` pages under `/softwares/nmrpipe` or the NMRPipe site). If it says, match it, with a test. If it doesn't, record the question in `P1_PROC_PARITY.md` and leave the current factor. No `nmrWish` run.
 - **Gate:** `AGENTS.md` §4 (including `pnpm test:e2e` for the panel change). `SPEX_NMRPIPE=1`: `basicFT3.com -xz` and `-xa`-style runs on the golden 3D (and 4D if a golden 4D exists) finish, open, and match the 64-bit-tool reference.
 
-### `P1-32`: nmrDraw probes and the fixes they lead to (`spex-service`, `spex-ui`)
+### `P1-32`: fixes from the nmrDraw probes (`spex-service`, `spex-runner`, `spex-ui`)
 
-- **Probes, by hand,** as before (Xvfb `:99`, recipe in the `nmrdraw-headless-probe` memory). Never press Execute NUS: that starts IST under `nmrWish`.
-  - **C4:** demo HNCA in NUS mode. Set NMRPipe IST and a non-default X baseline, Update, then Save Parameters. Record the whole `procParm.txt`, and the baseline flag in `nmr_nus.com`.
-  - **C5:** HSQC with `-resample`. Untick Extrapolate, Update. Record `nmr_ft.com` (which `-in` the FT script reads), `nmr_nus.com` (the output name), and `resample.log`.
-  - **C7:** `nmrDraw -process` on an FID. Click an FID row, run Auto Process 1D, and record the `proc1d` command line. Use a wrapper earlier on `PATH` that logs its arguments, or read nmrDraw's console output.
-- **Fixes:** make spex write what the probes show, with a test for each:
-  - The `procParm.txt` NUS lines, and the baseline flag.
-  - The FT script's input and the Extrapolate-off name in resampling mode.
-  - `resample.log`, written natively with the same content. Use a fixed date if the log has one, and match the rest.
-  - `proc1d`'s `$2`/`$3`.
-  - Record each observation in `P1_NUS.md` §0 or `NMRDRAW_BEHAVIOR.md`.
-- **Gate:** `AGENTS.md` §4, including `pnpm test:e2e`. Save the probe outputs as fixtures; spex's files equal them apart from comments.
+The probes ran by hand on 2026-12-19 (§5). Their outputs are kept in `~/spex-try/nus-ref/probes-2026-12-19/` (README there); commit the text files as fixtures. Make spex write what they show, with a test for each:
+
+- **C4, NUS-mode parameters (§5.1):** Save Parameters in NUS mode writes the key order and values nmrDraw writes. `NUS_FLAG 1` comes right after `VERSION`, `nusScriptName` after `ftScriptName`, and `NUS_RECON_VAL <i> <IST|RIST|…>` after `EXTRAP_VAL`. In NUS mode, `EXTRAP_VAL` is the Extrapolate checkbox (`1` on, `0` off), not the normal panel's method index. spex's `procParm.txt` equals `nus-ist/` and `nus-rist-noext/` apart from `VERSION`. The X baseline flag is already right (`-xBASEARG_FINAL` in `nmr_nus.com`, `-xBASEARG` in `nmr_ft.com`'s comment): keep it, with the probe's scripts as fixtures.
+- **C5, resampling scripts (§5.2):**
+  - Both `nmr_ft.com` and `nmr_nus.com` start with `resampleNMR.com -in <fid> -sample <schedule> -out <nus.fid> -mask <mask.fid>`, so running either script resamples first. The runner allows `resampleNMR.com` with the `spex-nus` `nusCompress.tcl` stand-in. Trace its helpers with a tripwire first (`P1-27`'s note names `fakeNUS.com`) and add them to `AGENTS.md` invariant 1.
+  - **The FT script processes `nus.fid`** (the resampled FID, unreconstructed), writing `test.ft2`. spex's `nmr_ft.com` currently processes the full data: change it to match. Compare then needs the full-data spectrum from somewhere else: keep a full-data FT as spex's own extra (§5.2 says how), and make Compare able to show either one.
+  - `ist_nonuszf_us.ft2` (Extrapolate off) is confirmed. The 2D NUS script has no projection line.
+- **C6, start-up files (§5.2):** write `resample.log` with nmrDraw's text: the four `resampleNMR.` lines, then the `NUS Compress.` block with the values for this data. Keep the `Version` line's value as NMRPipe's (`2020.311.09.12`). Also write `profY.dat`: a 1D NMRPipe file with the Y sampling profile (one point per complex Y increment, 1.0 where sampled, 0.0 elsewhere; check this against a subsampled schedule with the 64-bit tools, since the probe only saw every increment kept). Both files equal the probe's for the default schedule.
+- **C7, Auto Process 1D (§5.3):** nmrDraw passes `<axis label> <Complex|Real> <Time|Freq>`, which `spex-runner/src/proc1d.rs` already does. Add the probe's four cases as a test (FID row and column, processed row and column), and fix any that differ.
+- Record each finding in `P1_NUS.md` §0.2 and `NMRDRAW_BEHAVIOR.md`.
+- **Gate:** `AGENTS.md` §4, including `pnpm test:e2e`, plus `SPEX_NMRPIPE=1` runs of both resampling-mode scripts through spex's runner.
 
 ### `P1-33`: Settings file choosers and the compare pane (`spex-ui`, protocol if needed)
 
@@ -95,6 +95,65 @@ These need reference data that isn't here, or `nmrWish` runs the user chose not 
 - **Wave 1, in parallel:**
   - `P1-31`: runner, `spex-conv` stand-in, one panel option.
   - `P1-34`: desktop crate and config, plus the runner's lookup test. If `P1-31` touches `env.rs`, `P1-34` keeps its change to a new test file.
-  - `P1-32`'s probes, by hand, run here.
-- **Then:** `P1-32`'s fixes, then `P1-33`. Both edit `ProcPanel.tsx` and the NUS form, so they go one after the other.
+  - `P1-32`'s probes, by hand (done 2026-12-19, §5).
+- **Then:** `P1-32`'s fixes (after `P1-31`, since both touch the runner's allow-list), then `P1-33`. Both edit `ProcPanel.tsx` and the NUS form, so they go one after the other.
 - **Last:** `P1-35`.
+
+## 5. Probe results (nmrDraw 12.6, 2026-12-19)
+
+Run by hand on Xvfb `:99`, with no Execute NUS. The outputs are in `~/spex-try/nus-ref/probes-2026-12-19/`.
+
+### 5.1 NUS mode: Save Parameters and the baseline flag (demo HNCA)
+
+- With X baseline set to Order 2, `nmr_nus.com` passes `-xBASEARG_FINAL POLY,auto,ord=2`, and `nmr_ft.com`'s `basicFT3.com` comment shows `-xBASEARG POLY,auto,ord=2`.
+- Save Parameters wrote 73 entries. Its head:
+
+  ```
+  VERSION         Version 12.6 2026.002.18.29
+  NUS_FLAG        1
+  ftScriptName    nmr_ft.com
+  nusScriptName   nmr_nus.com
+  auxArgs         None
+  stripArgs       -ns 128
+  yzFlag          0
+  xSOL            1 SOL
+  xEXTX1          3%
+  xEXTXN          47%
+  xBASE_FT1_VAL   0 None
+  EXTRAP_VAL      1
+  NUS_RECON_VAL   0 IST
+  ```
+
+  The per-axis blocks follow (`xQ1` … `aFT_VAL`, with `xBASE_VAL 3 ord=2`).
+- With RIST and Extrapolate off, only two lines change: `EXTRAP_VAL 0` and `NUS_RECON_VAL 1 RIST`. The output becomes `rist_nonuszf/test%03d.ft3 -retain … -nonusZF -yNUSZF zf=0 -zNUSZF zf=0`.
+- Update does not rewrite `procParm.txt`; only Save Parameters does. After a save, Update's message reads "Parameter Output: procParm.txt".
+
+### 5.2 Resampling mode (drb2d1 HSQC, `-process -fid test.fid -resample`)
+
+- **Start-up** writes `nuslist_us`, `nus.fid`, `mask.fid`, `resample.log` and `profY.dat`. The console says "Creating 2D Schedule with Uniform Random Density … Possible Samples: 256, Samples Kept: 256 100.0%".
+  - `resample.log` holds four `resampleNMR.` lines (Input FID, NUS Schedule, Resampled FID, Mask Output), then nusCompress's report: Version `2020.311.09.12`, Binary Type, Sampling Schedule, Sample Count `256`, Input Mode `pipe`, Input Type `float`, Input Word Size `4`, Input/Output Data, Compress `No`, Output Mask, Input Dimensions `2`, Quad Size `2`, X-Size `512`, Y-Size `512`, Index Offset `Y: 0`, Input/Output Vector Count `512`, Words Per Sample `2048`.
+  - `profY.dat` is a 1D NMRPipe file of 256 points, all 1.0 here: the sampling profile along Y.
+- **Update** (IST, Extrapolate on):
+
+  ```
+  # nmr_ft.com
+  resampleNMR.com -in test.fid -sample nuslist_us -out nus.fid -mask mask.fid
+  # basicFT2.com -in nus.fid -out test.ft2 -xEXTX1 3% -xEXTXN 47%
+  nmrPipe -in nus.fid | … | nmrPipe -fn POLY -auto -verb -out test.ft2 -ov
+
+  # nmr_nus.com
+  resampleNMR.com -in test.fid -sample nuslist_us -out nus.fid -mask mask.fid
+  ist2D.com -in nus.fid -mask mask.fid -out ist_us.ft2 -xEXTX1 3% -xEXTXN 47% -nusZF
+  ```
+
+  So **the FT script processes the resampled `nus.fid`**, not the full data. nmrDraw's own FT output is therefore the plain FT of the subsampled data, which shows the sampling artefacts the reconstruction removes. It has no full-data spectrum to compare against. spex's Compare (full data against reconstruction) is spex's own addition: keep it, and get the full-data spectrum from a separate FT of `test.fid` that spex runs itself.
+- **Extrapolate off:** `ist2D.com … -out ist_nonuszf_us.ft2 … -nonusZF -yNUSZF zf=0`, with `nmr_ft.com` unchanged.
+
+### 5.3 Auto Process 1D arguments
+
+nmrDraw runs a local `proc1d.com` in the working folder before `$NMRTXT/proc1d.com`, which is how the arguments were logged:
+
+| Data | `p` on a row (`h`) | `p` on a column (`v`) |
+| --- | --- | --- |
+| `test.fid` | `HN Complex Time` | `15N Complex Time` |
+| `test.ft2` | `HN Real Freq` | `15N Real Freq` |
