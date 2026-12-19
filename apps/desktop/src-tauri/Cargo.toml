@@ -12,12 +12,23 @@ name = "spex_desktop_lib"
 # wrote ~1 GB of extra output per build.
 crate-type = ["rlib"]
 
+# Developer tool, not shipped: the Tauri bundle takes every binary target it
+# can build, so this one needs `--features export-bindings` (P1-34).
+[[bin]]
+name = "export-bindings"
+path = "src/bin/export-bindings.rs"
+required-features = ["export-bindings"]
+
+[features]
+export-bindings = []
+
 [build-dependencies]
 tauri-build = { workspace = true }
 
 [dependencies]
 spex-core = { workspace = true }
 spex-service = { workspace = true, features = ["specta"] }
+spex-runner = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }

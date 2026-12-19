@@ -509,6 +509,11 @@ pub fn run() {
                     eprintln!("ignoring invalid NMRPipe configuration: {e}");
                     None
                 });
+            // NUS reconstruction needs the bundled `spex-nus` sidecar (P1-34).
+            match spex_runner::env::find_nus_standin() {
+                Some(p) => eprintln!("spex-nus stand-in: {}", p.display()),
+                None => eprintln!("spex-nus stand-in not found: NUS reconstruction is off"),
+            }
             let service = Arc::new(SpexService::new(nmrpipe));
             let watcher = SpectrumWatcher::new(Arc::clone(&service))
                 .map(Arc::new)
