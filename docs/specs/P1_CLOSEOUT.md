@@ -149,6 +149,18 @@ The probes ran by hand on 2026-12-19 (§5). Their outputs are kept in `~/spex-tr
   - `P1_PROC_PARITY.md` and `P1_NUS.md`: their open items point here.
   - `P2_PEAKS_OVERLAYS_STRIPS.md`: the three placeholders from §1 added to its tickets.
 - **Merge:** merge `claude/p1-proc-parity-spec` into `main` locally (`--no-ff`), only on the user's go-ahead at that point. Nothing is pushed.
+- **Progress (2026-12-19):**
+  - **Gates on the final tree** (`9909db7`, with `SPEX_NMRPIPE=1`, `SPEX_NMRBASE` and `SPEX_NUS_REF` set): `cargo fmt --check`, clippy, `cargo test --workspace` (39 suites), the WASM check, `pnpm build:wasm`, `typecheck`, `lint`, `pnpm test` (329 tests) and `pnpm test:e2e` (63 passed) all pass.
+  - **Web app, by hand** (browser pane, server on a scratch copy of `fixtures/golden`):
+    - Opened `2d_real.ft2` and `cube3d/test%03d.ft3`. The 3D opens at plane 4; PageUp and the mouse wheel step planes.
+    - Opened `2d_hypercomplex.fid`, ran `nmrproc.com`, and opened `2d_processed.ft2`.
+    - Took a horizontal slice, phased P0 live in the phasing row, and applied it: `PS -p0 67.8` was written into the X-axis `PS` of `nmrproc.com`, with a diff shown. Run rewrote `2d_processed.ft2`, and the view reloaded.
+    - Converted `bruker_2d` (`fid.com` written and run) and opened `test.fid`. That fixture's `ser` is all zeros, so the plot is blank, as expected.
+  - **Found by hand:**
+    - **E1:** File ▸ Open on a single plane of a series (`cube3d/test001.ft3`, which is what the file browser offers) fails. The workspace asks for plane 4, the server answers `400 out-of-bounds`, and the view stays on the previous spectrum with only a status line. The `%03d` template opens fine.
+    - **E2:** with a hand-edited script, the panel says "Script finished: Show FT opens the result", but Show FT opens the form's Output (`test.ft2`, missing: 404) instead of the script's `-out` (`2d_processed.ft2`).
+    - **E3 (to check against nmrDraw):** the phasing row's values (P0 67.8) stay when another spectrum is opened.
+  - **Desktop:** the AppImage and `.deb` are built with `pnpm bundle:desktop`. The window checks are the user's (§2 `P1-34`): start the AppImage from a terminal, open the HNCA cut, run IST in NUS mode, and try a "…" file chooser.
 
 ## 3. Deferred until after Phase 2
 
