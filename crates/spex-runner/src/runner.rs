@@ -2,10 +2,16 @@
 //! run under `csh -f` with the NMRPipe environment, then commit atomically
 //! and publish [`FileUpdatedEvent`]s.
 //!
-//! A script that calls one of NMRPipe's own scripts ([`SCRIPT_TOOLS`](crate::env::SCRIPT_TOOLS):
-//! `basicFT`'s `-xP0 Auto` block runs `basicAutoPhase.com`, `basicFT2.com
-//! -xy` runs `ext_xy.com`, `-pseudo3D` runs `copyTau.com`) also gets a job
-//! directory next to its outputs, removed when it ends:
+//! Every script runs with a job directory next to its outputs, removed when
+//! it ends (P1-31: also scripts that call none of NMRPipe's own scripts, so
+//! whatever a hand-written script reaches meets the tripwires). A script may
+//! call NMRPipe's own scripts only from the allow-list
+//! ([`SCRIPT_TOOLS`](crate::env::SCRIPT_TOOLS): `basicFT`'s `-xP0 Auto`
+//! block runs `basicAutoPhase.com`, `basicFT2.com -xy/-xz/-xa` runs
+//! `ext_xy.com`/`ext_xz.com`/`ext_xa.com`, `-pseudo3D` runs `copyTau.com`,
+//! the NUS reconstruction scripts, and IST extrapolation's `specStat.com`);
+//! calling any other `.com` script of
+//! `$NMRBASE/com` is refused before anything runs.
 //!
 //! - the tools resolve to `$NMRBASE/com` (the copy that runs names the
 //!   absolute path; nested calls find symlinks to the same files first on
@@ -15,12 +21,18 @@
 //!   do not source the user's `~/.cshrc` (which may reorder `PATH`);
 //! - `basicFT2.com -list` pretty-prints its command line into a comment with
 //!   `prettyPrintCmnd.tcl`, which runs under `nmrWish`. A stand-in writes the
-//!   comment instead, and `nmrWish`/`nmrDraw` (and `readROI`, the `nmrWish`
-//!   script behind `ext_xz.com`, `ext_xa.com` and `ext_xy.com` on input
-//!   that is not a plane series) are tripwires: if anything reaches them the
-//!   job fails and its outputs are discarded (invariant 1);
-//! - `ext_xy.com` (`basicFT2.com -xy`) writes its plane there, not beside
-//!   the data: every mention of the plane file names the job-dir copy;
+//!   comment instead, and `nmrWish`/`nmrDraw`/`nmrProgress.tcl` are
+//!   tripwires: if anything reaches them the job fails and its outputs are
+//!   discarded (invariant 1);
+//! - `readROI`, the `nmrWish` script behind `ext_xz.com`, `ext_xa.com` and
+//!   `ext_xy.com` on input that is not a plane series, is the `spex-nus`
+//!   stand-in when that binary is found (it reads those scripts' complex
+//!   regions and IST's statistics, and fails the job on anything else), and
+//!   a tripwire otherwise; a script calling `ext_xz.com`/`ext_xa.com`
+//!   without the stand-in is refused;
+//! - `ext_xy.com`, `ext_xz.com` and `ext_xa.com` (`basicFT2.com
+//!   -xy/-xz/-xa`) write their plane there, not beside the data: every
+//!   mention of the plane file names the job-dir copy;
 //! - `copyTau.com` (`basicFT2.com -pseudo3D`) rewrites the staged output
 //!   planes' headers before they are committed; a `copyTau.com` aimed at
 //!   anything but this script's own outputs is refused;
@@ -262,10 +274,9 @@ fn recon_defaults(name: &str, stage: &Stage, cwd: &Path) -> Result<Vec<String>, 
 /// A tripwire standing in for a forbidden program.
 fn tripwire(name: &str) -> String {
     let why = match name {
-        "readROI" | "ext_xz.com" | "ext_xa.com" => {
-            " (it runs under nmrWish; of basicFT2.com's plane extractions spex runs \
-             only -xy, on a plane-series FID such as fid/test%03d.fid, or \
-             fid/test%03d%03d.fid in 4D)"
+        "readROI" => {
+            " (it runs under nmrWish; spex's spex-nus stand-in, which reads the \
+             plane extraction scripts' regions, was not found)"
         }
         _ => "",
     };
@@ -278,10 +289,18 @@ fn tripwire(name: &str) -> String {
     )
 }
 
+/// The `spex-nus` stand-ins every job gets (when the binary is found):
+/// `readROI`, for the plane extraction scripts' complex region reads
+/// (P1-31; it refuses every other form).
+const PLANE_STANDINS: &[&str] = &["readROI"];
+
+/// NMRPipe scripts that read a plane with `readROI`.
+const PLANE_SCRIPTS: &[&str] = &["ext_xy.com", "ext_xz.com", "ext_xa.com"];
+
 /// `-prefix` for `basicAutoPhase.com`'s temporary files, in the job dir.
 const AUTOPHASE_PREFIX: &str = "tmp_ps";
 
-/// Per-job directory for scripts that call [`SCRIPT_TOOLS`](crate::env::SCRIPT_TOOLS).
+/// Per-job directory (every script job, P1-31).
 #[derive(Debug)]
 struct JobDir {
     root: PathBuf,
@@ -311,13 +330,15 @@ impl JobDir {
     }
 
     /// Creates the directory in `cwd`: shims, symlinks to the resolved
-    /// tools, an empty home, a work folder, and with `nus` the `spex-nus`
-    /// stand-ins ([`NUS_STANDINS`]) in place of their tripwires.
+    /// tools, an empty home, a work folder, and the `spex-nus` stand-ins in
+    /// place of their tripwires: with `nus` (a reconstruction job) all of
+    /// [`NUS_STANDINS`], else with `roi` only `readROI` (P1-31).
     fn create(
         cwd: &Path,
         tc: &Toolchain,
         tools: &[(String, PathBuf)],
         nus: Option<&Path>,
+        roi: Option<&Path>,
     ) -> Result<Self, RunnerError> {
         let root = cwd.join(format!(".spex-job-{}", atomic_io::unique_tag()));
         std::fs::create_dir(&root).map_err(|e| RunnerError::io(&root, e))?;
@@ -337,19 +358,22 @@ impl JobDir {
             write_exe("prettyPrintCmnd.tcl", PRETTY_PRINT_SHIM)?;
             write_exe(IN_WORK, IN_WORK_SHIM)?;
             let mut links: Vec<(String, PathBuf)> = tools.to_vec();
+            let standins: Vec<(&str, &Path)> = match (nus, roi) {
+                (Some(n), _) => NUS_STANDINS.iter().map(|s| (*s, n)).collect(),
+                (None, Some(r)) => PLANE_STANDINS.iter().map(|s| (*s, r)).collect(),
+                (None, None) => Vec::new(),
+            };
             for name in FORBIDDEN_TOOLS {
-                if nus.is_some() && NUS_STANDINS.contains(name) {
+                if standins.iter().any(|(s, _)| s == name) {
                     continue;
                 }
                 write_exe(name, &tripwire(name))?;
             }
-            if let Some(nus) = nus {
-                links.extend(
-                    NUS_STANDINS
-                        .iter()
-                        .map(|n| (n.to_string(), nus.to_path_buf())),
-                );
-            }
+            links.extend(
+                standins
+                    .iter()
+                    .map(|(n, p)| (n.to_string(), p.to_path_buf())),
+            );
             for name in ALLOWED_TOOLS.iter().chain(SCRIPT_HELPERS) {
                 let p = tc.nmrbin().join(name);
                 if p.is_file() {
@@ -466,6 +490,51 @@ impl ComRunner {
         }
     }
 
+    /// The first NMRPipe `.com` script of `$NMRBASE/com` that `script`
+    /// calls (by name, by a path into that folder, or through `csh`/`sh`/
+    /// `source`) and that is not on [`SCRIPT_TOOLS`](crate::env::SCRIPT_TOOLS)
+    /// (P1-31). A `.com` file of the user's own, named by a path outside
+    /// `$NMRBASE/com`, is not one.
+    fn unlisted_nmrpipe_script(&self, script: &ComScript, cwd: &Path) -> Option<String> {
+        let com = self.toolchain.com_dir();
+        let com_real = std::fs::canonicalize(&com).unwrap_or_else(|_| com.clone());
+        let is_nmrpipe_com = |word: &str| -> Option<String> {
+            let name = Path::new(word).file_name()?.to_string_lossy().into_owned();
+            if !name.ends_with(".com") || crate::env::SCRIPT_TOOLS.contains(&name.as_str()) {
+                return None;
+            }
+            if !com.join(&name).is_file() {
+                return None;
+            }
+            if word.contains('/') {
+                let p = if Path::new(word).is_absolute() {
+                    PathBuf::from(word)
+                } else {
+                    cwd.join(word)
+                };
+                let p = std::fs::canonicalize(&p).ok()?;
+                if p.parent() != Some(com_real.as_path()) {
+                    return None;
+                }
+            }
+            Some(name)
+        };
+        for stage in script.all_stages() {
+            if let Some(n) = is_nmrpipe_com(&stage.program.value) {
+                return Some(n);
+            }
+            if matches!(
+                stage.program_name(),
+                "csh" | "tcsh" | "sh" | "bash" | "source" | "exec" | "nice" | "time"
+            ) && let Some(a) = stage.args.iter().find(|a| !a.value.starts_with('-'))
+                && let Some(n) = is_nmrpipe_com(&a.value)
+            {
+                return Some(n);
+            }
+        }
+        None
+    }
+
     /// [`csh_command`](Self::csh_command) for a script with a job directory.
     fn csh_command_in(&self, script_path: &Path, cwd: &Path, dir: &JobDir) -> CommandSpec {
         let mut spec = self.csh_command(script_path, cwd);
@@ -488,6 +557,13 @@ impl ComRunner {
         let forbidden = script.forbidden_programs();
         if let Some(name) = forbidden.first() {
             return Err(RunnerError::ForbiddenTool(name.clone()));
+        }
+        if let Some(name) = self.unlisted_nmrpipe_script(script, cwd) {
+            return Err(RunnerError::Script(format!(
+                "{name} is one of NMRPipe's scripts ($NMRBASE/com) and is not on spex's \
+                 allow-list; spex runs only {} from there (AGENTS.md invariant 1)",
+                crate::env::SCRIPT_TOOLS.join(", ")
+            )));
         }
         let outputs = script.outputs();
         if outputs.is_empty() && !is_autophase_only(script) {
@@ -644,20 +720,34 @@ impl ComRunner {
             patched.insert_call_args(name, |_| calls.next().cloned().unwrap_or_default());
         }
 
-        let job_dir = if tools.is_empty() {
-            None
-        } else {
-            match JobDir::create(cwd, &self.toolchain, &tools, nus.as_deref()) {
+        // ext_xz.com and ext_xa.com always read the plane with readROI.
+        let roi = self.nus_standin.clone();
+        if roi.is_none()
+            && let Some((name, _)) = tools
+                .iter()
+                .find(|(n, _)| n == "ext_xz.com" || n == "ext_xa.com")
+        {
+            staged.iter().for_each(atomic_io::discard);
+            return Err(RunnerError::Toolchain(format!(
+                "{name} needs spex's spex-nus stand-in for readROI (beside the spex \
+                 binary, or $SPEX_NUS_BIN), which was not found"
+            )));
+        }
+        let job_dir =
+            match JobDir::create(cwd, &self.toolchain, &tools, nus.as_deref(), roi.as_deref()) {
                 Ok(d) => {
-                    // ext_xy.com's plane: a scratch FID in the job dir, not
+                    // The extracted plane: a scratch FID in the job dir, not
                     // beside the data (where another job may use the name).
-                    for t in patched.call_args("ext_xy.com", 1) {
-                        let name = Path::new(&t.value)
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| "plane.fid".into());
-                        let scratch = d.root.join(format!("xy.{name}"));
-                        patched.replace_word(&t.value, &scratch.to_string_lossy());
+                    for prog in PLANE_SCRIPTS {
+                        for t in patched.call_args(prog, 1) {
+                            let name = Path::new(&t.value)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| "plane.fid".into());
+                            let tag = &prog[4..6];
+                            let scratch = d.root.join(format!("{tag}.{name}"));
+                            patched.replace_word(&t.value, &scratch.to_string_lossy());
+                        }
                     }
                     let prefix = d.root.join(AUTOPHASE_PREFIX).to_string_lossy().into_owned();
                     let script_path = |name: &str| {
@@ -687,8 +777,7 @@ impl ComRunner {
                     staged.iter().for_each(atomic_io::discard);
                     return Err(e);
                 }
-            }
-        };
+            };
         let scratch = match &abs_scratch {
             Some(root) => {
                 let dir = JobDir { root: root.clone() };

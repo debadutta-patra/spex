@@ -4150,6 +4150,15 @@
           }
         }
       },
+      "ProcPlaneAxes": {
+        "type": "string",
+        "description": "Which plane `basicFT2.com` extracts: `xy` (`-xy`, `ext_xy.com`), `xz`\n(`-xz`, `ext_xz.com`) or `xa` (`-xa`, `ext_xa.com`, 4D only).",
+        "enum": [
+          "xy",
+          "xz",
+          "xa"
+        ]
+      },
       "ProcScriptText": {
         "type": "object",
         "description": "Script text: the result of emit, the body of parse.",
@@ -4186,7 +4195,7 @@
       },
       "ProcXyPlane": {
         "type": "object",
-        "description": "`basicFT2.com -xy`: one XY plane of a 3D/4D plane-series FID\n(`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), copied out by\n`ext_xy.com` and processed as 2D.",
+        "description": "`basicFT2.com -xy`, `-xz` or `-xa`: one plane of a 3D/4D plane-series\nFID (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), extracted by\n`ext_xy.com`, `ext_xz.com` or `ext_xa.com` and processed as 2D.",
         "required": [
           "temp",
           "z",
@@ -4194,9 +4203,19 @@
           "clean"
         ],
         "properties": {
+          "axes": {
+            "$ref": "#/components/schemas/ProcPlaneAxes",
+            "description": "Which plane (default `xy`)."
+          },
           "temp": {
             "type": "string",
-            "description": "The scratch FID `ext_xy.com` writes and the pipeline reads (the\nrunner keeps it in the job's own directory)."
+            "description": "The scratch FID the extraction script writes and the pipeline reads\n(the runner keeps it in the job's own directory)."
+          },
+          "y": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`-yPlane`: the Y coordinate of an XZ or XA plane, counting FID\nrecords from 1; 1 (the default) for an XY plane.",
+            "minimum": 0
           },
           "z": {
             "type": "integer",

@@ -10,6 +10,7 @@ import type {
   ProcAxis,
   ProcLpMode,
   ProcParams,
+  ProcPlaneAxes,
   ProcSolvent,
   ProcWindow,
   ProcXyPlane,
@@ -362,33 +363,56 @@ export function validate(p: ProcParams): string[] {
   return out;
 }
 
-// ---- XY plane of 3D/4D data (`basicFT2.com -xy`, spec §5.7) ----
+// ---- One plane of 3D/4D data (`basicFT2.com -xy/-xz/-xa`, spec §5.7, P1-31) ----
 
 /** spex's scratch FID for the plane (`basicFT2.com -tmpPrefix tmp_xy`); the runner keeps it in the job's directory. */
 export const XY_TEMP = "tmp_xy.fid";
 /** `basicFT2.com`'s default output. */
 export const XY_OUTPUT = "test.ft2";
 
+/** The planes `basicFT2.com` extracts, with the panel's labels: `-xy`, `-xz`, `-xa` (4D only). */
+export const PLANE_CHOICES: readonly { value: ProcPlaneAxes; label: string; title: string; fourD?: true }[] = [
+  { value: "xy", label: "XY", title: "The XY plane at a Z (and A) coordinate: basicFT2.com -xy, ext_xy.com" },
+  { value: "xz", label: "XZ", title: "The XZ plane at a Y (and A) coordinate: basicFT2.com -xz, ext_xz.com" },
+  { value: "xa", label: "XA", title: "The XA plane at a Y and Z coordinate (4D): basicFT2.com -xa, ext_xa.com", fourD: true },
+];
+
+/** A plane's axes (`xy` when unset). */
+export function planeAxes(xy: ProcXyPlane): ProcPlaneAxes {
+  return xy.axes ?? "xy";
+}
+
+/** The coordinates a plane of `axes` is placed by: `-yPlane`, `-zPlane`, `-aPlane` (A in 4D only). */
+export function planeCoords(axes: ProcPlaneAxes, fourD: boolean): ("y" | "z" | "a")[] {
+  const all: ("y" | "z" | "a")[] = axes === "xy" ? ["z", "a"] : axes === "xz" ? ["y", "a"] : ["y", "z"];
+  return all.filter((k) => fourD || k !== "a");
+}
+
 /** `%` formats in a file template: 1 for a 3D plane series, 2 for a 4D one. */
 export function formatCount(t: string): number {
   return t.split("%").length - 1;
 }
 
-/** Whether the XY plane option applies: 3D/4D parameters (or already a plane) on a plane-series FID. */
+/** Whether the one-plane option applies: 3D/4D parameters (or already a plane) on a plane-series FID. */
 export function canTakeXyPlane(p: ProcParams): boolean {
   const shape = shapeOf(p);
   return !!p.xyPlane || ((shape === "3D" || shape === "4D") && formatCount(p.input) === (shape === "3D" ? 1 : 2));
 }
 
 /**
- * 3D/4D parameters as one XY plane (`basicFT2.com -xy`): the X and Y settings stay, Z/A and the
- * 3D/4D layout go, and the output becomes a 2D file (`output`, default `test.ft2`).
+ * 3D/4D parameters as one plane (`basicFT2.com -xy/-xz/-xa`): X stays; the 2D second axis takes the
+ * plane's other axis's settings (Y for XY, Z for XZ, A for XA); the 3D/4D layout goes, and the
+ * output becomes a 2D file (`output`, default `test.ft2`).
  */
 export function toXyPlane(p: ProcParams, plane?: ProcXyPlane | null, output?: string): ProcParams {
   const { autophase, ...rest } = p;
+  const xy: ProcXyPlane = plane ?? { axes: "xy", temp: XY_TEMP, y: 1, z: 1, a: 1, clean: true };
+  const axes = planeAxes(xy);
+  const second = (axes === "xz" ? p.z : axes === "xa" ? p.a : null) ?? p.y ?? null;
   return {
     ...rest,
     output: output ?? XY_OUTPUT,
+    y: second,
     z: null,
     a: null,
     intermediate: null,
@@ -396,32 +420,41 @@ export function toXyPlane(p: ProcParams, plane?: ProcXyPlane | null, output?: st
     exchangeYa: false,
     pseudo3d: false,
     ...(autophase ? { autophase: { ...autophase, xz: false, plane: null, aPlane: null } } : {}),
-    xyPlane: plane ?? { temp: XY_TEMP, z: 1, a: 1, clean: true },
+    xyPlane: xy,
   };
 }
 
 /** Mirrors `ProcParams::validate` for `xyPlane`. */
 export function xyPlaneProblems(p: ProcParams, xy: ProcXyPlane): string[] {
   const out: string[] = [];
+  const axes = planeAxes(xy);
+  const name = `${axes.toUpperCase()} plane`;
   if (shapeOf(p) !== "2D") {
-    out.push("XY plane: applies to 2D processing only");
+    out.push(`${name}: applies to 2D processing only`);
   }
   const n = formatCount(p.input);
   if (n !== 1 && n !== 2) {
-    out.push("XY plane: the FID must be a plane series such as fid/test%03d.fid (ext_xy.com reads anything else with readROI, under nmrWish)");
+    out.push(`${name}: the FID must be a plane series such as fid/test%03d.fid (or fid/test%03d%03d.fid in 4D)`);
+  } else if (n === 1 && axes === "xa") {
+    out.push(`${name}: needs a 4D plane series such as fid/test%03d%03d.fid`);
   } else if (n === 1 && xy.a !== 1) {
-    out.push("XY plane: an A plane needs a 4D plane series such as fid/test%03d%03d.fid");
+    out.push(`${name}: an A plane needs a 4D plane series such as fid/test%03d%03d.fid`);
   }
-  for (const [name, v] of [
+  for (const [label, v] of [
+    ["Y plane", xy.y ?? 1],
     ["Z plane", xy.z],
     ["A plane", xy.a],
   ] as const) {
     if (!Number.isInteger(v) || v < 1) {
-      out.push(`XY plane: the ${name} counts from 1`);
+      out.push(`${name}: the ${label} counts from 1`);
     }
   }
+  const unused = axes === "xy" ? (xy.y ?? 1) : axes === "xz" ? xy.z : xy.a;
+  if (unused !== 1) {
+    out.push(`${name}: the ${axes === "xy" ? "Y" : axes === "xz" ? "Z" : "A"} plane is not a coordinate of this plane`);
+  }
   if (xy.temp.includes("%") || xy.temp === p.input || xy.temp === p.output) {
-    out.push("XY plane: the scratch FID must be one file, apart from input and output");
+    out.push(`${name}: the scratch FID must be one file, apart from input and output`);
   }
   return out;
 }

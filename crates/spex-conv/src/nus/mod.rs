@@ -15,10 +15,13 @@
 //!   `nusCompress.tcl`'s argument lists, for NMRPipe scripts that call them.
 //! - [`standin`]: `addPipe.tcl` and `readROI`'s statistics mode, which the
 //!   IST reconstruction scripts call.
+//! - [`roi`]: `readROI`'s complex region reads, which NMRPipe's plane
+//!   extraction scripts (`ext_xy.com`, `ext_xz.com`, `ext_xa.com`) make.
 
 pub mod cli;
 pub mod expand;
 pub mod pipe;
+pub mod roi;
 pub mod schedule;
 pub mod standin;
 

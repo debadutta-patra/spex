@@ -19,14 +19,13 @@
 //! NMRPipe scripts the runner resolves (see `env::SCRIPT_TOOLS`): an X-axis
 //! P0 of [`Phase::Auto`] adds `basicFT`'s `-xP0 Auto` block, `set xP0 =
 //! (`basicAutoPhase.com …`)` between two `nmrPrintf` lines, and `PS -p0
-//! $xP0` (ticket `P1-20`); one XY plane of a 3D/4D plane series
-//! ([`XyPlane`], `basicFT2.com -xy`) is copied out by `ext_xy.com`; and the
-//! pseudo-3D script ends with `basicFT2.com`'s `copyTau.com` header copy
-//! (spec §5.7). Not modelled, because they need programs spex does not run
-//! or a different script shape: NUS reconstruction (`nusPipe` SMILE, IST,
-//! NESTA, hmsIST), `-inv` LP mode, `basicFT2.com -xz/-xa` (their
-//! `ext_xz.com`/`ext_xa.com` always run `readROI` under `nmrWish`),
-//! magnitude mode (`MC`), the `-xPREFT`/`-xPOSTFT`/extra-baseline hooks,
+//! $xP0` (ticket `P1-20`); one XY, XZ or XA plane of a 3D/4D plane series
+//! ([`XyPlane`], `basicFT2.com -xy/-xz/-xa`) is extracted by `ext_xy.com`,
+//! `ext_xz.com` or `ext_xa.com` (P1-31); and the pseudo-3D script ends with
+//! `basicFT2.com`'s `copyTau.com` header copy (spec §5.7). Not modelled,
+//! because they need programs spex does not run or a different script
+//! shape: NUS reconstruction (`nusPipe` SMILE, IST, NESTA, hmsIST), `-inv`
+//! LP mode, magnitude mode (`MC`), the `-xPREFT`/`-xPOSTFT`/extra-baseline hooks,
 //! `rescale.com`, `sethdr.com` titles and the `/bin/rm` clean-up of the
 //! 3D/4D intermediate (spex writes the `-noclean` form and keeps it).
 
@@ -481,17 +480,61 @@ pub enum Shape {
     FourD,
 }
 
-/// `basicFT2.com -xy`: one XY plane of a 3D or 4D plane-series FID
-/// (`fid/test%03d.fid`, `fid/test%03d%03d.fid`), copied by `ext_xy.com` to
-/// a scratch FID and processed as 2D. (`ext_xy.com` copies the plane's file
-/// with `/bin/cp`; for a single-file 3D or cube-series 4D FID it would run
-/// `readROI` under `nmrWish`, which the runner refuses.)
+/// Which plane `basicFT2.com` extracts: `-xy` (`ext_xy.com`), `-xz`
+/// (`ext_xz.com`) or `-xa` (`ext_xa.com`, 4D only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlaneAxes {
+    #[default]
+    Xy,
+    Xz,
+    Xa,
+}
+
+impl PlaneAxes {
+    /// The NMRPipe script that extracts the plane.
+    pub fn script(self) -> &'static str {
+        match self {
+            PlaneAxes::Xy => "ext_xy.com",
+            PlaneAxes::Xz => "ext_xz.com",
+            PlaneAxes::Xa => "ext_xa.com",
+        }
+    }
+
+    /// `basicFT2.com`'s flag.
+    pub fn flag(self) -> &'static str {
+        match self {
+            PlaneAxes::Xy => "-xy",
+            PlaneAxes::Xz => "-xz",
+            PlaneAxes::Xa => "-xa",
+        }
+    }
+
+    fn from_script(name: &str) -> Option<Self> {
+        [PlaneAxes::Xy, PlaneAxes::Xz, PlaneAxes::Xa]
+            .into_iter()
+            .find(|a| a.script() == name)
+    }
+}
+
+/// `basicFT2.com -xy`, `-xz` or `-xa`: one plane of a 3D or 4D plane-series
+/// FID (`fid/test%03d.fid`, `fid/test%03d%03d.fid`), extracted by
+/// `ext_xy.com`, `ext_xz.com` or `ext_xa.com` to a scratch FID and processed
+/// as 2D. (`ext_xy.com` copies the plane's file with `/bin/cp`; the others
+/// read it with `readROI -complex`, which the runner's `spex-nus` stand-in
+/// serves, P1-31.) The script line is `ext_xy.com IN T Z A`, `ext_xz.com IN
+/// T Y A` or `ext_xa.com IN T Y Z`, as `basicFT2.com` writes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct XyPlane {
-    /// The scratch FID `ext_xy.com` writes and the pipeline reads
+    /// Which plane.
+    pub axes: PlaneAxes,
+    /// The scratch FID the script writes and the pipeline reads
     /// (`basicFT2.com`'s `tmp<pid>.fid`). The runner puts it in the job
     /// directory.
     pub temp: String,
+    /// `-yPlane`: the Y coordinate of an XZ or XA plane, counting FID
+    /// records from 1 (1 and 2 are the real and imaginary parts of the
+    /// first increment); 1 for an XY plane.
+    pub y: u32,
     /// `-zPlane`: the Z coordinate, counting FID planes from 1 (1 and 2 are
     /// the real and imaginary parts of the first increment).
     pub z: u32,
@@ -506,10 +549,12 @@ pub struct XyPlane {
 pub const DEFAULT_XY_TEMP: &str = "tmp_xy.fid";
 
 impl XyPlane {
-    /// The first plane, cleaned up afterwards.
+    /// The first XY plane, cleaned up afterwards.
     pub fn first() -> Self {
         XyPlane {
+            axes: PlaneAxes::Xy,
             temp: DEFAULT_XY_TEMP.into(),
+            y: 1,
             z: 1,
             a: 1,
             clean: true,
@@ -757,11 +802,26 @@ impl ProcParams {
     /// plane-series FID: the 2D defaults (from the X label of the FID's
     /// first plane), reading the first plane.
     pub fn xy_plane_defaults(info: &FidInfo, input: &str) -> Result<Self, RunnerError> {
+        Self::plane_defaults(info, input, PlaneAxes::Xy)
+    }
+
+    /// `basicFT2.com -xy`, `-xz` or `-xa`'s defaults for one plane of a 3D
+    /// or 4D plane-series FID: the 2D defaults (from the X label of the
+    /// FID's first plane), reading the first plane. An XA plane needs 4D
+    /// data.
+    pub fn plane_defaults(
+        info: &FidInfo,
+        input: &str,
+        axes: PlaneAxes,
+    ) -> Result<Self, RunnerError> {
         if !(3..=4).contains(&info.ndim) {
             return Err(bad(format!(
-                "an XY plane comes from 3D or 4D data; this FID has {} dimension(s)",
+                "a plane comes from 3D or 4D data; this FID has {} dimension(s)",
                 info.ndim
             )));
+        }
+        if axes == PlaneAxes::Xa && info.ndim != 4 {
+            return Err(bad("an XA plane comes from 4D data".into()));
         }
         if format_count(input) != info.ndim - 2 {
             let example = if info.ndim == 3 {
@@ -770,8 +830,7 @@ impl ProcParams {
                 "fid/test%03d%03d.fid"
             };
             return Err(bad(format!(
-                "an XY plane needs a plane-series FID such as {example}; ext_xy.com reads \
-                 {input} with readROI, which runs under nmrWish"
+                "a plane needs a plane-series FID such as {example} (got {input})"
             )));
         }
         let two = FidInfo {
@@ -780,7 +839,10 @@ impl ProcParams {
             td: info.td.iter().take(1).copied().collect(),
         };
         Ok(ProcParams {
-            xy_plane: Some(XyPlane::first()),
+            xy_plane: Some(XyPlane {
+                axes,
+                ..XyPlane::first()
+            }),
             ..Self::defaults(&two, input)?
         })
     }
@@ -928,6 +990,11 @@ impl ProcParams {
                 ));
             }
             match format_count(&self.input) {
+                1 if xy.axes == PlaneAxes::Xa => {
+                    return Err(bad(
+                        "an XA plane needs a 4D plane series such as fid/test%03d%03d.fid".into(),
+                    ));
+                }
                 1 if xy.a != 1 => {
                     return Err(bad(
                         "xyPlane.a needs a 4D plane series such as fid/test%03d%03d.fid".into(),
@@ -937,13 +1004,25 @@ impl ProcParams {
                 _ => {
                     return Err(bad(
                         "xyPlane: the input must be a plane series such as fid/test%03d.fid \
-                         (ext_xy.com reads anything else with readROI, under nmrWish)"
+                         (or fid/test%03d%03d.fid in 4D)"
                             .into(),
                     ));
                 }
             }
-            if xy.z == 0 || xy.a == 0 {
+            if xy.y == 0 || xy.z == 0 || xy.a == 0 {
                 return Err(bad("xyPlane planes count from 1".into()));
+            }
+            let unused = match xy.axes {
+                PlaneAxes::Xy => ("y", xy.y),
+                PlaneAxes::Xz => ("z", xy.z),
+                PlaneAxes::Xa => ("a", xy.a),
+            };
+            if unused.1 != 1 {
+                return Err(bad(format!(
+                    "xyPlane.{} is not a coordinate of a {} plane; leave it 1",
+                    unused.0,
+                    xy.axes.flag()
+                )));
             }
         }
         if self.x.p0.is_auto()
@@ -1348,8 +1427,14 @@ pub fn emit(p: &ProcParams) -> Result<String, RunnerError> {
     let shape = p.shape()?;
     let generator = match shape {
         Shape::OneD => "basicFT1.com",
-        Shape::TwoD if p.xy_plane.is_some() => "basicFT2.com -xy",
-        Shape::TwoD => "basicFT2.com",
+        Shape::TwoD => match &p.xy_plane {
+            Some(xy) => match xy.axes {
+                PlaneAxes::Xy => "basicFT2.com -xy",
+                PlaneAxes::Xz => "basicFT2.com -xz",
+                PlaneAxes::Xa => "basicFT2.com -xa",
+            },
+            None => "basicFT2.com",
+        },
         Shape::Pseudo3D => "basicFT2.com -pseudo3D",
         Shape::ThreeD => "basicFT3.com -noclean",
         Shape::FourD => "basicFT4.com -noclean",
@@ -1362,11 +1447,15 @@ pub fn emit(p: &ProcParams) -> Result<String, RunnerError> {
     ));
     if let Some(xy) = &p.xy_plane {
         let t = csh_quote(&xy.temp);
+        let (c1, c2) = match xy.axes {
+            PlaneAxes::Xy => (xy.z, xy.a),
+            PlaneAxes::Xz => (xy.y, xy.a),
+            PlaneAxes::Xa => (xy.y, xy.z),
+        };
         l.0.push_str(&format!(
-            "if (-e {t}) then\n   /bin/rm -f {t}\nendif\n\next_xy.com {} {t} {} {}\n\n",
+            "if (-e {t}) then\n   /bin/rm -f {t}\nendif\n\n{} {} {t} {c1} {c2}\n\n",
+            xy.axes.script(),
             csh_quote(&p.input),
-            xy.z,
-            xy.a
         ));
     }
     if p.x.p0.is_auto() {
@@ -2355,9 +2444,10 @@ fn line_words(p: &Pipeline) -> Option<Vec<&str>> {
 type XyHead = (String, XyPlane);
 
 /// `basicFT2.com -xy`'s head, `if (-e T) then`, `/bin/rm -f T`, `endif`,
-/// `ext_xy.com IN T Z A`: the input template and the plane (`clean` still
-/// to be settled from the tail), and the pipelines after it. A script
-/// without the head must not call `ext_xy.com` anywhere.
+/// `ext_xy.com IN T Z A` (`ext_xz.com IN T Y A`, `ext_xa.com IN T Y Z`): the
+/// input template and the plane (`clean` still to be settled from the
+/// tail), and the pipelines after it. A script without the head must not
+/// call any of the three anywhere.
 fn split_xy(pipes: &[Pipeline]) -> Option<(Option<XyHead>, &[Pipeline])> {
     let head: Option<Vec<Vec<&str>>> = pipes.iter().take(4).map(line_words).collect();
     let head = head.filter(|h| h.len() == 4);
@@ -2369,17 +2459,26 @@ fn split_xy(pipes: &[Pipeline]) -> Option<(Option<XyHead>, &[Pipeline])> {
     else {
         return no_ext_xy(pipes).then_some((None, pipes));
     };
-    let ["ext_xy.com", input, temp, z, a] = &h[3][..] else {
+    let [prog, input, temp, c1, c2] = &h[3][..] else {
         return None;
     };
+    let axes = PlaneAxes::from_script(prog)?;
     let ok = temp_paren.strip_suffix(')') == Some(*temp)
         && matches!(*rm, "/bin/rm" | "rm")
         && temp_rm == temp;
     ok.then_some(())?;
+    let (c1, c2): (u32, u32) = (c1.parse().ok()?, c2.parse().ok()?);
+    let (y, z, a) = match axes {
+        PlaneAxes::Xy => (1, c1, c2),
+        PlaneAxes::Xz => (c1, 1, c2),
+        PlaneAxes::Xa => (c1, c2, 1),
+    };
     let plane = XyPlane {
+        axes,
         temp: temp.to_string(),
-        z: z.parse().ok()?,
-        a: a.parse().ok()?,
+        y,
+        z,
+        a,
         clean: false,
     };
     Some((Some((input.to_string(), plane)), &pipes[4..]))
@@ -2389,7 +2488,7 @@ fn no_ext_xy(pipes: &[Pipeline]) -> bool {
     !pipes
         .iter()
         .flat_map(|p| &p.stages)
-        .any(|s| s.program_name() == "ext_xy.com")
+        .any(|s| PlaneAxes::from_script(s.program_name()).is_some())
 }
 
 /// `basicFT2.com -xy`'s tail: `foreach i (T)`, `if (-e $i) then`, `/bin/rm

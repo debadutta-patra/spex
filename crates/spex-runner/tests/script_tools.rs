@@ -173,7 +173,9 @@ async fn run_with(
     }
     let data = tmp.0.join("data");
     std::fs::create_dir_all(&data).unwrap();
-    let runner = ComRunner::new(Toolchain::discover(&base, DEFAULT_BINTYPE).unwrap());
+    // No spex-nus: readROI is a tripwire (see run_with_standin).
+    let runner =
+        ComRunner::new(Toolchain::discover(&base, DEFAULT_BINTYPE).unwrap()).with_nus_standin(None);
     let result = runner
         .run_script(&ComScript::parse(script), &data)
         .await
@@ -240,28 +242,204 @@ async fn ext_xy_reaching_readroi_fails_the_job() {
     assert_eq!(leftovers(&data), Vec::<String>::new());
 }
 
+/// Like [`run_with`], with `standin` as the `spex-nus` binary (`None`: not
+/// found).
+async fn run_with_standin(
+    tag: &str,
+    scripts: &[(&str, &str)],
+    script: &str,
+    standin: Option<&str>,
+) -> (TempDir, Result<(), RunnerError>) {
+    let tmp = TempDir::new(tag);
+    let base = fake_nmrbase(&tmp.0, "echo 0");
+    for (name, body) in scripts {
+        exe(
+            &base.join("com").join(name),
+            format!("#!/bin/csh -f\n{body}\n").as_bytes(),
+        );
+    }
+    let nus = standin.map(|body| {
+        let p = tmp.0.join("spex-nus");
+        exe(&p, format!("#!/bin/sh\n{body}\n").as_bytes());
+        p
+    });
+    let data = tmp.0.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let runner =
+        ComRunner::new(Toolchain::discover(&base, DEFAULT_BINTYPE).unwrap()).with_nus_standin(nus);
+    let result = runner
+        .run_script(&ComScript::parse(script), &data)
+        .await
+        .map(|_| ());
+    (tmp, result)
+}
+
+/// P1-31: `ext_xz.com` and `ext_xa.com` are allowed; the `readROI` they
+/// reach is the `spex-nus` stand-in, and their plane goes in the job
+/// directory as `ext_xy.com`'s does.
 #[tokio::test]
-async fn ext_xz_ext_xa_and_readroi_are_refused_before_running() {
-    for line in [
-        "ext_xz.com fid/test%03d.fid tmp.fid 1 1",
-        "ext_xa.com fid/test%03d%03d.fid tmp.fid 1 1",
-        "readROI -in a.fid -out stdout",
+async fn ext_xz_and_ext_xa_read_through_the_readroi_standin() {
+    if !have_csh() {
+        eprintln!("skipped: no C shell");
+        return;
+    }
+    for (prog, input) in [
+        ("ext_xz.com", "fid/test%03d.fid"),
+        ("ext_xa.com", "fid/test%03d%03d.fid"),
     ] {
-        let tmp = TempDir::new("xz");
-        let base = fake_nmrbase(&tmp.0, "echo 0");
-        if !have_csh() {
-            return;
+        let script = XY_SCRIPT.replace("ext_xy.com fid/test%03d.fid", &format!("{prog} {input}"));
+        let (tmp, result) = run_with_standin(
+            prog,
+            &[(prog, "readROI -in $1 -ndim 3 -complex -out stdout > $2")],
+            &script,
+            Some("echo \"$(basename \"$0\") $*\""),
+        )
+        .await;
+        result.unwrap();
+        let data = tmp.0.join("data");
+        let out = std::fs::read_to_string(data.join("out.dat")).unwrap();
+        assert_eq!(
+            out.trim(),
+            format!("readROI -in {input} -ndim 3 -complex -out stdout"),
+            "{prog}"
+        );
+        assert_eq!(leftovers(&data), Vec::<String>::new(), "{prog}");
+    }
+}
+
+/// Without the `spex-nus` stand-in, `ext_xz.com`/`ext_xa.com` are refused
+/// before running, and `readROI` called directly is always refused.
+#[tokio::test]
+async fn ext_xz_without_the_standin_and_readroi_are_refused_before_running() {
+    if !have_csh() {
+        eprintln!("skipped: no C shell");
+        return;
+    }
+    for (line, want_forbidden) in [
+        ("ext_xz.com fid/test%03d.fid tmp.fid 1 1", false),
+        ("ext_xa.com fid/test%03d%03d.fid tmp.fid 1 1", false),
+        ("readROI -in a.fid -out stdout", true),
+    ] {
+        let (tmp, result) = run_with_standin(
+            "xz-none",
+            &[
+                ("ext_xz.com", "nmrWish x\necho > $2"),
+                ("ext_xa.com", "nmrWish x\necho > $2"),
+            ],
+            &format!("{line}\nnmrPipe -in tmp.fid -out b.ft2\n"),
+            None,
+        )
+        .await;
+        if want_forbidden {
+            assert!(
+                matches!(&result, Err(RunnerError::ForbiddenTool(n)) if n == "readROI"),
+                "{line}: {result:?}"
+            );
+        } else {
+            assert!(
+                matches!(&result, Err(RunnerError::Toolchain(m)) if m.contains("spex-nus")),
+                "{line}: {result:?}"
+            );
         }
-        let runner = ComRunner::new(Toolchain::discover(&base, DEFAULT_BINTYPE).unwrap());
-        let script = ComScript::parse(&format!("{line}\nnmrPipe -in tmp.fid -out b.ft2\n"));
-        assert!(
-            matches!(
-                runner.run_script(&script, &tmp.0).await,
-                Err(RunnerError::ForbiddenTool(_))
-            ),
+        assert_eq!(
+            leftovers(&tmp.0.join("data")),
+            Vec::<String>::new(),
             "{line}"
         );
     }
+}
+
+/// P1-31 (C1): a hand-written script may call only the allow-listed NMRPipe
+/// scripts. Another `.com` of `$NMRBASE/com` (here one that would start
+/// nmrWish, as `ext_xz.com` did before P1-31), by name, by path or through
+/// `csh`, is refused before anything runs, naming it; a `.tcl` script is
+/// refused as before. Nothing reaches the fake nmrWish, which would leave
+/// `wish.log` behind.
+#[tokio::test]
+async fn unlisted_nmrpipe_scripts_are_refused_before_running() {
+    if !have_csh() {
+        eprintln!("skipped: no C shell");
+        return;
+    }
+    let tmp = TempDir::new("unlisted");
+    let base = fake_nmrbase(&tmp.0, "echo 0");
+    let log = tmp.0.join("wish.log");
+    exe(
+        &base.join("com/showPlane.com"),
+        format!("#!/bin/csh -f\necho ran > {}\n", log.display()).as_bytes(),
+    );
+    exe(
+        &base.join("com/proj3D.tcl"),
+        format!("#!/bin/sh\necho ran > {}\n", log.display()).as_bytes(),
+    );
+    let data = tmp.0.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let runner = ComRunner::new(Toolchain::discover(&base, DEFAULT_BINTYPE).unwrap());
+    let com = base.join("com");
+    for line in [
+        "showPlane.com -in test.fid".to_string(),
+        format!("{}/showPlane.com -in test.fid", com.display()),
+        "csh -f showPlane.com".to_string(),
+        "set n = (`showPlane.com -count`)".to_string(),
+    ] {
+        let script = ComScript::parse(&format!("{line}\nnmrPipe -in a -out b.ft2\n"));
+        let result = runner.run_script(&script, &data).await;
+        assert!(
+            matches!(&result, Err(RunnerError::Script(m)) if m.starts_with("showPlane.com ")),
+            "{line}: {result:?}"
+        );
+    }
+    let script = ComScript::parse("proj3D.tcl -in ft/test%03d.ft3\nnmrPipe -in a -out b.ft2\n");
+    assert!(matches!(
+        runner.run_script(&script, &data).await,
+        Err(RunnerError::ForbiddenTool(n)) if n == "proj3D.tcl"
+    ));
+    assert!(!log.exists());
+    assert_eq!(leftovers(&data), Vec::<String>::new());
+
+    // The user's own .com file (outside $NMRBASE/com) is not refused for
+    // its name, even when NMRPipe has one of the same name.
+    exe(
+        &data.join("showPlane.com"),
+        b"#!/bin/sh\necho mine > \"$1\"\n",
+    );
+    let script = ComScript::parse("./showPlane.com x -out mine.dat\n");
+    // Written by the script itself (no staging path is passed to it), so
+    // only the refusal matters here.
+    let result = runner.run_script(&script, &data).await;
+    assert!(!matches!(&result, Err(RunnerError::Script(m)) if m.starts_with("showPlane.com ")));
+    assert!(!log.exists());
+}
+
+/// P1-31 (C1): every script job has the tripwires on its `PATH`, also one
+/// that calls none of NMRPipe's scripts: a script of the user's own that
+/// starts nmrWish fails the job, its output is discarded, and nothing is
+/// left beside the data.
+#[tokio::test]
+async fn every_job_has_the_tripwires() {
+    if !have_csh() {
+        eprintln!("skipped: no C shell");
+        return;
+    }
+    let tmp = TempDir::new("trip");
+    let base = fake_nmrbase(&tmp.0, "echo 0");
+    let data = tmp.0.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    exe(
+        &data.join("mine.csh"),
+        b"#!/bin/csh -f\nnmrWish -notk x.tcl\n",
+    );
+    let runner = ComRunner::new(Toolchain::discover(&base, DEFAULT_BINTYPE).unwrap());
+    let script = ComScript::parse("./mine.csh\n/bin/sh -c 'echo x > \"$2\"' x -out out.dat\n");
+    let result = runner.run_script(&script, &data).await;
+    assert!(
+        matches!(&result, Err(RunnerError::ForbiddenTool(n)) if n == "nmrWish"),
+        "{result:?}"
+    );
+    assert!(!data.join("out.dat").exists());
+    let mut left = leftovers(&data);
+    left.retain(|n| n != "mine.csh");
+    assert_eq!(left, Vec::<String>::new());
 }
 
 /// `basicFT2.com -pseudo3D`'s tail: `copyTau.com` updates the planes the

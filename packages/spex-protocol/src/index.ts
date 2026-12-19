@@ -50,10 +50,11 @@ export type ConversionSpec = Schemas["ConversionSpec"];
 
 /** `basicFT1–4.com`-form processing parameters (`nmrproc.com`). Numbers are
  * the text written in the script; `y` null makes a 1D script, `z` a 3D and
- * `a` a 4D one, `pseudo3d` a series of 2D planes, `xyPlane` one XY plane of
- * a 3D/4D plane series (`basicFT2.com -xy`). */
+ * `a` a 4D one, `pseudo3d` a series of 2D planes, `xyPlane` one XY, XZ or XA
+ * plane of a 3D/4D plane series (`basicFT2.com -xy/-xz/-xa`). */
 export type ProcParams = Schemas["ProcParams"];
 export type ProcXyPlane = Schemas["ProcXyPlane"];
+export type ProcPlaneAxes = Schemas["ProcPlaneAxes"];
 export type ProcAxis = Schemas["ProcAxis"];
 export type ProcWindow = Schemas["ProcWindow"];
 export type ProcSolvent = Schemas["ProcSolvent"];
