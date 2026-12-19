@@ -28,16 +28,23 @@ spex/
 ├── docs/
 │   ├── architecture/SYSTEM_ARCHITECTURE.md
 │   ├── reference/NMRPIPE_FORMAT_SPEC.md
-│   └── specs/                          # ROADMAP_PHASES_1_TO_3.md + per-phase specs (P0_BOOTSTRAP, P1_COMPLETION, P2_*, P3_*)
-├── fixtures/golden/                    # Verified .fid, .ft2, %03d.ft3, .tab, nlinLS outputs
+│   ├── reference/NMRDRAW_BEHAVIOR.md   # What the real nmrDraw 12.6 does (observed by hand); spex's parity reference
+│   ├── MANUAL_TEST_PROCESSING.md       # Hand walkthrough on the real Bruker data in test-data/
+│   └── specs/                          # ROADMAP_PHASES_1_TO_3.md + per-phase specs (P0_*, P1_*, P2_*, P3_*)
+├── fixtures/
+│   ├── golden/                         # Verified .fid, .ft2, %03d.ft3, .tab outputs + generate_fixtures.py
+│   └── nmrdraw-probes-2026-12-19/      # Text outputs of nmrDraw probes (P1-32), read as data
+├── e2e/                                # Playwright suite (`pnpm test:e2e`); NMRPipe runs need SPEX_NMRPIPE=1
+├── scripts/prune-target.mjs            # `pnpm prune:target` (§4.5)
+├── test-data/                          # Real spectrometer data, git-ignored (manual tests only)
 ├── crates/
 │   ├── spex-core/                      # FDATA, mmap 1D–4D, axis math, GDB, DSP/Hilbert (WASM-ready)
-│   ├── spex-conv/                      # Bruker/Varian/Delta parsers & fid.com generator
+│   ├── spex-conv/                      # Bruker/Varian/Delta parsers, fid.com generator, NUS expansion; `spex-nus` stand-in binary
 │   ├── spex-runner/                    # 64-bit nmrPipe subprocess runner & .com patcher
 │   ├── spex-service/                   # Transport-neutral backend logic + API types (shared by server & desktop)
 │   └── spex-server/                    # Axum HTTP/WS server + utoipa-axum OpenAPI
 ├── apps/
-│   ├── desktop/src-tauri/              # Tauri v2 wrapper + tauri-specta bindings (`spex` binary)
+│   ├── desktop/src-tauri/              # Tauri v2 wrapper + tauri-specta bindings (`spex` binary); `pnpm bundle:desktop` → AppImage/.deb with `spex-nus` sidecar
 │   └── web/                            # Standalone web app + embeddable <SpexViewer /> entrypoint
 └── packages/
     ├── spex-protocol/                  # @spex/protocol: Generated TS types + SpectrumDataProvider
@@ -81,3 +88,12 @@ Backend logic that both transports need (registries, jobs, metadata, the API typ
    - **TypeScript:** `pnpm build:wasm && pnpm typecheck && pnpm lint && pnpm test` (`build:wasm` needs the `wasm-bindgen-cli` version locked in `Cargo.lock`)
    - **Visual/E2E (when touching `spex-canvas` or `spex-ui`):** `pnpm test:e2e` (Playwright WebGL2 snapshot & interaction suite).
 5. **Disk Hygiene:** Cargo never deletes old build output, and one `target/` is 10–30 GB. `pnpm prune:target` deletes build folders untouched for 7 days and runs `cargo clean` above 20 GB; `pnpm verify:rust` runs it first, and a Claude Code `SessionStart` hook prunes old folders. Each worktree has its own `target/`: once its branch is merged, remove the worktree (`git worktree remove`) and delete the branch. Do not re-add `staticlib`/`cdylib` to `spex-desktop` or full debug info to `[profile.dev]` without a reason; each costs gigabytes per build.
+
+---
+
+## 5. Project Status (update when a phase or wave lands)
+
+- **Phase 0 and Phase 1: done** (2026-12-19, `P0-01`, `P1-00`–`P1-35` merged on `main`). Exit record: `docs/specs/P1_COMPLETION.md` §7 and `P1_CLOSEOUT.md`. There is no GitHub remote, so the local §4 gates stand in for CI (user decision); `.github/workflows/ci.yml` exists but does not run.
+- **Next: Phase 2** (`docs/specs/P2_PEAKS_OVERLAYS_STRIPS.md`): Wave C `P2-01` peaks, `P2-02` overlays, `P2-03` strips in parallel, then Wave D `P2-04` projections and vector export. Phase 2 adds no NMRPipe subprocess; its UI placeholders (Peak Editing mode, Select Plane 1/2, Strips button, Strip Options) are already in place.
+- **Then: Phase 3** (`docs/specs/P3_FITTING_VIEWERS.md`, `P3-01`–`P3-04`).
+- **Open from Phase 1:** E3 (phasing row values kept across spectra, to check against nmrDraw), the `-sum -scale` projection factor (`P1_PROC_PARITY.md` §5.8), the `P1-33` "Not done" list, and the NUS items deferred until after Phase 2 (`P1_CLOSEOUT.md` §3). The desktop window checks by hand are the user's.
