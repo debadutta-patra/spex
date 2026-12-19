@@ -6,8 +6,12 @@ use serde::Deserialize;
 use spex_service::WriteComRequest;
 use spex_service::conversion::{
     self, ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, InspectConversionRequest,
+    NusMask,
 };
-use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
+use spex_service::files::{
+    self, ComScriptDoc, DirectoryEntry, DirectoryListing, GdbTableDoc, PatchPsRequest,
+    PatchPsResponse,
+};
 use utoipa::IntoParams;
 
 use crate::AppState;
@@ -177,6 +181,30 @@ pub async fn expand_nus(
     ))
 }
 
+/// Write the sampling mask of converted NUS data after its `fid.com` ran.
+#[utoipa::path(
+    post,
+    path = "/conversion/nus-mask",
+    tag = "conversion",
+    request_body = ExpandNusRequest,
+    responses(
+        (status = 200, description = "The mask written", body = NusMask),
+        (status = 400, description = "The spec has no NUS schedule", body = ErrorResponse),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "Converted FID not found", body = ErrorResponse),
+        (status = 422, description = "The schedule does not fit the FID", body = ErrorResponse),
+    )
+)]
+pub async fn write_nus_mask(
+    State(state): State<AppState>,
+    Json(req): Json<ExpandNusRequest>,
+) -> Result<Json<NusMask>, ApiError> {
+    let dir = state.sandbox.resolve(&req.dir)?;
+    Ok(Json(
+        blocking(move || conversion::write_nus_mask(&dir, &req.spec)).await?,
+    ))
+}
+
 /// Render `fid.com` for an (edited) spec.
 #[utoipa::path(
     post,
@@ -190,4 +218,56 @@ pub async fn expand_nus(
 )]
 pub async fn emit_fid_com(Json(spec): Json<ConversionSpec>) -> Result<Json<FidComText>, ApiError> {
     Ok(Json(conversion::emit(&spec)?))
+}
+
+/// A directory, relative to the first workspace root or absolute inside one
+/// (empty: the first root).
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DirQuery {
+    #[serde(default)]
+    pub path: String,
+}
+
+/// List a directory inside the workspace roots: the web's file chooser
+/// (Settings' "…" buttons). Directories first, hidden entries left out.
+#[utoipa::path(
+    get,
+    path = "/files/list",
+    tag = "files",
+    params(DirQuery),
+    responses(
+        (status = 200, description = "The directory's entries", body = DirectoryListing),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "Directory not found", body = ErrorResponse),
+    )
+)]
+pub async fn list_directory(
+    State(state): State<AppState>,
+    Query(q): Query<DirQuery>,
+) -> Result<Json<DirectoryListing>, ApiError> {
+    let sandbox = state.sandbox.clone();
+    let dir = sandbox.resolve(q.path.trim())?;
+    let names = {
+        let dir = dir.clone();
+        blocking(move || files::list_directory(&dir)).await?
+    };
+    // The parent is listed only while it stays inside the root holding `dir`.
+    let parent = dir
+        .parent()
+        .filter(|p| sandbox.roots().iter().any(|r| p.starts_with(r)))
+        .map(|p| sandbox.display_path(p));
+    let entries = names
+        .into_iter()
+        .map(|(name, dir_flag)| DirectoryEntry {
+            path: sandbox.display_path(&dir.join(&name)),
+            name,
+            dir: dir_flag,
+        })
+        .collect();
+    Ok(Json(DirectoryListing {
+        path: sandbox.display_path(&dir),
+        parent,
+        entries,
+    }))
 }

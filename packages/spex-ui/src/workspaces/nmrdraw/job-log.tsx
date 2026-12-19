@@ -17,6 +17,10 @@ export function describeJobEvent(ev: JobEvent): string {
       return "started";
     case "log":
       return ev.line;
+    case "autoPhase":
+      return `Auto-Phase xP0: ${ev.p0.toFixed(1)}`;
+    case "istProgress":
+      return `IST iteration ${ev.iteration}: threshold ${ev.threshold.toFixed(3)}%`;
     case "finished":
       return ev.exitCode === 0 ? "finished" : `finished with exit code ${ev.exitCode}`;
     case "failed":
@@ -73,6 +77,9 @@ export class JobLog {
     if (ev.kind === "log") {
       this.append(ev.line, ev.stream);
       return;
+    }
+    if (ev.kind === "autoPhase") {
+      return; // its log line is already shown; the panel and the row take the value (RunJobOptions.onEvent)
     }
     this.append(`[${describeJobEvent(ev)}]`);
     if (ev.kind !== "started") {

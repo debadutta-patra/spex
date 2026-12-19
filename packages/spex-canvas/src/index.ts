@@ -34,6 +34,9 @@ export {
   hsvLut,
   hsvToRgb,
   levelColor,
+  NMRDRAW_NEGATIVE_RAMP,
+  NMRDRAW_POSITIVE_RAMP,
+  nmrDrawRamp,
   rampColor,
   type Rgb,
   type Rgba,
@@ -54,6 +57,7 @@ export {
   type HudMargins,
   type HudOptions,
   HudOverlay2D,
+  type HudMarker,
   type HudStyle,
   type PivotAxis,
 } from "./hud";

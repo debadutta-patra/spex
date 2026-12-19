@@ -1,0 +1,72 @@
+VERSION         Version 12.6 2026.002.18.29
+NUS_FLAG        0
+ftScriptName    nmr_ft.com
+nusScriptName   nmr_nus.com
+auxArgs         None
+stripArgs       -ns 128
+yzFlag          0
+xSOL            1 SOL
+xEXTX1          3%
+xEXTXN          47%
+xBASE_FT1_VAL   0 None
+EXTRAP_VAL      3 SMILE
+xQ1             0.5
+xQ2             0.95
+xQ3             2
+xELB            0.0
+xGLB            0.0
+xGOFF           0.0
+xZF             1
+xZF_AUTO        1
+xP0             0.0
+xP1             0.0
+xLP_FLAG_VAL    0
+xLP_VAL         0 fb
+xLP_ORD         8
+xBASE_VAL       5 ord=4
+xFT_VAL         0 None
+yQ1             0.5
+yQ2             0.95
+yQ3             1
+yELB            0.0
+yGLB            0.0
+yGOFF           0.0
+yZF             1
+yZF_AUTO        1
+yP0             0.0
+yP1             0.0
+yLP_FLAG_VAL    0
+yLP_VAL         0 fb
+yLP_ORD         128
+yBASE_VAL       0 None
+yFT_VAL         0 None
+zQ1             0.5
+zQ2             0.95
+zQ3             1
+zELB            0.0
+zGLB            0.0
+zGOFF           0.0
+zZF             1
+zZF_AUTO        1
+zP0             0.0
+zP1             0.0
+zLP_FLAG_VAL    0
+zLP_VAL         0 fb
+zLP_ORD         8
+zBASE_VAL       0 None
+zFT_VAL         0 None
+aQ1             0.5
+aQ2             0.95
+aQ3             1
+aELB            0.0
+aGLB            0.0
+aGOFF           0.0
+aZF             1
+aZF_AUTO        1
+aP0             0.0
+aP1             0.0
+aLP_FLAG_VAL    0
+aLP_VAL         0 fb
+aLP_ORD         8
+aBASE_VAL       0 None
+aFT_VAL         0 None

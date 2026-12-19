@@ -1,0 +1,1 @@
+basicFT2.com -in test.fid -out ist.ft2 -xEXTX1 3% -xEXTXN 47% -nusZF -ist -append -list -noexec

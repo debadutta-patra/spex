@@ -37,13 +37,12 @@ export { type EditorBridge, type NmrDrawTools } from "./workspaces/nmrdraw/tools
 export { TRIAL_OUTPUT, TrialPanel, type TrialPanelProps } from "./workspaces/nmrdraw/TrialPanel";
 export { ContourPanel, type ContourPanelProps, formatLevel } from "./workspaces/nmrdraw/ContourPanel";
 export {
-  lutByName,
-  MOUSE_MODE_HINT,
+  defaultMouseMode,
+  modeTitle,
+  MOUSE_MODES,
   type MouseMode,
-  PLOT_MARGINS,
-  PlaneController,
-  type PlaneControllerOptions,
   sliceAxes,
-} from "./workspaces/nmrdraw/plane-controller";
+} from "./workspaces/nmrdraw/mouse-modes";
+export { lutByName, PLOT_MARGINS, PlaneController, type PlaneControllerOptions } from "./workspaces/nmrdraw/plane-controller";
 export * from "./workspaces/conversion";
 export * from "./shell";

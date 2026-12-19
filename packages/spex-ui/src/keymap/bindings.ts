@@ -100,6 +100,7 @@ export type KeyAction =
   | "planePrevA"
   // Processing and peaks (later phases)
   | "autoProcess1D"
+  | "trial1D"
   | "nmrPipeCommand"
   | "shellCommand"
   | "peakDetection"
@@ -247,7 +248,7 @@ export const MODERN_BINDINGS: readonly KeyBinding[] = [
   { key: "b", action: "slice1DBoth", label: "Both slices at the pointer", source: "convention" },
   { key: "Delete", action: "delete1D", label: "Remove the slices", source: "convention" },
   { key: "p", action: "phaseSettings", label: "Phasing", source: "convention" },
-  { key: "t", action: "autoProcess1D", label: "1D trial processing", source: "convention" },
+  { key: "t", action: "trial1D", label: "1D trial processing", source: "convention" },
   { key: "M", action: "macroEdit", label: "Edit the .com script", source: "convention" },
 ];
 

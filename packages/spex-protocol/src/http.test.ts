@@ -149,6 +149,9 @@ describe("HttpDataProvider requests", () => {
       if (String(url).includes("expand-nus")) {
         return Response.json({ file: "ser_full" });
       }
+      if (String(url).includes("nus-mask")) {
+        return Response.json({ file: "./mask/test%03d.fid" });
+      }
       return Response.json(String(url).includes("emit") ? { text: "fid" } : {});
     };
     const p = new HttpDataProvider({ fetch: fetchMock });
@@ -158,9 +161,12 @@ describe("HttpDataProvider requests", () => {
     await p.readComScript("x.com");
     await p.writeComScript("x.com", "text");
     await p.patchComPs({ path: "x.com", p0: 1, p1: 2, dim: 0 });
+    await p.listDirectory("hsqc dir");
     await p.inspectConversionDir("bruker_2d");
     await expect(p.emitFidCom({} as never)).resolves.toBe("fid");
     await expect(p.expandNus("nus", { input: "./ser_full" } as never)).resolves.toBe("ser_full");
+    await expect(p.writeNusMask("nus", { input: "./ser_full" } as never)).resolves.toBe("./mask/test%03d.fid");
+    await p.resampleNus({ dir: "hsqc", input: "test.fid", schedule: "nuslist_us", pattern: { kind: "random", count: 64, seed: 3 } });
     expect(calls.map(([u, m]) => `${m ?? "GET"} ${u}`)).toEqual([
       "DELETE /api/v1/spectra/s%201",
       "GET /api/v1/files/tab?path=a+b.tab",
@@ -168,13 +174,18 @@ describe("HttpDataProvider requests", () => {
       "GET /api/v1/files/com?path=x.com",
       "PUT /api/v1/files/com?path=x.com",
       "POST /api/v1/files/com/patch-ps",
+      "GET /api/v1/files/list?path=hsqc+dir",
       "POST /api/v1/conversion/inspect",
       "POST /api/v1/conversion/emit",
       "POST /api/v1/conversion/expand-nus",
+      "POST /api/v1/conversion/nus-mask",
+      "POST /api/v1/processing/nus/resample",
     ]);
-    expect(calls[8]![2]).toEqual({ dir: "nus", spec: { input: "./ser_full" } });
+    expect(calls[11]![2]).toEqual({ dir: "hsqc", input: "test.fid", schedule: "nuslist_us", pattern: { kind: "random", count: 64, seed: 3 } });
+    expect(calls[10]![2]).toEqual({ dir: "nus", spec: { input: "./ser_full" } });
+    expect(calls[9]![2]).toEqual({ dir: "nus", spec: { input: "./ser_full" } });
     expect(calls[4]![2]).toEqual({ text: "text" });
-    expect(calls[6]![2]).toEqual({ dir: "bruker_2d" });
+    expect(calls[7]![2]).toEqual({ dir: "bruker_2d" });
   });
 });
 
@@ -183,12 +194,24 @@ describe("HttpDataProvider processing scripts", () => {
     const calls: [string, unknown][] = [];
     const fetchMock: typeof fetch = async (url, init) => {
       const u = String(url);
-      calls.push([u, JSON.parse(String(init?.body))]);
+      calls.push([u, init?.body === undefined ? undefined : JSON.parse(String(init.body))]);
       if (u.endsWith("/defaults")) {
         return Response.json({ params: { input: "test.fid" }, script: "hsqc/nmrproc.com", notes: [] });
       }
       if (u.endsWith("/emit")) {
         return Response.json({ text: "#!/bin/csh\n" });
+      }
+      if (u.endsWith("/parm/read")) {
+        return Response.json({ params: { input: "test.fid" }, ftScript: "nmr_ft.com", notes: [], text: "t" });
+      }
+      if (u.endsWith("/parm/write")) {
+        return Response.json({ text: "t", notes: [] });
+      }
+      if (u.endsWith("/header")) {
+        return Response.json({ text: "FILE: a" });
+      }
+      if (u.endsWith("/projections")) {
+        return Response.json({ files: [{ pair: "XY", path: "hnco/ftproj/projXY.dat" }] });
       }
       return Response.json(calls.length === 3 ? { params: { input: "a" } } : {});
     };
@@ -199,13 +222,38 @@ describe("HttpDataProvider processing scripts", () => {
     await expect(p.parseProcScript("x")).resolves.toEqual({ input: "a" });
     // A hand-edited script: the server omits or nulls `params`.
     await expect(p.parseProcScript("y")).resolves.toBeNull();
+    // parse's `nus` field: absent here.
+    await expect(p.parseNusScript("z")).resolves.toBeNull();
     await p.processingDefaults("hnco/fid/test%03d.fid", "hnco/proc.com");
+    await p.processingDefaults("hnco/fid/test%03d.fid", undefined, true);
+    const loaded = await p.readProcParm({ path: "hsqc/procParm.txt", fid: "hsqc/test.fid", script: null });
+    expect(loaded.ftScript).toBe("nmr_ft.com");
+    await expect(
+      p.writeProcParm({ path: "hsqc/procParm.txt", fid: "hsqc/test.fid", params: d.params, ftScript: "nmrproc.com" }),
+    ).resolves.toEqual({ text: "t", notes: [] });
+    await expect(p.writeProjections({ input: "hnco/ft/test%03d.ft3", outDir: "hnco/ftproj" })).resolves.toEqual({
+      files: [{ pair: "XY", path: "hnco/ftproj/projXY.dat" }],
+    });
+    await expect(p.headerText("s1")).resolves.toBe("FILE: a");
+    await p.extract({ input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] });
+    await p.proc1d({ input: "hsqc/test.fid", axis: 0, coords: [0, 16] });
     expect(calls).toEqual([
       ["/api/v1/processing/defaults", { fid: "hsqc/test.fid", script: null }],
       ["/api/v1/processing/emit", { input: "test.fid" }],
       ["/api/v1/processing/parse", { text: "x" }],
       ["/api/v1/processing/parse", { text: "y" }],
+      ["/api/v1/processing/parse", { text: "z" }],
       ["/api/v1/processing/defaults", { fid: "hnco/fid/test%03d.fid", script: "hnco/proc.com" }],
+      ["/api/v1/processing/defaults", { fid: "hnco/fid/test%03d.fid", script: null, pseudo3d: true }],
+      ["/api/v1/processing/parm/read", { path: "hsqc/procParm.txt", fid: "hsqc/test.fid", script: null }],
+      [
+        "/api/v1/processing/parm/write",
+        { path: "hsqc/procParm.txt", fid: "hsqc/test.fid", params: { input: "test.fid" }, ftScript: "nmrproc.com" },
+      ],
+      ["/api/v1/processing/projections", { input: "hnco/ft/test%03d.ft3", outDir: "hnco/ftproj" }],
+      ["/api/v1/spectra/s1/header", undefined],
+      ["/api/v1/processing/extract", { input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] }],
+      ["/api/v1/processing/proc1d", { input: "hsqc/test.fid", axis: 0, coords: [0, 16] }],
     ]);
   });
 });

@@ -1,0 +1,1 @@
+basicFT2.com -in test.fid -out nesta.ft2 -xEXTX1 3% -xEXTXN 47% -nusZF -nesta -append -list -noexec

@@ -6,13 +6,39 @@
 export type Rgb = [number, number, number];
 export type Rgba = [number, number, number, number];
 
-/** HSV ramp across contour levels: level 0 gets `hueStart`, the last level `hueEnd`. */
+/**
+ * HSV ramp across contour levels: level 0 gets (`hueStart`, `saturation`,
+ * `value`), the last level (`hueEnd`, `saturationEnd`, `valueEnd`). The end
+ * saturation and value default to the start ones.
+ */
 export interface HsvRamp {
   hueStart: number;
   hueEnd: number;
   saturation: number;
   value: number;
+  saturationEnd?: number;
+  valueEnd?: number;
 }
+
+/**
+ * nmrDraw's 2D Colors window gives each ramp an origin and an endpoint as
+ * hue, saturation and value on a 0–100 scale. This converts one to an HsvRamp.
+ */
+export function nmrDrawRamp(origin: [number, number, number], endpoint: [number, number, number]): HsvRamp {
+  return {
+    hueStart: origin[0] / 100,
+    saturation: origin[1] / 100,
+    value: origin[2] / 100,
+    hueEnd: endpoint[0] / 100,
+    saturationEnd: endpoint[1] / 100,
+    valueEnd: endpoint[2] / 100,
+  };
+}
+
+/** nmrDraw 12.6's positive levels: origin H 50 S 100 V 80, endpoint H 69 S 100 V 100 (cyan to blue). */
+export const NMRDRAW_POSITIVE_RAMP: HsvRamp = nmrDrawRamp([50, 100, 80], [69, 100, 100]);
+/** nmrDraw 12.6's negative levels: origin H 0 S 100 V 80, endpoint H 20 S 100 V 100 (red to yellow). */
+export const NMRDRAW_NEGATIVE_RAMP: HsvRamp = nmrDrawRamp([0, 100, 80], [20, 100, 100]);
 
 /** Warm ramp for positive levels: red through yellow. */
 export const DEFAULT_POSITIVE_RAMP: HsvRamp = { hueStart: 0.0, hueEnd: 0.16, saturation: 0.85, value: 1 };
@@ -35,7 +61,12 @@ export function hsvToRgb(h: number, s: number, v: number): Rgb {
 /** Colour of ramp position t in [0, 1]. */
 export function rampColor(ramp: HsvRamp, t: number): Rgb {
   const u = Math.min(1, Math.max(0, t));
-  return hsvToRgb(ramp.hueStart + (ramp.hueEnd - ramp.hueStart) * u, ramp.saturation, ramp.value);
+  const mix = (a: number, b: number) => a + (b - a) * u;
+  return hsvToRgb(
+    mix(ramp.hueStart, ramp.hueEnd),
+    mix(ramp.saturation, ramp.saturationEnd ?? ramp.saturation),
+    mix(ramp.value, ramp.valueEnd ?? ramp.value),
+  );
 }
 
 /** Colour of contour level k (0-based) out of `count` levels of one sign. */

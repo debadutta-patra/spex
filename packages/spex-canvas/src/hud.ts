@@ -28,6 +28,26 @@ export interface HudStyle {
   rubberBandColor: string;
   tickLength: number;
   approxTicks: number;
+  /** Grid lines across the plot at the ticks (nmrDraw 2D Settings ▸ Grid Lines). */
+  grid: boolean;
+  gridColor: string;
+  /** Axis titles (nmrDraw 1D Settings ▸ Axis Label colour). */
+  labelColor: string;
+  /** The crosshair (nmrDraw 1D Settings ▸ Cursor Bars). */
+  showCrosshair: boolean;
+  /**
+   * The pivot as a line across the plot (nmrDraw 1D Settings ▸ Phase Pivot
+   * Bar); otherwise only arrows at both edges, as nmrDraw draws it by default.
+   */
+  pivotBar: boolean;
+  markerColor: string;
+}
+
+/** A marker line (1D Location's points), at a plot coordinate: x for an X marker, y for a Y marker. */
+export interface HudMarker {
+  axis: PivotAxis;
+  at: number;
+  label?: string;
 }
 
 export const DEFAULT_HUD_STYLE: HudStyle = {
@@ -40,6 +60,12 @@ export const DEFAULT_HUD_STYLE: HudStyle = {
   rubberBandColor: "#e6edf3",
   tickLength: 6,
   approxTicks: 6,
+  grid: false,
+  gridColor: "rgba(105, 105, 105, 0.55)",
+  labelColor: "#c9d1d9",
+  showCrosshair: true,
+  pivotBar: true,
+  markerColor: "#f0f6fc",
 };
 
 export interface HudOptions {
@@ -68,6 +94,7 @@ export class HudOverlay2D {
   private cursor: { x: number; y: number } | null = null;
   private pivot: { axis: PivotAxis; ppm: number } | null = null;
   private rubberBand: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  private markers: HudMarker[] = [];
   private dpr = 1;
   private frameRequest: number | null = null;
   private disposed = false;
@@ -99,6 +126,10 @@ export class HudOverlay2D {
       width: Math.max(1, this.canvas.clientWidth - m.left - m.right),
       height: Math.max(1, this.canvas.clientHeight - m.top - m.bottom),
     };
+  }
+
+  getMargins(): HudMargins {
+    return { ...this.margins };
   }
 
   /** HUD coordinates to camera screen coordinates (relative to the plot). */
@@ -180,6 +211,16 @@ export class HudOverlay2D {
     this.requestRender();
   }
 
+  /** Marker lines (plot coordinates), or [] to hide them. */
+  setMarkers(markers: readonly HudMarker[]): void {
+    this.markers = markers.map((m) => ({ ...m }));
+    this.requestRender();
+  }
+
+  getStyle(): HudStyle {
+    return { ...this.style };
+  }
+
   resize(devicePixelRatio = globalThis.devicePixelRatio || 1): void {
     this.dpr = devicePixelRatio;
     const width = Math.max(1, Math.round(this.canvas.clientWidth * devicePixelRatio));
@@ -229,6 +270,7 @@ export class HudOverlay2D {
     ctx.rect(plot.x, plot.y, plot.width, plot.height);
     ctx.clip();
     this.drawPivot(plot);
+    this.drawMarkers(plot);
     this.drawCrosshair(plot);
     this.drawRubberBand(plot);
     ctx.restore();
@@ -266,6 +308,17 @@ export class HudOverlay2D {
       ctx.lineTo(x, bottom + style.tickLength);
     }
     ctx.stroke();
+    if (style.grid) {
+      ctx.strokeStyle = style.gridColor;
+      ctx.beginPath();
+      for (const t of xTicks) {
+        const x = Math.round(plot.x + t.fraction * plot.width) + 0.5;
+        ctx.moveTo(x, plot.y);
+        ctx.lineTo(x, bottom);
+      }
+      ctx.stroke();
+      ctx.strokeStyle = style.tickColor;
+    }
     for (const t of xTicks) {
       ctx.fillText(formatTick(t.value, xStep), plot.x + t.fraction * plot.width, bottom + style.tickLength + 2);
     }
@@ -282,11 +335,22 @@ export class HudOverlay2D {
       ctx.lineTo(plot.x - style.tickLength, y);
     }
     ctx.stroke();
+    if (style.grid) {
+      ctx.strokeStyle = style.gridColor;
+      ctx.beginPath();
+      for (const t of yTicks) {
+        const y = Math.round(bottom - t.fraction * plot.height) + 0.5;
+        ctx.moveTo(plot.x, y);
+        ctx.lineTo(plot.x + plot.width, y);
+      }
+      ctx.stroke();
+    }
     for (const t of yTicks) {
       ctx.fillText(formatTick(t.value, yStep), plot.x - style.tickLength - 3, bottom - t.fraction * plot.height);
     }
 
     if (this.labels) {
+      ctx.fillStyle = style.labelColor;
       ctx.textAlign = "center";
       ctx.textBaseline = "bottom";
       ctx.fillText(`${this.labels[0]} (${unitText(xUnit)})`, plot.x + plot.width / 2, this.canvas.clientHeight - 2);
@@ -300,7 +364,7 @@ export class HudOverlay2D {
   }
 
   private drawCrosshair(plot: { x: number; y: number; width: number; height: number }): void {
-    if (!this.cursor) {
+    if (!this.cursor || !this.style.showCrosshair) {
       return;
     }
     const { ctx } = this;
@@ -322,34 +386,76 @@ export class HudOverlay2D {
     if (at === null || !this.pivot) {
       return;
     }
-    const { ctx } = this;
-    ctx.strokeStyle = this.style.pivotColor;
-    ctx.fillStyle = this.style.pivotColor;
+    const { ctx, style } = this;
+    ctx.strokeStyle = style.pivotColor;
+    ctx.fillStyle = style.pivotColor;
     ctx.lineWidth = 1.5;
-    ctx.beginPath();
+    const arrow = (tip: [number, number], base1: [number, number], base2: [number, number]) => {
+      ctx.beginPath();
+      ctx.moveTo(...tip);
+      ctx.lineTo(...base1);
+      ctx.lineTo(...base2);
+      ctx.closePath();
+      ctx.fill();
+    };
     if (this.pivot.axis === "x") {
       const x = plot.x + at;
-      ctx.moveTo(x, plot.y);
-      ctx.lineTo(x, plot.y + plot.height);
-      ctx.stroke();
-      // Drag handle: a small triangle at the top edge.
-      ctx.beginPath();
-      ctx.moveTo(x - 5, plot.y);
-      ctx.lineTo(x + 5, plot.y);
-      ctx.lineTo(x, plot.y + 8);
+      if (style.pivotBar) {
+        ctx.beginPath();
+        ctx.moveTo(x, plot.y);
+        ctx.lineTo(x, plot.y + plot.height);
+        ctx.stroke();
+      }
+      // Arrows at both edges, pointing into the plot (nmrDraw's pivot marks).
+      arrow([x, plot.y + 9], [x - 5, plot.y], [x + 5, plot.y]);
+      const bottom = plot.y + plot.height;
+      arrow([x, bottom - 9], [x - 5, bottom], [x + 5, bottom]);
     } else {
       const y = plot.y + at;
-      ctx.moveTo(plot.x, y);
-      ctx.lineTo(plot.x + plot.width, y);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(plot.x + plot.width, y - 5);
-      ctx.lineTo(plot.x + plot.width, y + 5);
-      ctx.lineTo(plot.x + plot.width - 8, y);
+      if (style.pivotBar) {
+        ctx.beginPath();
+        ctx.moveTo(plot.x, y);
+        ctx.lineTo(plot.x + plot.width, y);
+        ctx.stroke();
+      }
+      arrow([plot.x + 9, y], [plot.x, y - 5], [plot.x, y + 5]);
+      const right = plot.x + plot.width;
+      arrow([right - 9, y], [right, y - 5], [right, y + 5]);
     }
-    ctx.closePath();
-    ctx.fill();
     ctx.lineWidth = 1;
+  }
+
+  private drawMarkers(plot: { x: number; y: number; width: number; height: number }): void {
+    if (!this.markers.length) {
+      return;
+    }
+    const { ctx, style } = this;
+    ctx.strokeStyle = style.markerColor;
+    ctx.fillStyle = style.markerColor;
+    ctx.setLineDash([2, 2]);
+    for (const m of this.markers) {
+      ctx.beginPath();
+      if (m.axis === "x") {
+        const x = Math.round(plot.x + m.at) + 0.5;
+        ctx.moveTo(x, plot.y);
+        ctx.lineTo(x, plot.y + plot.height);
+      } else {
+        const y = Math.round(plot.y + m.at) + 0.5;
+        ctx.moveTo(plot.x, y);
+        ctx.lineTo(plot.x + plot.width, y);
+      }
+      ctx.stroke();
+      if (m.label) {
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        if (m.axis === "x") {
+          ctx.fillText(m.label, plot.x + m.at + 3, plot.y + 2);
+        } else {
+          ctx.fillText(m.label, plot.x + 3, plot.y + m.at + 2);
+        }
+      }
+    }
+    ctx.setLineDash([]);
   }
 
   private drawRubberBand(plot: { x: number; y: number; width: number; height: number }): void {

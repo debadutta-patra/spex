@@ -12,9 +12,12 @@
 pub mod config;
 pub mod conversion;
 pub mod events;
+pub mod extract;
 pub mod files;
 pub mod jobs;
+pub mod nus;
 pub mod processing;
+pub mod projections;
 pub mod spectra;
 
 use std::path::Path;
@@ -26,20 +29,24 @@ use tokio::sync::broadcast;
 
 pub use config::NmrPipeConfig;
 pub use conversion::{
-    ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, InspectConversionRequest,
+    ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, InspectConversionRequest, NusMask,
 };
 pub use events::{FileUpdated, JobEvent, JobUpdate, LogStream, ServiceEvent};
+pub use extract::{ExtractRequest, ExtractWritten, Proc1dRequest, Proc1dScript};
 pub use files::{
-    ComScriptDoc, DiffLine, GdbCell, GdbTableDoc, PatchPsRequest, PatchPsResponse, PsStage,
-    WriteComRequest,
+    ComScriptDoc, DiffLine, DirectoryEntry, DirectoryListing, GdbCell, GdbTableDoc, PatchPsRequest,
+    PatchPsResponse, PsStage, WriteComRequest,
 };
 pub use jobs::{JobInfo, JobRequest, JobService, JobState, PreparedJob, ResolvedJob};
+pub use nus::{NusPattern, ResampleNusRequest, ResampledNus};
 pub use processing::{
-    ParsedProcScript, ProcParams, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
+    ParsedProcScript, ProcParams, ProcParmLoaded, ProcParmReadRequest, ProcParmWriteRequest,
+    ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
 };
+pub use projections::{ProjectionFile, ProjectionKind, ProjectionsRequest, ProjectionsWritten};
 pub use spectra::{
-    AxisDomain, AxisMetadata, DataRange, PlaneComponent, PlaneData, PlaneRegion, PlaneRequest,
-    Slice1DRequest, SpectrumMetadata, SpectrumService, StripRequest,
+    AxisDomain, AxisMetadata, DataRange, HeaderPhase, HeaderText, PlaneComponent, PlaneData,
+    PlaneRegion, PlaneRequest, Slice1DRequest, SpectrumMetadata, SpectrumService, StripRequest,
 };
 
 /// Capacity of the event broadcast channel. A client that falls further
@@ -194,7 +201,7 @@ impl SpexService {
 }
 
 /// mtime (ms) and length of a file; for a `%03d` template, of its directory.
-fn file_stamp(path: &Path) -> (u64, u64) {
+pub(crate) fn file_stamp(path: &Path) -> (u64, u64) {
     let probe = if path
         .file_name()
         .is_some_and(|n| n.to_string_lossy().contains('%'))
@@ -247,6 +254,10 @@ mod tests {
         assert_eq!(
             log,
             serde_json::json!({"kind": "log", "stream": "stderr", "line": "x"})
+        );
+        assert_eq!(
+            serde_json::to_value(JobEvent::AutoPhase { p0: -98.0 }).unwrap(),
+            serde_json::json!({"kind": "autoPhase", "p0": -98.0})
         );
     }
 

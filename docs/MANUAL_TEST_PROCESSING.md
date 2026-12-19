@@ -73,12 +73,63 @@ relative to `~/spex-try`.
 
 **Phase and rerun**
 
-9. Press `$` (or Proc ▸ Phasing row), set H-axis to X, and drag P0 and P1.
+9. Press `h`, click a row with peaks, then press `$` (or Proc ▸ Phasing row) and drag P0 and P1.
+   - The phasing row reads `H-Axis: HN`.
    - The trace updates live, without lag. The fine sliders move in steps of up to ±10° and ±20°.
-   - The panel's X phase follows the sliders.
+   - The row is relative to the data: the panel's X P0 shows the phase already
+     in `test.ft2` plus the row's P0 (with X P0 `-98.0` in the script, row P0 `300` gives `202.0`).
 10. **Update** and **Execute** again. The view reloads on its own when `test.ft2` is replaced.
 11. Optional: open the **1D trial** tab on `test.fid`, click **From script**, change
     one field (for example SP `pow`) and **Run trial**. Only that row is processed.
+
+**Auto P0**
+
+12. On `test.ft2` with X P0 set to `0.0` in the script (**Update**, **Execute**, **FT**),
+    press `h`, click a row, open the phasing row and click **Auto**.
+    - A small window shows the P0 found and its search curve; the row's P0 is set once.
+    - **Auto (NMRPipe)** runs `basicAutoPhase.com` on `test.fid` and gives the same value, within one step (-98).
+13. In the panel, choose `Auto 0.0` from X Phase's ▷ menu, then **Update** and **Execute**.
+    - `nmrproc.com` has the ``set xP0 = (`basicAutoPhase.com …`)`` block and `PS -p0 $xP0`.
+    - The Job log prints `Auto-Phase xP0: -98.0`, and after the run the X P0 field shows `-98.0`
+      while the script keeps `Auto`.
+
+## 1a. Phasing as in nmrDraw
+
+**Before FT: one FID row**
+
+1. Open `hsqc/test.fid` (File ▸ Open). Press `h` and click row 17 (the Y field shows 17).
+   - The raw FID row is drawn in yellow.
+2. Press `p` (1D ▸ Auto-Process 1D). After a moment the row is replaced by its
+   spectrum from `proc1d.com` (HN: 11 to 5.5 ppm), unphased.
+3. Press `$`. Click the border below the plot under a peak to set the pivot.
+   - Arrows mark the pivot at the top and bottom of the plot.
+   - The Pivot slider shows a point of the processed row.
+4. Drag P0 (or type `-98` in the P0 field and press Enter).
+   - The spectrum re-phases as you drag.
+   - The panel's X P0 follows (`-98.0`).
+5. Press `h` and click row 34, then `p`.
+   - The new row comes out with the same P0, P1 and pivot.
+6. Click **Update**. `nmrproc.com` now has `PS -p0 -98.0 -p1 0.0` on X.
+
+**After FT: rows and columns**
+
+7. Open `hsqc/test.ft2` through the panel's **FT** button (so the panel stays on its script).
+8. Press `v` and click a column through a peak.
+   - The column is drawn upright at that column, and the phasing row reads `V-Axis: 15N`.
+9. Set P0 to `180`.
+   - The peaks flip, and the panel's Y P0 shows `180.0` (the header's Y phase, 0, plus the row's 180).
+10. Press `h` and click a row: the phasing row reads `H-Axis: HN` again and
+    starts from the panel's X phase.
+
+**Several slices at once**
+
+11. Press `v`, click a column, then `a` (1D ▸ Append 1D). The column turns green.
+12. Click two more columns, pressing `a` after each, then a fourth one (yellow).
+13. Drag P0 and P1.
+    - All four columns re-phase together, smoothly, as you drag.
+    - nmrDraw needs Phasing switched Off and On after an append before the kept
+      slices follow; spex does not.
+14. Press `#` (1D ▸ Delete 1D): every slice goes.
 
 ## 2. 3D HNCO
 
@@ -101,7 +152,9 @@ relative to `~/spex-try`.
 7. Click **FT**. The processed planes open.
    - Axes are in ppm, and the Z planes step through 13C.
    - Each plane shows HN/15N peaks that appear and fade as you step. The CO shifts are near 170–180 ppm.
-   - **XZ** and **YZ** draw the other plane orientations.
+   - **Show XZ** opens the XZ projection, `ftproj/projXZ.dat`, written after the
+     run (as nmrDraw's `proj3D.tcl` would). **Show XY** and **Show YZ** open the other two.
+   - Draw ▸ Plane XZ / Plane YZ show the cube's other plane orientations.
    - If the 15N or 13C axis looks reversed or folded, tick `-neg` or `-alt` for that axis in the panel, then **Update** and **Execute** again.
 
 ## 3. 3D NUS HN(CO)CACB: conversion only

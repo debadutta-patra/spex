@@ -3590,6 +3590,7 @@ dependencies = [
 name = "spex-core"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "memmap2",
  "rustfft",
  "serde",
@@ -3608,6 +3609,7 @@ dependencies = [
  "specta",
  "specta-typescript",
  "spex-core",
+ "spex-runner",
  "spex-service",
  "tauri",
  "tauri-build",

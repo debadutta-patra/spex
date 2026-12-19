@@ -16,6 +16,8 @@ export const commands = {
 	spexGetSpectrum: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<SpectrumMetadata_Serialize>("spex_get_spectrum", { id }, options),
 	/** Closes an open spectrum. */
 	spexCloseSpectrum: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("spex_close_spectrum", { id }, options),
+	/** The header as NMRPipe's `showhdr` prints it (Parameters, `q`). */
+	spexGetHeader: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<HeaderText>("spex_get_header", { id }, options),
 	/**
 	 * Returns a plane of an open spectrum as a binary frame: the 16-byte
 	 * header from `SYSTEM_ARCHITECTURE.md` §3.1, then little-endian `f32`
@@ -45,8 +47,21 @@ export const commands = {
 	spexEmitFidCom: (spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<FidComText>("spex_emit_fid_com", { spec }, options),
 	/** Expands a Bruker NUS `ser` into `ser_full` before its `fid.com` runs. */
 	spexExpandNus: (dir: string, spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ExpandedNus>("spex_expand_nus", { dir, spec }, options),
+	/** Writes the sampling mask of converted NUS data after its `fid.com` ran. */
+	spexWriteNusMask: (dir: string, spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NusMask>("spex_write_nus_mask", { dir, spec }, options),
 	/** basicFT's processing defaults for a FID (file or `%03d` template). */
 	spexProcessingDefaults: (req: ProcessingDefaultsRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcessingDefaults_Serialize>("spex_processing_defaults", { req }, options),
+	/**
+	 * NUS mode's Update: `nmr_nus.com` for the panel, and its parameters'
+	 * NUS-style extrapolation flags.
+	 */
+	spexNusScript: (req: NusScriptRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NusScriptPlan_Serialize>("spex_nus_script", { req }, options),
+	/** NUS Resampling mode: writes the schedule, the resampled FID and its mask. */
+	spexResampleNus: (req: ResampleNusRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ResampledNus_Serialize>("spex_resample_nus", { req }, options),
+	/** Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values. */
+	spexReadProcParm: (req: ProcParmReadRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcParmLoaded_Serialize>("spex_read_proc_parm", { req }, options),
+	/** Settings ▸ Save Parameters: writes the panel as an nmrDraw `procParm.txt`. */
+	spexWriteProcParm: (req: ProcParmWriteRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcParmWritten>("spex_write_proc_parm", { req }, options),
 	/** Renders `nmrproc.com` for processing parameters. */
 	spexEmitProcScript: (params: ProcParams_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcScriptText>("spex_emit_proc_script", { params }, options),
 	/**
@@ -54,6 +69,18 @@ export const commands = {
 	 * is not in basicFT form).
 	 */
 	spexParseProcScript: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<ParsedProcScript_Serialize>("spex_parse_proc_script", { text }, options),
+	/** Writes the 2D projections of a 3D/4D spectrum (`ftproj/projXY.dat`, ...). */
+	spexWriteProjections: (req: ProjectionsRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProjectionsWritten>("spex_write_projections", { req }, options),
+	/**
+	 * Writes the vector or plane through a point as an NMRPipe file (Extract
+	 * 2D's `ext.dat`, Write).
+	 */
+	spexExtract: (req: ExtractRequest, options?: InvokeOptions) => __TAURI_INVOKE<ExtractWritten>("spex_extract", { req }, options),
+	/**
+	 * Auto-Process 1D: writes the slice to `proc1D.dat` and returns the job
+	 * that runs `proc1d.com` on it.
+	 */
+	spexProc1d: (req: Proc1dRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Proc1dScript>("spex_proc1d", { req }, options),
 	/** Starts a `.com` job; progress arrives as `spexJobEvent` events. */
 	spexRunJob: (req: JobRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobInfo_Serialize>("spex_run_job", { req }, options),
 	/** Cancels a running job. */
@@ -114,7 +141,10 @@ export const tauriEvents = {
 export type AxisDomain = "freq" | "time";
 
 /**  Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
-export type AxisMetadata = {
+export type AxisMetadata = AxisMetadata_Serialize | AxisMetadata_Deserialize;
+
+/**  Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
+export type AxisMetadata_Deserialize = {
 	/**  Nucleus label, e.g. `HN`. */
 	label: string,
 	/**  Points along the axis (complex points when `complex`). */
@@ -129,6 +159,52 @@ export type AxisMetadata = {
 	complex: boolean,
 	/**  Frequency or time domain (`NDFTFLAG`). */
 	domain: AxisDomain,
+	/**
+	 *  The phase `PS` recorded in the header (`NDP0`/`NDP1`), in degrees;
+	 *  absent when it is not finite. An `-xP0 Auto` script's output holds
+	 *  the P0 `basicAutoPhase.com` found here.
+	 */
+	phase?: HeaderPhase | null,
+	/**
+	 *  `NDFTSIZE`: points the axis had when `FT` and `PS` ran, when the
+	 *  header records it. With [`Self::ext_x1`] it maps a slice's phase to
+	 *  the script's: `PS -p1` spreads over these points, not over `size`.
+	 */
+	ftSize?: number | null,
+	/**  `NDX1`: the first point `EXT` kept, 1-based, when the header records it. */
+	extX1?: number | null,
+};
+
+/**  Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
+export type AxisMetadata_Serialize = {
+	/**  Nucleus label, e.g. `HN`. */
+	label: string,
+	/**  Points along the axis (complex points when `complex`). */
+	size: number,
+	/**  Sweep width (Hz). */
+	swHz: number | null,
+	/**  Frequency of the last point (Hz). */
+	origHz: number | null,
+	/**  Observe frequency (MHz). */
+	obsMhz: number | null,
+	/**  True when the axis stores real and imaginary parts. */
+	complex: boolean,
+	/**  Frequency or time domain (`NDFTFLAG`). */
+	domain: AxisDomain,
+	/**
+	 *  The phase `PS` recorded in the header (`NDP0`/`NDP1`), in degrees;
+	 *  absent when it is not finite. An `-xP0 Auto` script's output holds
+	 *  the P0 `basicAutoPhase.com` found here.
+	 */
+	phase?: HeaderPhase,
+	/**
+	 *  `NDFTSIZE`: points the axis had when `FT` and `PS` ran, when the
+	 *  header records it. With [`Self::ext_x1`] it maps a slice's phase to
+	 *  the script's: `PS -p1` spreads over these points, not over `size`.
+	 */
+	ftSize?: number,
+	/**  `NDX1`: the first point `EXT` kept, 1-based, when the header records it. */
+	extX1?: number,
 };
 
 /**  `bruk2pipe` options. */
@@ -286,6 +362,41 @@ export type ExpandedNus = {
 	file: string,
 };
 
+/**  Body of `POST /processing/extract`. */
+export type ExtractRequest = {
+	/**  The spectrum (file or `%03d` template). */
+	input: string,
+	/**
+	 *  The file to write (nmrDraw's Extract 2D: `ext.dat` in the working
+	 *  folder). Replaced atomically.
+	 */
+	output: string,
+	/**
+	 *  One physical axis (0 = X .. 3 = A) for a 1D vector, or two
+	 *  (horizontal, vertical) for a 2D plane.
+	 */
+	axes: number[],
+	/**
+	 *  Point index on each physical axis (X, Y, Z, A); the entries of
+	 *  `axes` are ignored, missing ones are 0.
+	 */
+	coords: number[],
+};
+
+/**  What `POST /processing/extract` wrote. */
+export type ExtractWritten = {
+	/**  `output` as requested. */
+	path: string,
+	/**  1 or 2. */
+	dims: number,
+	/**  Points along the first axis (complex points for a complex vector). */
+	width: number,
+	/**  Rows (1 for a vector). */
+	height: number,
+	/**  A vector kept its imaginary part. */
+	complex: boolean,
+};
+
 /**  A rendered `fid.com`. */
 export type FidComText = {
 	text: string,
@@ -347,6 +458,17 @@ export type GdbTableDoc_Serialize = {
 	rows: GdbCell[][],
 };
 
+/**  `NDP0`/`NDP1` of one axis (degrees). */
+export type HeaderPhase = {
+	p0: number | null,
+	p1: number | null,
+};
+
+/**  nmrDraw's Parameters (`q`): the header as NMRPipe's `showhdr` prints it. */
+export type HeaderText = {
+	text: string,
+};
+
 /**  Liveness report, identical from both backends. */
 export type HealthResponse = {
 	/**  Always `"ok"` when the backend is answering. */
@@ -360,6 +482,22 @@ export type HealthResponse = {
  *  `finished`, `failed` or `cancelled` comes last.
  */
 export type JobEvent = { kind: "started" } | { kind: "log"; stream: LogStream; line: string } | 
+/**
+ *  `basicAutoPhase.com` chose the X-axis P0 of an `-xP0 Auto` script
+ *  (its `Auto-Phase xP0: %.1f` line, which also comes as a `log`).
+ */
+{ kind: "autoPhase"; 
+/**  Degrees, as printed (one decimal). */
+p0: number | null } | 
+/**
+ *  An IST reconstruction iteration (`ist2D/3D.com`'s ` %4d. Threshold:
+ *  %7.3f%%` line, which also comes as a `log`).
+ */
+{ kind: "istProgress"; 
+/**  From 1. */
+iteration: number; 
+/**  Percent of the first iteration's threshold. */
+threshold: number | null } | 
 /**
  *  The script ran to completion. Outputs are committed only when
  *  `exitCode` is 0.
@@ -423,9 +561,204 @@ export type JobUpdate = {
 /**  Which stream a log line came from. */
 export type LogStream = "stdout" | "stderr";
 
+/**  Result of writing a NUS sampling mask. */
+export type NusMask = {
+	/**
+	 *  The mask written, relative to the directory, as `conv.tcl` names it
+	 *  (`./mask/test%03d.fid` beside `./fid/test%03d.fid`, else `./mask.fid`).
+	 */
+	file: string,
+};
+
+/**
+ *  A subsampling pattern for the schedule (spex's editor; nmrDraw has the
+ *  user edit `nuslist_us` by hand). Rows are the uniform schedule's
+ *  (`fakeNUS.com -nus 1.0`: Y fastest), so a 3D pattern picks (Y, Z) pairs.
+ */
+export type NusPattern = 
+/**  Every increment (the default schedule). */
+{ kind: "all" } | 
+/**  Every `step`-th row, starting at row `offset`. */
+{ kind: "every"; step: number; offset: number } | 
+/**
+ *  `count` rows chosen at random (row 0 always kept), reproducible
+ *  from `seed`, in increasing order.
+ */
+{ kind: "random"; count: number; seed: number } | 
+/**  The schedule's text as typed. */
+{ kind: "text"; text: string };
+
 /**  A non-uniform sampling schedule: one row per sampled increment. */
 export type NusSchedule = {
 	rows: number[][],
+};
+
+/**  `nmr_nus.com`: one reconstruction command (NUS mode). */
+export type NusScriptParams = NusScriptParams_Serialize | NusScriptParams_Deserialize;
+
+/**  `nmr_nus.com`: one reconstruction command (NUS mode). */
+export type NusScriptParams_Deserialize = {
+	method: ProcNusMethod,
+	/**  2 or 3. */
+	ndim: number,
+	/**  The expanded FID, relative to the script's directory. */
+	input: string,
+	/**  The sampling mask (IST, RIST, NESTA, MaxEnt). */
+	mask?: string | null,
+	/**  The schedule (SMILE, hmsIST, NESTA, MaxEnt). */
+	sample?: string | null,
+	output: string,
+	/**
+	 *  Special ▸ Extrapolate: `-nusZF`, else `-nonusZF` with no indirect
+	 *  zero fill.
+	 */
+	extrapolate: boolean,
+	/**  The axis settings as `basicFT` flags. */
+	axisArgs: string[],
+	/**
+	 *  NUS Resampling mode: the script resamples first; `input` and `mask`
+	 *  are this call's `output` and `mask`.
+	 */
+	resample?: ProcResample | null,
+};
+
+/**  `nmr_nus.com`: one reconstruction command (NUS mode). */
+export type NusScriptParams_Serialize = {
+	method: ProcNusMethod,
+	/**  2 or 3. */
+	ndim: number,
+	/**  The expanded FID, relative to the script's directory. */
+	input: string,
+	/**  The sampling mask (IST, RIST, NESTA, MaxEnt). */
+	mask: string | null,
+	/**  The schedule (SMILE, hmsIST, NESTA, MaxEnt). */
+	sample: string | null,
+	output: string,
+	/**
+	 *  Special ▸ Extrapolate: `-nusZF`, else `-nonusZF` with no indirect
+	 *  zero fill.
+	 */
+	extrapolate: boolean,
+	/**  The axis settings as `basicFT` flags. */
+	axisArgs: string[],
+	/**
+	 *  NUS Resampling mode: the script resamples first; `input` and `mask`
+	 *  are this call's `output` and `mask`.
+	 */
+	resample?: ProcResample,
+};
+
+/**
+ *  The NUS script for the panel, and the flags its parameters give an
+ *  extrapolation call.
+ */
+export type NusScriptPlan = NusScriptPlan_Serialize | NusScriptPlan_Deserialize;
+
+/**
+ *  The NUS script for the panel, and the flags its parameters give an
+ *  extrapolation call.
+ */
+export type NusScriptPlan_Deserialize = {
+	nus: NusScriptParams_Deserialize,
+	/**  `nmr_nus.com`'s text. */
+	text: string,
+	/**  `ProcExtrapolation.args` for `params` on this FID. */
+	extrapArgs: string[],
+	/**  `ProcExtrapolation.td` for this FID: `NDAPOD` of Y (and Z). */
+	extrapTd: number[],
+	/**
+	 *  Whether this server can run the method (its program and spex's
+	 *  `spex-nus` stand-ins are installed).
+	 */
+	available: boolean,
+};
+
+/**
+ *  The NUS script for the panel, and the flags its parameters give an
+ *  extrapolation call.
+ */
+export type NusScriptPlan_Serialize = {
+	nus: NusScriptParams_Serialize,
+	/**  `nmr_nus.com`'s text. */
+	text: string,
+	/**  `ProcExtrapolation.args` for `params` on this FID. */
+	extrapArgs: string[],
+	/**  `ProcExtrapolation.td` for this FID: `NDAPOD` of Y (and Z). */
+	extrapTd: number[],
+	/**
+	 *  Whether this server can run the method (its program and spex's
+	 *  `spex-nus` stand-ins are installed).
+	 */
+	available: boolean,
+};
+
+/**  Body of `POST /processing/nus/script`: NUS mode's Update for the panel. */
+export type NusScriptRequest = NusScriptRequest_Serialize | NusScriptRequest_Deserialize;
+
+/**  Body of `POST /processing/nus/script`: NUS mode's Update for the panel. */
+export type NusScriptRequest_Deserialize = {
+	/**  The expanded FID (file or `%03d` template). */
+	fid: string,
+	/**
+	 *  The panel's FT script path; the FID is relative to its directory
+	 *  (default as for `/processing/defaults`).
+	 */
+	script?: string | null,
+	/**  The panel's axis settings. */
+	params: ProcParams_Deserialize,
+	method: ProcNusMethod,
+	extrapolate: boolean,
+	/**
+	 *  Default `mask/test%03d.fid` (3D) or `mask.fid` (2D) when the method
+	 *  takes a mask.
+	 */
+	mask?: string | null,
+	/**  Default `nuslist` when the method takes a schedule. */
+	sample?: string | null,
+	/**
+	 *  Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or
+	 *  `ist.ft2` … (2D); in NUS Resampling mode with `_us` after the stem
+	 *  (`ist_us.ft2`, `ist_nonuszf_us.ft2`).
+	 */
+	output?: string | null,
+	/**
+	 *  NUS Resampling mode: `fid` is the uniform FID, the script resamples
+	 *  it first and reconstructs the call's `output` with its `mask`.
+	 */
+	resample?: ProcResample | null,
+};
+
+/**  Body of `POST /processing/nus/script`: NUS mode's Update for the panel. */
+export type NusScriptRequest_Serialize = {
+	/**  The expanded FID (file or `%03d` template). */
+	fid: string,
+	/**
+	 *  The panel's FT script path; the FID is relative to its directory
+	 *  (default as for `/processing/defaults`).
+	 */
+	script: string | null,
+	/**  The panel's axis settings. */
+	params: ProcParams_Serialize,
+	method: ProcNusMethod,
+	extrapolate: boolean,
+	/**
+	 *  Default `mask/test%03d.fid` (3D) or `mask.fid` (2D) when the method
+	 *  takes a mask.
+	 */
+	mask: string | null,
+	/**  Default `nuslist` when the method takes a schedule. */
+	sample: string | null,
+	/**
+	 *  Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or
+	 *  `ist.ft2` … (2D); in NUS Resampling mode with `_us` after the stem
+	 *  (`ist_us.ft2`, `ist_nonuszf_us.ft2`).
+	 */
+	output: string | null,
+	/**
+	 *  NUS Resampling mode: `fid` is the uniform FID, the script resamples
+	 *  it first and reconstructs the call's `output` with its `mask`.
+	 */
+	resample?: ProcResample | null,
 };
 
 /**
@@ -440,6 +773,8 @@ export type ParsedProcScript = ParsedProcScript_Serialize | ParsedProcScript_Des
  */
 export type ParsedProcScript_Deserialize = {
 	params?: ProcParams_Deserialize | null,
+	/**  The script read as NUS mode's `nmr_nus.com` instead. */
+	nus?: NusScriptParams_Deserialize | null,
 };
 
 /**
@@ -448,6 +783,8 @@ export type ParsedProcScript_Deserialize = {
  */
 export type ParsedProcScript_Serialize = {
 	params: ProcParams_Serialize | null,
+	/**  The script read as NUS mode's `nmr_nus.com` instead. */
+	nus?: NusScriptParams_Serialize,
 };
 
 /**  Sets `PS -p0/-p1` on every stage acting on `dim`. */
@@ -551,6 +888,60 @@ export type PlaneRequest_Serialize = {
 	region: PlaneRegion | null,
 };
 
+/**  Body of `POST /processing/proc1d`. */
+export type Proc1dRequest = Proc1dRequest_Serialize | Proc1dRequest_Deserialize;
+
+/**  Body of `POST /processing/proc1d`. */
+export type Proc1dRequest_Deserialize = {
+	/**  The spectrum the slice comes from (file or `%03d` template). */
+	input: string,
+	/**  Physical axis the slice runs along (0 = X .. 3 = A). */
+	axis: number,
+	/**  Point index on each physical axis (X, Y, Z, A); `axis`'s is ignored. */
+	coords: number[],
+	/**
+	 *  P0 of the X, Y, Z and A axes for the macro's `XP0 … AP0` (missing
+	 *  ones are 0).
+	 */
+	p0?: (number | null)[],
+	/**  P1 of the X, Y, Z and A axes (`XP1 … AP1`). */
+	p1?: (number | null)[],
+};
+
+/**  Body of `POST /processing/proc1d`. */
+export type Proc1dRequest_Serialize = {
+	/**  The spectrum the slice comes from (file or `%03d` template). */
+	input: string,
+	/**  Physical axis the slice runs along (0 = X .. 3 = A). */
+	axis: number,
+	/**  Point index on each physical axis (X, Y, Z, A); `axis`'s is ignored. */
+	coords: number[],
+	/**
+	 *  P0 of the X, Y, Z and A axes for the macro's `XP0 … AP0` (missing
+	 *  ones are 0).
+	 */
+	p0: (number | null)[],
+	/**  P1 of the X, Y, Z and A axes (`XP1 … AP1`). */
+	p1: (number | null)[],
+};
+
+/**  The Auto-Process 1D job: run `text` in `cwd`, then open `output`. */
+export type Proc1dScript = {
+	/**
+	 *  nmrDraw's `set XP0 …` lines, `set argv`, then the macro bound to
+	 *  `proc1D.dat` and `proc1D.ft1`.
+	 */
+	text: string,
+	/**  The data's folder, as the client names it. */
+	cwd: string,
+	/**  The macro used: the folder's `proc1d.com`, else NMRPipe's. */
+	macroPath: string,
+	/**  The slice written for the macro (`cwd`/`proc1D.dat`). */
+	input: string,
+	/**  The processed slice the job writes (`cwd`/`proc1D.ft1`). */
+	output: string,
+};
+
 /**
  *  Apodization. `SP`: q1/q2/q3 are `-off`/`-end`/`-pow`; other windows
  *  write `APOD -qName W -q1 -q2 -q3`.
@@ -601,19 +992,142 @@ export type ProcApod_Serialize = {
 	c: string | null,
 };
 
+/**
+ *  `basicAutoPhase.com` options for an X P0 of `Auto`. `null` leaves an
+ *  option at its default and out of the script. Coordinates take `pts`,
+ *  `Hz`, `ppm` or `%`.
+ */
+export type ProcAutoPhase = ProcAutoPhase_Serialize | ProcAutoPhase_Deserialize;
+
+/**  `basicAutoPhase.com -apMode`: the metric `phaseNMR` optimises. */
+export type ProcAutoPhaseMode = 
+/**  Minimise the sum of negative values (default). */
+"sumNeg" | 
+/**  Maximise the sum. */
+"sum" | 
+/**  Maximise the minimum. */
+"min" | 
+/**  Maximise the maximum. */
+"max" | 
+/**  Minimise the RMS (adds 180° when the sum is negative). */
+"rms" | 
+/**  Minimise the left/right edge difference over `bdx`. */
+"balance";
+
+/**
+ *  `basicAutoPhase.com` options for an X P0 of `Auto`. `null` leaves an
+ *  option at its default and out of the script. Coordinates take `pts`,
+ *  `Hz`, `ppm` or `%`.
+ */
+export type ProcAutoPhase_Deserialize = {
+	/**  `-apOrd`: temporary baseline order, -1 for none (default 0). */
+	ord: number,
+	/**  `-apMode` (default `sumNeg`). */
+	mode?: ProcAutoPhaseMode | null,
+	/**
+	 *  `-apx1`/`-apxn`: X analysis region (default 15%–45% for `HN*`
+	 *  labels, else 55%–95%).
+	 */
+	x1?: string | null,
+	xn?: string | null,
+	/**  `-apy1`/`-apyn`: Y analysis region (default 33%–66%). */
+	y1?: string | null,
+	yn?: string | null,
+	/**  `-apBDX`: edge width for `balance` (default 0.1ppm). */
+	bdx?: string | null,
+	/**  `-apxELB`/`-apxGLB`/`-apyELB`/`-apyGLB`: extra interim broadening, Hz. */
+	xElb?: string | null,
+	xGlb?: string | null,
+	yElb?: string | null,
+	yGlb?: string | null,
+	/**  `-apWindow`: automatic baseline window (default 8 points). */
+	window?: string | null,
+	/**  `-apbx1`/`-apbxn`: signal-free region for the baseline (both or none). */
+	bx1?: string | null,
+	bxn?: string | null,
+	/**  `-apsx1`/`-apsxn`: solvent band zeroed before the search (both or none). */
+	sx1?: string | null,
+	sxn?: string | null,
+	/**  `-apxP0First`/`-apxP0Last`/`-apxP0Step` (default -200, 200, 1). */
+	p0First?: string | null,
+	p0Last?: string | null,
+	p0Step?: string | null,
+	/**  3D: phase on the XZ plane (`-apxz`, with Z's phase and FT flags). */
+	xz: boolean,
+	/**
+	 *  3D/4D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`);
+	 *  `null` is plane 1.
+	 */
+	plane?: number | null,
+	/**  4D: the A coordinate of the plane (`-apaPlane`); `null` is 1. */
+	aPlane?: number | null,
+};
+
+/**
+ *  `basicAutoPhase.com` options for an X P0 of `Auto`. `null` leaves an
+ *  option at its default and out of the script. Coordinates take `pts`,
+ *  `Hz`, `ppm` or `%`.
+ */
+export type ProcAutoPhase_Serialize = {
+	/**  `-apOrd`: temporary baseline order, -1 for none (default 0). */
+	ord: number,
+	/**  `-apMode` (default `sumNeg`). */
+	mode: ProcAutoPhaseMode | null,
+	/**
+	 *  `-apx1`/`-apxn`: X analysis region (default 15%–45% for `HN*`
+	 *  labels, else 55%–95%).
+	 */
+	x1: string | null,
+	xn: string | null,
+	/**  `-apy1`/`-apyn`: Y analysis region (default 33%–66%). */
+	y1: string | null,
+	yn: string | null,
+	/**  `-apBDX`: edge width for `balance` (default 0.1ppm). */
+	bdx: string | null,
+	/**  `-apxELB`/`-apxGLB`/`-apyELB`/`-apyGLB`: extra interim broadening, Hz. */
+	xElb: string | null,
+	xGlb: string | null,
+	yElb: string | null,
+	yGlb: string | null,
+	/**  `-apWindow`: automatic baseline window (default 8 points). */
+	window: string | null,
+	/**  `-apbx1`/`-apbxn`: signal-free region for the baseline (both or none). */
+	bx1: string | null,
+	bxn: string | null,
+	/**  `-apsx1`/`-apsxn`: solvent band zeroed before the search (both or none). */
+	sx1: string | null,
+	sxn: string | null,
+	/**  `-apxP0First`/`-apxP0Last`/`-apxP0Step` (default -200, 200, 1). */
+	p0First: string | null,
+	p0Last: string | null,
+	p0Step: string | null,
+	/**  3D: phase on the XZ plane (`-apxz`, with Z's phase and FT flags). */
+	xz: boolean,
+	/**
+	 *  3D/4D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`);
+	 *  `null` is plane 1.
+	 */
+	plane: number | null,
+	/**  4D: the A coordinate of the plane (`-apaPlane`); `null` is 1. */
+	aPlane?: number,
+};
+
 /**  Processing of one axis, in stage order. */
 export type ProcAxis = ProcAxis_Serialize | ProcAxis_Deserialize;
 
 /**  Processing of one axis, in stage order. */
 export type ProcAxis_Deserialize = {
-	/**  `SOL` (direct axis only). */
-	sol: boolean,
+	/**  Solvent filter (direct axis only). */
+	sol: ProcSolvent,
 	/**  Linear prediction (indirect axes only). */
 	lp?: ProcLp_Deserialize | null,
 	apod: ProcApod_Deserialize,
 	zf: ProcZeroFill,
 	ft: ProcFt,
-	/**  `PS -p0`, degrees as written. */
+	/**
+	 *  `PS -p0`, degrees as written, or `Auto` (X only: `basicFT`'s
+	 *  `-xP0 Auto`, found by `basicAutoPhase.com` when the script runs).
+	 */
 	p0: string,
 	/**  `PS -p1`. */
 	p1: string,
@@ -625,14 +1139,17 @@ export type ProcAxis_Deserialize = {
 
 /**  Processing of one axis, in stage order. */
 export type ProcAxis_Serialize = {
-	/**  `SOL` (direct axis only). */
-	sol: boolean,
+	/**  Solvent filter (direct axis only). */
+	sol: ProcSolvent,
 	/**  Linear prediction (indirect axes only). */
 	lp: ProcLp_Serialize | null,
 	apod: ProcApod_Serialize,
 	zf: ProcZeroFill,
 	ft: ProcFt,
-	/**  `PS -p0`, degrees as written. */
+	/**
+	 *  `PS -p0`, degrees as written, or `Auto` (X only: `basicFT`'s
+	 *  `-xP0 Auto`, found by `basicAutoPhase.com` when the script runs).
+	 */
 	p0: string,
 	/**  `PS -p1`. */
 	p1: string,
@@ -663,6 +1180,51 @@ export type ProcExtract = {
 	sw: boolean,
 };
 
+/**  `basicFT2/3.com -nusZF -ist [-retain] [-yNUSZF zf=N] [-zNUSZF zf=N]`. */
+export type ProcExtrapolation = ProcExtrapolation_Serialize | ProcExtrapolation_Deserialize;
+
+/**  `basicFT2/3.com -nusZF -ist [-retain] [-yNUSZF zf=N] [-zNUSZF zf=N]`. */
+export type ProcExtrapolation_Deserialize = {
+	method: ProcNusMethod,
+	/**  `-yNUSZF zf=N` (default 1). */
+	yZf?: number | null,
+	/**  `-zNUSZF zf=N` (3D; default 1). */
+	zZf?: number | null,
+	/**
+	 *  The processing settings as `basicFT` flags for the `ist2D/3D.com`
+	 *  call (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of
+	 *  `/processing/nus/script` for these parameters. IST and RIST only.
+	 */
+	args: string[],
+	/**
+	 *  SMILE: `NDAPOD` of the indirect axes (Y, then Z) from the FID header
+	 *  (`extrapTd` of `/processing/nus/script`); `-xT`/`-yT` are these after
+	 *  the NUS zero fill.
+	 */
+	td?: number[],
+};
+
+/**  `basicFT2/3.com -nusZF -ist [-retain] [-yNUSZF zf=N] [-zNUSZF zf=N]`. */
+export type ProcExtrapolation_Serialize = {
+	method: ProcNusMethod,
+	/**  `-yNUSZF zf=N` (default 1). */
+	yZf: number | null,
+	/**  `-zNUSZF zf=N` (3D; default 1). */
+	zZf: number | null,
+	/**
+	 *  The processing settings as `basicFT` flags for the `ist2D/3D.com`
+	 *  call (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of
+	 *  `/processing/nus/script` for these parameters. IST and RIST only.
+	 */
+	args: string[],
+	/**
+	 *  SMILE: `NDAPOD` of the indirect axes (Y, then Z) from the FID header
+	 *  (`extrapTd` of `/processing/nus/script`); `-xT`/`-yT` are these after
+	 *  the NUS zero fill.
+	 */
+	td?: number[],
+};
+
 /**  `FT` flags. */
 export type ProcFt = {
 	neg: boolean,
@@ -670,54 +1232,330 @@ export type ProcFt = {
 	auto: boolean,
 };
 
-/**  `LP [-fb] [-pred N] [-ord N]` (indirect axes). */
+/**  `LP [-mode] [-pred N] [-ord N]` (indirect axes). */
 export type ProcLp = ProcLp_Serialize | ProcLp_Deserialize;
 
-/**  `LP [-fb] [-pred N] [-ord N]` (indirect axes). */
+/**  `LP` mode flag. */
+export type ProcLpMode = 
+/**  `-fb`: forward-backward. */
+"fb" | 
+/**  `-f`: forward. */
+"f" | 
+/**  `-b`: backward. */
+"b" | 
+/**  `-ps90-180`: mirror image for data phased -90/180. */
+"ps90-180" | 
+/**  `-ps0-0`: mirror image for data phased 0/0. */
+"ps0-0";
+
+/**  `LP [-mode] [-pred N] [-ord N]` (indirect axes). */
 export type ProcLp_Deserialize = {
-	fb: boolean,
+	/**  Mode flag; `null` writes none (NMRPipe's forward prediction). */
+	mode?: ProcLpMode | null,
 	pred?: number | null,
 	ord?: number | null,
 };
 
-/**  `LP [-fb] [-pred N] [-ord N]` (indirect axes). */
+/**  `LP [-mode] [-pred N] [-ord N]` (indirect axes). */
 export type ProcLp_Serialize = {
-	fb: boolean,
+	/**  Mode flag; `null` writes none (NMRPipe's forward prediction). */
+	mode: ProcLpMode | null,
 	pred: number | null,
 	ord: number | null,
 };
 
-/**  A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script. */
+/**  nmrDraw's NUS Reconstruction menu, in its order (`NUS_RECON_VAL`). */
+export type ProcNusMethod = "ist" | "rist" | "smile" | "hmsIst" | "nesta" | "maxEnt";
+
+/**
+ *  A `basicFT1.com` (1D: `y` null), `basicFT2.com` (2D, or a pseudo-3D
+ *  series with `pseudo3d`), `basicFT3.com` (3D: `z` set) or `basicFT4.com`
+ *  (4D: `z` and `a` set) processing script.
+ */
 export type ProcParams = ProcParams_Serialize | ProcParams_Deserialize;
 
-/**  A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script. */
+/**
+ *  A `basicFT1.com` (1D: `y` null), `basicFT2.com` (2D, or a pseudo-3D
+ *  series with `pseudo3d`), `basicFT3.com` (3D: `z` set) or `basicFT4.com`
+ *  (4D: `z` and `a` set) processing script.
+ */
 export type ProcParams_Deserialize = {
 	/**  FID file or `%03d` template, relative to the script's directory. */
 	input: string,
-	/**  Output file (2D) or `%03d` template (3D). */
+	/**  Output file (1D/2D) or `%03d` template (pseudo-3D, 3D, 4D). */
 	output: string,
 	x: ProcAxis_Deserialize,
-	y: ProcAxis_Deserialize,
+	y?: ProcAxis_Deserialize | null,
 	z?: ProcAxis_Deserialize | null,
-	/**  3D: template the XY pass writes and the Z pass reads (`ft2/…`). */
+	a?: ProcAxis_Deserialize | null,
+	/**
+	 *  3D/4D: template the first pass writes and the last pass reads
+	 *  (`ft2/…`, `ft3/…`).
+	 */
 	intermediate?: string | null,
-	/**  3D: write the result with Y and Z exchanged (`basicFT3.com -yz`). */
+	/**  3D/4D: write the result with Y and Z exchanged (`-yz`). */
 	exchangeYz: boolean,
+	/**  4D: write the result with Y and A exchanged (`basicFT4.com -ya`). */
+	exchangeYa: boolean,
+	/**  A series of 2D planes (`basicFT2.com -pseudo3D`). */
+	pseudo3d: boolean,
+	/**
+	 *  `basicAutoPhase.com` options, used while `x.p0` is `Auto` (absent:
+	 *  all defaults) and ignored otherwise.
+	 */
+	autophase?: ProcAutoPhase_Deserialize | null,
+	/**
+	 *  2D only: process one XY plane of the 3D/4D plane series `input`
+	 *  (`basicFT2.com -xy`).
+	 */
+	xyPlane?: ProcXyPlane_Deserialize | null,
+	/**
+	 *  NUS-style extrapolation of uniform data (Special ▸ NUS-Style
+	 *  Extrapolation; 2D and 3D, IST and RIST): `output` is the
+	 *  reconstruction.
+	 */
+	extrap?: ProcExtrapolation_Deserialize | null,
+	/**
+	 *  NUS Resampling mode (2D and 3D): the script first runs
+	 *  `resampleNMR.com` on `input` (the uniform FID) and processes its
+	 *  `output` (`nus.fid`), as nmrDraw's `-resample` writes it.
+	 */
+	resample?: ProcResample | null,
 };
 
-/**  A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script. */
+/**
+ *  A `basicFT1.com` (1D: `y` null), `basicFT2.com` (2D, or a pseudo-3D
+ *  series with `pseudo3d`), `basicFT3.com` (3D: `z` set) or `basicFT4.com`
+ *  (4D: `z` and `a` set) processing script.
+ */
 export type ProcParams_Serialize = {
 	/**  FID file or `%03d` template, relative to the script's directory. */
 	input: string,
-	/**  Output file (2D) or `%03d` template (3D). */
+	/**  Output file (1D/2D) or `%03d` template (pseudo-3D, 3D, 4D). */
 	output: string,
 	x: ProcAxis_Serialize,
-	y: ProcAxis_Serialize,
+	y: ProcAxis_Serialize | null,
 	z: ProcAxis_Serialize | null,
-	/**  3D: template the XY pass writes and the Z pass reads (`ft2/…`). */
+	a: ProcAxis_Serialize | null,
+	/**
+	 *  3D/4D: template the first pass writes and the last pass reads
+	 *  (`ft2/…`, `ft3/…`).
+	 */
 	intermediate: string | null,
-	/**  3D: write the result with Y and Z exchanged (`basicFT3.com -yz`). */
+	/**  3D/4D: write the result with Y and Z exchanged (`-yz`). */
 	exchangeYz: boolean,
+	/**  4D: write the result with Y and A exchanged (`basicFT4.com -ya`). */
+	exchangeYa: boolean,
+	/**  A series of 2D planes (`basicFT2.com -pseudo3D`). */
+	pseudo3d: boolean,
+	/**
+	 *  `basicAutoPhase.com` options, used while `x.p0` is `Auto` (absent:
+	 *  all defaults) and ignored otherwise.
+	 */
+	autophase?: ProcAutoPhase_Serialize,
+	/**
+	 *  2D only: process one XY plane of the 3D/4D plane series `input`
+	 *  (`basicFT2.com -xy`).
+	 */
+	xyPlane?: ProcXyPlane_Serialize,
+	/**
+	 *  NUS-style extrapolation of uniform data (Special ▸ NUS-Style
+	 *  Extrapolation; 2D and 3D, IST and RIST): `output` is the
+	 *  reconstruction.
+	 */
+	extrap?: ProcExtrapolation_Serialize,
+	/**
+	 *  NUS Resampling mode (2D and 3D): the script first runs
+	 *  `resampleNMR.com` on `input` (the uniform FID) and processes its
+	 *  `output` (`nus.fid`), as nmrDraw's `-resample` writes it.
+	 */
+	resample?: ProcResample,
+};
+
+/**  The panel loaded from a parameter file. */
+export type ProcParmLoaded = ProcParmLoaded_Serialize | ProcParmLoaded_Deserialize;
+
+/**  The panel loaded from a parameter file. */
+export type ProcParmLoaded_Deserialize = {
+	/**
+	 *  basicFT's defaults with each field the file changes from nmrDraw's
+	 *  panel defaults (no auto-phase options: the file has none).
+	 */
+	params: ProcParams_Deserialize,
+	/**  Settings ▸ FT Script in the file (nmrDraw writes `nmr_ft.com`). */
+	ftScript?: string | null,
+	/**  What the file asks for that the script will not do. */
+	notes: string[],
+	/**  The file as read. */
+	text: string,
+	/**
+	 *  NUS mode's keys when the file was saved in NUS mode (`NUS_FLAG 1`):
+	 *  the NUS Reconstruction menu (`NUS_RECON_VAL`), the Extrapolate
+	 *  checkbox (`EXTRAP_VAL`) and the NUS Script name.
+	 */
+	nus?: ProcParmNus_Deserialize | null,
+};
+
+/**  The panel loaded from a parameter file. */
+export type ProcParmLoaded_Serialize = {
+	/**
+	 *  basicFT's defaults with each field the file changes from nmrDraw's
+	 *  panel defaults (no auto-phase options: the file has none).
+	 */
+	params: ProcParams_Serialize,
+	/**  Settings ▸ FT Script in the file (nmrDraw writes `nmr_ft.com`). */
+	ftScript: string | null,
+	/**  What the file asks for that the script will not do. */
+	notes: string[],
+	/**  The file as read. */
+	text: string,
+	/**
+	 *  NUS mode's keys when the file was saved in NUS mode (`NUS_FLAG 1`):
+	 *  the NUS Reconstruction menu (`NUS_RECON_VAL`), the Extrapolate
+	 *  checkbox (`EXTRAP_VAL`) and the NUS Script name.
+	 */
+	nus: ProcParmNus_Serialize | null,
+};
+
+/**  NUS mode's keys of `procParm.txt`. */
+export type ProcParmNus = ProcParmNus_Serialize | ProcParmNus_Deserialize;
+
+/**  NUS mode's keys of `procParm.txt`. */
+export type ProcParmNus_Deserialize = {
+	method: ProcNusMethod,
+	/**  The NUS Script's file name (`nmr_nus.com`). */
+	script: string,
+	/**
+	 *  Special ▸ Extrapolate, which NUS mode writes as `EXTRAP_VAL` (`1`
+	 *  or `0`). Default on, as nmrDraw's.
+	 */
+	extrapolate?: boolean,
+};
+
+/**  NUS mode's keys of `procParm.txt`. */
+export type ProcParmNus_Serialize = {
+	method: ProcNusMethod,
+	/**  The NUS Script's file name (`nmr_nus.com`). */
+	script: string,
+	/**
+	 *  Special ▸ Extrapolate, which NUS mode writes as `EXTRAP_VAL` (`1`
+	 *  or `0`). Default on, as nmrDraw's.
+	 */
+	extrapolate?: boolean,
+};
+
+/**
+ *  Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
+ *  Parameters.
+ */
+export type ProcParmReadRequest = ProcParmReadRequest_Serialize | ProcParmReadRequest_Deserialize;
+
+/**
+ *  Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
+ *  Parameters.
+ */
+export type ProcParmReadRequest_Deserialize = {
+	/**  The parameter file (`procParm.txt`). */
+	path: string,
+	/**  The FID the panel processes (file or `%03d` template). */
+	fid: string,
+	/**
+	 *  The panel's script path; the FID is relative to its directory
+	 *  (default as for `/processing/defaults`).
+	 */
+	script?: string | null,
+	/**  Load into a pseudo-3D panel (a 3D FID template as 2D planes). */
+	pseudo3d?: boolean | null,
+};
+
+/**
+ *  Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
+ *  Parameters.
+ */
+export type ProcParmReadRequest_Serialize = {
+	/**  The parameter file (`procParm.txt`). */
+	path: string,
+	/**  The FID the panel processes (file or `%03d` template). */
+	fid: string,
+	/**
+	 *  The panel's script path; the FID is relative to its directory
+	 *  (default as for `/processing/defaults`).
+	 */
+	script: string | null,
+	/**  Load into a pseudo-3D panel (a 3D FID template as 2D planes). */
+	pseudo3d?: boolean | null,
+};
+
+/**  Body of `POST /processing/parm/write`: Settings ▸ Save Parameters. */
+export type ProcParmWriteRequest = ProcParmWriteRequest_Serialize | ProcParmWriteRequest_Deserialize;
+
+/**  Body of `POST /processing/parm/write`: Settings ▸ Save Parameters. */
+export type ProcParmWriteRequest_Deserialize = {
+	/**
+	 *  The parameter file; keys spex does not model are kept from the file
+	 *  it replaces.
+	 */
+	path: string,
+	/**  The FID the parameters are for (its X label sets the menu defaults). */
+	fid: string,
+	params: ProcParams_Deserialize,
+	/**  Settings ▸ FT Script (`ftScriptName`). */
+	ftScript: string,
+	/**
+	 *  NUS mode: `NUS_FLAG 1`, the reconstruction (`NUS_RECON_VAL`) and
+	 *  Settings ▸ NUS Script (`nusScriptName`). Absent in the normal panel,
+	 *  which writes `NUS_FLAG 0` over a file that had it.
+	 */
+	nus?: ProcParmNus_Deserialize | null,
+};
+
+/**  Body of `POST /processing/parm/write`: Settings ▸ Save Parameters. */
+export type ProcParmWriteRequest_Serialize = {
+	/**
+	 *  The parameter file; keys spex does not model are kept from the file
+	 *  it replaces.
+	 */
+	path: string,
+	/**  The FID the parameters are for (its X label sets the menu defaults). */
+	fid: string,
+	params: ProcParams_Serialize,
+	/**  Settings ▸ FT Script (`ftScriptName`). */
+	ftScript: string,
+	/**
+	 *  NUS mode: `NUS_FLAG 1`, the reconstruction (`NUS_RECON_VAL`) and
+	 *  Settings ▸ NUS Script (`nusScriptName`). Absent in the normal panel,
+	 *  which writes `NUS_FLAG 0` over a file that had it.
+	 */
+	nus?: ProcParmNus_Serialize | null,
+};
+
+/**  The parameter file as written. */
+export type ProcParmWritten = {
+	text: string,
+	/**  What the file could not hold (another window, LP -pred, ...). */
+	notes: string[],
+};
+
+/**
+ *  Which plane `basicFT2.com` extracts: `xy` (`-xy`, `ext_xy.com`), `xz`
+ *  (`-xz`, `ext_xz.com`) or `xa` (`-xa`, `ext_xa.com`, 4D only).
+ */
+export type ProcPlaneAxes = "xy" | "xz" | "xa";
+
+/**
+ *  `resampleNMR.com -in <input> -sample <sample> -out <output> -mask
+ *  <mask>`: NUS Resampling mode's first line (nmrDraw's defaults: `test.fid`,
+ *  `nuslist_us`, `nus.fid`, `mask.fid`).
+ */
+export type ProcResample = {
+	/**  The uniform FID. */
+	input: string,
+	/**  The schedule. */
+	sample: string,
+	/**  The resampled FID the script then processes. */
+	output: string,
+	/**  The sampling mask it writes. */
+	mask: string,
 };
 
 /**  Script text: the result of emit, the body of parse. */
@@ -725,8 +1563,82 @@ export type ProcScriptText = {
 	text: string,
 };
 
+/**  Direct-axis solvent filter (`basicFT -xSOL`). */
+export type ProcSolvent = 
+/**  No solvent filter (`-xSOL NULL`). */
+"none" | 
+/**  `nmrPipe -fn SOL`. */
+"sol" | 
+/**  `nmrPipe -fn POLY -time` (`-xSOL POLY,time`). */
+"polyTime";
+
 /**  Window function (`SP`, or an `APOD -qName` window). */
 export type ProcWindow = "SP" | "EM" | "GM" | "GMB" | "TM" | "TRI" | "JMOD";
+
+/**
+ *  `basicFT2.com -xy`, `-xz` or `-xa`: one plane of a 3D/4D plane-series
+ *  FID (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), extracted by
+ *  `ext_xy.com`, `ext_xz.com` or `ext_xa.com` and processed as 2D.
+ */
+export type ProcXyPlane = ProcXyPlane_Serialize | ProcXyPlane_Deserialize;
+
+/**
+ *  `basicFT2.com -xy`, `-xz` or `-xa`: one plane of a 3D/4D plane-series
+ *  FID (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), extracted by
+ *  `ext_xy.com`, `ext_xz.com` or `ext_xa.com` and processed as 2D.
+ */
+export type ProcXyPlane_Deserialize = {
+	/**  Which plane (default `xy`). */
+	axes?: ProcPlaneAxes,
+	/**
+	 *  The scratch FID the extraction script writes and the pipeline reads
+	 *  (the runner keeps it in the job's own directory).
+	 */
+	temp: string,
+	/**
+	 *  `-yPlane`: the Y coordinate of an XZ or XA plane, counting FID
+	 *  records from 1; 1 (the default) for an XY plane.
+	 */
+	y?: number,
+	/**
+	 *  `-zPlane`: the Z coordinate, counting FID planes from 1 (1 and 2 are
+	 *  the real and imaginary parts of the first increment).
+	 */
+	z: number,
+	/**  `-aPlane`: the A coordinate (4D), from 1. */
+	a: number,
+	/**  Remove the scratch FID at the end (`-noclean` keeps it). */
+	clean: boolean,
+};
+
+/**
+ *  `basicFT2.com -xy`, `-xz` or `-xa`: one plane of a 3D/4D plane-series
+ *  FID (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), extracted by
+ *  `ext_xy.com`, `ext_xz.com` or `ext_xa.com` and processed as 2D.
+ */
+export type ProcXyPlane_Serialize = {
+	/**  Which plane (default `xy`). */
+	axes: ProcPlaneAxes,
+	/**
+	 *  The scratch FID the extraction script writes and the pipeline reads
+	 *  (the runner keeps it in the job's own directory).
+	 */
+	temp: string,
+	/**
+	 *  `-yPlane`: the Y coordinate of an XZ or XA plane, counting FID
+	 *  records from 1; 1 (the default) for an XY plane.
+	 */
+	y: number,
+	/**
+	 *  `-zPlane`: the Z coordinate, counting FID planes from 1 (1 and 2 are
+	 *  the real and imaginary parts of the first increment).
+	 */
+	z: number,
+	/**  `-aPlane`: the A coordinate (4D), from 1. */
+	a: number,
+	/**  Remove the scratch FID at the end (`-noclean` keeps it). */
+	clean: boolean,
+};
 
 /**  `ZF` stage. */
 export type ProcZeroFill = {
@@ -760,6 +1672,11 @@ export type ProcessingDefaultsRequest_Deserialize = {
 	 *  FID, or above a `fid/` or `data/` template directory.
 	 */
 	script?: string | null,
+	/**
+	 *  A 3D FID template processed as a series of 2D planes
+	 *  (`basicFT2.com -pseudo3D`).
+	 */
+	pseudo3d?: boolean | null,
 };
 
 /**  Body of `POST /processing/defaults`. */
@@ -771,6 +1688,11 @@ export type ProcessingDefaultsRequest_Serialize = {
 	 *  FID, or above a `fid/` or `data/` template directory.
 	 */
 	script: string | null,
+	/**
+	 *  A 3D FID template processed as a series of 2D planes
+	 *  (`basicFT2.com -pseudo3D`).
+	 */
+	pseudo3d?: boolean | null,
 };
 
 /**  `basicFT`'s defaults for a FID. */
@@ -778,8 +1700,20 @@ export type ProcessingDefaults_Deserialize = {
 	params: ProcParams_Deserialize,
 	/**  The script path, in the same form as the request's `fid`. */
 	script: string,
-	/**  What the defaults could not cover (NUS, a real Z axis ...). */
+	/**  What the defaults could not cover (a real Z axis ...). */
 	notes: string[],
+	/**
+	 *  NUS data (a sampling mask or schedule beside the FID): NUS mode's
+	 *  `nmr_nus.com` for these defaults (IST with the mask, else SMILE with
+	 *  the schedule; Extrapolate on).
+	 */
+	nus?: NusScriptParams_Deserialize | null,
+	/**
+	 *  A resampling schedule (`nuslist_us`) beside uniform data: nmrDraw's
+	 *  NUS Resampling mode (`-resample`, `P1-30`), not NUS mode, though a
+	 *  resample left `mask.fid` there.
+	 */
+	resample?: boolean,
 };
 
 /**  `basicFT`'s defaults for a FID. */
@@ -787,8 +1721,77 @@ export type ProcessingDefaults_Serialize = {
 	params: ProcParams_Serialize,
 	/**  The script path, in the same form as the request's `fid`. */
 	script: string,
-	/**  What the defaults could not cover (NUS, a real Z axis ...). */
+	/**  What the defaults could not cover (a real Z axis ...). */
 	notes: string[],
+	/**
+	 *  NUS data (a sampling mask or schedule beside the FID): NUS mode's
+	 *  `nmr_nus.com` for these defaults (IST with the mask, else SMILE with
+	 *  the schedule; Extrapolate on).
+	 */
+	nus?: NusScriptParams_Serialize,
+	/**
+	 *  A resampling schedule (`nuslist_us`) beside uniform data: nmrDraw's
+	 *  NUS Resampling mode (`-resample`, `P1-30`), not NUS mode, though a
+	 *  resample left `mask.fid` there.
+	 */
+	resample?: boolean,
+};
+
+/**  One file written. */
+export type ProjectionFile = {
+	/**  `XY`, `XZ`, `YZ` (and `XA`, `YA`, `ZA` for 4D). */
+	pair: string,
+	/**  `outDir` joined with `projXY.dat`, ... */
+	path: string,
+};
+
+/**  How points along the projected axes combine. */
+export type ProjectionKind = 
+/**  Largest magnitude, sign kept (`-skyline`, the default). */
+"skyline" | 
+/**  Summation (`-sum`). */
+"sum";
+
+/**  Body of `POST /processing/projections`. */
+export type ProjectionsRequest = ProjectionsRequest_Serialize | ProjectionsRequest_Deserialize;
+
+/**  Body of `POST /processing/projections`. */
+export type ProjectionsRequest_Deserialize = {
+	/**  The 3D/4D spectrum: a `%03d` template or a single file. */
+	input: string,
+	/**
+	 *  Where the files go (nmrDraw: `ftproj` beside the script); created if
+	 *  missing.
+	 */
+	outDir: string,
+	/**  Skyline unless given. */
+	mode?: ProjectionKind | null,
+	/**  Project absolute values (`-abs`). */
+	abs?: boolean | null,
+	/**  Divide a sum by the number of points added (`-scale`, the default). */
+	scale?: boolean | null,
+};
+
+/**  Body of `POST /processing/projections`. */
+export type ProjectionsRequest_Serialize = {
+	/**  The 3D/4D spectrum: a `%03d` template or a single file. */
+	input: string,
+	/**
+	 *  Where the files go (nmrDraw: `ftproj` beside the script); created if
+	 *  missing.
+	 */
+	outDir: string,
+	/**  Skyline unless given. */
+	mode: ProjectionKind | null,
+	/**  Project absolute values (`-abs`). */
+	abs: boolean | null,
+	/**  Divide a sum by the number of points added (`-scale`, the default). */
+	scale: boolean | null,
+};
+
+/**  The projections written, in the scripts' order. */
+export type ProjectionsWritten = {
+	files: ProjectionFile[],
 };
 
 /**  One `PS` stage of a script. */
@@ -814,6 +1817,111 @@ export type PsStage_Serialize = {
 	dim: number,
 	p0: number | null,
 	p1: number | null,
+};
+
+/**
+ *  What to resample, as `resampleNMR.com`'s options. Paths are relative to
+ *  the request's directory.
+ */
+export type ResampleNusRequest = ResampleNusRequest_Serialize | ResampleNusRequest_Deserialize;
+
+/**
+ *  What to resample, as `resampleNMR.com`'s options. Paths are relative to
+ *  the request's directory.
+ */
+export type ResampleNusRequest_Deserialize = {
+	/**  The directory the other paths are relative to (the FID's). */
+	dir: string,
+	/**  `-in`: uniform time-domain data (`test.fid`, `fid/test%03d.fid`). */
+	input: string,
+	/**
+	 *  `-sample`: the schedule (`nuslist_us`). Written first from `pattern`,
+	 *  or with every increment when it does not exist.
+	 */
+	schedule: string,
+	/**  `-out`; default `nus.fid` (2D) or `nus/test%03d.fid`. */
+	output?: string | null,
+	/**  `-mask`; default `mask.fid` (2D) or `mask/test%03d.fid`. */
+	mask?: string | null,
+	/**
+	 *  Write the schedule from this pattern first, replacing the file. When
+	 *  absent an existing schedule is kept (a missing one gets every
+	 *  increment, as `resampleNMR.com` does).
+	 */
+	pattern?: NusPattern | null,
+};
+
+/**
+ *  What to resample, as `resampleNMR.com`'s options. Paths are relative to
+ *  the request's directory.
+ */
+export type ResampleNusRequest_Serialize = {
+	/**  The directory the other paths are relative to (the FID's). */
+	dir: string,
+	/**  `-in`: uniform time-domain data (`test.fid`, `fid/test%03d.fid`). */
+	input: string,
+	/**
+	 *  `-sample`: the schedule (`nuslist_us`). Written first from `pattern`,
+	 *  or with every increment when it does not exist.
+	 */
+	schedule: string,
+	/**  `-out`; default `nus.fid` (2D) or `nus/test%03d.fid`. */
+	output: string | null,
+	/**  `-mask`; default `mask.fid` (2D) or `mask/test%03d.fid`. */
+	mask: string | null,
+	/**
+	 *  Write the schedule from this pattern first, replacing the file. When
+	 *  absent an existing schedule is kept (a missing one gets every
+	 *  increment, as `resampleNMR.com` does).
+	 */
+	pattern: NusPattern | null,
+};
+
+/**  The files a resample wrote. */
+export type ResampledNus = ResampledNus_Serialize | ResampledNus_Deserialize;
+
+/**  The files a resample wrote. */
+export type ResampledNus_Deserialize = {
+	output: string,
+	mask: string,
+	schedule: string,
+	/**
+	 *  True when the schedule was written (from the pattern, or because it
+	 *  did not exist).
+	 */
+	scheduleWritten: boolean,
+	/**  Sampled increments. */
+	sampled: number,
+	/**  Rows of the uniform schedule (every increment). */
+	increments: number,
+	/**  The schedule's text as written or read. */
+	scheduleText: string,
+	/**  The log nmrDraw keeps of the resample ([`RESAMPLE_LOG`]). */
+	log: string,
+	/**  The sampling profile (`profY.dat`, `profYZ.dat`), when written. */
+	profile?: string | null,
+};
+
+/**  The files a resample wrote. */
+export type ResampledNus_Serialize = {
+	output: string,
+	mask: string,
+	schedule: string,
+	/**
+	 *  True when the schedule was written (from the pattern, or because it
+	 *  did not exist).
+	 */
+	scheduleWritten: boolean,
+	/**  Sampled increments. */
+	sampled: number,
+	/**  Rows of the uniform schedule (every increment). */
+	increments: number,
+	/**  The schedule's text as written or read. */
+	scheduleText: string,
+	/**  The log nmrDraw keeps of the resample ([`RESAMPLE_LOG`]). */
+	log: string,
+	/**  The sampling profile (`profY.dat`, `profYZ.dat`), when written. */
+	profile: string | null,
 };
 
 /**  A request for one 1D vector. */
@@ -851,7 +1959,7 @@ export type SpectrumMetadata_Deserialize = {
 	/**  Number of dimensions. */
 	dims: number,
 	/**  Physical axes in storage order: X, Y, Z, A (`dims` entries). */
-	axes: AxisMetadata[],
+	axes: AxisMetadata_Deserialize[],
 	/**
 	 *  File name template (e.g. `test%03d.ft3`) of a multi-file set; null
 	 *  for single files.
@@ -875,7 +1983,7 @@ export type SpectrumMetadata_Serialize = {
 	/**  Number of dimensions. */
 	dims: number,
 	/**  Physical axes in storage order: X, Y, Z, A (`dims` entries). */
-	axes: AxisMetadata[],
+	axes: AxisMetadata_Serialize[],
 	/**
 	 *  File name template (e.g. `test%03d.ft3`) of a multi-file set; null
 	 *  for single files.

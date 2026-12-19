@@ -69,6 +69,13 @@ export const TRIAL_FIELDS: Readonly<Partial<Record<TrialFunction, readonly ArgFi
     toggle("auto", "Automatic baseline points (ProcParams baseline)"),
     value("ord", "Polynomial order (ProcParams baseline.ord)"),
   ],
+  EXT: [
+    toggle("left", "Keep the left half"),
+    toggle("right", "Keep the right half"),
+    value("x1", "First point to keep (pts, %, Hz or ppm)"),
+    value("xn", "Last point to keep (pts, %, Hz or ppm)"),
+    toggle("sw", "Adjust the spectral width and origin to the region"),
+  ],
 };
 
 /** The arguments a step gets when its function is chosen (basicFT's choices). */
@@ -83,6 +90,8 @@ export const DEFAULT_TRIAL_ARGS: Readonly<Record<TrialFunction, string>> = {
   PS: "-p0 0.0 -p1 0.0 -di",
   POLY: "-auto",
   CBF: "",
+  EXT: "-left -sw",
+  HT: "",
 };
 
 export function trialFields(fn: TrialFunction): readonly ArgField[] {

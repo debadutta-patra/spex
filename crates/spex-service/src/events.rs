@@ -24,6 +24,20 @@ pub enum JobEvent {
         stream: LogStream,
         line: String,
     },
+    /// `basicAutoPhase.com` chose the X-axis P0 of an `-xP0 Auto` script
+    /// (its `Auto-Phase xP0: %.1f` line, which also comes as a `log`).
+    AutoPhase {
+        /// Degrees, as printed (one decimal).
+        p0: f64,
+    },
+    /// An IST reconstruction iteration (`ist2D/3D.com`'s ` %4d. Threshold:
+    /// %7.3f%%` line, which also comes as a `log`).
+    IstProgress {
+        /// From 1.
+        iteration: u32,
+        /// Percent of the first iteration's threshold.
+        threshold: f64,
+    },
     /// The script ran to completion. Outputs are committed only when
     /// `exitCode` is 0.
     Finished {

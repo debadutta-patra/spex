@@ -13,16 +13,19 @@ use std::sync::Arc;
 use serde::Serialize;
 use specta_typescript::Typescript;
 use spex_core::wire::{PlaneFrameHeader, StripFrameHeader, encode_plane_frame, encode_strip_batch};
-use spex_service::conversion::{self, ConversionSpec, ExpandedNus, FidComText};
+use spex_service::conversion::{self, ConversionSpec, ExpandedNus, FidComText, NusMask};
 use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
+use spex_service::nus;
 use spex_service::processing::{
-    self, ParsedProcScript, ProcParams, ProcScriptText, ProcessingDefaults,
+    self, NusScriptPlan, NusScriptRequest, ParsedProcScript, ProcParams, ProcParmLoaded,
+    ProcParmReadRequest, ProcParmWriteRequest, ProcParmWritten, ProcScriptText, ProcessingDefaults,
     ProcessingDefaultsRequest,
 };
 use spex_service::{
-    FileUpdated, HealthResponse, JobInfo, JobRequest, JobUpdate, NmrPipeConfig, PlaneData,
-    PlaneRequest, ResolvedJob, ServiceError, ServiceEvent, Slice1DRequest, SpectrumMetadata,
-    SpexService, StripRequest,
+    ExtractRequest, ExtractWritten, FileUpdated, HeaderText, HealthResponse, JobInfo, JobRequest,
+    JobUpdate, NmrPipeConfig, PlaneData, PlaneRequest, Proc1dRequest, Proc1dScript,
+    ProjectionsRequest, ProjectionsWritten, ResampleNusRequest, ResampledNus, ResolvedJob,
+    ServiceError, ServiceEvent, Slice1DRequest, SpectrumMetadata, SpexService, StripRequest,
 };
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -174,6 +177,13 @@ async fn spex_get_spectrum(service: Svc<'_>, id: String) -> Result<SpectrumMetad
     blocking(move || service.spectra().metadata(&id).map_err(err)).await
 }
 
+/// The header as NMRPipe's `showhdr` prints it (Parameters, `q`).
+#[tauri::command]
+async fn spex_get_header(service: Svc<'_>, id: String) -> Result<HeaderText, String> {
+    let service = Arc::clone(&service);
+    blocking(move || service.spectra().header_text(&id).map_err(err)).await
+}
+
 /// Closes an open spectrum.
 #[tauri::command]
 fn spex_close_spectrum(
@@ -269,6 +279,12 @@ async fn spex_expand_nus(dir: String, spec: ConversionSpec) -> Result<ExpandedNu
     blocking(move || conversion::expand_nus(&data_root().join(dir), &spec).map_err(err)).await
 }
 
+/// Writes the sampling mask of converted NUS data after its `fid.com` ran.
+#[tauri::command]
+async fn spex_write_nus_mask(dir: String, spec: ConversionSpec) -> Result<NusMask, String> {
+    blocking(move || conversion::write_nus_mask(&data_root().join(dir), &spec).map_err(err)).await
+}
+
 /// Renders `fid.com` for a conversion spec.
 #[tauri::command]
 fn spex_emit_fid_com(spec: ConversionSpec) -> Result<FidComText, String> {
@@ -283,6 +299,26 @@ async fn spex_processing_defaults(
     blocking(move || processing::defaults(&data_root().join(&req.fid), &req).map_err(err)).await
 }
 
+/// NUS mode's Update: `nmr_nus.com` for the panel, and its parameters'
+/// NUS-style extrapolation flags.
+#[tauri::command]
+async fn spex_nus_script(service: Svc<'_>, req: NusScriptRequest) -> Result<NusScriptPlan, String> {
+    let service = Arc::clone(&service);
+    blocking(move || {
+        processing::nus_script(&data_root().join(&req.fid), &req, |s| {
+            service.jobs().recon_available(s)
+        })
+        .map_err(err)
+    })
+    .await
+}
+
+/// NUS Resampling mode: writes the schedule, the resampled FID and its mask.
+#[tauri::command]
+async fn spex_resample_nus(req: ResampleNusRequest) -> Result<ResampledNus, String> {
+    blocking(move || nus::resample(&data_root().join(&req.dir), &req).map_err(err)).await
+}
+
 /// Renders `nmrproc.com` for processing parameters.
 #[tauri::command]
 fn spex_emit_proc_script(params: ProcParams) -> Result<ProcScriptText, String> {
@@ -294,6 +330,69 @@ fn spex_emit_proc_script(params: ProcParams) -> Result<ProcScriptText, String> {
 #[tauri::command]
 fn spex_parse_proc_script(text: String) -> ParsedProcScript {
     processing::parse(&text)
+}
+
+/// Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values.
+#[tauri::command]
+async fn spex_read_proc_parm(req: ProcParmReadRequest) -> Result<ProcParmLoaded, String> {
+    blocking(move || {
+        let root = data_root();
+        processing::read_parm(&root.join(&req.fid), &root.join(&req.path), &req).map_err(err)
+    })
+    .await
+}
+
+/// Settings ▸ Save Parameters: writes the panel as an nmrDraw `procParm.txt`.
+#[tauri::command]
+async fn spex_write_proc_parm(req: ProcParmWriteRequest) -> Result<ProcParmWritten, String> {
+    blocking(move || {
+        let root = data_root();
+        processing::write_parm(&root.join(&req.fid), &root.join(&req.path), &req).map_err(err)
+    })
+    .await
+}
+
+/// Writes the 2D projections of a 3D/4D spectrum (`ftproj/projXY.dat`, ...).
+#[tauri::command]
+async fn spex_write_projections(
+    service: Svc<'_>,
+    req: ProjectionsRequest,
+) -> Result<ProjectionsWritten, String> {
+    let service = Arc::clone(&service);
+    blocking(move || {
+        let root = data_root();
+        service
+            .write_projections(&root.join(&req.input), &root.join(&req.out_dir), &req)
+            .map_err(err)
+    })
+    .await
+}
+
+/// Writes the vector or plane through a point as an NMRPipe file (Extract
+/// 2D's `ext.dat`, Write).
+#[tauri::command]
+async fn spex_extract(service: Svc<'_>, req: ExtractRequest) -> Result<ExtractWritten, String> {
+    let service = Arc::clone(&service);
+    blocking(move || {
+        let root = data_root();
+        service
+            .extract(&root.join(&req.input), &root.join(&req.output), &req)
+            .map_err(err)
+    })
+    .await
+}
+
+/// Auto-Process 1D: writes the slice to `proc1D.dat` and returns the job
+/// that runs `proc1d.com` on it.
+#[tauri::command]
+async fn spex_proc1d(service: Svc<'_>, req: Proc1dRequest) -> Result<Proc1dScript, String> {
+    let service = Arc::clone(&service);
+    blocking(move || {
+        service
+            .proc1d_script(&data_root().join(&req.input), &req)
+            .map_err(err)
+    })
+    .await
 }
 
 /// Starts a `.com` job; progress arrives as `spexJobEvent` events.
@@ -342,6 +441,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_open_spectrum,
             spex_get_spectrum,
             spex_close_spectrum,
+            spex_get_header,
             spex_get_plane,
             spex_get_slice1d,
             spex_get_strips,
@@ -353,9 +453,17 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_inspect_conversion,
             spex_emit_fid_com,
             spex_expand_nus,
+            spex_write_nus_mask,
             spex_processing_defaults,
+            spex_nus_script,
+            spex_resample_nus,
+            spex_read_proc_parm,
+            spex_write_proc_parm,
             spex_emit_proc_script,
             spex_parse_proc_script,
+            spex_write_projections,
+            spex_extract,
+            spex_proc1d,
             spex_run_job,
             spex_cancel_job,
             spex_list_jobs,
@@ -401,6 +509,11 @@ pub fn run() {
                     eprintln!("ignoring invalid NMRPipe configuration: {e}");
                     None
                 });
+            // NUS reconstruction needs the bundled `spex-nus` sidecar (P1-34).
+            match spex_runner::env::find_nus_standin() {
+                Some(p) => eprintln!("spex-nus stand-in: {}", p.display()),
+                None => eprintln!("spex-nus stand-in not found: NUS reconstruction is off"),
+            }
             let service = Arc::new(SpexService::new(nmrpipe));
             let watcher = SpectrumWatcher::new(Arc::clone(&service))
                 .map(Arc::new)

@@ -5,7 +5,17 @@ import {
   type ConversionSpec,
   type HealthResponse,
   type JobInfo,
+  type JobUpdate,
   type ProcParams,
+  type ProcParmLoaded,
+  type ProcParmReadRequest,
+  type ProcParmWriteRequest,
+  type ProjectionsRequest,
+  type ProjectionsWritten,
+  type ExtractRequest,
+  type ExtractWritten,
+  type Proc1dRequest,
+  type Proc1dScript,
   type ProcessingDefaults,
   type SpectrumMetadata,
 } from "./index";
@@ -14,6 +24,7 @@ import {
   TauriCommandError,
   TauriDataProvider,
   toConversionSpec,
+  toJobUpdate,
   toSpectrumMetadata,
   type TauriCommands,
   type TauriEvents,
@@ -65,9 +76,31 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
     spexInspectConversion: () => ({ dims: [{ n: 2, t: 1, mode: "DQD", swHz: 1, obsMhz: 2, carPpm: 3, label: "H" }] }),
     spexEmitFidCom: () => ({ text: "fid" }),
     spexExpandNus: () => ({ file: "ser_full" }),
+    spexWriteNusMask: () => ({ file: "./mask.fid" }),
     spexProcessingDefaults: () => ({ params: { input: "test.fid" }, script: "nmrproc.com", notes: [] }),
     spexEmitProcScript: () => ({ text: "proc" }),
     spexParseProcScript: () => ({ params: null }),
+    spexNusScript: () => ({
+      nus: {
+        method: "ist",
+        ndim: 3,
+        input: "fid/test%03d.fid",
+        mask: "mask/test%03d.fid",
+        sample: null,
+        output: "ist/test%03d.ft3",
+        extrapolate: true,
+        axisArgs: [],
+      },
+      text: "nus",
+      extrapArgs: [],
+      available: false,
+    }),
+    spexReadProcParm: () => ({ params: { input: "test.fid" }, ftScript: null, notes: [], text: "t" }),
+    spexWriteProcParm: () => ({ text: "t", notes: ["n"] }),
+    spexWriteProjections: () => ({ files: [{ pair: "XZ", path: "ftproj/projXZ.dat" }] }),
+    spexGetHeader: () => ({ text: "FILE: a" }),
+    spexExtract: () => ({ path: "ext.dat", dims: 2, width: 64, height: 8, complex: false }),
+    spexProc1d: () => ({ text: "t", cwd: ".", macroPath: "/m", input: "proc1D.dat", output: "proc1D.ft1" }),
     spexRunJob: () => JOB,
     spexCancelJob: () => ({ ...JOB, state: "cancelled" }),
     spexListJobs: () => [JOB],
@@ -118,6 +151,15 @@ describe("TauriDataProvider", () => {
     const bad = { ...META, axes: [{ ...META.axes[0]!, swHz: null }] };
     const provider = new TauriDataProvider({ commands: fakeCommands({ spexOpenSpectrum: () => bad }).commands });
     await expect(provider.openSpectrum("x")).rejects.toThrow(/not finite/);
+  });
+
+  it("passes the header phase through, and rejects a null one", async () => {
+    const phased = { ...META, axes: [{ ...META.axes[0]!, phase: { p0: -98, p1: 0 } }, ...META.axes.slice(1)] };
+    const ok = new TauriDataProvider({ commands: fakeCommands({ spexOpenSpectrum: () => phased }).commands });
+    await expect(ok.openSpectrum("x")).resolves.toEqual(phased);
+    const bad = { ...META, axes: [{ ...META.axes[0]!, phase: { p0: null, p1: 0 } }] };
+    const provider = new TauriDataProvider({ commands: fakeCommands({ spexOpenSpectrum: () => bad }).commands });
+    await expect(provider.openSpectrum("x")).rejects.toThrow(/P0 is not finite/);
   });
 
   it("turns rejected invokes into errors", async () => {
@@ -172,6 +214,7 @@ describe("TauriDataProvider", () => {
     expect(spec.dims[0]!.carPpm).toBe(3);
     await expect(p.emitFidCom(spec)).resolves.toBe("fid");
     await expect(p.expandNus("nus", spec)).resolves.toBe("ser_full");
+    await expect(p.writeNusMask("nus", spec)).resolves.toBe("./mask.fid");
     await expect(p.listJobs()).resolves.toEqual([JOB]);
     await expect(p.pickPath({ directory: true })).resolves.toBe("/picked");
     expect(calls.map(([name]) => name)).toEqual([
@@ -184,12 +227,14 @@ describe("TauriDataProvider", () => {
       "spexInspectConversion",
       "spexEmitFidCom",
       "spexExpandNus",
+      "spexWriteNusMask",
       "spexListJobs",
       "spexPickPath",
     ]);
     expect(calls[4]![1]).toEqual(["x.com", "text"]);
     expect(calls[8]![1]).toEqual(["nus", spec]);
-    expect(calls[10]![1]).toEqual([true]);
+    expect(calls[9]![1]).toEqual(["nus", spec]);
+    expect(calls[11]![1]).toEqual([true]);
   });
 
   it("maps processing defaults, emit and parse onto commands", async () => {
@@ -200,12 +245,58 @@ describe("TauriDataProvider", () => {
     await expect(p.emitProcScript(d.params)).resolves.toBe("proc");
     await expect(p.parseProcScript("hand edited")).resolves.toBeNull();
     await p.processingDefaults("fid/test%03d.fid", "proc.com");
+    await p.processingDefaults("fid/test%03d.fid", undefined, true);
+    await expect(p.readProcParm({ path: "procParm.txt", fid: "test.fid", script: null })).resolves.toMatchObject({
+      ftScript: null,
+    });
+    await expect(
+      p.writeProcParm({ path: "procParm.txt", fid: "test.fid", params: d.params, ftScript: "nmrproc.com" }),
+    ).resolves.toEqual({ text: "t", notes: ["n"] });
+    await expect(p.writeProjections({ input: "ft/test%03d.ft3", outDir: "ftproj", mode: "sum" })).resolves.toEqual({
+      files: [{ pair: "XZ", path: "ftproj/projXZ.dat" }],
+    });
+    await expect(p.headerText("s1")).resolves.toBe("FILE: a");
+    await expect(p.extract({ input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] })).resolves.toMatchObject({
+      height: 8,
+    });
+    await expect(p.proc1d({ input: "test.fid", axis: 0, coords: [0, 16], p0: [-98] })).resolves.toMatchObject({
+      output: "proc1D.ft1",
+    });
     expect(calls).toEqual([
       ["spexProcessingDefaults", [{ fid: "test.fid", script: null }]],
       ["spexEmitProcScript", [{ input: "test.fid" }]],
       ["spexParseProcScript", ["hand edited"]],
       ["spexProcessingDefaults", [{ fid: "fid/test%03d.fid", script: "proc.com" }]],
+      ["spexProcessingDefaults", [{ fid: "fid/test%03d.fid", script: null, pseudo3d: true }]],
+      ["spexReadProcParm", [{ path: "procParm.txt", fid: "test.fid", script: null }]],
+      [
+        "spexWriteProcParm",
+        [{ path: "procParm.txt", fid: "test.fid", params: { input: "test.fid" }, ftScript: "nmrproc.com" }],
+      ],
+      ["spexWriteProjections", [{ input: "ft/test%03d.ft3", outDir: "ftproj", mode: "sum" }]],
+      ["spexGetHeader", ["s1"]],
+      ["spexExtract", [{ input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] }]],
+      ["spexProc1d", [{ input: "test.fid", axis: 0, coords: [0, 16], p0: [-98] }]],
     ]);
+  });
+
+  it("maps the NUS script onto its command and parse's nus field", async () => {
+    const { commands, calls } = fakeCommands();
+    const p = new TauriDataProvider({ commands });
+    const req = { fid: "fid/test%03d.fid", script: null, params: { input: "fid/test%03d.fid" } as ProcParams };
+    const plan = await p.nusScript({ ...req, method: "ist", extrapolate: true, mask: null, sample: null, output: null });
+    expect(plan.nus.output).toBe("ist/test%03d.ft3");
+    await expect(p.parseNusScript("hand edited")).resolves.toBeNull();
+    expect(calls.map((c) => c[0])).toEqual(["spexNusScript", "spexParseProcScript"]);
+  });
+
+  it("resamples NUS data through spex_resample_nus", async () => {
+    const out = { output: "nus.fid", mask: "mask.fid", schedule: "nuslist_us", scheduleWritten: true, sampled: 128, increments: 256, scheduleText: "    0\n" };
+    const { commands, calls } = fakeCommands({ spexResampleNus: () => out });
+    const p = new TauriDataProvider({ commands });
+    const req = { dir: "hsqc", input: "test.fid", schedule: "nuslist_us", pattern: { kind: "every" as const, step: 2, offset: 0 } };
+    await expect(p.resampleNus(req)).resolves.toEqual(out);
+    expect(calls).toEqual([["spexResampleNus", [req]]]);
   });
 
   it("runs a job, delivering events emitted before the command returned", async () => {
@@ -220,9 +311,14 @@ describe("TauriDataProvider", () => {
     const seen = vi.fn();
     const handle = await p.runJob({ scriptPath: "nmrproc.com" }, seen);
     ev.emit("job", { jobId: "other", event: { kind: "started" } });
+    ev.emit("job", { jobId: "j1", event: { kind: "autoPhase", p0: -98 } });
     ev.emit("job", { jobId: "j1", event: { kind: "cancelled" } });
     await expect(handle.done).resolves.toEqual({ kind: "cancelled" });
-    expect(seen.mock.calls.map((c) => c[0])).toEqual([{ kind: "started" }, { kind: "cancelled" }]);
+    expect(seen.mock.calls.map((c) => c[0])).toEqual([
+      { kind: "started" },
+      { kind: "autoPhase", p0: -98 },
+      { kind: "cancelled" },
+    ]);
     await expect(handle.cancel()).resolves.toMatchObject({ state: "cancelled" });
     await Promise.resolve();
     expect(ev.count("job")).toBe(0);
@@ -300,6 +396,29 @@ describe("generated types", () => {
     expectTypeOf<ProcParams>().toExtend<Parameters<typeof commands.spexEmitProcScript>[0]>();
     type TauriParsed = Awaited<ReturnType<typeof commands.spexParseProcScript>>;
     expectTypeOf<TauriParsed["params"]>().toExtend<ProcParams | null>();
+    type TauriLoaded = Awaited<ReturnType<typeof commands.spexReadProcParm>>;
+    expectTypeOf<TauriLoaded>().toExtend<ProcParmLoaded>();
+    expectTypeOf<ProcParmWriteRequest>().toExtend<Parameters<typeof commands.spexWriteProcParm>[0]>();
+    expectTypeOf<ProcParmReadRequest>().toExtend<Parameters<typeof commands.spexReadProcParm>[0]>();
+    expectTypeOf<ProjectionsRequest>().toExtend<Parameters<typeof commands.spexWriteProjections>[0]>();
+    type TauriProjections = Awaited<ReturnType<typeof commands.spexWriteProjections>>;
+    expectTypeOf<TauriProjections>().toExtend<ProjectionsWritten>();
+    expectTypeOf<ExtractRequest>().toExtend<Parameters<typeof commands.spexExtract>[0]>();
+    expectTypeOf<Awaited<ReturnType<typeof commands.spexExtract>>>().toExtend<ExtractWritten>();
+    expectTypeOf<Proc1dRequest>().toExtend<Parameters<typeof commands.spexProc1d>[0]>();
+    expectTypeOf<Awaited<ReturnType<typeof commands.spexProc1d>>>().toExtend<Proc1dScript>();
+  });
+
+  it("narrow job updates to the OpenAPI shape", () => {
+    expectTypeOf(toJobUpdate).returns.toEqualTypeOf<JobUpdate>();
+    expect(() => toJobUpdate({ jobId: "j1", event: { kind: "autoPhase", p0: null } })).toThrow(/not finite/);
+    expect(toJobUpdate({ jobId: "j1", event: { kind: "istProgress", iteration: 3, threshold: 74.5 } })).toEqual({
+      jobId: "j1",
+      event: { kind: "istProgress", iteration: 3, threshold: 74.5 },
+    });
+    expect(() =>
+      toJobUpdate({ jobId: "j1", event: { kind: "istProgress", iteration: 3, threshold: null } }),
+    ).toThrow(/not finite/);
   });
 
   it("narrow conversion specs to the OpenAPI shape", () => {

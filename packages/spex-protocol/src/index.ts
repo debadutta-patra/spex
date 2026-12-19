@@ -18,6 +18,8 @@ export type HealthResponse = Schemas["HealthResponse"];
 
 /** Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
 export type AxisMetadata = Schemas["AxisMetadata"];
+/** `NDP0`/`NDP1` of an axis: the phase `PS` recorded (degrees). */
+export type HeaderPhase = Schemas["HeaderPhase"];
 
 /** An open spectrum; `axes` are physical X, Y, Z, A (`dims` entries). */
 export type SpectrumMetadata = Schemas["SpectrumMetadata"];
@@ -42,17 +44,57 @@ export type GdbCell = Schemas["GdbCell"];
 export type ComScript = Schemas["ComScriptDoc"];
 export type PatchPsRequest = Schemas["PatchPsRequest"];
 export type PatchPsResponse = Schemas["PatchPsResponse"];
+export type DirectoryListing = Schemas["DirectoryListing"];
+export type DirectoryEntry = Schemas["DirectoryEntry"];
 
 /** Editable `fid.com` conversion parameters (`conv.tcl` parity). */
 export type ConversionSpec = Schemas["ConversionSpec"];
 
-/** `basicFT2/3.com`-form processing parameters (`nmrproc.com`). Numbers are
- * the text written in the script; `z` set makes a 3D script. */
+/** `basicFT1–4.com`-form processing parameters (`nmrproc.com`). Numbers are
+ * the text written in the script; `y` null makes a 1D script, `z` a 3D and
+ * `a` a 4D one, `pseudo3d` a series of 2D planes, `xyPlane` one XY, XZ or XA
+ * plane of a 3D/4D plane series (`basicFT2.com -xy/-xz/-xa`). */
 export type ProcParams = Schemas["ProcParams"];
+export type ProcXyPlane = Schemas["ProcXyPlane"];
+export type ProcPlaneAxes = Schemas["ProcPlaneAxes"];
 export type ProcAxis = Schemas["ProcAxis"];
 export type ProcWindow = Schemas["ProcWindow"];
-/** Defaults for a FID, the suggested script path and notes. */
+export type ProcSolvent = Schemas["ProcSolvent"];
+export type ProcLp = Schemas["ProcLp"];
+export type ProcLpMode = Schemas["ProcLpMode"];
+/** `basicAutoPhase.com` options of an X P0 of `Auto` (P1-20). */
+export type ProcAutoPhase = Schemas["ProcAutoPhase"];
+export type ProcAutoPhaseMode = Schemas["ProcAutoPhaseMode"];
+/** nmrDraw's `procParm.txt` (Settings ▸ Read/Save Parameters). */
+export type ProcParmReadRequest = Schemas["ProcParmReadRequest"];
+export type ProcParmLoaded = Schemas["ProcParmLoaded"];
+export type ProcParmWriteRequest = Schemas["ProcParmWriteRequest"];
+export type ProcParmWritten = Schemas["ProcParmWritten"];
+/** 2D projections of 3D/4D data (`ftproj/projXY.dat`, ...): P1-24. */
+export type ProjectionsRequest = Schemas["ProjectionsRequest"];
+export type ProjectionsWritten = Schemas["ProjectionsWritten"];
+export type ProjectionFile = Schemas["ProjectionFile"];
+export type ProjectionKind = Schemas["ProjectionKind"];
+/** A vector or plane written as an NMRPipe file (Extract 2D, Write): P1-25. */
+export type ExtractRequest = Schemas["ExtractRequest"];
+export type ExtractWritten = Schemas["ExtractWritten"];
+/** nmrDraw's Auto-Process 1D (`proc1d.com`): P1-25. */
+export type Proc1dRequest = Schemas["Proc1dRequest"];
+export type Proc1dScript = Schemas["Proc1dScript"];
+/** Defaults for a FID, the suggested script path and notes; `nus` is NUS
+ * mode's `nmr_nus.com` when a mask or schedule is beside the FID. */
 export type ProcessingDefaults = Schemas["ProcessingDefaults"];
+/** NUS reconstruction (P1-28): nmrDraw's NUS Reconstruction menu, NUS mode's
+ * `nmr_nus.com`, and NUS-style extrapolation of uniform data. */
+export type ProcNusMethod = Schemas["ProcNusMethod"];
+export type ProcExtrapolation = Schemas["ProcExtrapolation"];
+export type ProcResample = Schemas["ProcResample"];
+export type NusScriptParams = Schemas["NusScriptParams"];
+export type NusScriptRequest = Schemas["NusScriptRequest"];
+export type NusScriptPlan = Schemas["NusScriptPlan"];
+export type ResampleNusRequest = Schemas["ResampleNusRequest"];
+export type ResampledNus = Schemas["ResampledNus"];
+export type NusPattern = Schemas["NusPattern"];
 
 /** `{ scriptPath }` runs a script file in its directory; `{ text, cwd }`
  * runs script text in `cwd`. */
@@ -90,6 +132,8 @@ export interface SpectrumDataProvider {
   openSpectrum(path: string): Promise<SpectrumMetadata>;
   /** Fresh metadata, e.g. after a file-update event. */
   getSpectrum(id: string): Promise<SpectrumMetadata>;
+  /** The header as NMRPipe's `showhdr` prints it (nmrDraw's Parameters, `q`). */
+  headerText(id: string): Promise<string>;
   closeSpectrum(id: string): Promise<void>;
   /** A plane; without `req`, the real XY plane at the first Z/A point. */
   fetchPlane(id: string, req?: PlaneRequest): Promise<PlaneFrame>;
@@ -116,19 +160,69 @@ export interface SpectrumDataProvider {
    */
   expandNus(dir: string, spec: ConversionSpec): Promise<string>;
   /**
+   * Writes the sampling mask of converted NUS data beside it (`conv.tcl`'s
+   * `nusExpand.tcl -mask` step): run it after the spec's `fid.com` succeeded.
+   * Resolves to the mask written (`./mask/test%03d.fid` or `./mask.fid`).
+   */
+  writeNusMask(dir: string, spec: ConversionSpec): Promise<string>;
+  /**
    * basicFT's processing defaults for a FID (file or `%03d` template).
    * `script` is where `nmrproc.com` will be written; by default next to the
-   * FID, or above a `fid/` template directory.
+   * FID, or above a `fid/` template directory. `pseudo3d` reads a 3D FID
+   * template as a series of 2D planes (`basicFT2.com -pseudo3D`).
    */
-  processingDefaults(fid: string, script?: string): Promise<ProcessingDefaults>;
+  processingDefaults(fid: string, script?: string, pseudo3d?: boolean): Promise<ProcessingDefaults>;
+  /** Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values. */
+  readProcParm(req: ProcParmReadRequest): Promise<ProcParmLoaded>;
+  /**
+   * Settings ▸ Save Parameters: writes the panel as an nmrDraw
+   * `procParm.txt` (keys spex does not model are kept from the old file).
+   */
+  writeProcParm(req: ProcParmWriteRequest): Promise<ProcParmWritten>;
+  /**
+   * Writes the 2D projections of a 3D/4D spectrum into `outDir` (nmrDraw's
+   * `proj3D.tcl -axis -outDir ftproj`): skyline unless `mode` says `sum`.
+   */
+  writeProjections(req: ProjectionsRequest): Promise<ProjectionsWritten>;
+  /**
+   * Writes the vector (one axis) or real plane (two axes) through `coords`
+   * as an NMRPipe file at `output`: nmrDraw's Extract 2D (`ext.dat`) and Write.
+   */
+  extract(req: ExtractRequest): Promise<ExtractWritten>;
+  /**
+   * Auto-Process 1D: writes the slice to `proc1D.dat` beside the data and
+   * returns the job (run it with `runJob({ text, cwd })`) that pipes it
+   * through `proc1d.com` into `output`.
+   */
+  proc1d(req: Proc1dRequest): Promise<Proc1dScript>;
   /** The `nmrproc.com` text for processing parameters. */
   emitProcScript(params: ProcParams): Promise<string>;
   /** Parameters of a basicFT-form script; null when it was edited by hand. */
   parseProcScript(text: string): Promise<ProcParams | null>;
+  /**
+   * NUS mode's Update: `nmr_nus.com` for the panel (axis settings as nmrDraw
+   * passes them), whether the method can run here, and the parameters'
+   * NUS-style extrapolation flags (`ProcExtrapolation.args`).
+   */
+  nusScript(req: NusScriptRequest): Promise<NusScriptPlan>;
+  /**
+   * NUS Resampling mode (`resampleNMR.com`, natively): writes the schedule
+   * (from `pattern`, or every increment when there is none), then the
+   * resampled FID with unsampled increments zeroed, and its mask.
+   */
+  resampleNus(req: ResampleNusRequest): Promise<ResampledNus>;
+  /** The NUS settings of an `nmr_nus.com`; null when it is not one. */
+  parseNusScript(text: string): Promise<NusScriptParams | null>;
   /** Calls `onChange` for every replaced file; returns an unsubscribe function. */
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void;
   /** Native "Open…" dialog (desktop only); null when cancelled. */
   pickPath?(options: { directory: boolean }): Promise<string | null>;
+  /**
+   * A directory's entries inside the server's workspace roots (web only: its
+   * file chooser, where the desktop has `pickPath`). `""` lists the first
+   * root; paths come back in the form the other calls take.
+   */
+  listDirectory?(path: string): Promise<DirectoryListing>;
   /** Sets the native window's title (desktop only; a web page sets `document.title`). */
   setWindowTitle?(title: string): Promise<void>;
   /** Closes the app window: File ▸ Quit (desktop only). */

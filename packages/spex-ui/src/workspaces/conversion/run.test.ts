@@ -17,6 +17,10 @@ function fakeProvider(events: JobEvent[], opts: { writeFails?: boolean } = {}) {
       calls.push(`expand ${dir} ${spec.input}`);
       return "ser_full";
     },
+    async writeNusMask(dir: string, spec: ConversionSpec) {
+      calls.push(`mask ${dir} ${spec.output}`);
+      return "./mask.fid";
+    },
     async writeComScript(path: string, text: string): Promise<ComScript> {
       calls.push(`write ${path}`);
       if (opts.writeFails) {
@@ -92,8 +96,19 @@ describe("writeAndRun", () => {
     expect(needsNusExpansion(spec)).toBe(true);
     expect(needsNusExpansion({ ...spec, input: "./ser" })).toBe(false);
     expect(needsNusExpansion(bruker2dSpec())).toBe(false);
-    await writeAndRun(provider, { dir: "nus", scriptName: "fid.com", spec });
-    expect(calls).toEqual(["emit ./test.fid", "write nus/fid.com", "expand nus ./ser_full", "run nus/fid.com"]);
+    const result = await writeAndRun(provider, { dir: "nus", scriptName: "fid.com", spec });
+    expect(calls).toEqual([
+      "emit ./test.fid",
+      "write nus/fid.com",
+      "expand nus ./ser_full",
+      "run nus/fid.com",
+      "mask nus ./test.fid",
+    ]);
+    expect(result).toMatchObject({ kind: "finished", outputPath: "nus/test.fid", maskPath: "nus/mask.fid" });
+    // No mask when the conversion fails.
+    const failed = fakeProvider([{ kind: "started" }, { kind: "finished", exitCode: 1 }]);
+    await writeAndRun(failed.provider, { dir: "nus", scriptName: "fid.com", spec });
+    expect(failed.calls.some((c) => c.startsWith("mask"))).toBe(false);
   });
 
   it("reports non-zero exits, failures and cancellation", async () => {

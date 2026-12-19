@@ -74,6 +74,8 @@ uniform float u_plev;       // positive levels drawn
 uniform float u_nlev;       // negative levels drawn
 uniform vec4 u_posRamp;     // hueStart, hueEnd, saturation, value
 uniform vec4 u_negRamp;
+uniform vec2 u_posRampEnd;  // saturation, value of the last level
+uniform vec2 u_negRampEnd;
 uniform float u_lineWidth;  // device pixels
 uniform float u_opacity;
 
@@ -97,8 +99,9 @@ void main() {
     discard;
   }
   vec4 ramp = positive ? u_posRamp : u_negRamp;
+  vec2 rampEnd = positive ? u_posRampEnd : u_negRampEnd;
   float t = count > 1.0 ? k / (count - 1.0) : 0.0;
-  outColor = vec4(hsv2rgb(mix(ramp.x, ramp.y, t), ramp.z, ramp.w), alpha);
+  outColor = vec4(hsv2rgb(mix(ramp.x, ramp.y, t), mix(ramp.z, rampEnd.x, t), mix(ramp.w, rampEnd.y, t)), alpha);
 }
 `;
 

@@ -24,6 +24,7 @@ import { activeSpectrum } from "../../state/store";
 import { comLanguage } from "./com-language";
 import { psForDim } from "./com-script";
 import { drawerStyles } from "./drawer-styles";
+import { fromScriptPs, toScriptPs } from "./phase-sync";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 
 export interface MacroEditorProps {
@@ -57,7 +58,8 @@ const theme = EditorView.theme(
 
 export function MacroEditor({ tools, onClose }: MacroEditorProps) {
   const { store, provider } = tools;
-  const comPath = useSpexStore((s) => s.nmrdraw.comPath);
+  // The Script tab's file: Edit NUS's nmr_nus.com, else the processing script.
+  const comPath = useSpexStore((s) => s.nmrdraw.editPath ?? s.nmrdraw.comPath);
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const loadedPath = useRef<string | null>(null);
@@ -97,9 +99,11 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
         return;
       }
       const phase = store.getState().nmrdraw.phase;
-      const ps = psForDim(view.state.doc.toString(), phaseDim(store, phase.axis));
+      const inText = psForDim(view.state.doc.toString(), phaseDim(store, phase.axis));
       const overlay = tools.controller()?.slices;
       const current = overlay?.ps(phase);
+      // The script's PS is absolute; the row holds what it adds to the data's header phase.
+      const ps = inText && fromScriptPs(store, phase.axis, inText);
       if (!ps || !overlay || !current || (sameValue(ps.p0, current.p0) && sameValue(ps.p1, current.p1))) {
         return;
       }
@@ -165,7 +169,8 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
         return;
       }
       const phase = s.nmrdraw.phase;
-      const ps = overlay.ps(phase);
+      const row = overlay.ps(phase);
+      const ps = row && toScriptPs(store, phase.axis, row);
       const dim = phaseDim(store, phase.axis);
       const text = view.state.doc.toString();
       const inText = psForDim(text, dim);

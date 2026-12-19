@@ -281,6 +281,30 @@ export function joinPath(dir: string, name: string): string {
   return dir.endsWith("/") ? dir + name : `${dir}/${name}`;
 }
 
+/**
+ * `path` relative to the directory `dir` (a chooser's answer as a field
+ * value): `name` beside it, `sub/name` below it, `../name` above it. Both
+ * must be absolute, or both relative to the same root (the server's form);
+ * otherwise `path` comes back unchanged.
+ */
+export function relativePath(dir: string, path: string): string {
+  const absolute = path.startsWith("/");
+  if (absolute !== dir.startsWith("/")) {
+    return path;
+  }
+  const parts = (p: string) => p.split("/").filter((s) => s && s !== ".");
+  const from = parts(dir);
+  const to = parts(path);
+  if (from.includes("..") || to.includes("..")) {
+    return path;
+  }
+  let same = 0;
+  while (same < from.length && same < to.length - 1 && from[same] === to[same]) {
+    same++;
+  }
+  return [...from.slice(same).map(() => ".."), ...to.slice(same)].join("/");
+}
+
 /** A changed line: 0-based `line`, old and new text (the `patchComPs` diff shape). */
 export interface LineChange {
   line: number;

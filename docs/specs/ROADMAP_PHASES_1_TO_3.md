@@ -4,6 +4,9 @@ Each ticket below is a self-contained work package designed for parallel executi
 
 > **Detailed specs:** the tickets below are refined, with exact deliverables, gates, file ownership and open decisions, in
 > [`P0_BOOTSTRAP.md`](P0_BOOTSTRAP.md) (Phase 0), [`P1_COMPLETION.md`](P1_COMPLETION.md) (`P1-05`, `P1-07`, plus new `P1-00` and `P1-08`),
+> [`P1_PROC_PARITY.md`](P1_PROC_PARITY.md) (`P1-19`–`P1-26`: auto-phase and nmrDraw processing parity),
+> [`P1_NUS.md`](P1_NUS.md) (`P1-27`–`P1-30`: NUS processing and NUS-style extrapolation),
+> [`P1_CLOSEOUT.md`](P1_CLOSEOUT.md) (`P1-31`–`P1-35`: remaining Phase 1 work, parity issues and the merge to `main`),
 > [`P2_PEAKS_OVERLAYS_STRIPS.md`](P2_PEAKS_OVERLAYS_STRIPS.md) (Phase 2) and [`P3_FITTING_VIEWERS.md`](P3_FITTING_VIEWERS.md) (Phase 3).
 > Where a detailed spec and this roadmap differ, the detailed spec wins.
 

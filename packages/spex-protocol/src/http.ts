@@ -17,7 +17,23 @@ import {
   type PatchPsRequest,
   type PatchPsResponse,
   type PlaneRequest,
+  type NusScriptParams,
+  type NusScriptPlan,
+  type NusScriptRequest,
+  type ResampledNus,
+  type ResampleNusRequest,
   type ProcParams,
+  type ProcParmLoaded,
+  type ProcParmReadRequest,
+  type ProcParmWriteRequest,
+  type ProcParmWritten,
+  type DirectoryListing,
+  type ExtractRequest,
+  type ExtractWritten,
+  type Proc1dRequest,
+  type Proc1dScript,
+  type ProjectionsRequest,
+  type ProjectionsWritten,
   type ProcessingDefaults,
   type ServiceEvent,
   type Slice1DFrame,
@@ -33,16 +49,26 @@ const P = {
   spectrum: "/api/v1/spectra/{id}",
   plane: "/api/v1/spectra/{id}/plane",
   slice: "/api/v1/spectra/{id}/slice1d",
+  header: "/api/v1/spectra/{id}/header",
   strips: "/api/v1/spectra/{id}/strips",
   tab: "/api/v1/files/tab",
   com: "/api/v1/files/com",
   patchPs: "/api/v1/files/com/patch-ps",
+  list: "/api/v1/files/list",
   inspect: "/api/v1/conversion/inspect",
   emit: "/api/v1/conversion/emit",
   expandNus: "/api/v1/conversion/expand-nus",
+  nusMask: "/api/v1/conversion/nus-mask",
   procDefaults: "/api/v1/processing/defaults",
+  nusScript: "/api/v1/processing/nus/script",
+  resampleNus: "/api/v1/processing/nus/resample",
   procEmit: "/api/v1/processing/emit",
   procParse: "/api/v1/processing/parse",
+  procParmRead: "/api/v1/processing/parm/read",
+  procParmWrite: "/api/v1/processing/parm/write",
+  projections: "/api/v1/processing/projections",
+  extract: "/api/v1/processing/extract",
+  proc1d: "/api/v1/processing/proc1d",
   jobs: "/api/v1/jobs",
   job: "/api/v1/jobs/{id}",
   ws: "/api/v1/ws",
@@ -265,6 +291,10 @@ export class HttpDataProvider implements SpectrumDataProvider {
     return this.json(withId(P.spectrum, id));
   }
 
+  async headerText(id: string): Promise<string> {
+    return (await this.json<{ text: string }>(withId(P.header, id))).text;
+  }
+
   async closeSpectrum(id: string): Promise<void> {
     await this.request(withId(P.spectrum, id), "application/json", { method: "DELETE" });
   }
@@ -360,8 +390,38 @@ export class HttpDataProvider implements SpectrumDataProvider {
     return (await this.json<{ file: string }>(P.expandNus, { json: { dir, spec } })).file;
   }
 
-  async processingDefaults(fid: string, script?: string): Promise<ProcessingDefaults> {
-    return this.json(P.procDefaults, { json: { fid, script: script ?? null } });
+  async writeNusMask(dir: string, spec: ConversionSpec): Promise<string> {
+    return (await this.json<{ file: string }>(P.nusMask, { json: { dir, spec } })).file;
+  }
+
+  async listDirectory(path: string): Promise<DirectoryListing> {
+    return this.json(P.list + query({ path }));
+  }
+
+  async processingDefaults(fid: string, script?: string, pseudo3d?: boolean): Promise<ProcessingDefaults> {
+    return this.json(P.procDefaults, {
+      json: { fid, script: script ?? null, ...(pseudo3d ? { pseudo3d: true } : {}) },
+    });
+  }
+
+  async readProcParm(req: ProcParmReadRequest): Promise<ProcParmLoaded> {
+    return this.json(P.procParmRead, { json: req });
+  }
+
+  async writeProcParm(req: ProcParmWriteRequest): Promise<ProcParmWritten> {
+    return this.json(P.procParmWrite, { json: req });
+  }
+
+  async writeProjections(req: ProjectionsRequest): Promise<ProjectionsWritten> {
+    return this.json(P.projections, { json: req });
+  }
+
+  async extract(req: ExtractRequest): Promise<ExtractWritten> {
+    return this.json(P.extract, { json: req });
+  }
+
+  async proc1d(req: Proc1dRequest): Promise<Proc1dScript> {
+    return this.json(P.proc1d, { json: req });
   }
 
   async emitProcScript(params: ProcParams): Promise<string> {
@@ -370,6 +430,18 @@ export class HttpDataProvider implements SpectrumDataProvider {
 
   async parseProcScript(text: string): Promise<ProcParams | null> {
     return (await this.json<ParsedProcScript>(P.procParse, { json: { text } })).params ?? null;
+  }
+
+  async nusScript(req: NusScriptRequest): Promise<NusScriptPlan> {
+    return this.json(P.nusScript, { json: req });
+  }
+
+  async resampleNus(req: ResampleNusRequest): Promise<ResampledNus> {
+    return this.json(P.resampleNus, { json: req });
+  }
+
+  async parseNusScript(text: string): Promise<NusScriptParams | null> {
+    return (await this.json<ParsedProcScript>(P.procParse, { json: { text } })).nus ?? null;
   }
 
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void {

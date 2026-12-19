@@ -6,7 +6,7 @@
 //! survive byte-for-byte.
 
 use crate::RunnerError;
-use crate::env::FORBIDDEN_TOOLS;
+use crate::env::{FORBIDDEN_TOOLS, SCRIPT_TOOLS};
 
 /// One shell word with its byte range in the script text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,6 +235,48 @@ struct Splice {
     text: String,
 }
 
+/// Byte ranges of the commands inside `` `…` `` substitutions (outside
+/// single quotes and comments), without the backticks.
+fn backtick_spans(text: &str) -> Vec<(usize, usize)> {
+    let b = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut i = 0;
+    let mut single = false;
+    while i < b.len() {
+        let c = b[i];
+        match c {
+            b'\\' => i += 1,
+            b'\'' => single = !single,
+            b'#' if !single && (i == 0 || b[i - 1].is_ascii_whitespace()) => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'`' if !single => {
+                let start = i + 1;
+                let mut j = start;
+                while j < b.len() && b[j] != b'`' {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+                if j >= b.len() {
+                    break;
+                }
+                spans.push((start, j));
+                i = j;
+            }
+            b'\n' => single = false,
+            _ => {}
+        }
+        i += 1;
+    }
+    spans
+}
+
+fn shift(t: &mut Token, by: usize) {
+    t.start += by;
+    t.end += by;
+}
+
 impl ComScript {
     pub fn parse(text: &str) -> Self {
         ComScript {
@@ -259,13 +301,264 @@ impl ComScript {
         self.pipelines = parse_pipelines(&self.text);
     }
 
-    /// Programs this script would run that spex refuses to execute:
-    /// `nmrDraw`, `nmrWish`, and `.tcl` scripts (which run under `nmrWish`).
-    pub fn forbidden_programs(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
+    /// Stages of the commands inside `` `…` `` substitutions (such as
+    /// `set xP0 = (`basicAutoPhase.com …`)`), with byte ranges in this
+    /// script's text.
+    pub fn substituted_stages(&self) -> Vec<Stage> {
+        let mut out = Vec::new();
+        for (start, end) in backtick_spans(&self.text) {
+            for p in parse_pipelines(&self.text[start..end]) {
+                for mut s in p.stages {
+                    shift(&mut s.program, start);
+                    s.args.iter_mut().for_each(|t| shift(t, start));
+                    out.push(s);
+                }
+            }
+        }
+        out
+    }
+
+    /// Every stage the script runs: its pipelines' and those inside
+    /// substitutions.
+    pub fn all_stages(&self) -> Vec<Stage> {
+        let mut out: Vec<Stage> = self
             .pipelines
             .iter()
-            .flat_map(|p| &p.stages)
+            .flat_map(|p| p.stages.iter().cloned())
+            .collect();
+        out.extend(self.substituted_stages());
+        out
+    }
+
+    /// The stages that call one of NMRPipe's scripts in
+    /// [`SCRIPT_TOOLS`] (`basicAutoPhase.com` …), by name or by path.
+    pub fn script_tool_calls(&self) -> Vec<Stage> {
+        self.all_stages()
+            .into_iter()
+            .filter(|s| SCRIPT_TOOLS.contains(&s.program_name()))
+            .collect()
+    }
+
+    /// Replaces each [`script_tool_calls`](Self::script_tool_calls)
+    /// program with `resolve(name)`, and inserts `extra(name)` arguments
+    /// right after it (where `getArgD` takes them over any later copy).
+    pub fn resolve_script_tools(
+        &mut self,
+        mut resolve: impl FnMut(&str) -> String,
+        mut extra: impl FnMut(&str) -> Vec<String>,
+    ) {
+        let splices = self
+            .script_tool_calls()
+            .iter()
+            .map(|s| {
+                let name = s.program_name();
+                let mut text = csh_quote(&resolve(name));
+                for a in extra(name) {
+                    text.push(' ');
+                    text.push_str(&csh_quote(&a));
+                }
+                Splice {
+                    start: s.program.start,
+                    end: s.program.end,
+                    text,
+                }
+            })
+            .collect();
+        self.apply(splices);
+    }
+
+    /// Argument `index` (0-based, after the program) of every call to
+    /// `program` (by name or path, also inside substitutions).
+    pub fn call_args(&self, program: &str, index: usize) -> Vec<Token> {
+        self.all_stages()
+            .into_iter()
+            .filter(|s| s.program_name() == program)
+            .filter_map(|s| s.args.get(index).cloned())
+            .collect()
+    }
+
+    /// Rewrites argument `index` of every call to `program`: `map` returns
+    /// the replacement or `None` to keep it. Returns `(old, new)` pairs.
+    pub fn redirect_call_args(
+        &mut self,
+        program: &str,
+        index: usize,
+        mut map: impl FnMut(&str) -> Option<String>,
+    ) -> Vec<(String, String)> {
+        let mut pairs = Vec::new();
+        let mut splices = Vec::new();
+        for t in self.call_args(program, index) {
+            if let Some(new) = map(&t.value) {
+                splices.push(Splice {
+                    start: t.start,
+                    end: t.end,
+                    text: csh_quote(&new),
+                });
+                pairs.push((t.value, new));
+            }
+        }
+        self.apply(splices);
+        pairs
+    }
+
+    /// Rewrites the value after each of `flags` in every call to `program`
+    /// (by name or path, also inside substitutions): `map(flag, value)`
+    /// returns the replacement or `None` to keep it. Returns `(old, new)`
+    /// pairs.
+    pub fn map_call_flag_values(
+        &mut self,
+        program: &str,
+        flags: &[&str],
+        mut map: impl FnMut(&str, &str) -> Option<String>,
+    ) -> Vec<(String, String)> {
+        let mut pairs = Vec::new();
+        let mut splices = Vec::new();
+        for s in self
+            .all_stages()
+            .into_iter()
+            .filter(|s| s.program_name() == program)
+        {
+            for flag in flags {
+                if let Some(t) = s.flag_value(flag)
+                    && let Some(new) = map(flag, &t.value)
+                {
+                    splices.push(Splice {
+                        start: t.start,
+                        end: t.end,
+                        text: csh_quote(&new),
+                    });
+                    pairs.push((t.value.clone(), new));
+                }
+            }
+        }
+        self.apply(splices);
+        pairs
+    }
+
+    /// Inserts `args(stage)` right after the program of every call to
+    /// `program` (where `getArgD` takes them over any later copy). Returns
+    /// how many calls got arguments.
+    pub fn insert_call_args(
+        &mut self,
+        program: &str,
+        mut args: impl FnMut(&Stage) -> Vec<String>,
+    ) -> usize {
+        let splices: Vec<Splice> = self
+            .all_stages()
+            .into_iter()
+            .filter(|s| s.program_name() == program)
+            .filter_map(|s| {
+                let a = args(&s);
+                (!a.is_empty()).then(|| Splice {
+                    start: s.program.end,
+                    end: s.program.end,
+                    text: a.iter().map(|x| format!(" {}", csh_quote(x))).collect(),
+                })
+            })
+            .collect();
+        let n = splices.len();
+        self.apply(splices);
+        n
+    }
+
+    /// Renames the flag `from` to `to` in every call to `program` that has
+    /// `from` and not `to`. Returns how many calls changed.
+    pub fn rename_call_flag(&mut self, program: &str, from: &str, to: &str) -> usize {
+        let splices: Vec<Splice> = self
+            .all_stages()
+            .into_iter()
+            .filter(|s| s.program_name() == program && !s.has_flag(to))
+            .flat_map(|s| {
+                s.args
+                    .iter()
+                    .filter(|t| t.value == from)
+                    .map(|t| Splice {
+                        start: t.start,
+                        end: t.end,
+                        text: to.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let n = splices.len();
+        self.apply(splices);
+        n
+    }
+
+    /// Replaces every occurrence of the path `old` as a whole word (not
+    /// part of a longer name; in commands, `if (-e …)` tests and `foreach`
+    /// lists alike) with `new`, quoted for csh. Returns the count.
+    pub fn replace_word(&mut self, old: &str, new: &str) -> usize {
+        fn name_char(c: u8) -> bool {
+            c.is_ascii_alphanumeric() || b"/._-+%,:=@$".contains(&c)
+        }
+        if old.is_empty() {
+            return 0;
+        }
+        let b = self.text.as_bytes();
+        let mut splices = Vec::new();
+        let mut from = 0;
+        while let Some(i) = self.text[from..].find(old).map(|i| i + from) {
+            let end = i + old.len();
+            let before = i.checked_sub(1).map(|j| b[j]);
+            let after = b.get(end).copied();
+            if !before.is_some_and(name_char) && !after.is_some_and(name_char) {
+                splices.push(Splice {
+                    start: i,
+                    end,
+                    text: csh_quote(new),
+                });
+            }
+            from = end;
+        }
+        let n = splices.len();
+        self.apply(splices);
+        n
+    }
+
+    /// Binds a filter macro's standard input and output to files (nmrDraw
+    /// pipes the 1D slice through `proc1d.com`; spex's runner stages files
+    /// instead): every pipeline that starts with an `nmrPipe` without
+    /// `-in` reads `input`, and every one that ends with an `nmrPipe`
+    /// without `-out` writes `output` (`-ov`). Returns how many inputs and
+    /// outputs were bound.
+    pub fn bind_stdio(&mut self, input: &str, output: &str) -> (usize, usize) {
+        let mut splices = Vec::new();
+        let (mut ins, mut outs) = (0, 0);
+        for p in &self.pipelines {
+            let (Some(first), Some(last)) = (p.stages.first(), p.stages.last()) else {
+                continue;
+            };
+            if first.program_name() == "nmrPipe" && !first.has_flag("-in") {
+                splices.push(Splice {
+                    start: first.program.end,
+                    end: first.program.end,
+                    text: format!(" -in {}", csh_quote(input)),
+                });
+                ins += 1;
+            }
+            if last.program_name() == "nmrPipe" && !last.has_flag("-out") {
+                let end = last.args.last().unwrap_or(&last.program).end;
+                splices.push(Splice {
+                    start: end,
+                    end,
+                    text: format!(" -ov -out {}", csh_quote(output)),
+                });
+                outs += 1;
+            }
+        }
+        self.apply(splices);
+        (ins, outs)
+    }
+
+    /// Programs this script would run that spex refuses to execute:
+    /// [`FORBIDDEN_TOOLS`] (`nmrDraw`, `nmrWish`, and NMRPipe scripts that
+    /// always run under it) and `.tcl` scripts (which run under `nmrWish`),
+    /// including those inside `` `…` `` substitutions.
+    pub fn forbidden_programs(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .all_stages()
+            .iter()
             .map(|s| s.program_name().to_string())
             .filter(|n| FORBIDDEN_TOOLS.contains(&n.as_str()) || n.ends_with(".tcl"))
             .collect();
@@ -481,9 +774,10 @@ impl std::fmt::Display for ComScript {
     }
 }
 
-/// Functions allowed in a single-vector 1D trial chain.
+/// Functions allowed in a single-vector 1D trial chain (and in nmrDraw's
+/// NMRPipe Command, `N`, whose presets add `EXT -left -sw` and `HT`).
 pub const TRIAL_FUNCTIONS: &[&str] = &[
-    "SOL", "SP", "EM", "GM", "ZF", "LP", "FT", "PS", "POLY", "CBF",
+    "SOL", "SP", "EM", "GM", "ZF", "LP", "FT", "PS", "POLY", "CBF", "EXT", "HT",
 ];
 
 /// One `nmrPipe -fn NAME args...` step.

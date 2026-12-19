@@ -22,10 +22,26 @@ import {
   type JobHandle,
   type JobRequest,
   type JobInfo,
+  type JobUpdate,
   type PatchPsRequest,
   type PatchPsResponse,
   type PlaneRequest,
+  type NusScriptParams,
+  type NusScriptPlan,
+  type NusScriptRequest,
+  type ResampledNus,
+  type ResampleNusRequest,
   type ProcParams,
+  type ProcParmLoaded,
+  type ProcParmReadRequest,
+  type ProcParmWriteRequest,
+  type ProcParmWritten,
+  type ExtractRequest,
+  type ExtractWritten,
+  type Proc1dRequest,
+  type Proc1dScript,
+  type ProjectionsRequest,
+  type ProjectionsWritten,
   type ProcessingDefaults,
   type Slice1DFrame,
   type Slice1DRequest,
@@ -40,6 +56,7 @@ export type TauriCommands = Pick<
   | "spexHealth"
   | "spexOpenSpectrum"
   | "spexGetSpectrum"
+  | "spexGetHeader"
   | "spexCloseSpectrum"
   | "spexGetPlane"
   | "spexGetSlice1d"
@@ -52,9 +69,17 @@ export type TauriCommands = Pick<
   | "spexInspectConversion"
   | "spexEmitFidCom"
   | "spexExpandNus"
+  | "spexWriteNusMask"
   | "spexProcessingDefaults"
   | "spexEmitProcScript"
   | "spexParseProcScript"
+  | "spexNusScript"
+  | "spexResampleNus"
+  | "spexReadProcParm"
+  | "spexWriteProcParm"
+  | "spexWriteProjections"
+  | "spexExtract"
+  | "spexProc1d"
   | "spexRunJob"
   | "spexCancelJob"
   | "spexListJobs"
@@ -112,17 +137,33 @@ function finite(value: number | null, what: string): number {
 export function toSpectrumMetadata(meta: TauriSpectrumMetadata): SpectrumMetadata {
   return {
     ...meta,
-    axes: meta.axes.map(({ swHz, origHz, obsMhz, ...rest }) => ({
+    axes: meta.axes.map(({ swHz, origHz, obsMhz, phase, ...rest }) => ({
       ...rest,
       swHz: finite(swHz, `Axis ${rest.label} sweep width`),
       origHz: finite(origHz, `Axis ${rest.label} origin`),
       obsMhz: finite(obsMhz, `Axis ${rest.label} observe frequency`),
+      // The backend leaves a non-finite header phase out.
+      ...(phase
+        ? { phase: { p0: finite(phase.p0, `Axis ${rest.label} P0`), p1: finite(phase.p1, `Axis ${rest.label} P1`) } }
+        : {}),
     })),
     dataRange: meta.dataRange && {
       min: finite(meta.dataRange.min, "dataRange.min"),
       max: finite(meta.dataRange.max, "dataRange.max"),
     },
   };
+}
+
+/** Narrows specta's nullable floats in `autoPhase` and `istProgress` job events (see {@link toSpectrumMetadata}). */
+export function toJobUpdate(update: TauriJobUpdate): JobUpdate {
+  const { event } = update;
+  if (event.kind === "autoPhase") {
+    return { ...update, event: { ...event, p0: finite(event.p0, "Auto-phase P0") } };
+  }
+  if (event.kind === "istProgress") {
+    return { ...update, event: { ...event, threshold: finite(event.threshold, "IST threshold") } };
+  }
+  return { ...update, event };
 }
 
 /** Narrows specta's nullable floats in a conversion spec (see {@link toSpectrumMetadata}). */
@@ -223,6 +264,10 @@ export class TauriDataProvider implements SpectrumDataProvider {
     return toSpectrumMetadata(await (await this.commands()).spexGetSpectrum(id));
   }
 
+  async headerText(id: string): Promise<string> {
+    return (await (await this.commands()).spexGetHeader(id)).text;
+  }
+
   async closeSpectrum(id: string): Promise<void> {
     await (await this.commands()).spexCloseSpectrum(id);
   }
@@ -244,7 +289,7 @@ export class TauriDataProvider implements SpectrumDataProvider {
   }
 
   private ensureJobListener(): Promise<() => void> {
-    this.jobListener ??= this.events().then((e) => e.spexJobEvent.listen((ev) => this.jobs.push(ev.payload)));
+    this.jobListener ??= this.events().then((e) => e.spexJobEvent.listen((ev) => this.jobs.push(toJobUpdate(ev.payload))));
     return this.jobListener;
   }
 
@@ -314,8 +359,36 @@ export class TauriDataProvider implements SpectrumDataProvider {
     return (await (await this.commands()).spexExpandNus(dir, spec)).file;
   }
 
-  async processingDefaults(fid: string, script?: string): Promise<ProcessingDefaults> {
-    return await (await this.commands()).spexProcessingDefaults({ fid, script: script ?? null });
+  async writeNusMask(dir: string, spec: ConversionSpec): Promise<string> {
+    return (await (await this.commands()).spexWriteNusMask(dir, spec)).file;
+  }
+
+  async processingDefaults(fid: string, script?: string, pseudo3d?: boolean): Promise<ProcessingDefaults> {
+    return await (await this.commands()).spexProcessingDefaults({
+      fid,
+      script: script ?? null,
+      ...(pseudo3d ? { pseudo3d: true } : {}),
+    });
+  }
+
+  async readProcParm(req: ProcParmReadRequest): Promise<ProcParmLoaded> {
+    return await (await this.commands()).spexReadProcParm(req);
+  }
+
+  async writeProcParm(req: ProcParmWriteRequest): Promise<ProcParmWritten> {
+    return await (await this.commands()).spexWriteProcParm(req);
+  }
+
+  async writeProjections(req: ProjectionsRequest): Promise<ProjectionsWritten> {
+    return await (await this.commands()).spexWriteProjections(req);
+  }
+
+  async extract(req: ExtractRequest): Promise<ExtractWritten> {
+    return await (await this.commands()).spexExtract(req);
+  }
+
+  async proc1d(req: Proc1dRequest): Promise<Proc1dScript> {
+    return await (await this.commands()).spexProc1d(req);
   }
 
   async emitProcScript(params: ProcParams): Promise<string> {
@@ -324,6 +397,18 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async parseProcScript(text: string): Promise<ProcParams | null> {
     return (await (await this.commands()).spexParseProcScript(text)).params;
+  }
+
+  async nusScript(req: NusScriptRequest): Promise<NusScriptPlan> {
+    return await (await this.commands()).spexNusScript(req);
+  }
+
+  async resampleNus(req: ResampleNusRequest): Promise<ResampledNus> {
+    return await (await this.commands()).spexResampleNus(req);
+  }
+
+  async parseNusScript(text: string): Promise<NusScriptParams | null> {
+    return (await (await this.commands()).spexParseProcScript(text)).nus ?? null;
   }
 
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void {

@@ -1,0 +1,1 @@
+basicFT2.com -in test.fid -out test.ft2 -xEXTX1 3% -xEXTXN 47% -xBASEARG POLY,auto,ord=1 -append -list -noexec

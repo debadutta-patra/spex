@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
+use spex_core::fdata::dim_indices;
 use spex_core::reader::{
     PlaneRequest as CorePlaneRequest, QuadComponent, Region2D, SpectrumReader,
     StripRequest as CoreStripRequest,
@@ -50,6 +51,34 @@ pub struct AxisMetadata {
     pub complex: bool,
     /// Frequency or time domain (`NDFTFLAG`).
     pub domain: AxisDomain,
+    /// The phase `PS` recorded in the header (`NDP0`/`NDP1`), in degrees;
+    /// absent when it is not finite. An `-xP0 Auto` script's output holds
+    /// the P0 `basicAutoPhase.com` found here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub phase: Option<HeaderPhase>,
+    /// `NDFTSIZE`: points the axis had when `FT` and `PS` ran, when the
+    /// header records it. With [`Self::ext_x1`] it maps a slice's phase to
+    /// the script's: `PS -p1` spreads over these points, not over `size`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub ft_size: Option<u32>,
+    /// `NDX1`: the first point `EXT` kept, 1-based, when the header records it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub ext_x1: Option<u32>,
+}
+
+/// `NDP0`/`NDP1` of one axis (degrees).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct HeaderPhase {
+    pub p0: f64,
+    pub p1: f64,
 }
 
 /// Cached data range from the header (`FDMIN`/`FDMAX`).
@@ -189,6 +218,14 @@ pub struct StripRequest {
     pub y_range: [u32; 2],
 }
 
+/// nmrDraw's Parameters (`q`): the header as NMRPipe's `showhdr` prints it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct HeaderText {
+    pub text: String,
+}
+
 /// A plane, slice or strip ready for either wire framing (`spex_core::wire`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaneData {
@@ -320,6 +357,8 @@ impl SpectrumService {
     }
 
     /// Opens `path` (an already-resolved filesystem path) and describes it.
+    /// One plane of a multi-file set (`ft/test001.ft3`) opens its whole set
+    /// (`ft/test%03d.ft3`) when the set opens.
     /// Opening an open path returns its id; if its files changed since, the
     /// new version is swapped in under the same id. `metadata.path` is the
     /// canonical path; adapters may rewrite it for display.
@@ -332,6 +371,14 @@ impl SpectrumService {
             return self.metadata(&id);
         }
         let handle = Arc::new(Handle::open(&path)?);
+        // One plane of a multi-file set (`test001.ft3`, as a file chooser
+        // offers it) can only read that plane; open the set it belongs to.
+        if handle.spectrum.is_one_plane_of_set()
+            && let Some(template) = Spectrum::series_template(&path)
+            && Handle::open(&template).is_ok()
+        {
+            return self.open(&template);
+        }
         let id = {
             let mut reg = self.lock();
             if let Some(id) = reg.by_path.get(&path) {
@@ -368,6 +415,28 @@ impl SpectrumService {
     pub fn metadata(&self, id: &str) -> Result<SpectrumMetadata, ServiceError> {
         let (path, handle) = self.entry(id)?;
         Ok(describe(id.to_owned(), &path, &handle)?)
+    }
+
+    /// The header summary `showhdr` prints for an open spectrum (its first
+    /// file for a series). Blocking.
+    pub fn header_text(&self, id: &str) -> Result<HeaderText, ServiceError> {
+        let handle = self.handle(id)?;
+        let s = &handle.spectrum;
+        let file = s.plane_file(0);
+        let lay = s.layout();
+        let planes = if s.is_multi_file() {
+            1
+        } else {
+            lay.plane_count()
+        };
+        let predicted = (spex_core::FDATA_BYTES + lay.plane_bytes() * planes) as u64;
+        let bytes = std::fs::metadata(&file).map_or(0, |m| m.len());
+        let name = file
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        Ok(HeaderText {
+            text: spex_core::showhdr::showhdr_text(s.header(), &name, bytes, predicted),
+        })
     }
 
     /// Canonical paths of every open spectrum (for file watchers).
@@ -618,6 +687,21 @@ fn describe(id: String, path: &Path, handle: &Handle) -> Result<SpectrumMetadata
         .take(dims)
         .map(|axis| {
             let a = s.axis(axis)?;
+            let idx = dim_indices(a.dim_code);
+            let count = |i: Option<usize>| {
+                i.map(|i| h.get(i))
+                    .filter(|v| v.is_finite() && *v >= 1.0 && *v < 1e9)
+                    .map(|v| v.round() as u32)
+            };
+            let ft_size = count(idx.as_ref().map(|i| i.ft_size));
+            let ext_x1 = count(idx.as_ref().map(|i| i.x1));
+            let phase = idx
+                .map(|idx| (h.get(idx.p0), h.get(idx.p1)))
+                .filter(|(p0, p1)| p0.is_finite() && p1.is_finite())
+                .map(|(p0, p1)| HeaderPhase {
+                    p0: f64::from(p0),
+                    p1: f64::from(p1),
+                });
             Ok(AxisMetadata {
                 label: a.label,
                 size: a.size as u32,
@@ -630,6 +714,9 @@ fn describe(id: String, path: &Path, handle: &Handle) -> Result<SpectrumMetadata
                 } else {
                     AxisDomain::Time
                 },
+                phase,
+                ft_size,
+                ext_x1,
             })
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
@@ -693,6 +780,57 @@ mod tests {
     }
 
     #[test]
+    fn metadata_reports_the_header_phase_of_each_axis() {
+        // A copy of the golden plane with X (F2) phased -98 0 and Y (F1) 90 180.
+        let dir = std::env::temp_dir().join(format!("spex-phase-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("phased.ft2");
+        let mut bytes = std::fs::read(golden("2d_real.ft2")).unwrap();
+        // X also extracted from point 32 of a 1024-point FT (NDX1, NDFTSIZE); Y neither.
+        let fields = [
+            (109, -98.0f32),
+            (110, 0.0),
+            (245, 90.0),
+            (246, 180.0),
+            (257, 32.0),
+            (96, 1024.0),
+            (259, 0.0),
+            (98, 0.0),
+        ];
+        for (index, value) in fields {
+            bytes[index * 4..index * 4 + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        std::fs::write(&file, &bytes).unwrap();
+        let meta = SpectrumService::new().open(&file).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(meta.axes[0].phase, Some(HeaderPhase { p0: -98.0, p1: 0.0 }));
+        assert_eq!(
+            meta.axes[1].phase,
+            Some(HeaderPhase {
+                p0: 90.0,
+                p1: 180.0
+            })
+        );
+        assert_eq!(
+            (meta.axes[0].ft_size, meta.axes[0].ext_x1),
+            (Some(1024), Some(32))
+        );
+        assert_eq!((meta.axes[1].ft_size, meta.axes[1].ext_x1), (None, None));
+        let json = serde_json::to_value(&meta.axes[0]).unwrap();
+        assert_eq!(json["phase"], serde_json::json!({ "p0": -98.0, "p1": 0.0 }));
+        assert_eq!(
+            (json["ftSize"].clone(), json["extX1"].clone()),
+            (serde_json::json!(1024), serde_json::json!(32))
+        );
+        assert!(
+            serde_json::to_value(&meta.axes[1])
+                .unwrap()
+                .get("ftSize")
+                .is_none()
+        );
+    }
+
+    #[test]
     fn reopening_returns_the_same_id_and_unknown_ids_fail() {
         let service = SpectrumService::new();
         let a = service.open(&golden("2d_real.ft2")).unwrap();
@@ -734,6 +872,22 @@ mod tests {
             .unwrap();
         assert_eq!((slice.width, slice.height, slice.flags), (512, 1, 0));
         assert_eq!(slice.data[128], 99.81645);
+    }
+
+    #[test]
+    fn one_plane_of_a_set_opens_the_set() {
+        let service = SpectrumService::new();
+        let set = service.open(&golden("cube3d/test%03d.ft3")).unwrap();
+        let plane = service.open(&golden("cube3d/test005.ft3")).unwrap();
+        assert_eq!(plane.id, set.id);
+        assert_eq!(plane.file_template.as_deref(), Some("test%03d.ft3"));
+        // A plane other than the file's own reads: the view opens 3D data at
+        // its middle plane.
+        let req = PlaneRequest {
+            fixed_indices: [0, 0, 3, 0],
+            ..PlaneRequest::default()
+        };
+        assert!(service.plane(&plane.id, &req).is_ok());
     }
 
     #[test]

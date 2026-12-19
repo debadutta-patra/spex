@@ -1,0 +1,27 @@
+
+resampleNMR. Input FID:     test.fid
+resampleNMR. NUS Schedule:  nuslist_us
+resampleNMR. Resampled FID: nus.fid
+resampleNMR. Mask Output:   mask.fid
+
+NUS Compress. Version:             2020.311.09.12
+NUS Compress. Binary Type:         linux239_64
+NUS Compress. Sampling Schedule:   nuslist_us
+NUS Compress. Sample Count:        256
+NUS Compress. Input Mode:          pipe
+NUS Compress. Input Type:          float
+NUS Compress. Input Word Size:     4
+NUS Compress. Input Data:          test.fid
+NUS Compress. Output Data:         nus.fid
+NUS Compress. Compress:            No
+NUS Compress. Output Mask:         mask.fid
+NUS Compress. Input Dimensions:    2
+NUS Compress. Input Quad Size:     2
+NUS Compress. Input X-Size:        512
+NUS Compress. Input Y-Size:        512
+NUS Compress. Index Offset:        Y: 0
+NUS Compress. Input Vector Count:  512
+NUS Compress. Output Vector Count: 512
+NUS Compress. Words Per Sample:    2048
+
+

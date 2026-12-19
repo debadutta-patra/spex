@@ -54,6 +54,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conversion/nus-mask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write the sampling mask of converted NUS data after its `fid.com` ran. */
+        post: operations["write_nus_mask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/files/com": {
         parameters: {
             query?: never;
@@ -86,6 +103,26 @@ export interface paths {
          *     given `text`; with `write`, also save the result.
          */
         post: operations["patch_ps"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a directory inside the workspace roots: the web's file chooser
+         *     (Settings' "…" buttons). Directories first, hidden entries left out.
+         */
+        get: operations["list_directory"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -203,6 +240,105 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/processing/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write the vector or plane through a point as an NMRPipe file: nmrDraw's
+         *     Extract 2D (`ext.dat` in the working folder) and Write. Staged and
+         *     renamed; open spectra under the path are reloaded.
+         */
+        post: operations["extract"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/nus/resample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * NUS Resampling mode: write the schedule (from a pattern, or every
+         *     increment when there is none), then the resampled FID and its mask
+         *     (`resampleNMR.com`, natively).
+         */
+        post: operations["resample_nus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/nus/script": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * NUS mode's Update: `nmr_nus.com` for the panel (its axis settings as
+         *     nmrDraw passes them), and the parameters' NUS-style extrapolation flags.
+         */
+        post: operations["nus_script"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/parm/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values. */
+        post: operations["read_proc_parm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/parm/write": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Settings ▸ Save Parameters: write the panel as an nmrDraw `procParm.txt`
+         *     (atomically; keys spex does not model are kept from the old file).
+         */
+        post: operations["write_proc_parm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/processing/parse": {
         parameters: {
             query?: never;
@@ -217,6 +353,48 @@ export interface paths {
          *     not in basicFT form (edited by hand).
          */
         post: operations["parse_proc_script"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/proc1d": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * nmrDraw's Auto-Process 1D: write the slice to `proc1D.dat` beside the
+         *     data and return the job that pipes it through `proc1d.com` (the
+         *     folder's, else NMRPipe's) into `proc1D.ft1`. Run it with `POST /jobs`.
+         */
+        post: operations["proc1d"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/projections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write the 2D projections of a 3D/4D spectrum (nmrDraw's `proj3D.tcl
+         *     -axis -outDir ftproj`): `projXY.dat`, `projXZ.dat`, `projYZ.dat`, and the
+         *     A pairs for 4D, each staged and renamed.
+         */
+        post: operations["write_projections"];
         delete?: never;
         options?: never;
         head?: never;
@@ -256,6 +434,23 @@ export interface paths {
         post?: never;
         /** Close an open spectrum. */
         delete: operations["close_spectrum"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spectra/{id}/header": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The header as NMRPipe's `showhdr` prints it (nmrDraw's Parameters, `q`). */
+        get: operations["get_header"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -382,6 +577,24 @@ export interface components {
             complex: boolean;
             /** @description Frequency or time domain (`NDFTFLAG`). */
             domain: components["schemas"]["AxisDomain"];
+            /**
+             * @description The phase `PS` recorded in the header (`NDP0`/`NDP1`), in degrees;
+             *     absent when it is not finite. An `-xP0 Auto` script's output holds
+             *     the P0 `basicAutoPhase.com` found here.
+             */
+            phase?: components["schemas"]["HeaderPhase"];
+            /**
+             * Format: int32
+             * @description `NDFTSIZE`: points the axis had when `FT` and `PS` ran, when the
+             *     header records it. With [`Self::ext_x1`] it maps a slice's phase to
+             *     the script's: `PS -p1` spreads over these points, not over `size`.
+             */
+            ftSize?: number;
+            /**
+             * Format: int32
+             * @description `NDX1`: the first point `EXT` kept, 1-based, when the header records it.
+             */
+            extX1?: number;
         };
         /** @description `bruk2pipe` options. */
         BrukerOptions: {
@@ -486,11 +699,27 @@ export interface components {
             dspfvs: string;
             grpdly: string;
         };
+        /** @description One entry of a directory listing (Settings' "…" choosers on the web). */
+        DirectoryEntry: {
+            name: string;
+            /** @description The entry's path in the client's form (as the other routes take it). */
+            path: string;
+            /** @description A directory (or a link to one). */
+            dir: boolean;
+        };
+        /** @description A directory's entries: directories first, then files, each by name. */
+        DirectoryListing: {
+            /** @description The directory, in the client's form (`""` is the workspace root). */
+            path: string;
+            /** @description The directory above, when the client may list it. */
+            parent?: string | null;
+            entries: components["schemas"]["DirectoryEntry"][];
+        };
         /** @description JSON error body. */
         ErrorResponse: {
             error: string;
         };
-        /** @description Body of `POST /conversion/expand-nus`. */
+        /** @description Body of `POST /conversion/expand-nus` and `POST /conversion/nus-mask`. */
         ExpandNusRequest: {
             /** @description Spectrometer directory holding `ser` and `nuslist`. */
             dir: string;
@@ -501,6 +730,39 @@ export interface components {
         ExpandedNus: {
             /** @description The file written, relative to the directory (`ser_full`). */
             file: string;
+        };
+        /** @description Body of `POST /processing/extract`. */
+        ExtractRequest: {
+            /** @description The spectrum (file or `%03d` template). */
+            input: string;
+            /**
+             * @description The file to write (nmrDraw's Extract 2D: `ext.dat` in the working
+             *     folder). Replaced atomically.
+             */
+            output: string;
+            /**
+             * @description One physical axis (0 = X .. 3 = A) for a 1D vector, or two
+             *     (horizontal, vertical) for a 2D plane.
+             */
+            axes: number[];
+            /**
+             * @description Point index on each physical axis (X, Y, Z, A); the entries of
+             *     `axes` are ignored, missing ones are 0.
+             */
+            coords: number[];
+        };
+        /** @description What `POST /processing/extract` wrote. */
+        ExtractWritten: {
+            /** @description `output` as requested. */
+            path: string;
+            /** @description 1 or 2. */
+            dims: number;
+            /** @description Points along the first axis (complex points for a complex vector). */
+            width: number;
+            /** @description Rows (1 for a vector). */
+            height: number;
+            /** @description A vector kept its imaginary part. */
+            complex: boolean;
         };
         /** @description A rendered `fid.com`. */
         FidComText: {
@@ -542,6 +804,17 @@ export interface components {
             /** @description Typed rows, one cell per column. */
             rows: components["schemas"]["GdbCell"][][];
         };
+        /** @description `NDP0`/`NDP1` of one axis (degrees). */
+        HeaderPhase: {
+            /** Format: double */
+            p0: number;
+            /** Format: double */
+            p1: number;
+        };
+        /** @description nmrDraw's Parameters (`q`): the header as NMRPipe's `showhdr` prints it. */
+        HeaderText: {
+            text: string;
+        };
         /** @description Liveness report, identical from both backends. */
         HealthResponse: {
             /** @description Always `"ok"` when the backend is answering. */
@@ -566,6 +839,27 @@ export interface components {
             line: string;
             /** @enum {string} */
             kind: "log";
+        } | {
+            /**
+             * Format: double
+             * @description Degrees, as printed (one decimal).
+             */
+            p0: number;
+            /** @enum {string} */
+            kind: "autoPhase";
+        } | {
+            /**
+             * Format: int32
+             * @description From 1.
+             */
+            iteration: number;
+            /**
+             * Format: double
+             * @description Percent of the first iteration's threshold.
+             */
+            threshold: number;
+            /** @enum {string} */
+            kind: "istProgress";
         } | {
             /** Format: int32 */
             exitCode: number;
@@ -622,9 +916,114 @@ export interface components {
          * @enum {string}
          */
         LogStream: "stdout" | "stderr";
+        /** @description Result of writing a NUS sampling mask. */
+        NusMask: {
+            /**
+             * @description The mask written, relative to the directory, as `conv.tcl` names it
+             *     (`./mask/test%03d.fid` beside `./fid/test%03d.fid`, else `./mask.fid`).
+             */
+            file: string;
+        };
+        /**
+         * @description A subsampling pattern for the schedule (spex's editor; nmrDraw has the
+         *     user edit `nuslist_us` by hand). Rows are the uniform schedule's
+         *     (`fakeNUS.com -nus 1.0`: Y fastest), so a 3D pattern picks (Y, Z) pairs.
+         */
+        NusPattern: {
+            /** @enum {string} */
+            kind: "all";
+        } | {
+            /** Format: int32 */
+            step: number;
+            /** Format: int32 */
+            offset: number;
+            /** @enum {string} */
+            kind: "every";
+        } | {
+            /** Format: int32 */
+            count: number;
+            /** Format: int32 */
+            seed: number;
+            /** @enum {string} */
+            kind: "random";
+        } | {
+            text: string;
+            /** @enum {string} */
+            kind: "text";
+        };
         /** @description A non-uniform sampling schedule: one row per sampled increment. */
         NusSchedule: {
             rows: number[][];
+        };
+        /** @description `nmr_nus.com`: one reconstruction command (NUS mode). */
+        NusScriptParams: {
+            method: components["schemas"]["ProcNusMethod"];
+            /**
+             * Format: int32
+             * @description 2 or 3.
+             */
+            ndim: number;
+            /** @description The expanded FID, relative to the script's directory. */
+            input: string;
+            /** @description The sampling mask (IST, RIST, NESTA, MaxEnt). */
+            mask?: string | null;
+            /** @description The schedule (SMILE, hmsIST, NESTA, MaxEnt). */
+            sample?: string | null;
+            output: string;
+            /**
+             * @description Special ▸ Extrapolate: `-nusZF`, else `-nonusZF` with no indirect
+             *     zero fill.
+             */
+            extrapolate: boolean;
+            /** @description The axis settings as `basicFT` flags. */
+            axisArgs: string[];
+            resample?: components["schemas"]["ProcResample"] | null;
+        };
+        /**
+         * @description The NUS script for the panel, and the flags its parameters give an
+         *     extrapolation call.
+         */
+        NusScriptPlan: {
+            nus: components["schemas"]["NusScriptParams"];
+            /** @description `nmr_nus.com`'s text. */
+            text: string;
+            /** @description `ProcExtrapolation.args` for `params` on this FID. */
+            extrapArgs: string[];
+            /** @description `ProcExtrapolation.td` for this FID: `NDAPOD` of Y (and Z). */
+            extrapTd: number[];
+            /**
+             * @description Whether this server can run the method (its program and spex's
+             *     `spex-nus` stand-ins are installed).
+             */
+            available: boolean;
+        };
+        /** @description Body of `POST /processing/nus/script`: NUS mode's Update for the panel. */
+        NusScriptRequest: {
+            /** @description The expanded FID (file or `%03d` template). */
+            fid: string;
+            /**
+             * @description The panel's FT script path; the FID is relative to its directory
+             *     (default as for `/processing/defaults`).
+             */
+            script?: string | null;
+            /** @description The panel's axis settings. */
+            params: components["schemas"]["ProcParams"];
+            method: components["schemas"]["ProcNusMethod"];
+            extrapolate: boolean;
+            /**
+             * @description Default `mask/test%03d.fid` (3D) or `mask.fid` (2D) when the method
+             *     takes a mask.
+             */
+            mask?: string | null;
+            /** @description Default `nuslist` when the method takes a schedule. */
+            sample?: string | null;
+            /**
+             * @description Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or
+             *     `ist.ft2` … (2D); in NUS Resampling mode with `_us` after the stem
+             *     (`ist_us.ft2`, `ist_nonuszf_us.ft2`).
+             */
+            output?: string | null;
+            resample?: components["schemas"]["ProcResample"] | null;
         };
         /** @description Request to open a spectrum. */
         OpenSpectrumRequest: {
@@ -640,6 +1039,7 @@ export interface components {
          */
         ParsedProcScript: {
             params?: components["schemas"]["ProcParams"] | null;
+            nus?: components["schemas"]["NusScriptParams"] | null;
         };
         /** @description Sets `PS -p0/-p1` on every stage acting on `dim`. */
         PatchPsRequest: {
@@ -709,6 +1109,38 @@ export interface components {
             component?: components["schemas"]["PlaneComponent"];
             region?: components["schemas"]["PlaneRegion"] | null;
         };
+        /** @description Body of `POST /processing/proc1d`. */
+        Proc1dRequest: {
+            /** @description The spectrum the slice comes from (file or `%03d` template). */
+            input: string;
+            /** @description Physical axis the slice runs along (0 = X .. 3 = A). */
+            axis: number;
+            /** @description Point index on each physical axis (X, Y, Z, A); `axis`'s is ignored. */
+            coords: number[];
+            /**
+             * @description P0 of the X, Y, Z and A axes for the macro's `XP0 … AP0` (missing
+             *     ones are 0).
+             */
+            p0?: number[];
+            /** @description P1 of the X, Y, Z and A axes (`XP1 … AP1`). */
+            p1?: number[];
+        };
+        /** @description The Auto-Process 1D job: run `text` in `cwd`, then open `output`. */
+        Proc1dScript: {
+            /**
+             * @description nmrDraw's `set XP0 …` lines, `set argv`, then the macro bound to
+             *     `proc1D.dat` and `proc1D.ft1`.
+             */
+            text: string;
+            /** @description The data's folder, as the client names it. */
+            cwd: string;
+            /** @description The macro used: the folder's `proc1d.com`, else NMRPipe's. */
+            macroPath: string;
+            /** @description The slice written for the macro (`cwd`/`proc1D.dat`). */
+            input: string;
+            /** @description The processed slice the job writes (`cwd`/`proc1D.ft1`). */
+            output: string;
+        };
         /**
          * @description Apodization. `SP`: q1/q2/q3 are `-off`/`-end`/`-pow`; other windows
          *     write `APOD -qName W -q1 -q2 -q3`.
@@ -730,15 +1162,77 @@ export interface components {
              */
             c?: string | null;
         };
+        /**
+         * @description `basicAutoPhase.com` options for an X P0 of `Auto`. `null` leaves an
+         *     option at its default and out of the script. Coordinates take `pts`,
+         *     `Hz`, `ppm` or `%`.
+         */
+        ProcAutoPhase: {
+            /**
+             * Format: int32
+             * @description `-apOrd`: temporary baseline order, -1 for none (default 0).
+             */
+            ord: number;
+            mode?: components["schemas"]["ProcAutoPhaseMode"] | null;
+            /**
+             * @description `-apx1`/`-apxn`: X analysis region (default 15%–45% for `HN*`
+             *     labels, else 55%–95%).
+             */
+            x1?: string | null;
+            xn?: string | null;
+            /** @description `-apy1`/`-apyn`: Y analysis region (default 33%–66%). */
+            y1?: string | null;
+            yn?: string | null;
+            /** @description `-apBDX`: edge width for `balance` (default 0.1ppm). */
+            bdx?: string | null;
+            /** @description `-apxELB`/`-apxGLB`/`-apyELB`/`-apyGLB`: extra interim broadening, Hz. */
+            xElb?: string | null;
+            xGlb?: string | null;
+            yElb?: string | null;
+            yGlb?: string | null;
+            /** @description `-apWindow`: automatic baseline window (default 8 points). */
+            window?: string | null;
+            /** @description `-apbx1`/`-apbxn`: signal-free region for the baseline (both or none). */
+            bx1?: string | null;
+            bxn?: string | null;
+            /** @description `-apsx1`/`-apsxn`: solvent band zeroed before the search (both or none). */
+            sx1?: string | null;
+            sxn?: string | null;
+            /** @description `-apxP0First`/`-apxP0Last`/`-apxP0Step` (default -200, 200, 1). */
+            p0First?: string | null;
+            p0Last?: string | null;
+            p0Step?: string | null;
+            /** @description 3D: phase on the XZ plane (`-apxz`, with Z's phase and FT flags). */
+            xz: boolean;
+            /**
+             * Format: int32
+             * @description 3D/4D: plane to analyse (`-apzPlane`, or `-apyPlane` with `xz`);
+             *     `null` is plane 1.
+             */
+            plane?: number | null;
+            /**
+             * Format: int32
+             * @description 4D: the A coordinate of the plane (`-apaPlane`); `null` is 1.
+             */
+            aPlane?: number | null;
+        };
+        /**
+         * @description `basicAutoPhase.com -apMode`: the metric `phaseNMR` optimises.
+         * @enum {string}
+         */
+        ProcAutoPhaseMode: "sumNeg" | "sum" | "min" | "max" | "rms" | "balance";
         /** @description Processing of one axis, in stage order. */
         ProcAxis: {
-            /** @description `SOL` (direct axis only). */
-            sol: boolean;
+            /** @description Solvent filter (direct axis only). */
+            sol: components["schemas"]["ProcSolvent"];
             lp?: components["schemas"]["ProcLp"] | null;
             apod: components["schemas"]["ProcApod"];
             zf: components["schemas"]["ProcZeroFill"];
             ft: components["schemas"]["ProcFt"];
-            /** @description `PS -p0`, degrees as written. */
+            /**
+             * @description `PS -p0`, degrees as written, or `Auto` (X only: `basicFT`'s
+             *     `-xP0 Auto`, found by `basicAutoPhase.com` when the script runs).
+             */
             p0: string;
             /** @description `PS -p1`. */
             p1: string;
@@ -757,43 +1251,217 @@ export interface components {
             xn: string;
             sw: boolean;
         };
+        /** @description `basicFT2/3.com -nusZF -ist [-retain] [-yNUSZF zf=N] [-zNUSZF zf=N]`. */
+        ProcExtrapolation: {
+            method: components["schemas"]["ProcNusMethod"];
+            /**
+             * Format: int32
+             * @description `-yNUSZF zf=N` (default 1).
+             */
+            yZf?: number | null;
+            /**
+             * Format: int32
+             * @description `-zNUSZF zf=N` (3D; default 1).
+             */
+            zZf?: number | null;
+            /**
+             * @description The processing settings as `basicFT` flags for the `ist2D/3D.com`
+             *     call (`-xEXTX1 3% -xEXTXN 47% …`): `extrapArgs` of
+             *     `/processing/nus/script` for these parameters. IST and RIST only.
+             */
+            args: string[];
+            /**
+             * @description SMILE: `NDAPOD` of the indirect axes (Y, then Z) from the FID header
+             *     (`extrapTd` of `/processing/nus/script`); `-xT`/`-yT` are these after
+             *     the NUS zero fill.
+             */
+            td?: number[];
+        };
         /** @description `FT` flags. */
         ProcFt: {
             neg: boolean;
             alt: boolean;
             auto: boolean;
         };
-        /** @description `LP [-fb] [-pred N] [-ord N]` (indirect axes). */
+        /** @description `LP [-mode] [-pred N] [-ord N]` (indirect axes). */
         ProcLp: {
-            fb: boolean;
+            mode?: components["schemas"]["ProcLpMode"] | null;
             /** Format: int32 */
             pred?: number | null;
             /** Format: int32 */
             ord?: number | null;
         };
-        /** @description A `basicFT2.com` (2D) or `basicFT3.com` (3D, `z` set) processing script. */
+        /**
+         * @description `LP` mode flag.
+         * @enum {string}
+         */
+        ProcLpMode: "fb" | "f" | "b" | "ps90-180" | "ps0-0";
+        /**
+         * @description nmrDraw's NUS Reconstruction menu, in its order (`NUS_RECON_VAL`).
+         * @enum {string}
+         */
+        ProcNusMethod: "ist" | "rist" | "smile" | "hmsIst" | "nesta" | "maxEnt";
+        /**
+         * @description A `basicFT1.com` (1D: `y` null), `basicFT2.com` (2D, or a pseudo-3D
+         *     series with `pseudo3d`), `basicFT3.com` (3D: `z` set) or `basicFT4.com`
+         *     (4D: `z` and `a` set) processing script.
+         */
         ProcParams: {
             /** @description FID file or `%03d` template, relative to the script's directory. */
             input: string;
-            /** @description Output file (2D) or `%03d` template (3D). */
+            /** @description Output file (1D/2D) or `%03d` template (pseudo-3D, 3D, 4D). */
             output: string;
             x: components["schemas"]["ProcAxis"];
-            y: components["schemas"]["ProcAxis"];
+            y?: components["schemas"]["ProcAxis"] | null;
             z?: components["schemas"]["ProcAxis"] | null;
-            /** @description 3D: template the XY pass writes and the Z pass reads (`ft2/…`). */
+            a?: components["schemas"]["ProcAxis"] | null;
+            /**
+             * @description 3D/4D: template the first pass writes and the last pass reads
+             *     (`ft2/…`, `ft3/…`).
+             */
             intermediate?: string | null;
-            /** @description 3D: write the result with Y and Z exchanged (`basicFT3.com -yz`). */
+            /** @description 3D/4D: write the result with Y and Z exchanged (`-yz`). */
             exchangeYz: boolean;
+            /** @description 4D: write the result with Y and A exchanged (`basicFT4.com -ya`). */
+            exchangeYa: boolean;
+            /** @description A series of 2D planes (`basicFT2.com -pseudo3D`). */
+            pseudo3d: boolean;
+            autophase?: components["schemas"]["ProcAutoPhase"] | null;
+            xyPlane?: components["schemas"]["ProcXyPlane"] | null;
+            extrap?: components["schemas"]["ProcExtrapolation"] | null;
+            resample?: components["schemas"]["ProcResample"] | null;
+        };
+        /** @description The panel loaded from a parameter file. */
+        ProcParmLoaded: {
+            /**
+             * @description basicFT's defaults with each field the file changes from nmrDraw's
+             *     panel defaults (no auto-phase options: the file has none).
+             */
+            params: components["schemas"]["ProcParams"];
+            /** @description Settings ▸ FT Script in the file (nmrDraw writes `nmr_ft.com`). */
+            ftScript?: string | null;
+            /** @description What the file asks for that the script will not do. */
+            notes: string[];
+            /** @description The file as read. */
+            text: string;
+            nus?: components["schemas"]["ProcParmNus"] | null;
+        };
+        /** @description NUS mode's keys of `procParm.txt`. */
+        ProcParmNus: {
+            method: components["schemas"]["ProcNusMethod"];
+            /** @description The NUS Script's file name (`nmr_nus.com`). */
+            script: string;
+            /**
+             * @description Special ▸ Extrapolate, which NUS mode writes as `EXTRAP_VAL` (`1`
+             *     or `0`). Default on, as nmrDraw's.
+             */
+            extrapolate?: boolean;
+        };
+        /**
+         * @description Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
+         *     Parameters.
+         */
+        ProcParmReadRequest: {
+            /** @description The parameter file (`procParm.txt`). */
+            path: string;
+            /** @description The FID the panel processes (file or `%03d` template). */
+            fid: string;
+            /**
+             * @description The panel's script path; the FID is relative to its directory
+             *     (default as for `/processing/defaults`).
+             */
+            script?: string | null;
+            /** @description Load into a pseudo-3D panel (a 3D FID template as 2D planes). */
+            pseudo3d?: boolean | null;
+        };
+        /** @description Body of `POST /processing/parm/write`: Settings ▸ Save Parameters. */
+        ProcParmWriteRequest: {
+            /**
+             * @description The parameter file; keys spex does not model are kept from the file
+             *     it replaces.
+             */
+            path: string;
+            /** @description The FID the parameters are for (its X label sets the menu defaults). */
+            fid: string;
+            params: components["schemas"]["ProcParams"];
+            /** @description Settings ▸ FT Script (`ftScriptName`). */
+            ftScript: string;
+            nus?: components["schemas"]["ProcParmNus"] | null;
+        };
+        /** @description The parameter file as written. */
+        ProcParmWritten: {
+            text: string;
+            /** @description What the file could not hold (another window, LP -pred, ...). */
+            notes: string[];
+        };
+        /**
+         * @description Which plane `basicFT2.com` extracts: `xy` (`-xy`, `ext_xy.com`), `xz`
+         *     (`-xz`, `ext_xz.com`) or `xa` (`-xa`, `ext_xa.com`, 4D only).
+         * @enum {string}
+         */
+        ProcPlaneAxes: "xy" | "xz" | "xa";
+        /**
+         * @description `resampleNMR.com -in <input> -sample <sample> -out <output> -mask
+         *     <mask>`: NUS Resampling mode's first line (nmrDraw's defaults: `test.fid`,
+         *     `nuslist_us`, `nus.fid`, `mask.fid`).
+         */
+        ProcResample: {
+            /** @description The uniform FID. */
+            input: string;
+            /** @description The schedule. */
+            sample: string;
+            /** @description The resampled FID the script then processes. */
+            output: string;
+            /** @description The sampling mask it writes. */
+            mask: string;
         };
         /** @description Script text: the result of emit, the body of parse. */
         ProcScriptText: {
             text: string;
         };
         /**
+         * @description Direct-axis solvent filter (`basicFT -xSOL`).
+         * @enum {string}
+         */
+        ProcSolvent: "none" | "sol" | "polyTime";
+        /**
          * @description Window function (`SP`, or an `APOD -qName` window).
          * @enum {string}
          */
         ProcWindow: "SP" | "EM" | "GM" | "GMB" | "TM" | "TRI" | "JMOD";
+        /**
+         * @description `basicFT2.com -xy`, `-xz` or `-xa`: one plane of a 3D/4D plane-series
+         *     FID (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), extracted by
+         *     `ext_xy.com`, `ext_xz.com` or `ext_xa.com` and processed as 2D.
+         */
+        ProcXyPlane: {
+            /** @description Which plane (default `xy`). */
+            axes?: components["schemas"]["ProcPlaneAxes"];
+            /**
+             * @description The scratch FID the extraction script writes and the pipeline reads
+             *     (the runner keeps it in the job's own directory).
+             */
+            temp: string;
+            /**
+             * Format: int32
+             * @description `-yPlane`: the Y coordinate of an XZ or XA plane, counting FID
+             *     records from 1; 1 (the default) for an XY plane.
+             */
+            y?: number;
+            /**
+             * Format: int32
+             * @description `-zPlane`: the Z coordinate, counting FID planes from 1 (1 and 2 are
+             *     the real and imaginary parts of the first increment).
+             */
+            z: number;
+            /**
+             * Format: int32
+             * @description `-aPlane`: the A coordinate (4D), from 1.
+             */
+            a: number;
+            /** @description Remove the scratch FID at the end (`-noclean` keeps it). */
+            clean: boolean;
+        };
         /** @description `ZF` stage. */
         ProcZeroFill: {
             mode: components["schemas"]["ProcZfMode"];
@@ -812,8 +1480,15 @@ export interface components {
             params: components["schemas"]["ProcParams"];
             /** @description The script path, in the same form as the request's `fid`. */
             script: string;
-            /** @description What the defaults could not cover (NUS, a real Z axis ...). */
+            /** @description What the defaults could not cover (a real Z axis ...). */
             notes: string[];
+            nus?: components["schemas"]["NusScriptParams"] | null;
+            /**
+             * @description A resampling schedule (`nuslist_us`) beside uniform data: nmrDraw's
+             *     NUS Resampling mode (`-resample`, `P1-30`), not NUS mode, though a
+             *     resample left `mask.fid` there.
+             */
+            resample?: boolean;
         };
         /** @description Body of `POST /processing/defaults`. */
         ProcessingDefaultsRequest: {
@@ -824,6 +1499,42 @@ export interface components {
              *     FID, or above a `fid/` or `data/` template directory.
              */
             script?: string | null;
+            /**
+             * @description A 3D FID template processed as a series of 2D planes
+             *     (`basicFT2.com -pseudo3D`).
+             */
+            pseudo3d?: boolean | null;
+        };
+        /** @description One file written. */
+        ProjectionFile: {
+            /** @description `XY`, `XZ`, `YZ` (and `XA`, `YA`, `ZA` for 4D). */
+            pair: string;
+            /** @description `outDir` joined with `projXY.dat`, ... */
+            path: string;
+        };
+        /**
+         * @description How points along the projected axes combine.
+         * @enum {string}
+         */
+        ProjectionKind: "skyline" | "sum";
+        /** @description Body of `POST /processing/projections`. */
+        ProjectionsRequest: {
+            /** @description The 3D/4D spectrum: a `%03d` template or a single file. */
+            input: string;
+            /**
+             * @description Where the files go (nmrDraw: `ftproj` beside the script); created if
+             *     missing.
+             */
+            outDir: string;
+            mode?: components["schemas"]["ProjectionKind"] | null;
+            /** @description Project absolute values (`-abs`). */
+            abs?: boolean | null;
+            /** @description Divide a sum by the number of points added (`-scale`, the default). */
+            scale?: boolean | null;
+        };
+        /** @description The projections written, in the scripts' order. */
+        ProjectionsWritten: {
+            files: components["schemas"]["ProjectionFile"][];
         };
         /** @description One `PS` stage of a script. */
         PsStage: {
@@ -837,6 +1548,47 @@ export interface components {
             p0: number | null;
             /** Format: double */
             p1: number | null;
+        };
+        /**
+         * @description What to resample, as `resampleNMR.com`'s options. Paths are relative to
+         *     the request's directory.
+         */
+        ResampleNusRequest: {
+            /** @description The directory the other paths are relative to (the FID's). */
+            dir: string;
+            /** @description `-in`: uniform time-domain data (`test.fid`, `fid/test%03d.fid`). */
+            input: string;
+            /**
+             * @description `-sample`: the schedule (`nuslist_us`). Written first from `pattern`,
+             *     or with every increment when it does not exist.
+             */
+            schedule: string;
+            /** @description `-out`; default `nus.fid` (2D) or `nus/test%03d.fid`. */
+            output?: string | null;
+            /** @description `-mask`; default `mask.fid` (2D) or `mask/test%03d.fid`. */
+            mask?: string | null;
+            pattern?: components["schemas"]["NusPattern"] | null;
+        };
+        /** @description The files a resample wrote. */
+        ResampledNus: {
+            output: string;
+            mask: string;
+            schedule: string;
+            /**
+             * @description True when the schedule was written (from the pattern, or because it
+             *     did not exist).
+             */
+            scheduleWritten: boolean;
+            /** @description Sampled increments. */
+            sampled: number;
+            /** @description Rows of the uniform schedule (every increment). */
+            increments: number;
+            /** @description The schedule's text as written or read. */
+            scheduleText: string;
+            /** @description The log nmrDraw keeps of the resample ([`RESAMPLE_LOG`]). */
+            log: string;
+            /** @description The sampling profile (`profY.dat`, `profYZ.dat`), when written. */
+            profile?: string | null;
         };
         /** @description Everything pushed to clients (the `/ws` JSON messages). */
         ServiceEvent: (components["schemas"]["JobUpdate"] & {
@@ -1051,6 +1803,66 @@ export interface operations {
             };
         };
     };
+    write_nus_mask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExpandNusRequest"];
+            };
+        };
+        responses: {
+            /** @description The mask written */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NusMask"];
+                };
+            };
+            /** @description The spec has no NUS schedule */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Converted FID not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The schedule does not fit the FID */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     read_com: {
         parameters: {
             query: {
@@ -1167,6 +1979,46 @@ export interface operations {
                 };
             };
             /** @description File not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_directory: {
+        parameters: {
+            query?: {
+                path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The directory's entries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryListing"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Directory not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -1433,7 +2285,7 @@ export interface operations {
                     "application/json": components["schemas"]["ProcessingDefaults"];
                 };
             };
-            /** @description Not a 2D or 3D FID, or the FID is outside the script's directory */
+            /** @description Not a 1D–4D FID, or the FID is outside the script's directory */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1504,6 +2356,297 @@ export interface operations {
             };
         };
     };
+    extract: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtractRequest"];
+            };
+        };
+        responses: {
+            /** @description The file written */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExtractWritten"];
+                };
+            };
+            /** @description The axes or point do not fit the data */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Spectrum not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not an NMRPipe file */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    resample_nus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResampleNusRequest"];
+            };
+        };
+        responses: {
+            /** @description The files written */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResampledNus"];
+                };
+            };
+            /** @description A path or pattern does not fit, or the schedule does not fit the FID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description FID not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The FID is not uniform NMRPipe data */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    nus_script: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NusScriptRequest"];
+            };
+        };
+        responses: {
+            /** @description The NUS script */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NusScriptPlan"];
+                };
+            };
+            /** @description A value does not fit the method or the FID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description FID not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The FID is not an NMRPipe file */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_proc_parm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProcParmReadRequest"];
+            };
+        };
+        responses: {
+            /** @description The parameters the file gives */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcParmLoaded"];
+                };
+            };
+            /** @description Not a parameter file, or its values do not fit the FID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description FID or parameter file not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The FID is not an NMRPipe file */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    write_proc_parm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProcParmWriteRequest"];
+            };
+        };
+        responses: {
+            /** @description The file as written */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcParmWritten"];
+                };
+            };
+            /** @description A value is not a number, or the FT Script is not a file name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description FID not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     parse_proc_script: {
         parameters: {
             query?: never;
@@ -1524,6 +2667,135 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ParsedProcScript"];
+                };
+            };
+        };
+    };
+    proc1d: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Proc1dRequest"];
+            };
+        };
+        responses: {
+            /** @description The job to run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proc1dScript"];
+                };
+            };
+            /** @description The axis or point do not fit the data */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Spectrum or proc1d.com not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not an NMRPipe file, or the macro runs a forbidden program or has no pipeline to bind */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description NMRPipe is not configured and the folder has no proc1d.com */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    write_projections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectionsRequest"];
+            };
+        };
+        responses: {
+            /** @description The files written */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectionsWritten"];
+                };
+            };
+            /** @description Not 3D or 4D data */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Spectrum not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not an NMRPipe file */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -1629,6 +2901,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Unknown id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_header: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Spectrum id from `POST /spectra/open` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The header summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HeaderText"];
+                };
             };
             /** @description Unknown id */
             404: {

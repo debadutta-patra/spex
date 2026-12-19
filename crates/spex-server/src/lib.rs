@@ -46,12 +46,13 @@ pub const OPENAPI_EXPORT_PATH: &str = "packages/spex-protocol/openapi/spex-serve
         (name = "spectra", description = "Open spectra and read their data"),
         (name = "files", description = "GDB tables and .com scripts"),
         (name = "conversion", description = "Spectrometer data conversion (conv.tcl parity)"),
-        (name = "processing", description = "basicFT2/3.com-form processing scripts"),
+        (name = "processing", description = "basicFT-form processing scripts and nmrDraw parameter files"),
         (name = "jobs", description = "NMRPipe jobs and the event stream")
     ),
     components(schemas(
         ServiceEvent,
         spex_service::PlaneComponent,
+        spex_service::NusPattern,
         spex_service::PlaneRequest,
         spex_service::Slice1DRequest
     ))
@@ -110,18 +111,28 @@ fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
                 .routes(routes!(health))
                 .routes(routes!(spectra::open_spectrum))
                 .routes(routes!(spectra::get_spectrum, spectra::close_spectrum))
+                .routes(routes!(spectra::get_header))
                 .routes(routes!(spectra::get_plane))
                 .routes(routes!(spectra::get_slice1d))
                 .routes(routes!(spectra::post_strips))
                 .routes(routes!(files::read_tab, files::write_tab))
                 .routes(routes!(files::read_com, files::write_com))
                 .routes(routes!(files::patch_ps))
+                .routes(routes!(files::list_directory))
                 .routes(routes!(files::inspect_conversion))
                 .routes(routes!(files::emit_fid_com))
                 .routes(routes!(files::expand_nus))
+                .routes(routes!(files::write_nus_mask))
                 .routes(routes!(processing::processing_defaults))
+                .routes(routes!(processing::nus_script))
+                .routes(routes!(processing::resample_nus))
                 .routes(routes!(processing::emit_proc_script))
                 .routes(routes!(processing::parse_proc_script))
+                .routes(routes!(processing::read_proc_parm))
+                .routes(routes!(processing::write_proc_parm))
+                .routes(routes!(processing::write_projections))
+                .routes(routes!(processing::extract))
+                .routes(routes!(processing::proc1d))
                 .routes(routes!(jobs::start_job, jobs::list_jobs))
                 .routes(routes!(jobs::cancel_job))
                 .routes(routes!(jobs::ws)),

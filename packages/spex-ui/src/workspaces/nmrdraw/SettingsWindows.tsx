@@ -1,0 +1,506 @@
+// nmrDraw's display windows (P1-26): 2D Settings (`t`, "2D Drawing"), 1D
+// Settings (`s`, "1D Drawing"), 2D Colors (`k`) and 2D Limits (`L`), with the
+// options and defaults nmrDraw 12.6 showed (NMRDRAW_BEHAVIOR.md §5). Options
+// spex cannot honour are shown disabled with a tooltip saying why.
+//
+// All of this is cold state. The colour sliders preview through the
+// controller (uniforms) while dragged and commit to the store on release.
+
+import { type AxisUnit, type HsvRamp, NMRDRAW_NEGATIVE_RAMP, NMRDRAW_POSITIVE_RAMP, pointToUnit, unitText, unitToPoint } from "@spex/canvas";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
+
+import { color, font, space } from "../../shell/tokens";
+import {
+  type Color1D,
+  COLOR_1D_LABEL,
+  COLORS_1D,
+  type FreezeMode,
+  type Settings1D,
+  type Settings2D,
+  X11_COLORS,
+} from "../../state/display";
+import { useSpexStore } from "../../state/react";
+import { activeSpectrum, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
+import { availableUnits, resolveAxisUnit } from "../../state/units";
+import { formatLevel } from "./ContourPanel";
+import { Frame } from "./MenuWindows";
+import type { PlaneController } from "./plane-controller";
+
+const AXIS_NAMES = ["X", "Y", "Z", "A"] as const;
+
+interface ToggleProps {
+  label: string;
+  checked: boolean;
+  onChange?(on: boolean): void;
+  /** Why the option is not honoured; the toggle is then disabled. */
+  disabled?: string;
+}
+
+/** An nmrDraw On/Off pair, as one checkbox. */
+function Toggle({ label, checked, onChange, disabled }: ToggleProps) {
+  return (
+    <label style={styles.row} title={disabled}>
+      <span style={disabled ? styles.disabled : undefined}>{label}</span>
+      <input
+        type="checkbox"
+        aria-label={label}
+        checked={checked}
+        disabled={!!disabled}
+        onChange={(e) => onChange?.(e.target.checked)}
+      />
+    </label>
+  );
+}
+
+const FREEZE: { value: FreezeMode; label: string }[] = [
+  { value: "never", label: "Never" },
+  { value: "sometimes", label: "Sometimes" },
+  { value: "always", label: "Always" },
+];
+
+const UNIT_LABEL: Record<AxisUnit, string> = { pts: "pts", hz: "Hz", ppm: "ppm" };
+
+export interface WindowProps {
+  store: SpexStore;
+  onClose(): void;
+}
+
+/** 2D Settings (`t`): nmrDraw's "2D Drawing". */
+export function Settings2DWindow({ store, onClose }: WindowProps) {
+  const d = useSpexStore((s) => s.display.settings2D);
+  const meta = useSpexStore(activeSpectrum);
+  const axisUnits = useSpexStore((s) => s.axisUnits);
+  const set = (patch: Partial<Settings2D>) => store.getState().actions.setSettings2D(patch);
+  return (
+    <Frame label="2D Drawing" testId="spex-settings-2d" onClose={onClose} style={styles.window}>
+      <div style={styles.grid}>
+        <Toggle label="Auto Read" checked={d.autoRead} onChange={(autoRead) => set({ autoRead })} />
+        <Toggle label="Auto Clear" checked={d.autoClear} disabled="spex clears the plot before every draw" />
+        <Toggle label="Auto Draw" checked={d.autoDraw} disabled="spex draws every plane it reads" />
+        <Toggle label="Grid Lines" checked={d.gridLines} onChange={(gridLines) => set({ gridLines })} />
+        <Toggle label="Transpose" checked={d.transpose} disabled="Not available: spex shows X across; Draw ▸ Plane picks the axes of 3D data" />
+        <Toggle label="Auto Scale" checked={d.autoScale} onChange={(autoScale) => set({ autoScale })} />
+        {(["freezeZoom", "freezeLevels"] as const).map((key) => (
+          <label key={key} style={styles.row}>
+            {key === "freezeZoom" ? "Freeze Zoom" : "Freeze Levels"}
+            <select
+              aria-label={key === "freezeZoom" ? "Freeze Zoom" : "Freeze Levels"}
+              value={d[key]}
+              onChange={(e) => set({ [key]: e.target.value as FreezeMode })}
+            >
+              {FREEZE.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+        {AXIS_NAMES.map((name, axis) => {
+          const ax = meta?.axes[axis];
+          const units = availableUnits(ax);
+          const shown = axis < 2;
+          return (
+            <label key={name} style={styles.row} title={shown ? undefined : "The Z and A fields show plane numbers"}>
+              <span style={shown && ax ? undefined : styles.disabled}>{`${name}-Axis Units`}</span>
+              <select
+                aria-label={`${name}-Axis Units`}
+                disabled={!ax || !shown}
+                value={ax ? resolveAxisUnit(ax, axisUnits[axis]) : "ppm"}
+                onChange={(e) => store.getState().actions.setAxisUnit(axis, e.target.value as AxisUnit)}
+              >
+                {(["pts", "hz", "ppm"] as const).map((u) => (
+                  <option key={u} value={u} disabled={!!ax && !units.includes(u)}>
+                    {UNIT_LABEL[u]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          );
+        })}
+      </div>
+      <Done onClose={onClose} />
+    </Frame>
+  );
+}
+
+const PEAK_LABEL = "Peak labels come with Phase 2";
+const COLOR_DISABLED: Partial<Record<Color1D, string>> = {
+  erase: "The plot background follows spex's theme",
+  peakLabel1D: PEAK_LABEL,
+  peakLabel2D: PEAK_LABEL,
+};
+
+/** 1D Settings (`s`): nmrDraw's "1D Drawing", with its twelve colours. */
+export function Settings1DWindow({ store, onClose }: WindowProps) {
+  const d = useSpexStore((s) => s.display.settings1D);
+  const set = (patch: Partial<Omit<Settings1D, "colors">> & { colors?: Partial<Record<Color1D, string>> }) =>
+    store.getState().actions.setSettings1D(patch);
+  return (
+    <Frame label="1D Drawing" testId="spex-settings-1d" onClose={onClose} style={styles.window}>
+      <div style={styles.grid}>
+        <Toggle label="Vertical 1D Plots" checked={d.vertical1D} disabled="spex always draws a column's slice vertically" />
+        <Toggle label="Relative Scaling" checked={d.relativeScaling} onChange={(relativeScaling) => set({ relativeScaling })} />
+        <Toggle label="Cursor Bars" checked={d.cursorBars} onChange={(cursorBars) => set({ cursorBars })} />
+        <Toggle label="Zero Line" checked={d.zeroLine} onChange={(zeroLine) => set({ zeroLine })} />
+        <Toggle label="Phase Pivot Bar" checked={d.phasePivotBar} onChange={(phasePivotBar) => set({ phasePivotBar })} />
+        <Toggle label="1D Compression" checked={d.compression} disabled="Not available: spex draws every point of a slice" />
+        {COLORS_1D.map((key) => (
+          <label key={key} style={styles.row} title={COLOR_DISABLED[key]}>
+            <span style={COLOR_DISABLED[key] ? styles.disabled : undefined}>{COLOR_1D_LABEL[key]}</span>
+            <select
+              aria-label={COLOR_1D_LABEL[key]}
+              value={d.colors[key]}
+              disabled={!!COLOR_DISABLED[key]}
+              onChange={(e) => set({ colors: { [key]: e.target.value } })}
+              style={{ ...styles.swatch, borderColor: X11_COLORS[d.colors[key]] ?? d.colors[key] }}
+            >
+              {Object.keys(X11_COLORS).map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      </div>
+      <Done onClose={onClose} />
+    </Frame>
+  );
+}
+
+type RampKey = "positiveRamp" | "negativeRamp";
+type End = "origin" | "endpoint";
+const HSV = ["H", "S", "V"] as const;
+
+/** A ramp end as nmrDraw shows it: H, S, V on 0–100. */
+export function rampEnd(ramp: HsvRamp, end: End): [number, number, number] {
+  const r = (v: number) => Math.round(v * 100);
+  return end === "origin"
+    ? [r(ramp.hueStart), r(ramp.saturation), r(ramp.value)]
+    : [r(ramp.hueEnd), r(ramp.saturationEnd ?? ramp.saturation), r(ramp.valueEnd ?? ramp.value)];
+}
+
+/** `ramp` with one end's H, S, V (0–100) replaced. */
+export function withRampEnd(ramp: HsvRamp, end: End, hsv: [number, number, number]): HsvRamp {
+  const [h, s, v] = hsv.map((x) => x / 100) as [number, number, number];
+  return end === "origin" ? { ...ramp, hueStart: h, saturation: s, value: v } : { ...ramp, hueEnd: h, saturationEnd: s, valueEnd: v };
+}
+
+export interface Colors2DWindowProps extends WindowProps {
+  controller(): PlaneController | null;
+}
+
+/**
+ * 2D Colors (`k`): hue, saturation and value of the first (origin) and last
+ * (endpoint) contour level of each sign, 0–100, with nmrDraw's defaults; and
+ * spex's PixMap colour options.
+ */
+export function Colors2DWindow({ store, controller, onClose }: Colors2DWindowProps) {
+  const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    const form = formRef.current;
+    if (!form) {
+      return;
+    }
+    const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement | null;
+    const write = (s: SpexData, prev: SpexData | null) => {
+      for (const key of ["positiveRamp", "negativeRamp"] as const) {
+        if (prev && s.contour[key] === prev.contour[key]) {
+          continue;
+        }
+        for (const end of ["origin", "endpoint"] as const) {
+          rampEnd(s.contour[key], end).forEach((v, i) => {
+            const el = field(`${key}.${end}.${HSV[i]}`);
+            if (el) {
+              el.value = String(v);
+              const out = form.querySelector(`output[for="${key}.${end}.${HSV[i]}"]`);
+              if (out) {
+                out.textContent = String(v);
+              }
+            }
+          });
+        }
+      }
+      if (!prev || s.pixmap !== prev.pixmap) {
+        const lut = form.elements.namedItem("lut") as HTMLSelectElement | null;
+        if (lut) {
+          lut.value = s.pixmap.lut;
+        }
+        const log = field("log");
+        if (log) {
+          log.checked = s.pixmap.log;
+        }
+        const abs = field("abs");
+        if (abs) {
+          abs.checked = s.pixmap.abs;
+        }
+        const max = field("maxAbs");
+        if (max && max !== document.activeElement) {
+          max.value = s.pixmap.maxAbs === null ? "" : formatLevel(s.pixmap.maxAbs);
+        }
+      }
+    };
+    const read = (key: RampKey): HsvRamp => {
+      let ramp = store.getState().contour[key];
+      for (const end of ["origin", "endpoint"] as const) {
+        const hsv = HSV.map((c) => Number(field(`${key}.${end}.${c}`)?.value ?? 0)) as [number, number, number];
+        ramp = withRampEnd(ramp, end, hsv);
+      }
+      return ramp;
+    };
+    const onInput = (e: Event) => {
+      const el = e.target as HTMLInputElement;
+      if (el.type === "range") {
+        const out = form.querySelector(`output[for="${el.name}"]`);
+        if (out) {
+          out.textContent = el.value;
+        }
+        controller()?.previewRamps({ positiveRamp: read("positiveRamp"), negativeRamp: read("negativeRamp") });
+      }
+    };
+    const onChange = (e: Event) => {
+      const el = e.target as HTMLInputElement | HTMLSelectElement;
+      const { actions } = store.getState();
+      if (el instanceof HTMLInputElement && el.type === "range") {
+        actions.setContourRamps({ positiveRamp: read("positiveRamp"), negativeRamp: read("negativeRamp") });
+      } else if (el.name === "lut") {
+        actions.setPixmap({ lut: el.value as PixmapLutName });
+      } else if (el.name === "log" && el instanceof HTMLInputElement) {
+        actions.setPixmap({ log: el.checked });
+      } else if (el.name === "abs" && el instanceof HTMLInputElement) {
+        actions.setPixmap({ abs: el.checked });
+      } else if (el.name === "maxAbs") {
+        const v = Number(el.value);
+        actions.setPixmap({ maxAbs: el.value.trim() !== "" && v > 0 ? v : null });
+      }
+    };
+    write(store.getState(), null);
+    const unsubscribe = store.subscribe((s, prev) => write(s, prev));
+    form.addEventListener("input", onInput);
+    form.addEventListener("change", onChange);
+    return () => {
+      unsubscribe();
+      form.removeEventListener("input", onInput);
+      form.removeEventListener("change", onChange);
+    };
+  }, [store, controller]);
+
+  const reset = () =>
+    store.getState().actions.setContourRamps({ positiveRamp: NMRDRAW_POSITIVE_RAMP, negativeRamp: NMRDRAW_NEGATIVE_RAMP });
+
+  return (
+    <Frame label="2D Colors" testId="spex-colours" onClose={onClose} style={styles.window}>
+      <form ref={formRef} onSubmit={(e) => e.preventDefault()} style={styles.colors}>
+        {(["positiveRamp", "negativeRamp"] as const).map((key) =>
+          (["origin", "endpoint"] as const).map((end) => {
+            const title = `${key === "positiveRamp" ? "Positive" : "Negative"} ${end === "origin" ? "Origin" : "Endpoint"}`;
+            return (
+              <fieldset key={`${key}.${end}`} style={styles.fieldset}>
+                <legend>{title}</legend>
+                {HSV.map((c) => {
+                  const name = `${key}.${end}.${c}`;
+                  return (
+                    <label key={c} style={styles.row}>
+                      {c}
+                      <input name={name} id={name} aria-label={`${title} ${c}`} type="range" min="0" max="100" step="1" style={styles.range} />
+                      <output htmlFor={name} style={styles.value} />
+                    </label>
+                  );
+                })}
+              </fieldset>
+            );
+          }),
+        )}
+        <fieldset style={styles.fieldset}>
+          <legend>PixMap</legend>
+          <label style={styles.row}>
+            Colours
+            <select name="lut" aria-label="Pixmap colour table">
+              <option value="hsv">HSV</option>
+              <option value="diverging">Diverging</option>
+              <option value="grayscale">Greyscale</option>
+              <option value="classic">Classic</option>
+            </select>
+          </label>
+          <label style={styles.row}>
+            Log scale
+            <input name="log" aria-label="Pixmap log scale" type="checkbox" />
+          </label>
+          <label style={styles.row} title="Both signs in the positive colours (the default for time-domain data)">
+            Absolute value
+            <input name="abs" aria-label="Pixmap absolute value" type="checkbox" />
+          </label>
+          <label style={styles.row}>
+            Max
+            <input name="maxAbs" aria-label="Pixmap maximum" inputMode="decimal" placeholder="auto" style={styles.num} />
+          </label>
+        </fieldset>
+      </form>
+      <div style={styles.buttons}>
+        <button type="button" onClick={reset} title="nmrDraw's colours">
+          Defaults
+        </button>
+        <button type="button" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </Frame>
+  );
+}
+
+export interface Limits2DWindowProps extends WindowProps {
+  controller(): PlaneController | null;
+}
+
+/** The limits of the view as text, in `unit`. */
+function limitText(v: number, unit: AxisUnit): string {
+  return unit === "pts" ? String(Math.round(v) + 1) : v.toFixed(unit === "hz" ? 1 : 3);
+}
+
+/**
+ * 2D Limits (`L`, "Display Limits H(1->N) V(1->M)"): the view's horizontal
+ * and vertical first and last values in a unit, Z and A; Draw shows them,
+ * Reset the whole plane.
+ */
+export function Limits2DWindow({ store, controller, onClose }: Limits2DWindowProps) {
+  const meta = useSpexStore(activeSpectrum);
+  const plane = useSpexStore((s) => s.plane);
+  const ax = meta?.axes[plane.xAxis];
+  const ay = meta?.axes[plane.yAxis];
+  const [unit, setUnit] = useState<AxisUnit>(() => (meta ? resolveAxisUnit(ax, store.getState().axisUnits[plane.xAxis]) : "ppm"));
+  const [fields, setFields] = useState({ h1: "", h2: "", v1: "", v2: "", z: "", a: "" });
+  /** Bumped to read the view again (Reset). */
+  const [reread, setReread] = useState(0);
+
+  // The current view, in the chosen unit (read when the window opens or the unit changes).
+  useEffect(() => {
+    const c = controller();
+    const s = store.getState();
+    if (!c || !ax || !ay) {
+      return;
+    }
+    const v = c.camera.view;
+    const u = (axis: typeof ax, p: number) => limitText(unit === "pts" ? p : pointToUnit(p, axis, unit), unit);
+    setFields({
+      h1: u(ax, v.x0),
+      h2: u(ax, v.x1),
+      v1: u(ay, v.y0),
+      v2: u(ay, v.y1),
+      z: meta && meta.dims >= 3 ? String(s.plane.z + 1) : "",
+      a: meta && meta.dims >= 4 ? String(s.plane.a + 1) : "",
+    });
+  }, [controller, store, unit, ax, ay, meta, reread]);
+
+  const toPoint = (text: string, axis: typeof ax): number | null => {
+    const v = Number(text);
+    if (!axis || text.trim() === "" || !Number.isFinite(v)) {
+      return null;
+    }
+    return unit === "pts" ? v - 1 : unitToPoint(v, axis, unit);
+  };
+
+  const draw = () => {
+    const c = controller();
+    const s = store.getState();
+    const [x0, x1, y0, y1] = [toPoint(fields.h1, ax), toPoint(fields.h2, ax), toPoint(fields.v1, ay), toPoint(fields.v2, ay)];
+    if (c && x0 !== null && x1 !== null && y0 !== null && y1 !== null) {
+      c.camera.setView(
+        { x0: Math.min(x0, x1), x1: Math.max(x0, x1), y0: Math.min(y0, y1), y1: Math.max(y0, y1) },
+        { record: true },
+      );
+      s.actions.commitView(c.camera.view);
+    }
+    const z = Number(fields.z);
+    const a = Number(fields.a);
+    s.actions.selectPlane({
+      ...(fields.z.trim() && Number.isFinite(z) ? { z: z - 1 } : {}),
+      ...(fields.a.trim() && Number.isFinite(a) ? { a: a - 1 } : {}),
+    });
+  };
+
+  const reset = () => {
+    controller()?.fullView();
+    setReread((n) => n + 1);
+  };
+
+  const title = `Display Limits H(1->${ax?.size ?? 0}) V(1->${ay?.size ?? 0})`;
+  const units = availableUnits(ax).filter((u) => availableUnits(ay).includes(u));
+  const input = (key: keyof typeof fields, label: string, disabled = false) => (
+    <label style={styles.row}>
+      {label}
+      <input
+        aria-label={label}
+        value={fields[key]}
+        disabled={disabled}
+        onChange={(e) => setFields((f) => ({ ...f, [key]: e.target.value }))}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            draw();
+          }
+        }}
+        style={styles.num}
+      />
+    </label>
+  );
+  return (
+    <Frame label={title} testId="spex-limits-2d" onClose={onClose} style={styles.window}>
+      <div style={styles.grid}>
+        {input("h1", "Horiz First")}
+        {input("h2", "Horiz Last")}
+        {input("v1", "Vert First")}
+        {input("v2", "Vert Last")}
+        <label style={styles.row}>
+          Units
+          <select aria-label="Limit units" value={unit} onChange={(e) => setUnit(e.target.value as AxisUnit)}>
+            {(["pts", "hz", "ppm"] as const).map((u) => (
+              <option key={u} value={u} disabled={!units.includes(u)}>
+                {unitText(u)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {input("z", "Z", !meta || meta.dims < 3)}
+        {input("a", "A", !meta || meta.dims < 4)}
+      </div>
+      <div style={styles.buttons}>
+        <button type="button" onClick={draw}>
+          Draw
+        </button>
+        <button type="button" onClick={reset}>
+          Reset
+        </button>
+        <button type="button" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </Frame>
+  );
+}
+
+function Done({ onClose }: { onClose(): void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <div style={styles.buttons}>
+      <button ref={ref} type="button" onClick={onClose}>
+        Done
+      </button>
+    </div>
+  );
+}
+
+const styles = {
+  window: { width: "26rem", maxHeight: "calc(100% - 2rem)", overflowY: "auto", fontSize: font.size.md },
+  grid: { display: "grid", gridTemplateColumns: "1fr 1fr", columnGap: space.lg, rowGap: space.xs },
+  colors: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: space.sm },
+  fieldset: { border: `1px solid ${color.border}`, borderRadius: 4, margin: 0, padding: "4px 8px 8px", display: "grid", gap: 4 },
+  row: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: space.sm },
+  disabled: { opacity: 0.5 },
+  range: { width: 110 },
+  value: { width: "2.5em", textAlign: "right", fontFamily: font.mono },
+  num: { width: 96, fontFamily: font.mono },
+  swatch: { borderWidth: 2, borderStyle: "solid" },
+  buttons: { display: "flex", justifyContent: "flex-end", gap: space.sm },
+} satisfies Record<string, CSSProperties>;

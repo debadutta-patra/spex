@@ -1,4 +1,5 @@
-//! `wasm-bindgen` exports for live 1D phasing in the browser (`@spex/dsp-wasm`).
+//! `wasm-bindgen` exports for live 1D phasing and auto-phase in the browser
+//! (`@spex/dsp-wasm`).
 //!
 //! Built with `pnpm build:wasm`:
 //! `cargo build -p spex-core --release --no-default-features --features wasm
@@ -13,7 +14,7 @@
 //! errors for `wasm-bindgen`.
 
 use crate::CoreError;
-use crate::dsp::{PsFlags, phase_1d};
+use crate::dsp::{AutoPhaseOpts, AutoPhaseResult, ComplexRow, PsFlags, autophase, phase_1d};
 
 fn finite(name: &str, v: f64) -> Result<f64, CoreError> {
     if v.is_finite() {
@@ -58,6 +59,42 @@ pub fn ps_flags(p0: f64, p1: f64) -> Result<String, CoreError> {
     Ok(PsFlags::new(finite("p0", p0)?, finite("p1", p1)?).to_string())
 }
 
+/// `phaseNMR`'s P0 search ([`crate::dsp::autophase()`]) over `n_rows` rows
+/// stored one after another in `re` (and `im`, when given; without it each
+/// row's imaginary part is rebuilt by `HT`).
+pub fn autophase_rows(
+    re: &[f32],
+    im: Option<&[f32]>,
+    n_rows: usize,
+    opts: &AutoPhaseOpts,
+) -> Result<AutoPhaseResult, CoreError> {
+    if n_rows == 0 || re.is_empty() || !re.len().is_multiple_of(n_rows) {
+        return Err(CoreError::OutOfBounds(format!(
+            "{} values do not split into {n_rows} rows",
+            re.len()
+        )));
+    }
+    if let Some(im) = im
+        && im.len() != re.len()
+    {
+        return Err(CoreError::OutOfBounds(format!(
+            "re and im differ in length: {} vs {}",
+            re.len(),
+            im.len()
+        )));
+    }
+    let n = re.len() / n_rows;
+    let rows: Vec<ComplexRow<'_>> = re
+        .chunks(n)
+        .enumerate()
+        .map(|(j, r)| ComplexRow {
+            re: r,
+            im: im.map(|im| &im[j * n..(j + 1) * n]),
+        })
+        .collect();
+    autophase(&rows, opts)
+}
+
 #[cfg(feature = "wasm")]
 mod js {
     use wasm_bindgen::prelude::*;
@@ -85,6 +122,65 @@ mod js {
         super::ps_flags(p0, p1).map_err(err)
     }
 
+    #[wasm_bindgen(typescript_custom_section)]
+    const AUTOPHASE_TYPES: &'static str = r#"
+/** phaseNMR's options (`@spex/dsp-wasm` `autophase`). Points are 1-based. */
+export interface AutoPhaseOptions {
+  x1?: number;
+  xn?: number;
+  y1?: number;
+  yn?: number;
+  p0First?: number;
+  p0Last?: number;
+  p0Step?: number;
+  p1?: number;
+  metric?: "sumNeg" | "sum" | "min" | "max" | "rms" | "balance";
+  adj180?: boolean | null;
+  bdx?: number;
+  baseline?:
+    | { kind: "none" }
+    | { kind: "auto"; ord: number; window: number }
+    | { kind: "region"; bx1: number; bxn: number };
+  zfht?: boolean;
+}
+/** What `autophase` found. */
+export interface AutoPhaseResult {
+  p0: number;
+  p1: number;
+  score: number;
+  adjusted180: boolean;
+  curveP0: number[];
+  curveScore: number[];
+  region: [number, number, number, number];
+  baseline:
+    | { kind: "none" }
+    | { kind: "auto"; ord: number; window: number }
+    | { kind: "region"; bx1: number; bxn: number };
+}
+"#;
+
+    /// `autophase(re, im, nRows, opts)`: phaseNMR's P0 search.
+    #[wasm_bindgen(js_name = autophase, unchecked_return_type = "AutoPhaseResult")]
+    pub fn autophase(
+        re: &[f32],
+        im: Option<Box<[f32]>>,
+        #[wasm_bindgen(js_name = nRows)] n_rows: usize,
+        #[wasm_bindgen(unchecked_param_type = "AutoPhaseOptions")] opts: JsValue,
+    ) -> Result<JsValue, JsError> {
+        let text: String = if opts.is_undefined() || opts.is_null() {
+            "{}".into()
+        } else {
+            js_sys::JSON::stringify(&opts)
+                .map_err(|_| JsError::new("autophase options are not plain data"))?
+                .into()
+        };
+        let opts: crate::dsp::AutoPhaseOpts = serde_json::from_str(&text)
+            .map_err(|e| JsError::new(&format!("autophase options: {e}")))?;
+        let result = super::autophase_rows(re, im.as_deref(), n_rows, &opts).map_err(err)?;
+        let json = serde_json::to_string(&result).map_err(|e| JsError::new(&e.to_string()))?;
+        js_sys::JSON::parse(&json).map_err(|_| JsError::new("autophase result"))
+    }
+
     /// `noiseMad(values)`: robust noise level (1.4826 × MAD).
     #[wasm_bindgen(js_name = noiseMad)]
     pub fn noise_mad(values: &[f32]) -> f32 {
@@ -110,6 +206,43 @@ mod tests {
             assert_eq!(PsFlags::new(p0, p1).to_string(), want, "{c}");
             assert_eq!(ps_flags(p0, p1).unwrap(), want, "{c}");
         }
+    }
+
+    #[test]
+    fn autophase_rows_splits_the_plane() {
+        let n = 64;
+        let row: Vec<f32> = (0..n)
+            .map(|i| (-((i as f32 - 20.0) / 3.0).powi(2)).exp())
+            .collect();
+        let plane: Vec<f32> = row.iter().chain(&row).copied().collect();
+        let opts = AutoPhaseOpts::default();
+        let two = autophase_rows(&plane, None, 2, &opts).unwrap();
+        assert_eq!(two.region, [1, n, 1, 2]);
+        let one = autophase(&[ComplexRow { re: &row, im: None }], &opts).unwrap();
+        assert_eq!(two.p0, one.p0);
+        assert!(autophase_rows(&plane, None, 3, &opts).is_err());
+        assert!(autophase_rows(&plane, Some(&row), 2, &opts).is_err());
+        assert!(autophase_rows(&[], None, 1, &opts).is_err());
+        // The JSON the JS wrapper reads: camelCase, partial, tagged baseline.
+        let o: AutoPhaseOpts = serde_json::from_str(
+            r#"{"x1":3,"metric":"rms","adj180":null,"baseline":{"kind":"region","bx1":1,"bxn":9}}"#,
+        )
+        .unwrap();
+        assert_eq!(o.x1, 3);
+        assert_eq!(o.p0_step, 1.0);
+        assert_eq!(o.metric, crate::dsp::AutoPhaseMetric::Rms);
+        let r = serde_json::to_value(&two).unwrap();
+        for key in [
+            "p0",
+            "adjusted180",
+            "curveP0",
+            "curveScore",
+            "region",
+            "baseline",
+        ] {
+            assert!(r.get(key).is_some(), "{key}");
+        }
+        assert_eq!(r["baseline"]["kind"], "auto");
     }
 
     #[test]

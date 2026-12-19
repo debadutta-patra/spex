@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use spex_runner::{CancelHandle, ComRunner, ComScript, LogLine, RunnerError, Toolchain};
+use spex_runner::{
+    CancelHandle, ComRunner, ComScript, LogLine, RunnerError, Toolchain, proc_script,
+};
 use tokio::sync::broadcast;
 
 use crate::events::{FileUpdated, JobEvent, JobUpdate, LogStream, ServiceEvent};
@@ -200,6 +202,14 @@ impl JobService {
             .map_err(|e| ServiceError::NmrPipeNotConfigured(e.clone()))
     }
 
+    /// Whether NUS reconstruction script `script` (`ist3D.com`, …) can run:
+    /// NMRPipe is configured, the script and its program are installed, and
+    /// spex's `spex-nus` stand-ins are found.
+    pub fn recon_available(&self, script: &str) -> bool {
+        self.toolchain().is_ok_and(|t| t.recon_available(script))
+            && spex_runner::env::find_nus_standin().is_some()
+    }
+
     /// Reads the script (for a script file) and lists its outputs, so the
     /// adapter can check them. Fails when NMRPipe is not configured, the
     /// script has no `-out`, or it runs a forbidden program. Blocking.
@@ -229,6 +239,9 @@ impl JobService {
             )));
         }
         let script = ComScript::parse(&text);
+        // IST extrapolation's output (`ist2D.com … -istName X`) is checked
+        // like any -out.
+        let script = spex_runner::runner::istname_as_out(&script).unwrap_or(script);
         if let Some(name) = script.forbidden_programs().first() {
             return Err(ServiceError::Runner(RunnerError::ForbiddenTool(
                 name.clone(),
@@ -240,7 +253,7 @@ impl JobService {
             .map(|o| output_target(&cwd, &o.path))
             .collect();
         outputs.dedup();
-        if outputs.is_empty() {
+        if outputs.is_empty() && !spex_runner::runner::is_autophase_only(&script) {
             return Err(ServiceError::BadRequest("script has no -out target".into()));
         }
         Ok(PreparedJob {
@@ -307,7 +320,29 @@ impl JobService {
                                     LogLine::Stdout(l) => (LogStream::Stdout, l),
                                     LogLine::Stderr(l) => (LogStream::Stderr, l),
                                 };
+                                let auto_p0 = match stream {
+                                    LogStream::Stdout => proc_script::autophase_result(&line),
+                                    LogStream::Stderr => None,
+                                };
+                                let ist = match stream {
+                                    LogStream::Stdout => {
+                                        spex_runner::nus_script::ist_progress(&line)
+                                    }
+                                    LogStream::Stderr => None,
+                                };
                                 this.emit(&id, JobEvent::Log { stream, line });
+                                if let Some(p0) = auto_p0 {
+                                    this.emit(&id, JobEvent::AutoPhase { p0 });
+                                }
+                                if let Some((iteration, threshold)) = ist {
+                                    this.emit(
+                                        &id,
+                                        JobEvent::IstProgress {
+                                            iteration,
+                                            threshold,
+                                        },
+                                    );
+                                }
                             }
                             Err(broadcast::error::RecvError::Lagged(n)) => this.emit(
                                 &id,
@@ -529,7 +564,7 @@ mod tests {
         let mut rx = service.subscribe();
 
         let text = format!(
-            "#!/bin/csh\necho converting\n/bin/sh -c 'cp {} \"$2\"' sh -out out.ft2\n",
+            "#!/bin/csh\necho converting\necho 'Auto-Phase xP0: -98.0'\necho '    2. Threshold:  74.079%'\n/bin/sh -c 'cp {} \"$2\"' sh -out out.ft2\n",
             golden("2d_real_be.ft2").display()
         );
         let job = service
@@ -556,6 +591,31 @@ mod tests {
             stream: LogStream::Stdout,
             line: "converting".into()
         }));
+        // The auto-phase result follows its log line as its own event.
+        let auto = job_events
+            .iter()
+            .position(|e| **e == JobEvent::AutoPhase { p0: -98.0 })
+            .expect("autoPhase event");
+        assert_eq!(
+            job_events[auto - 1],
+            &JobEvent::Log {
+                stream: LogStream::Stdout,
+                line: "Auto-Phase xP0: -98.0".into()
+            }
+        );
+        // So does an IST iteration.
+        let ist = job_events
+            .iter()
+            .position(|e| {
+                **e == JobEvent::IstProgress {
+                    iteration: 2,
+                    threshold: 74.079,
+                }
+            })
+            .expect("istProgress event");
+        assert!(
+            matches!(job_events[ist - 1], JobEvent::Log { line, .. } if line.contains("Threshold"))
+        );
         assert_eq!(
             job_events.last(),
             Some(&&JobEvent::Finished { exit_code: 0 })
@@ -639,9 +699,25 @@ mod tests {
         ));
         let no_out = service.jobs().prepare(ResolvedJob::Text {
             text: "echo hi\n".into(),
-            cwd: data,
+            cwd: data.clone(),
         });
         assert!(matches!(no_out, Err(ServiceError::BadRequest(_))));
+        // "Auto (NMRPipe)": only the auto-phase block, which writes no file.
+        let auto_only = service
+            .jobs()
+            .prepare(ResolvedJob::Text {
+                text: "set xP0 = (`basicAutoPhase.com -in test.fid -apOrd 0`)\n\
+                       nmrPrintf \"Auto-Phase xP0: %.1f\\n\" $xP0\n"
+                    .into(),
+                cwd: data.clone(),
+            })
+            .unwrap();
+        assert!(auto_only.outputs.is_empty());
+        let auto_and_more = service.jobs().prepare(ResolvedJob::Text {
+            text: "set xP0 = (`basicAutoPhase.com -in test.fid`)\nnmrPipe -in test.fid\n".into(),
+            cwd: data,
+        });
+        assert!(matches!(auto_and_more, Err(ServiceError::BadRequest(_))));
     }
 
     #[test]

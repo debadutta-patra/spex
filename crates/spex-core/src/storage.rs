@@ -131,6 +131,35 @@ impl Spectrum {
         matches!(self.source, Source::Multi(_))
     }
 
+    /// True when a single file was opened that holds fewer planes than its
+    /// 3D/4D header describes: one plane of a multi-file set.
+    pub fn is_one_plane_of_set(&self) -> bool {
+        matches!(self.source, Source::Single { planes, .. } if planes < self.layout.plane_count())
+    }
+
+    /// The multi-file set a single plane file belongs to: its last run of
+    /// digits before the extension becomes a `%0Nd` field (`ft/test005.ft3` → `ft/test%03d.ft3`),
+    /// kept only if that template's first file exists. Opening the template
+    /// still checks the set. `None` for a path with no digits, a template
+    /// already, or no first file beside it.
+    pub fn series_template(path: &Path) -> Option<PathBuf> {
+        let name = path.file_name()?.to_str()?;
+        if name.contains('%') {
+            return None;
+        }
+        // The last digits before the extension (`.ft3` has its own).
+        let stem = name.rfind('.').map_or(name, |dot| &name[..dot]);
+        let end = stem.rfind(|c: char| c.is_ascii_digit())? + 1;
+        let start = name[..end]
+            .rfind(|c: char| !c.is_ascii_digit())
+            .map_or(0, |i| i + 1);
+        let width = end - start;
+        let mask = format!("{}%0{width}d{}", &name[..start], &name[end..]);
+        let template = path.with_file_name(mask);
+        let first = FileTemplate::parse(&template).ok()?.first_file();
+        first.is_file().then_some(template)
+    }
+
     /// Path of the file holding stored plane `index` (Z inner, A outer).
     pub fn plane_file(&self, index: usize) -> PathBuf {
         match &self.source {
@@ -487,5 +516,25 @@ mod tests {
         assert_eq!(t.file_for(9, 1), Path::new("p10_100%.ft3"));
         assert!(FileTemplate::parse(Path::new("t%s.ft3")).is_err());
         assert!(FileTemplate::parse(Path::new("plain.ft3")).is_err());
+    }
+
+    #[test]
+    fn a_single_plane_names_its_series() {
+        let cube = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/golden/cube3d");
+        let plane = cube.join("test005.ft3");
+        let one = Spectrum::open(&plane).unwrap();
+        assert!(one.is_one_plane_of_set());
+        assert_eq!(
+            Spectrum::series_template(&plane),
+            Some(cube.join("test%03d.ft3"))
+        );
+        let set = Spectrum::open(cube.join("test%03d.ft3")).unwrap();
+        assert!(!set.is_one_plane_of_set());
+        // No series: no digits, a template already, or no first file.
+        assert_eq!(Spectrum::series_template(&cube.join("test.ft3")), None);
+        assert_eq!(Spectrum::series_template(&cube.join("test%03d.ft3")), None);
+        assert_eq!(Spectrum::series_template(&cube.join("other005.ft3")), None);
+        let golden = cube.join("../2d_real.ft2");
+        assert!(!Spectrum::open(&golden).unwrap().is_one_plane_of_set());
     }
 }

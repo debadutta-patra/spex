@@ -1,0 +1,1 @@
+basicFT2.com -in test.fid -out test.ft2 -xEXTX1 10.5ppm -xEXTXN 5.5ppm -xQ1 0.42 -xQ2 0.985 -xQ3 1 -xELB 2.5 -xGLB 1 -xGOFF 0.1 -xZFARG zf=2 -xP0 12.5 -xP1 -30 -yQ1 0.33 -yQ3 2 -yELB 3 -yZFARG zf=3 -yP0 -90 -yP1 180 -append -list -noexec

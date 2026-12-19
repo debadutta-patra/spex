@@ -452,6 +452,49 @@ async fn com_scripts_read_write_and_patch_ps() {
 }
 
 #[tokio::test]
+async fn directories_list_inside_the_sandbox() {
+    let f = Fixture::new("list");
+    std::fs::write(f.root.join(".hidden"), b"").unwrap();
+    let (status, root) = f.json(Method::GET, "/api/v1/files/list", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(root["path"], "");
+    assert!(root["parent"].is_null(), "the root has no parent to list");
+    let entries = root["entries"].as_array().unwrap();
+    let first_file = entries.iter().position(|e| e["dir"] == false).unwrap();
+    assert!(entries[..first_file].iter().all(|e| e["dir"] == true));
+    assert!(entries.iter().all(|e| e["name"] != ".hidden"));
+    assert!(entries.contains(&json!({"name": "cube3d", "path": "cube3d", "dir": true})));
+    assert!(entries.contains(&json!({"name": "peaks.tab", "path": "peaks.tab", "dir": false})));
+
+    let (status, sub) = f
+        .json(Method::GET, "/api/v1/files/list?path=cube3d", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sub["path"], "cube3d");
+    assert_eq!(sub["parent"], "");
+    assert!(
+        sub["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["path"].as_str().unwrap().starts_with("cube3d/"))
+    );
+
+    let (status, _) = f
+        .json(Method::GET, "/api/v1/files/list?path=..", None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = f
+        .json(Method::GET, "/api/v1/files/list?path=missing", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = f
+        .json(Method::GET, "/api/v1/files/list?path=peaks.tab", None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn conversion_inspects_and_emits() {
     let f = Fixture::new("conv");
     let (status, spec) = f
@@ -536,6 +579,39 @@ async fn conversion_expands_nus_into_ser_full() {
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // The mask needs the converted FID, which only NMRPipe writes; stand in
+    // a 2D header: 4 complex X points, 10 complex Y increments.
+    let body = json!({"dir": "bruker_2d", "spec": spec});
+    let (status, _) = f
+        .json(
+            Method::POST,
+            "/api/v1/conversion/nus-mask",
+            Some(body.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let mut h = spex_core::FdataHeader::new(2).unwrap();
+    h.set(spex_core::fdata::FDSIZE, 4.0);
+    h.set(spex_core::fdata::FDSPECNUM, 20.0);
+    h.set(spex_core::fdata::FD2DPHASE, 2.0);
+    for code in [1u8, 2] {
+        h.set(spex_core::fdata::dim_indices(code).unwrap().quad_flag, 0.0);
+    }
+    let mut fid = h.to_bytes().to_vec();
+    fid.resize(2048 + 20 * 8 * 4, 0);
+    std::fs::write(dir.join("test.fid"), fid).unwrap();
+    let (status, out) = f
+        .json(Method::POST, "/api/v1/conversion/nus-mask", Some(body))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    assert_eq!(out, json!({"file": "./mask.fid"}));
+    let mask = std::fs::read(dir.join("mask.fid")).unwrap();
+    let row =
+        |k: usize| f32::from_le_bytes(mask[2048 + k * 32..2048 + k * 32 + 4].try_into().unwrap());
+    // Increments 0, 3, 5, 9 sampled: rows 0/1, 6/7, 10/11, 18/19.
+    let sampled: Vec<usize> = (0..20).filter(|&k| row(k) == 1.0).collect();
+    assert_eq!(sampled, [0, 1, 6, 7, 10, 11, 18, 19]);
 }
 
 #[tokio::test]
@@ -575,8 +651,12 @@ async fn openapi_lists_every_route() {
         ("/api/v1/files/com", "get"),
         ("/api/v1/files/com", "put"),
         ("/api/v1/files/com/patch-ps", "post"),
+        ("/api/v1/files/list", "get"),
         ("/api/v1/conversion/inspect", "post"),
         ("/api/v1/conversion/emit", "post"),
+        ("/api/v1/processing/parm/read", "post"),
+        ("/api/v1/processing/parm/write", "post"),
+        ("/api/v1/processing/projections", "post"),
         ("/api/v1/jobs", "post"),
         ("/api/v1/jobs", "get"),
         ("/api/v1/jobs/{id}", "delete"),
@@ -643,7 +723,10 @@ async fn processing_defaults_emit_and_parse() {
     for (body, expected) in [
         (json!({"fid": "../../x.fid"}), StatusCode::FORBIDDEN),
         (json!({"fid": "missing.fid"}), StatusCode::NOT_FOUND),
-        (json!({"fid": "1d_real.ft1"}), StatusCode::BAD_REQUEST),
+        (
+            json!({"fid": "2d_hypercomplex.fid", "pseudo3d": true}),
+            StatusCode::BAD_REQUEST,
+        ),
         (
             json!({"fid": "2d_hypercomplex.fid", "script": "/nmrproc.com"}),
             StatusCode::FORBIDDEN,
@@ -657,6 +740,129 @@ async fn processing_defaults_emit_and_parse() {
             .json(
                 Method::POST,
                 "/api/v1/processing/defaults",
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(status, expected, "{body}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn proc_parm_files_are_written_and_read() {
+    let f = Fixture::new("parm");
+    let (_, d) = f
+        .json(
+            Method::POST,
+            "/api/v1/processing/defaults",
+            Some(json!({"fid": "2d_hypercomplex.fid"})),
+        )
+        .await;
+    let mut params = d["params"].clone();
+    params["y"]["ft"]["neg"] = json!(true);
+    let (status, w) = f
+        .json(
+            Method::POST,
+            "/api/v1/processing/parm/write",
+            Some(json!({
+                "path": "procParm.txt",
+                "fid": "2d_hypercomplex.fid",
+                "params": params,
+                "ftScript": "nmrproc.com",
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{w}");
+    let text = std::fs::read_to_string(f.root.join("procParm.txt")).unwrap();
+    assert_eq!(w["text"], text);
+    assert!(text.contains("yFT_VAL         1 neg\n"));
+
+    let (status, r) = f
+        .json(
+            Method::POST,
+            "/api/v1/processing/parm/read",
+            Some(json!({"path": "procParm.txt", "fid": "2d_hypercomplex.fid"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["params"], params);
+    assert_eq!(r["ftScript"], "nmrproc.com");
+
+    for (route, body, expected) in [
+        (
+            "read",
+            json!({"path": "missing.txt", "fid": "2d_hypercomplex.fid"}),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "read",
+            json!({"path": "../../etc/passwd", "fid": "2d_hypercomplex.fid"}),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "write",
+            json!({"path": "../../procParm.txt", "fid": "2d_hypercomplex.fid",
+                   "params": params, "ftScript": "nmrproc.com"}),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "write",
+            json!({"path": "procParm.txt", "fid": "2d_hypercomplex.fid",
+                   "params": params, "ftScript": "a/b.com"}),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, err) = f
+            .json(
+                Method::POST,
+                &format!("/api/v1/processing/parm/{route}"),
+                Some(body.clone()),
+            )
+            .await;
+        assert_eq!(status, expected, "{route} {body}: {err}");
+    }
+}
+
+#[tokio::test]
+async fn projections_are_written_beside_the_cube() {
+    let f = Fixture::new("proj");
+    let (status, w) = f
+        .json(
+            Method::POST,
+            "/api/v1/processing/projections",
+            Some(json!({"input": "cube3d/test%03d.ft3", "outDir": "ftproj"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{w}");
+    assert_eq!(
+        w["files"],
+        json!([
+            {"pair": "XY", "path": "ftproj/projXY.dat"},
+            {"pair": "XZ", "path": "ftproj/projXZ.dat"},
+            {"pair": "YZ", "path": "ftproj/projYZ.dat"},
+        ])
+    );
+    // The projection opens as the 2D it is.
+    let meta = f.open("ftproj/projYZ.dat").await;
+    assert_eq!(meta["axes"].as_array().unwrap().len(), 2);
+
+    for (body, expected) in [
+        (
+            json!({"input": "2d_real.ft2", "outDir": "ftproj"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"input": "cube3d/test%03d.ft3", "outDir": "../../ftproj"}),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            json!({"input": "missing/test%03d.ft3", "outDir": "ftproj"}),
+            StatusCode::NOT_FOUND,
+        ),
+    ] {
+        let (status, err) = f
+            .json(
+                Method::POST,
+                "/api/v1/processing/projections",
                 Some(body.clone()),
             )
             .await;
