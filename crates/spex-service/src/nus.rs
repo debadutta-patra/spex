@@ -291,6 +291,50 @@ mod tests {
     }
 }
 
+/// The ticket's parity gate at full size, through the service (what the
+/// panel calls on entering NUS Resampling mode): with
+/// `SPEX_NUS_REF=~/spex-try/nus-ref`, the default resample of the HSQC is
+/// byte-identical to nmrDraw's `-resample` output.
+#[cfg(test)]
+mod full_size {
+    use super::*;
+
+    #[test]
+    fn default_resample_equals_nmrdraw_on_the_hsqc() {
+        let Some(r) = std::env::var_os("SPEX_NUS_REF")
+            .map(|d| Path::new(&d).join("hsqc-resample"))
+            .filter(|d| d.join("test.fid").is_file())
+        else {
+            eprintln!("skipped: set SPEX_NUS_REF=~/spex-try/nus-ref");
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("spex-service-hsqc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(r.join("test.fid"), dir.join("test.fid")).unwrap();
+        let res = resample(
+            &dir,
+            &ResampleNusRequest {
+                dir: String::new(),
+                input: "test.fid".into(),
+                schedule: "nuslist_us".into(),
+                output: None,
+                mask: None,
+                pattern: None,
+            },
+        )
+        .unwrap();
+        assert_eq!((res.sampled, res.increments), (256, 256));
+        for f in ["nuslist_us", "nus.fid", "mask.fid"] {
+            assert!(
+                std::fs::read(dir.join(f)).unwrap() == std::fs::read(r.join(f)).unwrap(),
+                "{f} differs from nmrDraw's"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 #[cfg(test)]
 mod pattern_tests {
     use super::*;
