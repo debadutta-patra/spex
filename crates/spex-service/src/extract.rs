@@ -369,4 +369,74 @@ mod tests {
             "{err}"
         );
     }
+
+    /// nmrDraw's `$1 $2 $3` for Auto Process 1D (`p`), probed on 2026-12-19
+    /// with a local `proc1d.com` that logged them
+    /// (`fixtures/nmrdraw-probes-2026-12-19/proc1d-args.log`): a row and a
+    /// column of the HSQC FID, then of its spectrum. The bound script sets
+    /// `argv` to what nmrDraw passed; csh gives the probe's lines from it.
+    #[test]
+    fn proc1d_passes_nmrdraws_arguments() {
+        let probe =
+            std::fs::read_to_string(golden().join("../nmrdraw-probes-2026-12-19/proc1d-args.log"))
+                .unwrap();
+        let want: Vec<&str> = probe.lines().collect();
+        assert_eq!(want.len(), 4);
+        let dir = scratch("proc1d-args");
+        // The HSQC FID's own header (HN, 15N; a cut of its X size) and an
+        // HSQC spectrum (HN, 15N, real).
+        std::fs::copy(
+            golden().join("../../crates/spex-conv/tests/data/nus/hsqc_resample_cut/test.fid"),
+            dir.join("test.fid"),
+        )
+        .unwrap();
+        std::fs::copy(
+            golden().join("autophase/hsqc_band.ft2"),
+            dir.join("test.ft2"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("proc1d.com"),
+            "echo \"ARGS: $#argv : $argv\"\nnmrPipe -fn FT\n",
+        )
+        .unwrap();
+        let service = SpexService::new(None);
+        let mut got = Vec::new();
+        for (file, axis) in [
+            ("test.fid", 0),
+            ("test.fid", 1),
+            ("test.ft2", 0),
+            ("test.ft2", 1),
+        ] {
+            let s = service
+                .proc1d_script(
+                    &dir.join(file),
+                    &Proc1dRequest {
+                        input: file.into(),
+                        axis,
+                        coords: vec![0, 0],
+                        p0: vec![],
+                        p1: vec![],
+                    },
+                )
+                .unwrap();
+            let set = s
+                .text
+                .lines()
+                .find(|l| l.starts_with("set argv = "))
+                .unwrap_or_else(|| panic!("{}", s.text));
+            let out = std::process::Command::new("/bin/csh")
+                .args(["-f", "-c", &format!("{set}; echo \"ARGS: $#argv : $argv\"")])
+                .output()
+                .unwrap();
+            got.push(
+                String::from_utf8(out.stdout)
+                    .unwrap()
+                    .trim_end()
+                    .to_string(),
+            );
+        }
+        assert_eq!(got, want);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

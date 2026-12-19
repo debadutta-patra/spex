@@ -5,7 +5,15 @@
 // `emitProcScript`); these only keep the form's names and defaults as
 // nmrDraw does.
 
-import type { NusPattern, NusScriptParams, ProcExtrapolation, ProcNusMethod, ProcParams, ResampledNus } from "@spex/protocol";
+import type {
+  NusPattern,
+  NusScriptParams,
+  ProcExtrapolation,
+  ProcNusMethod,
+  ProcParams,
+  ProcResample,
+  ResampledNus,
+} from "@spex/protocol";
 
 import { dirname, joinPath } from "./com-script";
 import { axisKeys, axisOf, type ProjectionButton, samePath, type ScriptShape, shapeOf, updateAxis } from "./proc-form";
@@ -108,12 +116,16 @@ export function withNusChoice(f: NusForm, patch: Partial<Pick<NusForm, "method" 
   return wasDefault ? { ...next, output: nusDefaultOutput(next.method, next.ndim, next.extrapolate, r) } : next;
 }
 
-/** Whether the form differs from the script on disk (as parsed). */
-export function nusFormChanged(f: NusForm, saved: NusScriptParams | null): boolean {
+/**
+ * Whether the form differs from the script on disk (as parsed); in NUS
+ * Resampling mode also its `resampleNMR.com` line (`call`).
+ */
+export function nusFormChanged(f: NusForm, saved: NusScriptParams | null, call: ProcResample | null = null): boolean {
   if (!saved) {
     return true;
   }
   return (
+    !sameResample(saved.resample ?? null, call) ||
     f.method !== saved.method ||
     f.extrapolate !== saved.extrapolate ||
     f.output !== saved.output ||
@@ -258,7 +270,61 @@ export function resampleProblems(f: ResampleForm): string[] {
     out.push(`Random: choose 1 to ${f.increments || "all"} increments, with a whole-number seed`);
   }
   if (f.choice === "text" && f.text.trim() === "") out.push("Schedule: give at least one increment");
+  const names = [f.fid, f.schedule, f.resampled, f.mask];
+  if (new Set(names).size !== names.length) out.push("NUS Resampling: the four files need four different names");
   return out;
+}
+
+/**
+ * The scripts' first line in NUS Resampling mode, as nmrDraw writes it:
+ * `resampleNMR.com -in test.fid -sample nuslist_us -out nus.fid -mask mask.fid`.
+ */
+export function resampleCall(f: ResampleForm): ProcResample {
+  return { input: f.fid, sample: f.schedule, output: f.resampled, mask: f.mask };
+}
+
+export function sameResample(a: ProcResample | null, b: ProcResample | null): boolean {
+  return (
+    a === b ||
+    (!!a && !!b && a.input === b.input && a.sample === b.sample && a.output === b.output && a.mask === b.mask)
+  );
+}
+
+/**
+ * The FT script's parameters: in NUS Resampling mode it resamples first and
+ * processes the resampled FID (nmrDraw's `nmr_ft.com`); the form itself
+ * keeps the uniform FID as its input.
+ */
+export function withResampleCall(p: ProcParams, f: ResampleForm | null): ProcParams {
+  if (f) {
+    return { ...p, resample: resampleCall(f) };
+  }
+  if (!p.resample) {
+    return p;
+  }
+  const rest = { ...p };
+  delete rest.resample;
+  return rest;
+}
+
+/** `test.ft2` → `full_test.ft2`, `ft/test%03d.ft3` → `full_ft/test%03d.ft3`. */
+export function fullDataName(name: string): string {
+  const i = name.indexOf("/");
+  return i < 0 ? `full_${name}` : `full_${name.slice(0, i)}${name.slice(i)}`;
+}
+
+/**
+ * spex's own full-data FT beside NUS Resampling mode's FT script (a spex
+ * addition, for Compare): the same processing of the uniform FID, written
+ * to `full_…` so the FT script's own output stays.
+ */
+export function fullDataParams(p: ProcParams): ProcParams {
+  const plain = withResampleCall(p, null);
+  return {
+    ...plain,
+    output: fullDataName(p.output),
+    ...(p.intermediate ? { intermediate: fullDataName(p.intermediate) } : {}),
+  };
 }
 
 /** The NUS form for resampling: its mask and schedule follow the section. */

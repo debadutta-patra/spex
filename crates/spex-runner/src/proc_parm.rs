@@ -405,7 +405,10 @@ pub fn params_from_parm(
         }
     }
 
-    if let Some(i) = parm.index("EXTRAP_VAL", &EXTRAP_MENU)?
+    // In NUS mode EXTRAP_VAL is the Extrapolate checkbox (NusParm).
+    let nus_mode = parm.get("NUS_FLAG").is_some_and(|v| v != "0");
+    if !nus_mode
+        && let Some(i) = parm.index("EXTRAP_VAL", &EXTRAP_MENU)?
         && let Some(method) = NusMethod::from_extrap_index(i)
     {
         let shape = p.shape()?;
@@ -882,12 +885,19 @@ pub fn extrap_args(params: &ProcParams, info: &FidInfo) -> Result<Vec<String>, R
 }
 
 /// NUS mode's keys: `NUS_FLAG` (1 in NUS mode), `NUS_RECON_VAL` (the
-/// NUS Reconstruction menu, [`NusMethod::recon_index`]) and `nusScriptName`.
+/// NUS Reconstruction menu, [`NusMethod::recon_index`]), `nusScriptName`,
+/// and, in NUS mode, `EXTRAP_VAL` as the Special ▸ Extrapolate checkbox
+/// (`1` or `0`, no menu text), not the normal panel's NUS-Style
+/// Extrapolation menu. nmrDraw 12.6 writes them so (probed 2026-12-19,
+/// `P1_CLOSEOUT.md` §5.1): `NUS_FLAG` after `VERSION`, `nusScriptName` after
+/// `ftScriptName`, `NUS_RECON_VAL <i> <IST|RIST|…>` after `EXTRAP_VAL`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NusParm {
     pub nus: bool,
     pub method: NusMethod,
     pub script: String,
+    /// Special ▸ Extrapolate (`-nusZF`); written only in NUS mode.
+    pub extrapolate: bool,
 }
 
 impl NusParm {
@@ -895,8 +905,15 @@ impl NusParm {
     /// `nmr_nus.com`).
     pub fn read(parm: &ProcParm) -> Result<Self, RunnerError> {
         let i = parm.index("NUS_RECON_VAL", &NUS_RECON_MENU)?.unwrap_or(0);
+        let nus = parm.get("NUS_FLAG").is_some_and(|v| v != "0");
         Ok(NusParm {
-            nus: parm.get("NUS_FLAG").is_some_and(|v| v != "0"),
+            nus,
+            // Outside NUS mode the key is the extrapolation menu.
+            extrapolate: !nus
+                || parm
+                    .get("EXTRAP_VAL")
+                    .and_then(|v| v.split_whitespace().next())
+                    .is_none_or(|v| v != "0"),
             method: NusMethod::from_recon_index(i).unwrap_or(NusMethod::Ist),
             script: parm
                 .get("nusScriptName")
@@ -906,12 +923,15 @@ impl NusParm {
         })
     }
 
-    /// Writes the keys. `NUS_RECON_VAL` goes after `EXTRAP_VAL` when the
-    /// file lacks it (nmrDraw 12.6 reads it, but its normal-mode files do
-    /// not have it; where NUS mode writes it was not observed).
+    /// Writes the keys, after [`parm_from_params`] (whose `EXTRAP_VAL` this
+    /// replaces in NUS mode). `NUS_RECON_VAL` goes after `EXTRAP_VAL` when
+    /// the file lacks it (normal-mode files do not have it).
     pub fn write(&self, parm: &mut ProcParm) {
         parm.set("NUS_FLAG", if self.nus { "1" } else { "0" });
         parm.set("nusScriptName", self.script.clone());
+        if self.nus {
+            parm.set("EXTRAP_VAL", if self.extrapolate { "1" } else { "0" });
+        }
         let value = menu(&NUS_RECON_MENU, self.method.recon_index());
         if parm.get("NUS_RECON_VAL").is_some() {
             parm.set("NUS_RECON_VAL", value);
@@ -961,15 +981,22 @@ mod tests {
             NusParm {
                 nus: false,
                 method: NusMethod::Ist,
-                script: "nmr_nus.com".into()
+                script: "nmr_nus.com".into(),
+                extrapolate: true,
             }
         );
-        let smile = NusParm {
+        let mut smile = NusParm {
             nus: true,
             method: NusMethod::Smile,
             script: "my_nus.com".into(),
+            extrapolate: true,
         };
         smile.write(&mut parm);
+        assert_eq!(NusParm::read(&parm).unwrap(), smile);
+        assert_eq!(parm.get("EXTRAP_VAL"), Some("1"));
+        smile.extrapolate = false;
+        smile.write(&mut parm);
+        assert_eq!(parm.get("EXTRAP_VAL"), Some("0"));
         assert_eq!(NusParm::read(&parm).unwrap(), smile);
         let keys: Vec<&str> = parm.entries().map(|(k, _)| k).take(14).collect();
         assert_eq!(&keys[11..13], ["EXTRAP_VAL", "NUS_RECON_VAL"]);

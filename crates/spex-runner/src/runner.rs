@@ -44,7 +44,12 @@
 //!   omitted `-in`/`-mask`/`-sample` is filled in as the script would find
 //!   it beside the data, and `-noprogress` is forced. The `nmrWish` scripts
 //!   it reaches are the `spex-nus` stand-ins ([`NUS_STANDINS`]); a stand-in
-//!   that refuses or fails fails the job.
+//!   that refuses or fails fails the job;
+//! - `resampleNMR.com` (the first line of NUS Resampling mode's scripts)
+//!   runs beside the data with the [`NUS_STANDINS`] on `PATH`: its
+//!   `nusCompress.tcl` is `spex-nus`, which writes the mask and the profile
+//!   (`profY.dat`) beside the data, each staged and renamed, and the
+//!   resampled FID to the call's (staged) `-out`.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -657,16 +662,21 @@ impl ComRunner {
             .map(|(n, _)| n.as_str())
             .filter(|n| RECON_SCRIPTS.contains(n))
             .collect();
-        let nus = if recon.is_empty() {
-            None
-        } else {
-            Some(self.nus_standin.clone().ok_or_else(|| {
+        // resampleNMR.com (NUS Resampling mode) calls nusCompress.tcl.
+        let needs_nus = recon.first().copied().or_else(|| {
+            tools
+                .iter()
+                .map(|(n, _)| n.as_str())
+                .find(|n| *n == "resampleNMR.com")
+        });
+        let nus = match needs_nus {
+            None => None,
+            Some(name) => Some(self.nus_standin.clone().ok_or_else(|| {
                 RunnerError::Toolchain(format!(
-                    "{} needs spex's spex-nus stand-ins (beside the spex binary, or \
-                     $SPEX_NUS_BIN), which were not found",
-                    recon[0]
+                    "{name} needs spex's spex-nus stand-ins (beside the spex binary, or \
+                     $SPEX_NUS_BIN), which were not found"
                 ))
-            })?)
+            })?),
         };
         let abs_cwd = std::path::absolute(cwd).map_err(|e| RunnerError::io(cwd, e))?;
         let mut recon_extra: Vec<(String, Vec<Vec<String>>)> = Vec::new();

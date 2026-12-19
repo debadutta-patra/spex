@@ -3098,6 +3098,17 @@
               "type": "string"
             },
             "description": "The axis settings as `basicFT` flags."
+          },
+          "resample": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcResample",
+                "description": "NUS Resampling mode: the script resamples first; `input` and `mask`\nare this call's `output` and `mask`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -3191,7 +3202,18 @@
               "string",
               "null"
             ],
-            "description": "Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or\n`ist.ft2` … (2D)."
+            "description": "Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or\n`ist.ft2` … (2D); in NUS Resampling mode with `_us` after the stem\n(`ist_us.ft2`, `ist_nonuszf_us.ft2`)."
+          },
+          "resample": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcResample",
+                "description": "NUS Resampling mode: `fid` is the uniform FID, the script resamples\nit first and reconstructs the call's `output` with its `mask`."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -4007,6 +4029,17 @@
                 "type": "null"
               }
             ]
+          },
+          "resample": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcResample",
+                "description": "NUS Resampling mode (2D and 3D): the script first runs\n`resampleNMR.com` on `input` (the uniform FID) and processes its\n`output` (`nus.fid`), as nmrDraw's `-resample` writes it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -4057,6 +4090,10 @@
           "script": {
             "type": "string",
             "description": "The NUS Script's file name (`nmr_nus.com`)."
+          },
+          "extrapolate": {
+            "type": "boolean",
+            "description": "Special ▸ Extrapolate, which NUS mode writes as `EXTRAP_VAL` (`1`\nor `0`). Default on, as nmrDraw's."
           }
         }
       },
@@ -4158,6 +4195,34 @@
           "xz",
           "xa"
         ]
+      },
+      "ProcResample": {
+        "type": "object",
+        "description": "`resampleNMR.com -in <input> -sample <sample> -out <output> -mask\n<mask>`: NUS Resampling mode's first line (nmrDraw's defaults: `test.fid`,\n`nuslist_us`, `nus.fid`, `mask.fid`).",
+        "required": [
+          "input",
+          "sample",
+          "output",
+          "mask"
+        ],
+        "properties": {
+          "input": {
+            "type": "string",
+            "description": "The uniform FID."
+          },
+          "sample": {
+            "type": "string",
+            "description": "The schedule."
+          },
+          "output": {
+            "type": "string",
+            "description": "The resampled FID the script then processes."
+          },
+          "mask": {
+            "type": "string",
+            "description": "The sampling mask it writes."
+          }
+        }
       },
       "ProcScriptText": {
         "type": "object",
@@ -4507,7 +4572,8 @@
           "scheduleWritten",
           "sampled",
           "increments",
-          "scheduleText"
+          "scheduleText",
+          "log"
         ],
         "properties": {
           "output": {
@@ -4536,6 +4602,17 @@
           "scheduleText": {
             "type": "string",
             "description": "The schedule's text as written or read."
+          },
+          "log": {
+            "type": "string",
+            "description": "The log nmrDraw keeps of the resample ([`RESAMPLE_LOG`])."
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sampling profile (`profY.dat`, `profYZ.dat`), when written."
           }
         }
       },

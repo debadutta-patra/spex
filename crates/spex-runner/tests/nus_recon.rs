@@ -514,3 +514,116 @@ async fn smile_extrapolation_script_runs() {
         }
     }
 }
+
+/// The NUS references' base folder (`$SPEX_NUS_REF`, default
+/// `~/spex-try/nus-ref`).
+fn nus_ref() -> Option<PathBuf> {
+    std::env::var_os("SPEX_NUS_REF")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join("spex-try/nus-ref")))
+        .filter(|p| p.join("hsqc-resample/test.fid").is_file())
+}
+
+fn probe_script(dir: &str, name: &str) -> String {
+    std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/nmrdraw-probes-2026-12-19")
+            .join(dir)
+            .join(name),
+    )
+    .unwrap()
+}
+
+/// NUS Resampling mode's scripts as nmrDraw writes them (`P1-32`; spex's
+/// are the same, `tests/nmrdraw_probes.rs`), run through the runner on the
+/// full drb2d1 HSQC with every second increment kept: `resampleNMR.com`
+/// runs with the `nusCompress.tcl` stand-in, the FT script processes the
+/// resampled `nus.fid`, and IST reconstructs it. Both with Extrapolate on
+/// and off, and once with no schedule (`fakeNUS.com` writes one).
+#[tokio::test]
+async fn resampling_mode_scripts_run() {
+    let (Some(tc), Some(r)) = (nmrpipe(), nus_ref()) else {
+        eprintln!("skipped: needs SPEX_NMRPIPE=1 and ~/spex-try/nus-ref/hsqc-resample");
+        return;
+    };
+    let src = TempDir::new("rs-src");
+    std::fs::copy(r.join("hsqc-resample/test.fid"), src.0.join("test.fid")).unwrap();
+    let every2: String = (0..256).step_by(2).map(|i| format!("{i:5}\n")).collect();
+    std::fs::write(src.0.join("nuslist_us"), &every2).unwrap();
+
+    let ft = probe_script("rs-ist", "nmr_ft.com");
+    let nus = format!(
+        "{} -istIter 10\n",
+        probe_script("rs-ist", "nmr_nus.com").trim_end()
+    );
+    let noext = format!(
+        "{} -istIter 10\n",
+        probe_script("rs-ist-noext", "nmr_nus.com").trim_end()
+    );
+    let (tmp, _) = run_real(tc.clone(), "rs-ft", &src.0, &ft).await;
+    let data = tmp.0.join("data");
+    assert_eq!(
+        entries(&data),
+        [
+            "mask.fid",
+            "nus.fid",
+            "nuslist_us",
+            "profY.dat",
+            "test.fid",
+            "test.ft2"
+        ]
+    );
+    // The resampled FID is the native resample's (spex-conv's parity with
+    // nmrDraw), and the FT is of it: every second increment of nus.fid is
+    // zero (-0.0 kept, as addNMR -mult keeps it).
+    let nus_fid = std::fs::read(data.join("nus.fid")).unwrap();
+    let h = spex_core::fdata::FdataHeader::parse(&nus_fid).unwrap();
+    let row = h.get(spex_core::fdata::FDSIZE) as usize * 2;
+    let values: Vec<f32> = nus_fid[2048..]
+        .chunks(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
+    let zero_rows: Vec<usize> = (0..values.len() / row)
+        .filter(|&i| values[i * row..(i + 1) * row].iter().all(|v| *v == 0.0))
+        .collect();
+    let want: Vec<usize> = (0..512).filter(|i| (i / 2) % 2 == 1).collect();
+    assert_eq!(zero_rows, want, "the unsampled increments are zeroed");
+    let ft2 = std::fs::read(data.join("test.ft2")).unwrap();
+    assert_eq!(
+        spex_core::fdata::FdataHeader::parse(&ft2)
+            .unwrap()
+            .dim_count(),
+        2
+    );
+
+    for (tag, script, out) in [
+        ("rs-ist", &nus, "ist_us.ft2"),
+        ("rs-noext", &noext, "ist_nonuszf_us.ft2"),
+    ] {
+        let (tmp, log) = run_real(tc.clone(), tag, &src.0, script).await;
+        let data = tmp.0.join("data");
+        assert!(data.join(out).is_file(), "{tag}: {:?}", entries(&data));
+        let progress = log.iter().filter(|l| l.contains(". Threshold:")).count();
+        assert_eq!(progress, 10, "{}", log.join("\n"));
+        assert!(
+            log.iter()
+                .any(|l| l.contains("NUS Compress. Sample Count:        128")),
+            "nusCompress.tcl's report: {}",
+            log.join("\n")
+        );
+        assert!(!entries(&data).iter().any(|n| n.starts_with(".spex")));
+    }
+
+    // No schedule: resampleNMR.com writes every increment with fakeNUS.com.
+    std::fs::remove_file(src.0.join("nuslist_us")).unwrap();
+    let (tmp, _) = run_real(tc, "rs-fake", &src.0, &ft).await;
+    let data = tmp.0.join("data");
+    assert_eq!(
+        std::fs::read(data.join("nuslist_us")).unwrap(),
+        std::fs::read(r.join("hsqc-resample/nuslist_us")).unwrap()
+    );
+    assert!(
+        std::fs::read(data.join("nus.fid")).unwrap()
+            == std::fs::read(r.join("hsqc-resample/nus.fid")).unwrap()
+    );
+}

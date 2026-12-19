@@ -1,0 +1,24 @@
+
+NMRDraw NUS Resampling Mode: Creating Initial NUS Schedule nuslist_us
+
+Creating 2D Schedule with Uniform Random Density:
+ Input:            test.fid
+ Sizes:            xT: 512 yT: 256
+ Possible Samples: 256
+ Samples Kept:     256 100.0%
+
+NMRDraw NUS Resampling Mode. Creating Initial Mask and Resampled FID ...
+
+NMRDraw NUS Resampling Mode. Log File: resample.log
+ *------------------------------------------------------------------------*
+ | The NMRPipe System was designed and written at the National Institutes |
+ | of Health by Frank Delaglio,  currently  at  the National Institute of | 
+ | Standards  and  Technology.  This software is provided "as is" with no |
+ | warranties of any kind,  and without liability for use or loss of use. |
+ *------------------------------------------------------------------------*
+ *------------------------------------------------------------------------*
+ |                NMRPipe System (C) F. Delaglio, 1995-2026.              |
+ *------------------------------------------------------------------------*
+Created FT Script: nmr_ft.com NUS Script: nmr_nus.com Parameter Output: None
+Created FT Script: nmr_ft.com NUS Script: nmr_nus.com Parameter Output: None
+Killed

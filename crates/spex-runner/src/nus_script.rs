@@ -211,6 +211,103 @@ impl Extrapolation {
     ];
 }
 
+/// NUS Resampling mode's first line in both of nmrDraw's scripts (probed
+/// 2026-12-19, `P1_CLOSEOUT.md` §5.2): `resampleNMR.com -in <fid> -sample
+/// <schedule> -out <nus.fid> -mask <mask.fid>`, so running either script
+/// resamples the uniform data first. The FT script then processes `output`
+/// (the resampled FID, not reconstructed); the NUS script reconstructs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResampleCall {
+    /// The uniform FID (`test.fid`, `fid/test%03d.fid`).
+    pub input: String,
+    /// The schedule (`nuslist_us`).
+    pub sample: String,
+    /// The resampled FID (`nus.fid`, `nus/test%03d.fid`).
+    pub output: String,
+    /// The mask (`mask.fid`, `mask/test%03d.fid`).
+    pub mask: String,
+}
+
+impl ResampleCall {
+    pub const SCRIPT: &'static str = "resampleNMR.com";
+
+    pub fn validate(&self) -> Result<(), RunnerError> {
+        let bad = |m: String| Err(RunnerError::Script(format!("{}: {m}", Self::SCRIPT)));
+        for (k, v) in [
+            ("-in", &self.input),
+            ("-sample", &self.sample),
+            ("-out", &self.output),
+            ("-mask", &self.mask),
+        ] {
+            if v.trim().is_empty() || v.starts_with('-') || v.chars().any(char::is_control) {
+                return bad(format!("{k} {v:?} is not a file name"));
+            }
+        }
+        let names = [&self.input, &self.sample, &self.output, &self.mask];
+        for (i, a) in names.iter().enumerate() {
+            if names[i + 1..].contains(a) {
+                return bad(format!("{a} is named twice"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The line as nmrDraw writes it, with its newline.
+    pub fn line(&self) -> String {
+        format!(
+            "{} -in {} -sample {} -out {} -mask {}\n",
+            Self::SCRIPT,
+            csh_quote(&self.input),
+            csh_quote(&self.sample),
+            csh_quote(&self.output),
+            csh_quote(&self.mask)
+        )
+    }
+
+    /// The call of [`ResampleCall::line`]'s form; `None` for anything else.
+    pub fn from_stage(stage: &Stage) -> Option<Self> {
+        if stage.program_name() != Self::SCRIPT {
+            return None;
+        }
+        let words: Vec<&str> = stage.args.iter().map(|t| t.value.as_str()).collect();
+        let [
+            "-in",
+            input,
+            "-sample",
+            sample,
+            "-out",
+            output,
+            "-mask",
+            mask,
+        ] = words[..]
+        else {
+            return None;
+        };
+        let call = ResampleCall {
+            input: input.into(),
+            sample: sample.into(),
+            output: output.into(),
+            mask: mask.into(),
+        };
+        call.validate().ok().map(|_| call)
+    }
+
+    /// Splits a leading call off `pipelines`.
+    pub fn split(
+        pipelines: &[crate::script_ast::Pipeline],
+    ) -> (Option<Self>, &[crate::script_ast::Pipeline]) {
+        match pipelines.first() {
+            Some(p) if p.stages.len() == 1 && p.stages[0].program_name() == Self::SCRIPT => {
+                match Self::from_stage(&p.stages[0]) {
+                    Some(c) => (Some(c), &pipelines[1..]),
+                    None => (None, pipelines),
+                }
+            }
+            _ => (None, pipelines),
+        }
+    }
+}
+
 /// `nmr_nus.com`: one reconstruction command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NusScript {
@@ -230,6 +327,9 @@ pub struct NusScript {
     /// The axis settings as `basicFT` flags (`-xEXTX1 3% -xEXTXN 47% …`):
     /// [`crate::proc_parm::basicft_args`] in NUS mode.
     pub axis_args: Vec<String>,
+    /// NUS Resampling mode: the script resamples first; `input` is the
+    /// call's `output`.
+    pub resample: Option<ResampleCall>,
 }
 
 impl NusScript {
@@ -245,6 +345,17 @@ impl NusScript {
             format!("{stem}/test%03d.ft3")
         } else {
             format!("{stem}.ft2")
+        }
+    }
+
+    /// NUS Resampling mode's default: `_us` after the stem
+    /// (`ist_us.ft2`, `ist_nonuszf_us.ft2`, as nmrDraw 12.6 writes them;
+    /// 3D `ist_us/test%03d.ft3` by the same rule, not observed).
+    pub fn resampled_output(method: NusMethod, ndim: usize, extrapolate: bool) -> String {
+        let out = Self::default_output(method, ndim, extrapolate);
+        match out.split_once(['/', '.']) {
+            Some((stem, _)) => format!("{stem}_us{}", &out[stem.len()..]),
+            None => out,
         }
     }
 
@@ -296,6 +407,22 @@ impl NusScript {
         if self.axis_args.iter().any(|a| a.contains('\n')) {
             return bad("an axis flag spans lines".into());
         }
+        if let Some(r) = &self.resample {
+            r.validate()?;
+            if r.output != self.input {
+                return bad(format!(
+                    "resampleNMR.com writes {} but the reconstruction reads {}",
+                    r.output, self.input
+                ));
+            }
+            if self.mask.as_ref().is_some_and(|m| *m != r.mask) {
+                return bad(format!(
+                    "resampleNMR.com writes the mask {} but the reconstruction reads {}",
+                    r.mask,
+                    self.mask.as_deref().unwrap_or_default()
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -329,14 +456,23 @@ impl NusScript {
     /// The script: nmrDraw's `nmr_nus.com` without its `proj3D.tcl` line.
     pub fn emit(&self) -> Result<String, RunnerError> {
         let words: Vec<String> = self.words()?.iter().map(|w| csh_quote(w)).collect();
-        Ok(format!("#!/bin/csh\n{}", pretty_print("", &words)))
+        let resample = self
+            .resample
+            .as_ref()
+            .map(ResampleCall::line)
+            .unwrap_or_default();
+        Ok(format!(
+            "#!/bin/csh\n{resample}{}",
+            pretty_print("", &words)
+        ))
     }
 
     /// Reads a script of [`NusScript::emit`]'s form (or nmrDraw's, whose
     /// `proj3D.tcl` line is skipped) back; `None` for anything else.
     pub fn parse(text: &str) -> Option<Self> {
         let script = ComScript::parse(text);
-        let mut calls = script.pipelines().iter().filter(|p| {
+        let (resample, pipelines) = ResampleCall::split(script.pipelines());
+        let mut calls = pipelines.iter().filter(|p| {
             !p.stages.first().is_some_and(|s| {
                 s.program_name().starts_with("proj") && s.program_name().ends_with("D.tcl")
             })
@@ -348,7 +484,9 @@ impl NusScript {
         let [stage] = &p.stages[..] else {
             return None;
         };
-        Self::from_stage(stage)
+        let mut s = Self::from_stage(stage)?;
+        s.resample = resample;
+        s.validate().ok().map(|_| s)
     }
 
     fn from_stage(stage: &Stage) -> Option<Self> {
@@ -373,6 +511,7 @@ impl NusScript {
             output: String::new(),
             extrapolate: true,
             axis_args: Vec::new(),
+            resample: None,
         };
         let mut zf_seen = false;
         let mut i = 0;
@@ -501,6 +640,7 @@ mod tests {
                 "-xEXTXN".into(),
                 "47%".into(),
             ],
+            resample: None,
         }
     }
 

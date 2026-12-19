@@ -941,6 +941,7 @@ export interface components {
             extrapolate: boolean;
             /** @description The axis settings as `basicFT` flags. */
             axisArgs: string[];
+            resample?: components["schemas"]["ProcResample"] | null;
         };
         /**
          * @description The NUS script for the panel, and the flags its parameters give an
@@ -982,9 +983,11 @@ export interface components {
             sample?: string | null;
             /**
              * @description Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or
-             *     `ist.ft2` … (2D).
+             *     `ist.ft2` … (2D); in NUS Resampling mode with `_us` after the stem
+             *     (`ist_us.ft2`, `ist_nonuszf_us.ft2`).
              */
             output?: string | null;
+            resample?: components["schemas"]["ProcResample"] | null;
         };
         /** @description Request to open a spectrum. */
         OpenSpectrumRequest: {
@@ -1290,6 +1293,7 @@ export interface components {
             autophase?: components["schemas"]["ProcAutoPhase"] | null;
             xyPlane?: components["schemas"]["ProcXyPlane"] | null;
             extrap?: components["schemas"]["ProcExtrapolation"] | null;
+            resample?: components["schemas"]["ProcResample"] | null;
         };
         /** @description The panel loaded from a parameter file. */
         ProcParmLoaded: {
@@ -1310,6 +1314,11 @@ export interface components {
             method: components["schemas"]["ProcNusMethod"];
             /** @description The NUS Script's file name (`nmr_nus.com`). */
             script: string;
+            /**
+             * @description Special ▸ Extrapolate, which NUS mode writes as `EXTRAP_VAL` (`1`
+             *     or `0`). Default on, as nmrDraw's.
+             */
+            extrapolate?: boolean;
         };
         /**
          * @description Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
@@ -1354,6 +1363,21 @@ export interface components {
          * @enum {string}
          */
         ProcPlaneAxes: "xy" | "xz" | "xa";
+        /**
+         * @description `resampleNMR.com -in <input> -sample <sample> -out <output> -mask
+         *     <mask>`: NUS Resampling mode's first line (nmrDraw's defaults: `test.fid`,
+         *     `nuslist_us`, `nus.fid`, `mask.fid`).
+         */
+        ProcResample: {
+            /** @description The uniform FID. */
+            input: string;
+            /** @description The schedule. */
+            sample: string;
+            /** @description The resampled FID the script then processes. */
+            output: string;
+            /** @description The sampling mask it writes. */
+            mask: string;
+        };
         /** @description Script text: the result of emit, the body of parse. */
         ProcScriptText: {
             text: string;
@@ -1524,6 +1548,10 @@ export interface components {
             increments: number;
             /** @description The schedule's text as written or read. */
             scheduleText: string;
+            /** @description The log nmrDraw keeps of the resample ([`RESAMPLE_LOG`]). */
+            log: string;
+            /** @description The sampling profile (`profY.dat`, `profYZ.dat`), when written. */
+            profile?: string | null;
         };
         /** @description Everything pushed to clients (the `/ws` JSON messages). */
         ServiceEvent: (components["schemas"]["JobUpdate"] & {

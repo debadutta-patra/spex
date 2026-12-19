@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use spex_core::fdata::{PhysicalAxis, dim_indices};
 use spex_core::storage::Spectrum;
 use spex_runner::RunnerError;
-use spex_runner::nus_script::{Extrapolation, NusMethod, NusScript};
+use spex_runner::nus_script::{Extrapolation, NusMethod, NusScript, ResampleCall};
 use spex_runner::proc_parm as pp;
 use spex_runner::proc_script as ps;
 
@@ -390,6 +390,52 @@ pub struct ProcParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub extrap: Option<ProcExtrapolation>,
+    /// NUS Resampling mode (2D and 3D): the script first runs
+    /// `resampleNMR.com` on `input` (the uniform FID) and processes its
+    /// `output` (`nus.fid`), as nmrDraw's `-resample` writes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub resample: Option<ProcResample>,
+}
+
+/// `resampleNMR.com -in <input> -sample <sample> -out <output> -mask
+/// <mask>`: NUS Resampling mode's first line (nmrDraw's defaults: `test.fid`,
+/// `nuslist_us`, `nus.fid`, `mask.fid`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ProcResample {
+    /// The uniform FID.
+    pub input: String,
+    /// The schedule.
+    pub sample: String,
+    /// The resampled FID the script then processes.
+    pub output: String,
+    /// The sampling mask it writes.
+    pub mask: String,
+}
+
+impl From<ResampleCall> for ProcResample {
+    fn from(r: ResampleCall) -> Self {
+        Self {
+            input: r.input,
+            sample: r.sample,
+            output: r.output,
+            mask: r.mask,
+        }
+    }
+}
+
+impl From<ProcResample> for ResampleCall {
+    fn from(r: ProcResample) -> Self {
+        Self {
+            input: r.input,
+            sample: r.sample,
+            output: r.output,
+            mask: r.mask,
+        }
+    }
 }
 
 /// nmrDraw's NUS Reconstruction menu, in its order (`NUS_RECON_VAL`).
@@ -450,6 +496,11 @@ pub struct NusScriptParams {
     pub extrapolate: bool,
     /// The axis settings as `basicFT` flags.
     pub axis_args: Vec<String>,
+    /// NUS Resampling mode: the script resamples first; `input` and `mask`
+    /// are this call's `output` and `mask`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub resample: Option<ProcResample>,
 }
 
 /// Body of `POST /processing/nus/script`: NUS mode's Update for the panel.
@@ -473,8 +524,14 @@ pub struct NusScriptRequest {
     /// Default `nuslist` when the method takes a schedule.
     pub sample: Option<String>,
     /// Default `ist/test%03d.ft3`, `ist_nonuszf/…`, `smile/…` (3D), or
-    /// `ist.ft2` … (2D).
+    /// `ist.ft2` … (2D); in NUS Resampling mode with `_us` after the stem
+    /// (`ist_us.ft2`, `ist_nonuszf_us.ft2`).
     pub output: Option<String>,
+    /// NUS Resampling mode: `fid` is the uniform FID, the script resamples
+    /// it first and reconstructs the call's `output` with its `mask`.
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub resample: Option<ProcResample>,
 }
 
 /// The NUS script for the panel, and the flags its parameters give an
@@ -628,6 +685,15 @@ pub struct ProcParmNus {
     pub method: ProcNusMethod,
     /// The NUS Script's file name (`nmr_nus.com`).
     pub script: String,
+    /// Special ▸ Extrapolate, which NUS mode writes as `EXTRAP_VAL` (`1`
+    /// or `0`). Default on, as nmrDraw's.
+    #[serde(default = "default_true")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub extrapolate: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// The parameter file as written.
@@ -809,6 +875,7 @@ impl From<ps::ProcParams> for ProcParams {
             autophase: p.autophase.map(Into::into),
             xy_plane: p.xy_plane.map(Into::into),
             extrap: p.extrap.map(Into::into),
+            resample: p.resample.map(Into::into),
         }
     }
 }
@@ -829,6 +896,7 @@ impl From<ProcParams> for ps::ProcParams {
             autophase: p.autophase.map(Into::into),
             xy_plane: p.xy_plane.map(Into::into),
             extrap: p.extrap.map(Into::into),
+            resample: p.resample.map(Into::into),
         }
     }
 }
@@ -874,6 +942,7 @@ impl From<NusScript> for NusScriptParams {
             output: n.output,
             extrapolate: n.extrapolate,
             axis_args: n.axis_args,
+            resample: n.resample.map(Into::into),
         }
     }
 }
@@ -889,6 +958,7 @@ impl From<NusScriptParams> for NusScript {
             output: n.output,
             extrapolate: n.extrapolate,
             axis_args: n.axis_args,
+            resample: n.resample.map(Into::into),
         }
     }
 }
@@ -1022,6 +1092,7 @@ pub fn defaults(
                     Some(mask.into()),
                     None,
                     None,
+                    None,
                 )?
                 .into(),
             ),
@@ -1129,6 +1200,7 @@ pub fn write_parm(
                 nus: true,
                 method: n.method.into(),
                 script: script.into(),
+                extrapolate: n.extrapolate,
             }
             .write(&mut parm);
         }
@@ -1152,10 +1224,17 @@ fn build_nus(
     mask: Option<String>,
     sample: Option<String>,
     output: Option<String>,
+    resample: Option<ResampleCall>,
 ) -> Result<NusScript, ServiceError> {
     let ndim = info.ndim;
+    // Resampling: the reconstruction reads the call's output and mask.
+    let (input, mask) = match &resample {
+        Some(r) => (r.output.as_str(), mask.or_else(|| Some(r.mask.clone()))),
+        None => (input, mask),
+    };
     let mut plain = params.clone();
     plain.extrap = None;
+    plain.resample = None;
     let (parm, _) = pp::parm_from_params(&plain, info, "nmr_ft.com", None).map_err(bad_request)?;
     let script = NusScript {
         method,
@@ -1174,9 +1253,16 @@ fn build_nus(
         sample: method
             .uses_sample()
             .then(|| sample.unwrap_or_else(|| "nuslist".into())),
-        output: output.unwrap_or_else(|| NusScript::default_output(method, ndim, extrapolate)),
+        output: output.unwrap_or_else(|| {
+            if resample.is_some() {
+                NusScript::resampled_output(method, ndim, extrapolate)
+            } else {
+                NusScript::default_output(method, ndim, extrapolate)
+            }
+        }),
         extrapolate,
         axis_args: pp::basicft_args(&parm, info, true).map_err(bad_request)?,
+        resample,
     };
     script.validate().map_err(bad_request)?;
     Ok(script)
@@ -1206,6 +1292,7 @@ pub fn nus_script(
         req.mask.clone(),
         req.sample.clone(),
         req.output.clone(),
+        req.resample.clone().map(Into::into),
     )?;
     let text = script.emit().map_err(bad_request)?;
     let available = method.script(ndim).is_some_and(|s| available(&s));
@@ -1356,6 +1443,7 @@ mod tests {
                 mask: None,
                 sample: None,
                 output: None,
+                resample: None,
             },
             |s| s == "ist3D.com",
         )
@@ -1581,6 +1669,7 @@ mod tests {
             &nus(Some(ProcParmNus {
                 method: ProcNusMethod::Smile,
                 script: "my_nus.com".into(),
+                extrapolate: true,
             })),
         )
         .unwrap();
@@ -1596,6 +1685,7 @@ mod tests {
         let bad = nus(Some(ProcParmNus {
             method: ProcNusMethod::Ist,
             script: "a/b.com".into(),
+            extrapolate: true,
         }));
         assert!(matches!(
             write_parm(&fid, &parm, &bad),

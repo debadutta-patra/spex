@@ -38,10 +38,13 @@
 // (`resampleNus`). The NUS Resampling section has nmrDraw's four files
 // (NUS Schedule, FID Name, Resampled FID, NUS Mask) and spex's schedule
 // editor: every increment, every n-th, random with a seed, or the text
-// itself; a change resamples again. The panel is then NUS mode's, with
-// `nus.fid` as the NUS script's input and `ist_us.ft2` as its output; the FT
-// script keeps processing the full data. Compare opens the reconstruction
-// with the full-data FT beside it.
+// itself; a change resamples again. The panel is then NUS mode's, and both
+// scripts start with nmrDraw's `resampleNMR.com -in test.fid -sample
+// nuslist_us -out nus.fid -mask mask.fid` line (P1-32): the FT script
+// processes `nus.fid` into `test.ft2`, the NUS script reconstructs it into
+// `ist_us.ft2`. Execute FT also runs spex's own full-data FT of the uniform
+// FID (the same settings, into `full_test.ft2`); Compare opens the
+// reconstruction beside either that or the FT script's output.
 //
 // The form starts from the script beside the data (`parseProcScript`), or
 // from `processingDefaults` when a FID has none. A script that does not
@@ -74,6 +77,7 @@ import type {
   ProcLpMode,
   ProcNusMethod,
   ProcParams,
+  ProcResample,
   ProcSolvent,
   ProcWindow,
   ProcPlaneAxes,
@@ -171,6 +175,9 @@ import {
   withExtrapPlan,
   withNusChoice,
   withoutExtrap,
+  fullDataParams,
+  resampleCall,
+  withResampleCall,
   withResampled,
   withResampleFiles,
 } from "./nus-form";
@@ -296,7 +303,11 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
   const settleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resampleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** The latest enterResample, for load (declared before it). */
-  const enterResampleRef = useRef<((target: ScriptDoc, p: ProcParams, request: number) => Promise<void>) | null>(null);
+  const enterResampleRef = useRef<
+    ((target: ScriptDoc, p: ProcParams, request: number, call: ProcResample | null) => Promise<void>) | null
+  >(null);
+  /** Compare's other side in NUS Resampling mode: spex's full-data FT, or the FT script's output. */
+  const [compareWith, setCompareWith] = useState<"full" | "ft">("full");
 
   /** The script's text, or null when it does not exist. */
   const readScript = useCallback(
@@ -392,7 +403,11 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
         const handEdited = disk !== null && parsed === null;
         setDoc({ path: script, disk, saved: parsed, handEdited });
         setOwner(target.path);
-        const loaded = parsed ?? defaults;
+        // A resampling FT script (P1-32): its line belongs to the section.
+        const loaded = parsed ? withResampleCall(parsed, null) : defaults;
+        if (parsed?.resample) {
+          resampled = true;
+        }
         setParams(loaded);
         setNusDoc(nus?.doc ?? null);
         setNusForm(nus?.form ?? null);
@@ -413,7 +428,12 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
         }
         if (resampled && loaded) {
           // A nuslist_us beside the data: NUS Resampling mode, as nmrDraw -resample.
-          await enterResampleRef.current?.({ path: script, disk, saved: parsed, handEdited }, loaded, request);
+          await enterResampleRef.current?.(
+            { path: script, disk, saved: parsed, handEdited },
+            loaded,
+            request,
+            parsed?.resample ?? null,
+          );
         }
       } catch (e) {
         if (request === loadRef.current) {
@@ -562,7 +582,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
   const nusParm = () => {
     const nf = nusFormRef.current;
     const nd = nusDocRef.current;
-    return nf && nd ? { nus: { method: nf.method, script: baseName(nd.path) } } : {};
+    return nf && nd ? { nus: { method: nf.method, script: baseName(nd.path), extrapolate: nf.extrapolate } } : {};
   };
 
   /** What Update replaces without asking: a file the panel wrote or read and nobody changed since. */
@@ -607,14 +627,15 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
       p = await refreshExtrap(target, p);
       paramsRef.current = p;
       setParams(p);
-      const text = await provider.emitProcScript(p);
+      const rs = nusTarget && nf ? resampleRef.current : null;
+      // NUS Resampling: the FT script resamples first, as nmrDraw's does.
+      const written = withResampleCall(p, rs);
+      const text = await provider.emitProcScript(written);
       const disk = await readScript(target.path);
       let nus: PendingWrite["nus"] = null;
       if (nusTarget && nf) {
-        const rs = resampleRef.current;
         const plan = await provider.nusScript({
-          // NUS Resampling: the NUS script reconstructs the resampled FID.
-          fid: rs ? joinPath(dirname(target.path), rs.resampled) : scriptFiles(target.path, p).fid,
+          fid: scriptFiles(target.path, p).fid,
           script: target.path,
           params: p,
           method: nf.method,
@@ -622,6 +643,8 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
           mask: usesMask(nf.method) ? nf.mask : null,
           sample: usesSample(nf.method) ? nf.sample : null,
           output: nf.output,
+          // NUS Resampling: the NUS script resamples, then reconstructs the resampled FID.
+          resample: rs ? resampleCall(rs) : null,
         });
         const nusDisk = await readScript(nusTarget.path);
         nus = {
@@ -633,10 +656,10 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
       const diff = needsDiff(disk, text, target) ? diffLines(disk ?? "", text) : null;
       if (diff || nus?.diff) {
         // Edited outside the panel: show what Update would replace.
-        setPending({ text, params: p, diff, nus });
+        setPending({ text, params: written, diff, nus });
         return;
       }
-      await write(target, text, p, nus);
+      await write(target, text, written, nus);
     } catch (e) {
       setMessage({ kind: "error", text: errorText(e) });
     } finally {
@@ -864,20 +887,29 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
    * start-up: the schedule is written when missing (every increment), then
    * `nus.fid` and `mask.fid`; `nmr_nus.com` is read when it exists.
    */
-  const enterResample = async (target: ScriptDoc, p: ProcParams, request = loadRef.current) => {
+  const enterResample = async (
+    target: ScriptDoc,
+    p: ProcParams,
+    request = loadRef.current,
+    call: ProcResample | null = null,
+  ) => {
     const ndim = p.z ? 3 : 2;
     setBusy("resample");
     try {
-      const r = await runResample(target.path, resampleFormOf(p.input, ndim), null);
-      const plain = withoutExtrap(p);
+      // The files of a resampling FT script read back, else nmrDraw's names.
+      const form = resampleFormOf(call?.input ?? p.input, ndim);
+      const named = call ? { ...form, schedule: call.sample, resampled: call.output, mask: call.mask } : form;
+      const r = await runResample(target.path, named, null);
+      const plain = withoutExtrap(withResampleCall(p, null));
       const plan = await provider.nusScript({
-        fid: joinPath(dirname(target.path), r.resampled),
+        fid: scriptFiles(target.path, plain).fid,
         script: target.path,
         params: plain,
         method: "ist",
         extrapolate: true,
         mask: r.mask,
         output: nusDefaultOutput("ist", ndim, true, true),
+        resample: resampleCall(r),
       });
       const path = withScriptName(target.path, NUS_SCRIPT);
       const disk = await readScript(path);
@@ -1139,7 +1171,18 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
     }
     // What ran is the script on disk (a hand-edited one names no output we can read).
     const ran = target.saved;
-    if (ok) {
+    if (ok && ran?.resample) {
+      // NUS Resampling: spex's own full-data FT beside the FT script's (for Compare).
+      const full = await runFullData(target.path, ran);
+      setMessage(
+        full
+          ? {
+              kind: "info",
+              text: `Script finished: ${autoNote ? `${autoNote}. ` : ""}Show FT opens the FT of ${ran.resample.output}, Show Full FT the full-data FT ${full}.`,
+            }
+          : { kind: "error", text: "Script finished, but the full-data FT did not: see the Job log." },
+      );
+    } else if (ok) {
       if (ran && projectionFiles(target.path, ran)) {
         // nmrDraw's script ends with proj3D.tcl / proj4D.tcl -axis -outDir ftproj.
         const outDir = projectionDir(target.path);
@@ -1164,6 +1207,22 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
     setBusy(null);
   };
 
+  /**
+   * NUS Resampling's full-data FT: the FT script's settings on the uniform
+   * FID, run as a job beside it; the output's path, or null when it failed.
+   */
+  const runFullData = async (scriptPath: string, ran: ProcParams): Promise<string | null> => {
+    const full = fullDataParams(ran);
+    try {
+      const text = await provider.emitProcScript(full);
+      const last = await tools.runJob("Full-data FT", { text, cwd: dirname(scriptPath) });
+      return last?.kind === "finished" && last.exitCode === 0 ? scriptFiles(scriptPath, full).ft : null;
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e) });
+      return null;
+    }
+  };
+
   /** X P0 in the header of `ft` (`PS` records it there), or null when it cannot be read. */
   const headerXP0 = async (ft: string): Promise<number | null> => {
     try {
@@ -1185,13 +1244,21 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
   const nusMode = !!doc && !!nusDoc && !!nusForm;
   const nusPaths = doc && nusForm ? nusFiles(doc.path, nusForm) : null;
   const nusProjections = doc && nusForm ? nusProjectionFiles(doc.path, nusForm) : null;
-  const nusDirty = nusMode && (nusDoc.disk === null || nusDoc.handEdited || nusFormChanged(nusForm, nusDoc.saved));
+  const call = resample ? resampleCall(resample) : null;
+  const nusDirty =
+    nusMode && (nusDoc.disk === null || nusDoc.handEdited || nusFormChanged(nusForm, nusDoc.saved, call));
   const dirty =
-    (!!doc && !!params && (doc.disk === null || doc.handEdited || formChanged(params, doc.saved, autoFound))) || nusDirty;
+    (!!doc &&
+      !!params &&
+      (doc.disk === null || doc.handEdited || formChanged(withResampleCall(params, resample), doc.saved, autoFound))) ||
+    nusDirty;
   const problems = params
     ? [...validate(params), ...extrapProblems(params), ...(nusForm ? nusProblems(nusForm) : []), ...(resample ? resampleProblems(resample) : [])]
     : [];
   const resampledPath = doc && resample ? joinPath(dirname(doc.path), resample.resampled) : null;
+  /** NUS Resampling: spex's full-data FT and what Compare puts beside the reconstruction. */
+  const fullFt = doc && params && resample ? scriptFiles(doc.path, fullDataParams(params)).ft : null;
+  const compareBeside = compareWith === "full" ? fullFt : (files?.ft ?? null);
   const showButton = (label: string, path: string | null, what: string) => (
     <button
       type="button"
@@ -1338,20 +1405,33 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
       {nusMode && (
         <div style={styles.wrap} data-testid="spex-proc-nus-show">
           {showButton("Show NUS", nusPaths?.output ?? null, "the reconstruction")}
+          {resample && showButton("Show Full FT", fullFt, "spex's full-data FT of the uniform FID (Execute FT writes it)")}
           {resample && onCompare && (
-            <button
-              type="button"
-              style={styles.small}
-              title={
-                files && nusPaths
-                  ? `Compare: open the reconstruction ${nusPaths.output} with the full-data FT ${files.ft} beside it (run Execute FT and Execute NUS first)`
-                  : "Compare: the reconstruction beside the full-data FT"
-              }
-              disabled={!files || !nusPaths}
-              onClick={() => files && nusPaths && onCompare(nusPaths.output, files.ft)}
-            >
-              Compare
-            </button>
+            <span style={styles.cell}>
+              <button
+                type="button"
+                style={styles.small}
+                title={
+                  compareBeside && nusPaths
+                    ? `Compare: open the reconstruction ${nusPaths.output} with ${compareBeside} beside it (run Execute FT and Execute NUS first)`
+                    : "Compare: the reconstruction beside the full-data FT or the FT script's output"
+                }
+                disabled={!compareBeside || !nusPaths}
+                onClick={() => compareBeside && nusPaths && onCompare(nusPaths.output, compareBeside)}
+              >
+                Compare
+              </button>
+              <select
+                style={styles.small}
+                aria-label="Compare with"
+                title="What Compare shows beside the reconstruction: spex's full-data FT of the uniform FID, or the FT script's output (the FT of the resampled FID)"
+                value={compareWith}
+                onChange={(e) => setCompareWith(e.target.value === "ft" ? "ft" : "full")}
+              >
+                <option value="full">with full-data FT</option>
+                <option value="ft">with FT script output</option>
+              </select>
+            </span>
           )}
           {(nusProjections ?? []).map((f) => (
             <span key={f.pair} style={styles.cell}>

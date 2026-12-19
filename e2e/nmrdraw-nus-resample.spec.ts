@@ -2,10 +2,13 @@
 // §0.2, §3). Special ▸ NUS Resampling on the uniform HSQC writes nuslist_us,
 // nus.fid and mask.fid as nmrDraw's -resample start-up does (byte-identical
 // to nmrDraw's own output when ~/spex-try/nus-ref/hsqc-resample is here);
-// the schedule editor resamples; Update writes nmr_nus.com with nus.fid in
-// and ist_us.ft2 out; reopening the FID returns to the mode. With
-// SPEX_NMRPIPE=1: every second increment, Execute FT and Execute NUS (IST,
-// few iterations), then Compare opens ist_us.ft2 with the full-data FT beside.
+// the schedule editor resamples; Update writes both scripts with nmrDraw's
+// resampleNMR.com line first (P1-32): nmrproc.com processes nus.fid into
+// test.ft2, nmr_nus.com reconstructs it into ist_us.ft2; reopening the FID
+// returns to the mode. With SPEX_NMRPIPE=1: every second increment, Execute
+// FT (the FT script, then spex's full-data FT into full_test.ft2) and Execute
+// NUS (IST, few iterations), then Compare opens ist_us.ft2 with the full-data
+// FT beside, or with the FT script's output.
 //
 //   SPEX_NMRPIPE=1 SPEX_NMRBASE=/softwares/nmrpipe CI=1 pnpm test:e2e e2e/nmrdraw-nus-resample.spec.ts
 //
@@ -28,7 +31,8 @@ const HAVE_REF = existsSync(path.join(ref, "test.fid"));
 const cut = path.join(__dirname, "../crates/spex-conv/tests/data/nus/hsqc_resample_cut");
 const src = HAVE_REF ? ref : cut;
 
-const IST_US_SCRIPT = "#!/bin/csh\nist2D.com -in nus.fid -mask mask.fid -out ist_us.ft2";
+const RESAMPLE_LINE = "#!/bin/csh\nresampleNMR.com -in test.fid -sample nuslist_us -out nus.fid -mask mask.fid\n";
+const IST_US_SCRIPT = `${RESAMPLE_LINE}ist2D.com -in nus.fid -mask mask.fid -out ist_us.ft2`;
 
 async function openWorkspace(page: Page, file: string): Promise<string[]> {
   const problems: string[] = [];
@@ -124,7 +128,11 @@ test.describe("processing panel, NUS Resampling mode", () => {
     await p.getByRole("button", { name: /^Update/ }).click();
     await expect(p.getByTestId("spex-proc-message")).toContainText("NUS Script: nmr_nus.com");
     expect(readFileSync(path.join(scratch, "nmr_nus.com"), "utf8")).toContain(IST_US_SCRIPT);
-    expect(readFileSync(path.join(scratch, "nmrproc.com"), "utf8")).toContain("-in test.fid");
+    const ft = readFileSync(path.join(scratch, "nmrproc.com"), "utf8");
+    expect(ft.startsWith(RESAMPLE_LINE)).toBe(true);
+    expect(ft).toContain("nmrPipe -in nus.fid");
+    expect(ft).toContain("-out test.ft2");
+    await expect(p).toHaveAttribute("data-dirty", "false");
 
     // Show Resampled opens nus.fid and the panel stays.
     await p.getByRole("button", { name: "Show Resampled" }).click();
@@ -137,6 +145,8 @@ test.describe("processing panel, NUS Resampling mode", () => {
     await expect(p).toHaveAttribute("data-mode", "resample");
     await expect(p.getByTestId("spex-proc-resample").getByTestId("spex-proc-resample-count")).toHaveText("3 of 256 sampled");
     await expect(p.getByLabel("Output", { exact: true })).toHaveValue("ist_us.ft2");
+    // Both scripts read back as written.
+    await expect(p).toHaveAttribute("data-dirty", "false");
 
     // Leaving the mode: the normal panel.
     await p.getByTestId("spex-proc-special").locator("summary").click();
@@ -164,10 +174,12 @@ test.describe("processing panel, NUS Resampling mode", () => {
     expect(text).toContain(IST_US_SCRIPT);
     writeFileSync(nus, text.replace(/ \n$/, " \\\n          -istIter 5\n"));
 
-    // The full data, plain FT.
+    // The FT script (resampled data), then spex's full-data FT.
     await p.getByRole("button", { name: "Execute FT" }).click();
     await expect(p.getByTestId("spex-proc-message")).toContainText("Script finished", { timeout: 120_000 });
+    await expect(p.getByTestId("spex-proc-message")).toContainText("full_test.ft2");
     expect(existsSync(path.join(scratch, "test.ft2"))).toBe(true);
+    expect(existsSync(path.join(scratch, "full_test.ft2"))).toBe(true);
 
     // The subsampled data, reconstructed.
     await p.getByRole("button", { name: "Execute NUS" }).click();
@@ -180,7 +192,7 @@ test.describe("processing panel, NUS Resampling mode", () => {
     await expect(p.getByRole("button", { name: "Show NUS", exact: true })).toHaveAttribute("aria-pressed", "true", { timeout: 30_000 });
     await expect(page.getByTestId("spex-plane-canvas")).toHaveAttribute("data-state", "ready");
     const compare = page.getByTestId("spex-compare");
-    await expect(compare).toHaveAttribute("data-path", `${SCRATCH}/test.ft2`);
+    await expect(compare).toHaveAttribute("data-path", `${SCRATCH}/full_test.ft2`);
     await expect(page.getByTestId("spex-compare-canvas")).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
     // Side by side.
     const main = await page.getByTestId("spex-viewer").boundingBox();
@@ -189,6 +201,13 @@ test.describe("processing panel, NUS Resampling mode", () => {
     if (process.env.SPEX_E2E_SHOT) await page.screenshot({ path: process.env.SPEX_E2E_SHOT });
     await compare.getByRole("button", { name: "Close compare" }).click();
     await expect(compare).toHaveCount(0);
+
+    // Or with the FT script's output (the FT of the resampled data).
+    await p.getByLabel("Compare with").selectOption("ft");
+    await p.getByRole("button", { name: "Compare", exact: true }).click();
+    await expect(compare).toHaveAttribute("data-path", `${SCRATCH}/test.ft2`, { timeout: 30_000 });
+    await expect(page.getByTestId("spex-compare-canvas")).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
+    await compare.getByRole("button", { name: "Close compare" }).click();
 
     expect(problems).toEqual([]);
   });

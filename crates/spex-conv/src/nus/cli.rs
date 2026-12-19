@@ -32,6 +32,7 @@ use spex_core::fdata::{FDATA_BYTES, FdataHeader};
 
 use super::expand::{BrukerLayout, Combine, expand_records, write_staged};
 use super::pipe::{self, MaskOptions, ResampleRequest};
+use super::report;
 use super::schedule::{self, Schedule, ScheduleOptions, WeightLoc};
 use crate::ConvError;
 use crate::model::VendorOptions;
@@ -606,15 +607,28 @@ pub fn nus_compress(args: &[String], cwd: &Path, stderr: &mut dyn Write) -> Resu
         mask_opts,
     };
     let r = pipe::resample(cwd, &req)?;
+    // nusCompress.tcl prints its report before it writes; spex prints it
+    // once the files are written, with the names as given.
+    // -verb is the default; -noverb wins.
     if !p.has("-noverb") {
-        let _ = writeln!(
-            stderr,
-            "NUS Compress (spex). Input {input}, schedule {}, output {}, mask {}: {} increments sampled.",
-            sample.display(),
-            r.out,
-            r.mask,
-            r.sampled
-        );
+        let header = pipe::read_header(&cwd.join(pipe::first_file(input)?))?;
+        let sample_name = p
+            .value("-sample")
+            .filter(|v| !v.eq_ignore_ascii_case("auto"))
+            .map(str::to_owned)
+            .unwrap_or_else(|| sample.display().to_string());
+        let text = report::compress_report(
+            &header,
+            &report::CompressNames {
+                input,
+                sample: &sample_name,
+                out: &r.out,
+                mask: &r.mask,
+                bin_type: &report::nmr_bin_type("Unknown"),
+            },
+            r.sample_count,
+        )?;
+        let _ = stderr.write_all(text.as_bytes());
     }
     Ok(())
 }

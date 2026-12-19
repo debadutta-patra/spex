@@ -58,6 +58,33 @@ The probes ran by hand on 2026-12-19 (§5). Their outputs are kept in `~/spex-tr
 - **C7, Auto Process 1D (§5.3):** nmrDraw passes `<axis label> <Complex|Real> <Time|Freq>`, which `spex-runner/src/proc1d.rs` already does. Add the probe's four cases as a test (FID row and column, processed row and column), and fix any that differ.
 - Record each finding in `P1_NUS.md` §0.2 and `NMRDRAW_BEHAVIOR.md`.
 - **Gate:** `AGENTS.md` §4, including `pnpm test:e2e`, plus `SPEX_NMRPIPE=1` runs of both resampling-mode scripts through spex's runner.
+- **Done (2026-12-19, branch `claude/compassionate-brattain-4f4297`):**
+  - **Fixtures:** the probe's text files and FID headers are in `fixtures/nmrdraw-probes-2026-12-19/` (README there).
+  - **C4:**
+    - In NUS mode, `NusParm` reads and writes `EXTRAP_VAL` as the Extrapolate checkbox (`ProcParmNus.extrapolate`, optional, default on). Reading such a file no longer takes it as the normal panel's extrapolation menu. The panel passes it on Save Parameters.
+    - `crates/spex-runner/tests/nmrdraw_probes.rs` covers both probes:
+      - `procParm.txt` written from nothing and over itself equals `nus-ist/` and `nus-rist-noext/` apart from `VERSION`;
+      - `nmr_nus.com` equals nmrDraw's, without the `proj3D.tcl` line, and parses back;
+      - `nmr_ft.com` has the same commands.
+    - The key order and the `-xBASEARG_FINAL`/`-xBASEARG` flags were already right.
+  - **C5:**
+    - The runner allows `resampleNMR.com`, and its job gets the `spex-nus` stand-ins (the stand-in for `nusCompress.tcl` among them). Without `spex-nus` the job is refused. The helpers found by the tripwire trace are in `AGENTS.md` rule 1.
+    - **Script model:** `ResampleCall` is the resampling line, in `ProcParams.resample` and `NusScript.resample` (API `ProcResample`; optional on `ProcParams`, `NusScriptParams` and `NusScriptRequest`). `nusScript` with `resample` reconstructs the call's output with its mask, into `ist_us.ft2`/`ist_nonuszf_us.ft2` by default.
+    - **Scripts:** both are nmrDraw's. `nmr_nus.com` matches exactly, and `nmr_ft.com` has the same commands under spex's own header comment.
+    - **Panel:** Update writes both scripts with the line, and a resampling FT script read back enters the mode.
+    - **Full-data FT and Compare:** Execute FT then runs spex's own full-data FT (the same settings on `test.fid`, into `full_test.ft2`, or `full_ft/…` in 3D), shown by Show Full FT. Compare has a "Compare with" menu: the full-data FT (default) or the FT script's `test.ft2`.
+    - **Test:** `resampling_mode_scripts_run` in `crates/spex-runner/tests/nus_recon.rs` (`SPEX_NMRPIPE=1`) runs nmrDraw's `rs-ist` and `rs-ist-noext` scripts through `ComRunner` on the full HSQC with every second increment kept:
+      - the FT script's `nus.fid` has the unsampled increments zeroed, and `test.ft2` opens;
+      - IST reconstructs into `ist_us.ft2` and `ist_nonuszf_us.ft2`, with `nusCompress.tcl`'s report in the log;
+      - with no schedule, `fakeNUS.com` writes one equal to nmrDraw's, and `nus.fid` is byte-equal.
+  - **C6:**
+    - `spex_conv::nus::report` writes `resample.log` (`resampleNMR.com`'s stderr, with `nusCompress.tcl`'s report) and the sampling profile. `nusCompress.tcl`'s stand-in now prints that report, and the native resample writes both files.
+    - For the default schedule, `resample.log` and `profY.dat` are byte-equal to the probe on the full HSQC (`SPEX_NUS_REF`).
+    - On subsampled schedules, `profY.dat` matches `bruk2pipe`'s header and `nmrPipe -fn TP` of the mask (`crates/spex-conv/tests/nus_resample_files.rs`, `SPEX_NMRPIPE=1`).
+    - 3D writes `profYZ.dat`. 4D writes none.
+  - **C7:** `proc1d_passes_nmrdraws_arguments` (`spex-service`) runs spex's `proc1d` call for the four cases through `csh` and compares them with the probe's log. They already matched; nothing needed fixing.
+  - Findings recorded in `P1_NUS.md` §0.2 and `NMRDRAW_BEHAVIOR.md` §6c.
+  - **Left for later** (hand-over `P1-32-handover.md`): the `nusExpand.tcl` stand-in writes no `profY.dat` in reconstruction jobs (nmrWish's would, in the job's work folder); Read Parameters does not set the panel's NUS method or Extrapolate from the file.
 
 ### `P1-33`: Settings file choosers and the compare pane (`spex-ui`, protocol if needed)
 
