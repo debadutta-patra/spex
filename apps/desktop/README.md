@@ -42,6 +42,12 @@ That config adds two things to `tauri.conf.json`:
   while compiling and fails if it is missing. For the same reason the
   sidecar is not in `tauri.conf.json`: plain `cargo build` and `cargo test`
   must not need it.
+- a post-bundle AppImage step (`scripts/fix-appimage-glycin.mjs`) that
+  sanitizes leaked Snap/Conda GTK environment variables in `AppRun` and, on
+  hosts using `gdk-pixbuf 2.44+` (`libglycin-2`), bundles `glycin-image-rs`
+  and `glycin-svg` plus `mime.cache` and fallback `Adwaita` icons inside
+  `spex.AppDir` before repacking so the AppImage launches reliably from any
+  terminal (including VS Code Snap or Ghostty Snap).
 
 Output, under the workspace `target/release/bundle/`:
 

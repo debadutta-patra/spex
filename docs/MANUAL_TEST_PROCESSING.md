@@ -242,29 +242,32 @@ relative to `~/spex-try`.
    SPEX_DATA_ROOT=$HOME/spex-try SPEX_NMRBASE=/softwares/nmrpipe pnpm --filter @spex/desktop tauri dev
    ```
 
-2. **Installed bundle (`.deb` / `AppImage`):**
+2. **Installed bundle (`AppImage` / `.deb`):**
 
    ```bash
    pnpm build:wasm
    pnpm bundle:desktop
    ```
 
-   On Ubuntu 25.x (where `glycin` sandboxes GTK pixbuf loaders via `bwrap`, which conflicts with AppImage's `/tmp/.mount_*` library paths), prefer the **`.deb`** bundle:
-
-   ```bash
-   sudo apt install ./target/release/bundle/deb/spex_0.1.0_amd64.deb
-   SPEX_NMRBASE=/softwares/nmrpipe spex
-   ```
-
-   Or on distros without the `glycin` AppImage conflict:
+   `pnpm bundle:desktop` also runs `apps/desktop/scripts/fix-appimage-glycin.mjs`
+   to bundle `glycin-loaders` (`gdk-pixbuf 2.44+`) and strip leaked Snap GTK
+   paths, so both the `.AppImage` and `.deb` launch directly on Ubuntu 25.x+
+   from any terminal (including VS Code Snap or Ghostty Snap):
 
    ```bash
    chmod +x target/release/bundle/appimage/spex_0.1.0_amd64.AppImage
    SPEX_NMRBASE=/softwares/nmrpipe ./target/release/bundle/appimage/spex_0.1.0_amd64.AppImage
    ```
 
+   Or install the `.deb`:
+
+   ```bash
+   sudo apt install ./target/release/bundle/deb/spex_0.1.0_amd64.deb
+   SPEX_NMRBASE=/softwares/nmrpipe spex
+   ```
+
    Verify in the desktop window:
-   - Terminal startup prints `spex-nus stand-in: /usr/bin/spex-nus` (from `.deb`) or `/tmp/.mount_…/usr/bin/spex-nus` (from AppImage).
+   - Terminal startup prints `spex-nus stand-in: /tmp/.mount_…/usr/bin/spex-nus` (from AppImage) or `/usr/bin/spex-nus` (from `.deb`).
    - Native OS file chooser dialogs open from `File ▸ Open…`, `Settings ▸ …`, Peaks `.tab` load/save, and Overlay/Strips path pickers.
    - Run one quick NUS IST job (§1b or §3) from the AppImage window to confirm the bundled `spex-nus` sidecar executes end to end.
    - Spot-check `Spectrum` (peaks + calibration + vector export), `Overlay`, and `Strips` over Tauri binary IPC.

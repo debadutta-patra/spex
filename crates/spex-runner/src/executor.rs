@@ -105,6 +105,19 @@ fn pump<R: AsyncRead + Unpin + Send + 'static>(
     })
 }
 
+/// Removes synthetic `SNAP` / `GLYCIN_DATA_DIR` variables injected by the
+/// AppImage launcher hook so child NMRPipe / `spex-nus` processes never see them.
+fn scrub_appimage_env(cmd: &mut Command, clean_snap: bool, clean_glycin: bool) {
+    if clean_snap {
+        cmd.env_remove("SNAP");
+        cmd.env_remove("SPEX_APPIMAGE_CLEAN_SNAP");
+    }
+    if clean_glycin {
+        cmd.env_remove("GLYCIN_DATA_DIR");
+        cmd.env_remove("SPEX_APPIMAGE_CLEAN_GLYCIN");
+    }
+}
+
 impl RunningProcess {
     /// Spawns with a fresh log channel. Lines sent before the first
     /// [`subscribe`](Self::subscribe) are not replayed; use
@@ -126,6 +139,11 @@ impl RunningProcess {
             )));
         }
         let mut cmd = Command::new(&spec.program);
+        scrub_appimage_env(
+            &mut cmd,
+            std::env::var_os("SPEX_APPIMAGE_CLEAN_SNAP").is_some(),
+            std::env::var_os("SPEX_APPIMAGE_CLEAN_GLYCIN").is_some(),
+        );
         cmd.args(&spec.args)
             .current_dir(&spec.cwd)
             .envs(spec.env.iter().map(|(k, v)| (k, v)))
@@ -297,5 +315,25 @@ mod tests {
         let mut s = sh("true");
         s.program = "sh".into();
         assert!(RunningProcess::spawn(s).is_err());
+    }
+
+    #[tokio::test]
+    async fn scrubs_synthetic_appimage_env_vars() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            r#"printf 'SNAP=%s GLYCIN=%s CLEAN_S=%s CLEAN_G=%s' "${SNAP-unset}" "${GLYCIN_DATA_DIR-unset}" "${SPEX_APPIMAGE_CLEAN_SNAP-unset}" "${SPEX_APPIMAGE_CLEAN_GLYCIN-unset}""#,
+        ])
+        .env("SNAP", "spex-appimage")
+        .env("GLYCIN_DATA_DIR", "/tmp/spex-glycin")
+        .env("SPEX_APPIMAGE_CLEAN_SNAP", "1")
+        .env("SPEX_APPIMAGE_CLEAN_GLYCIN", "1");
+        scrub_appimage_env(&mut cmd, true, true);
+        let out = cmd.output().await.unwrap();
+        assert!(out.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "SNAP=unset GLYCIN=unset CLEAN_S=unset CLEAN_G=unset"
+        );
     }
 }
