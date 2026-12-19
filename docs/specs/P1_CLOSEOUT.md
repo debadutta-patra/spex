@@ -1,6 +1,6 @@
 # P1-CLOSEOUT: remaining Phase 1 work and parity issues before Phase 2
 
-Status: **planned** (2026-12-19). Tickets `P1-31` to `P1-35`. This collects what [`P1_PROC_PARITY.md`](P1_PROC_PARITY.md) (`P1-19`–`P1-26`) and [`P1_NUS.md`](P1_NUS.md) (`P1-27`–`P1-30`) left open, from their Done entries and the tickets' hand-over notes. It ends with Phase 1's exit ([`P1_COMPLETION.md`](P1_COMPLETION.md) §7) and the merge to `main`.
+Status: **done** (2026-12-19): merged to `main` (`a51729a`). Tickets `P1-31` to `P1-35`. This collects what [`P1_PROC_PARITY.md`](P1_PROC_PARITY.md) (`P1-19`–`P1-26`) and [`P1_NUS.md`](P1_NUS.md) (`P1-27`–`P1-30`) left open, from their Done entries and the tickets' hand-over notes. It ends with Phase 1's exit ([`P1_COMPLETION.md`](P1_COMPLETION.md) §7) and the merge to `main`.
 
 User decisions (2026-12-19):
 - **`-xz`/`-xa` plane extraction:** extend the `readROI` stand-in that `P1-28` added, so NMRPipe's `ext_xz.com` and `ext_xa.com` run with it, and allow both scripts.
@@ -161,8 +161,10 @@ The probes ran by hand on 2026-12-19 (§5). Their outputs are kept in `~/spex-tr
     - **E2:** with a hand-edited script, the panel says "Script finished: Show FT opens the result", but Show FT opens the form's Output (`test.ft2`, missing: 404) instead of the script's `-out` (`2d_processed.ft2`).
     - **E1 fixed:** a single file that holds one plane of a 3D/4D set now opens its whole set. `Spectrum::series_template` turns the file's last digits before the extension into a `%0Nd` field (`test001.ft3` → `test%03d.ft3`), and `SpectrumService::open` opens that template when it opens, so the view starts at the middle plane as for the template. A plane whose set does not open still opens on its own. Tests: `spex-core` `a_single_plane_names_its_series`, `spex-service` `one_plane_of_a_set_opens_the_set`; checked by hand.
     - **E2 fixed:** for a script edited by hand, `scriptFiles` and `ownsPath` take the script's first `-in` and last `-out` (`scriptIo`; values with `$` are skipped) over the form's names. That covers Show FID/Show FT, the Auto-P0 header read and the 3D projections' input, and the form stays shown on the script's own output. Tests in `proc-form.test.ts`; checked by hand.
-    - **E3 (to check against nmrDraw):** the phasing row's values (P0 67.8) stay when another spectrum is opened.
+    - **E3 (open, to check against nmrDraw):** the phasing row's values (P0 67.8) stay when another spectrum is opened. Not changed until nmrDraw's behaviour is known.
   - **Desktop:** the AppImage and `.deb` are built with `pnpm bundle:desktop`. The window checks are the user's (§2 `P1-34`): start the AppImage from a terminal, open the HNCA cut, run IST in NUS mode, and try a "…" file chooser.
+  - **E1/E2 gates** (`4a99410`, with `SPEX_NMRPIPE=1`): all `AGENTS.md` §4 gates pass: 39 Rust suites, 330 TypeScript tests, 63 e2e.
+  - **Merged** into `main` locally with `--no-ff` on the user's go-ahead (`a51729a`); nothing pushed. Docs marked: the roadmap, `P1_COMPLETION.md` §7, and the Phase 2 placeholders in `P2_PEAKS_OVERLAYS_STRIPS.md`.
 
 ## 3. Deferred until after Phase 2
 

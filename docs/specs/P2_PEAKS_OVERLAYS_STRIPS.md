@@ -45,6 +45,8 @@ Consequences:
 
 ### `P2-01`: Peak Picking, `.tab` Editing and Chemical Shift Calibration
 
+> **From Phase 1** (`P1_CLOSEOUT.md` §1): nmrDraw's Peak Editing mode (the plane view's Insert/Modify/Delete Peak and Edit Mode actions, which now say "Peak editing comes with Phase 2", and the Peak menu's Phase 2 items) is a placeholder; this ticket makes it work.
+
 * **Targets:**
   - `crates/spex-core`: a new `src/peaks.rs`;
   - `crates/spex-service` with server and desktop adapters: peak-pick and calibrate operations;
@@ -84,6 +86,8 @@ Consequences:
 
 ### `P2-02`: Multi-Spectrum 2D Overlay Engine (`view2D.tcl` / `specView.tcl` replacement)
 
+> **From Phase 1** (`P1_CLOSEOUT.md` §1): 1D Location's Select Plane 1/2 (the plane view's menu; they now say "not available in spex") are placeholders; they choose the planes this ticket overlays.
+
 * **Targets:**
   - `packages/spex-canvas`: a new `src/overlay-compositor.ts`, plus extensions to `TexturePool` and the shaders;
   - `packages/spex-ui`: `src/workspaces/overlay/`.
@@ -104,6 +108,8 @@ Consequences:
   - Panning one camera moves all layers identically; peak positions line up to within 1 px at the known ppm.
 
 ### `P2-03`: 3D/4D Strip-Plot Browser (`scroll.tcl` / `stripPlot.tcl` replacement)
+
+> **From Phase 1** (`P1_CLOSEOUT.md` §1): the processing panel's Strips button (tooltip "Phase 2 (P2-03)") and Settings ▸ Strip Options are placeholders; this ticket connects them.
 
 * **Targets:**
   - `crates/spex-core`: performance of `read_strips` and the plane reader;

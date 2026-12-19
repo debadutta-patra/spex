@@ -268,6 +268,8 @@ Use the same prompt with `P1-07b` or `P1-07c`.
 
 ## 7. Phase 1 Exit Criteria
 
+> **Phase 1 done (2026-12-19),** merged to `main` in `P1-35` ([`P1_CLOSEOUT.md`](P1_CLOSEOUT.md)). The GitHub-CI criterion is dropped by the user's decision: there is no GitHub remote, so the local `AGENTS.md` §4 gates (all passing on the merged tree, with `SPEX_NMRPIPE=1`) stand in for it. The checklist below passed by hand in the web app; the desktop window checks are the user's.
+
 - All `P1-*` gates pass on `main`, CI is green on GitHub (requires the remote from `P1-00`), and the desktop shell has been run by hand on Linux.
 - A user can do all of this in both apps:
   - open any golden 2D or 3D spectrum and step planes;
