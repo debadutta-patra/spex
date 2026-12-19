@@ -56,6 +56,8 @@ export const commands = {
 	 * NUS-style extrapolation flags.
 	 */
 	spexNusScript: (req: NusScriptRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NusScriptPlan_Serialize>("spex_nus_script", { req }, options),
+	/** NUS Resampling mode: writes the schedule, the resampled FID and its mask. */
+	spexResampleNus: (req: ResampleNusRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ResampledNus>("spex_resample_nus", { req }, options),
 	/** Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values. */
 	spexReadProcParm: (req: ProcParmReadRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProcParmLoaded_Serialize>("spex_read_proc_parm", { req }, options),
 	/** Settings ▸ Save Parameters: writes the panel as an nmrDraw `procParm.txt`. */
@@ -567,6 +569,24 @@ export type NusMask = {
 	 */
 	file: string,
 };
+
+/**
+ *  A subsampling pattern for the schedule (spex's editor; nmrDraw has the
+ *  user edit `nuslist_us` by hand). Rows are the uniform schedule's
+ *  (`fakeNUS.com -nus 1.0`: Y fastest), so a 3D pattern picks (Y, Z) pairs.
+ */
+export type NusPattern = 
+/**  Every increment (the default schedule). */
+{ kind: "all" } | 
+/**  Every `step`-th row, starting at row `offset`. */
+{ kind: "every"; step: number; offset: number } | 
+/**
+ *  `count` rows chosen at random (row 0 always kept), reproducible
+ *  from `seed`, in increasing order.
+ */
+{ kind: "random"; count: number; seed: number } | 
+/**  The schedule's text as typed. */
+{ kind: "text"; text: string };
 
 /**  A non-uniform sampling schedule: one row per sampled increment. */
 export type NusSchedule = {
@@ -1635,6 +1655,79 @@ export type PsStage_Serialize = {
 	dim: number,
 	p0: number | null,
 	p1: number | null,
+};
+
+/**
+ *  What to resample, as `resampleNMR.com`'s options. Paths are relative to
+ *  the request's directory.
+ */
+export type ResampleNusRequest = ResampleNusRequest_Serialize | ResampleNusRequest_Deserialize;
+
+/**
+ *  What to resample, as `resampleNMR.com`'s options. Paths are relative to
+ *  the request's directory.
+ */
+export type ResampleNusRequest_Deserialize = {
+	/**  The directory the other paths are relative to (the FID's). */
+	dir: string,
+	/**  `-in`: uniform time-domain data (`test.fid`, `fid/test%03d.fid`). */
+	input: string,
+	/**
+	 *  `-sample`: the schedule (`nuslist_us`). Written with every increment
+	 *  first when it does not exist.
+	 */
+	schedule: string,
+	/**  `-out`; default `nus.fid` (2D) or `nus/test%03d.fid`. */
+	output?: string | null,
+	/**  `-mask`; default `mask.fid` (2D) or `mask/test%03d.fid`. */
+	mask?: string | null,
+	/**
+	 *  Write the schedule from this pattern first, replacing the file. When
+	 *  absent an existing schedule is kept (a missing one gets every
+	 *  increment, as `resampleNMR.com` does).
+	 */
+	pattern?: NusPattern | null,
+};
+
+/**
+ *  What to resample, as `resampleNMR.com`'s options. Paths are relative to
+ *  the request's directory.
+ */
+export type ResampleNusRequest_Serialize = {
+	/**  The directory the other paths are relative to (the FID's). */
+	dir: string,
+	/**  `-in`: uniform time-domain data (`test.fid`, `fid/test%03d.fid`). */
+	input: string,
+	/**
+	 *  `-sample`: the schedule (`nuslist_us`). Written with every increment
+	 *  first when it does not exist.
+	 */
+	schedule: string,
+	/**  `-out`; default `nus.fid` (2D) or `nus/test%03d.fid`. */
+	output: string | null,
+	/**  `-mask`; default `mask.fid` (2D) or `mask/test%03d.fid`. */
+	mask: string | null,
+	/**
+	 *  Write the schedule from this pattern first, replacing the file. When
+	 *  absent an existing schedule is kept (a missing one gets every
+	 *  increment, as `resampleNMR.com` does).
+	 */
+	pattern: NusPattern | null,
+};
+
+/**  The files a resample wrote. */
+export type ResampledNus = {
+	output: string,
+	mask: string,
+	schedule: string,
+	/**  True when the schedule was written (it did not exist). */
+	scheduleWritten: boolean,
+	/**  Sampled increments. */
+	sampled: number,
+	/**  Rows of the uniform schedule (every increment). */
+	increments: number,
+	/**  The schedule's text as written or read. */
+	scheduleText: string,
 };
 
 /**  A request for one 1D vector. */

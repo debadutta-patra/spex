@@ -15,6 +15,7 @@ use specta_typescript::Typescript;
 use spex_core::wire::{PlaneFrameHeader, StripFrameHeader, encode_plane_frame, encode_strip_batch};
 use spex_service::conversion::{self, ConversionSpec, ExpandedNus, FidComText, NusMask};
 use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
+use spex_service::nus;
 use spex_service::processing::{
     self, NusScriptPlan, NusScriptRequest, ParsedProcScript, ProcParams, ProcParmLoaded,
     ProcParmReadRequest, ProcParmWriteRequest, ProcParmWritten, ProcScriptText, ProcessingDefaults,
@@ -23,8 +24,8 @@ use spex_service::processing::{
 use spex_service::{
     ExtractRequest, ExtractWritten, FileUpdated, HeaderText, HealthResponse, JobInfo, JobRequest,
     JobUpdate, NmrPipeConfig, PlaneData, PlaneRequest, Proc1dRequest, Proc1dScript,
-    ProjectionsRequest, ProjectionsWritten, ResolvedJob, ServiceError, ServiceEvent,
-    Slice1DRequest, SpectrumMetadata, SpexService, StripRequest,
+    ProjectionsRequest, ProjectionsWritten, ResampleNusRequest, ResampledNus, ResolvedJob,
+    ServiceError, ServiceEvent, Slice1DRequest, SpectrumMetadata, SpexService, StripRequest,
 };
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -312,6 +313,12 @@ async fn spex_nus_script(service: Svc<'_>, req: NusScriptRequest) -> Result<NusS
     .await
 }
 
+/// NUS Resampling mode: writes the schedule, the resampled FID and its mask.
+#[tauri::command]
+async fn spex_resample_nus(req: ResampleNusRequest) -> Result<ResampledNus, String> {
+    blocking(move || nus::resample(&data_root().join(&req.dir), &req).map_err(err)).await
+}
+
 /// Renders `nmrproc.com` for processing parameters.
 #[tauri::command]
 fn spex_emit_proc_script(params: ProcParams) -> Result<ProcScriptText, String> {
@@ -449,6 +456,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_write_nus_mask,
             spex_processing_defaults,
             spex_nus_script,
+            spex_resample_nus,
             spex_read_proc_parm,
             spex_write_proc_parm,
             spex_emit_proc_script,

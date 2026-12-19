@@ -29,6 +29,8 @@ import {
   type NusScriptParams,
   type NusScriptPlan,
   type NusScriptRequest,
+  type ResampledNus,
+  type ResampleNusRequest,
   type ProcParams,
   type ProcParmLoaded,
   type ProcParmReadRequest,
@@ -72,6 +74,7 @@ export type TauriCommands = Pick<
   | "spexEmitProcScript"
   | "spexParseProcScript"
   | "spexNusScript"
+  | "spexResampleNus"
   | "spexReadProcParm"
   | "spexWriteProcParm"
   | "spexWriteProjections"
@@ -398,6 +401,10 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async nusScript(req: NusScriptRequest): Promise<NusScriptPlan> {
     return await (await this.commands()).spexNusScript(req);
+  }
+
+  async resampleNus(req: ResampleNusRequest): Promise<ResampledNus> {
+    return await (await this.commands()).spexResampleNus(req);
   }
 
   async parseNusScript(text: string): Promise<NusScriptParams | null> {

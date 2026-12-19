@@ -52,6 +52,7 @@ pub const OPENAPI_EXPORT_PATH: &str = "packages/spex-protocol/openapi/spex-serve
     components(schemas(
         ServiceEvent,
         spex_service::PlaneComponent,
+        spex_service::NusPattern,
         spex_service::PlaneRequest,
         spex_service::Slice1DRequest
     ))
@@ -123,6 +124,7 @@ fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
                 .routes(routes!(files::write_nus_mask))
                 .routes(routes!(processing::processing_defaults))
                 .routes(routes!(processing::nus_script))
+                .routes(routes!(processing::resample_nus))
                 .routes(routes!(processing::emit_proc_script))
                 .routes(routes!(processing::parse_proc_script))
                 .routes(routes!(processing::read_proc_parm))

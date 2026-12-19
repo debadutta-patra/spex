@@ -21,15 +21,41 @@ use crate::files::write_atomic;
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ResampleNusRequest {
+    /// The directory the other paths are relative to (the FID's).
+    pub dir: String,
     /// `-in`: uniform time-domain data (`test.fid`, `fid/test%03d.fid`).
     pub input: String,
-    /// `-sample`: the schedule (`nuslist_us`). Written with every increment
-    /// first when it does not exist.
+    /// `-sample`: the schedule (`nuslist_us`). Written first from `pattern`,
+    /// or with every increment when it does not exist.
     pub schedule: String,
     /// `-out`; default `nus.fid` (2D) or `nus/test%03d.fid`.
     pub output: Option<String>,
     /// `-mask`; default `mask.fid` (2D) or `mask/test%03d.fid`.
     pub mask: Option<String>,
+    /// Write the schedule from this pattern first, replacing the file. When
+    /// absent an existing schedule is kept (a missing one gets every
+    /// increment, as `resampleNMR.com` does).
+    #[serde(default)]
+    pub pattern: Option<NusPattern>,
+}
+
+/// A subsampling pattern for the schedule (spex's editor; nmrDraw has the
+/// user edit `nuslist_us` by hand). Rows are the uniform schedule's
+/// (`fakeNUS.com -nus 1.0`: Y fastest), so a 3D pattern picks (Y, Z) pairs.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum NusPattern {
+    /// Every increment (the default schedule).
+    All,
+    /// Every `step`-th row, starting at row `offset`.
+    Every { step: u32, offset: u32 },
+    /// `count` rows chosen at random (row 0 always kept), reproducible
+    /// from `seed`, in increasing order.
+    Random { count: u32, seed: u32 },
+    /// The schedule's text as typed.
+    Text { text: String },
 }
 
 /// The files a resample wrote.
@@ -41,24 +67,119 @@ pub struct ResampledNus {
     pub output: String,
     pub mask: String,
     pub schedule: String,
-    /// True when the schedule was written (it did not exist).
+    /// True when the schedule was written (from the pattern, or because it
+    /// did not exist).
     pub schedule_written: bool,
     /// Sampled increments.
     pub sampled: usize,
+    /// Rows of the uniform schedule (every increment).
+    pub increments: usize,
+    /// The schedule's text as written or read.
+    pub schedule_text: String,
+}
+
+/// The rows of `uniform` (one per line) that `pattern` keeps, as text.
+pub fn pattern_schedule(uniform: &str, pattern: &NusPattern) -> Result<String, ServiceError> {
+    let rows: Vec<&str> = uniform.lines().collect();
+    let n = rows.len();
+    let keep: Vec<usize> = match pattern {
+        NusPattern::All => (0..n).collect(),
+        NusPattern::Every { step, offset } => {
+            if *step == 0 {
+                return Err(ServiceError::BadRequest(
+                    "NUS pattern: step must be at least 1".into(),
+                ));
+            }
+            (*offset as usize..n).step_by(*step as usize).collect()
+        }
+        NusPattern::Random { count, seed } => {
+            let count = *count as usize;
+            if count == 0 || count > n {
+                return Err(ServiceError::BadRequest(format!(
+                    "NUS pattern: choose between 1 and {n} increments"
+                )));
+            }
+            // Partial Fisher-Yates over rows 1.., splitmix64 from the seed.
+            let mut state = u64::from(*seed);
+            let mut next = move || {
+                state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                let mut z = state;
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                z ^ (z >> 31)
+            };
+            let mut pool: Vec<usize> = (1..n).collect();
+            for i in 0..count - 1 {
+                let j = i + (next() % (pool.len() - i) as u64) as usize;
+                pool.swap(i, j);
+            }
+            let mut keep = vec![0];
+            keep.extend_from_slice(&pool[..count - 1]);
+            keep.sort_unstable();
+            keep
+        }
+        NusPattern::Text { text } => {
+            let mut t = text.clone();
+            if !t.is_empty() && !t.ends_with('\n') {
+                t.push('\n');
+            }
+            return Ok(t);
+        }
+    };
+    if keep.is_empty() {
+        return Err(ServiceError::BadRequest(
+            "NUS pattern: no increment is sampled".into(),
+        ));
+    }
+    let mut out = String::new();
+    for i in keep {
+        out.push_str(rows[i]);
+        out.push('\n');
+    }
+    Ok(out)
 }
 
 /// `resampleNMR.com -in <input> -sample <schedule> [-out] [-mask]` in
 /// `dir`. Every file is staged and renamed into place. Blocking.
 pub fn resample(dir: &Path, req: &ResampleNusRequest) -> Result<ResampledNus, ServiceError> {
+    // Every file stays inside `dir` (the adapters sandbox only `dir`).
+    for name in [
+        Some(&req.input),
+        Some(&req.schedule),
+        req.output.as_ref(),
+        req.mask.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let p = Path::new(name);
+        if name.is_empty()
+            || p.is_absolute()
+            || p.components().any(|c| {
+                !matches!(
+                    c,
+                    std::path::Component::Normal(_) | std::path::Component::CurDir
+                )
+            })
+        {
+            return Err(ServiceError::BadRequest(format!(
+                "{name:?}: give a path inside the data's directory"
+            )));
+        }
+    }
     let first = dir.join(pipe::first_file(&req.input)?);
     let header = pipe::read_header(&first)?;
     let schedule_path = dir.join(&req.schedule);
-    let schedule_written = !schedule_path.exists();
-    if schedule_written {
-        write_atomic(
-            &schedule_path,
-            pipe::uniform_schedule_for(&header)?.as_bytes(),
-        )?;
+    let uniform = pipe::uniform_schedule_for(&header)?;
+    let increments = uniform.lines().count();
+    let text = match &req.pattern {
+        Some(p) => Some(pattern_schedule(&uniform, p)?),
+        None if !schedule_path.exists() => Some(uniform),
+        None => None,
+    };
+    let schedule_written = text.is_some();
+    if let Some(text) = &text {
+        write_atomic(&schedule_path, text.as_bytes())?;
     }
     // resampleNMR.com's Auto names.
     let plane_series = header.dim_count() >= 3;
@@ -95,6 +216,12 @@ pub fn resample(dir: &Path, req: &ResampleNusRequest) -> Result<ResampledNus, Se
         schedule: req.schedule.clone(),
         schedule_written,
         sampled: r.sampled,
+        increments,
+        schedule_text: match text {
+            Some(t) => t,
+            None => std::fs::read_to_string(&schedule_path)
+                .map_err(|e| ServiceError::Io(format!("{}: {e}", schedule_path.display())))?,
+        },
     })
 }
 
@@ -114,11 +241,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::copy(fixture("test.fid"), dir.join("test.fid")).unwrap();
-        let req = ResampleNusRequest {
+        let mut req = ResampleNusRequest {
+            dir: String::new(),
             input: "test.fid".into(),
             schedule: "nuslist_us".into(),
             output: None,
             mask: None,
+            pattern: None,
         };
         let r = resample(&dir, &req).unwrap();
         assert!(r.schedule_written);
@@ -127,6 +256,14 @@ mod tests {
             ("nus.fid", "mask.fid")
         );
         assert_eq!(r.sampled, 256);
+        let outside = ResampleNusRequest {
+            output: Some("../nus.fid".into()),
+            ..req.clone()
+        };
+        assert!(matches!(
+            resample(&dir, &outside),
+            Err(ServiceError::BadRequest(_))
+        ));
         for f in ["nuslist_us", "nus.fid", "mask.fid"] {
             assert!(
                 std::fs::read(dir.join(f)).unwrap() == std::fs::read(fixture(f)).unwrap(),
@@ -138,6 +275,55 @@ mod tests {
         let r = resample(&dir, &req).unwrap();
         assert!(!r.schedule_written);
         assert_eq!(r.sampled, 2);
+        assert_eq!(r.schedule_text, "    0\n    3\n");
+        // Every second increment; then back to every increment, as nmrDraw's.
+        req.pattern = Some(NusPattern::Every { step: 2, offset: 0 });
+        let r = resample(&dir, &req).unwrap();
+        assert!(r.schedule_written);
+        assert_eq!((r.sampled, r.increments), (128, 256));
+        assert!(r.schedule_text.starts_with("    0\n    2\n    4\n"));
+        req.pattern = Some(NusPattern::All);
+        resample(&dir, &req).unwrap();
+        for f in ["nuslist_us", "nus.fid", "mask.fid"] {
+            assert!(std::fs::read(dir.join(f)).unwrap() == std::fs::read(fixture(f)).unwrap());
+        }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod pattern_tests {
+    use super::*;
+
+    const U: &str = "    0\n    1\n    2\n    3\n    4\n    5\n";
+
+    #[test]
+    fn patterns() {
+        let every = |step, offset| pattern_schedule(U, &NusPattern::Every { step, offset });
+        assert_eq!(every(2, 0).unwrap(), "    0\n    2\n    4\n");
+        assert_eq!(every(3, 1).unwrap(), "    1\n    4\n");
+        assert!(every(0, 0).is_err());
+        assert!(every(1, 9).is_err());
+        let random =
+            |count, seed| pattern_schedule(U, &NusPattern::Random { count, seed }).unwrap();
+        let r = random(3, 7);
+        assert_eq!(r, random(3, 7), "reproducible");
+        assert_eq!(r.lines().count(), 3);
+        assert!(r.starts_with("    0\n"));
+        let rows: Vec<&str> = r.lines().collect();
+        assert!(rows.windows(2).all(|w| w[0] < w[1]), "sorted, distinct");
+        assert_eq!(random(6, 1), U);
+        assert!(pattern_schedule(U, &NusPattern::Random { count: 7, seed: 0 }).is_err());
+        assert_eq!(
+            pattern_schedule(
+                U,
+                &NusPattern::Text {
+                    text: " 1\n 3".into()
+                }
+            )
+            .unwrap(),
+            " 1\n 3\n"
+        );
+        assert_eq!(pattern_schedule(U, &NusPattern::All).unwrap(), U);
     }
 }

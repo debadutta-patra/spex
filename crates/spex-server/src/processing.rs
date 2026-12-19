@@ -13,6 +13,7 @@ use spex_service::{
     ExtractRequest, ExtractWritten, Proc1dRequest, Proc1dScript, ProjectionsRequest,
     ProjectionsWritten,
 };
+use spex_service::{ResampleNusRequest, ResampledNus, nus};
 
 use crate::AppState;
 use crate::error::{ApiError, ErrorResponse, blocking};
@@ -104,6 +105,30 @@ pub async fn nus_script(
         blocking(move || processing::nus_script(&fid, &req, |s| service.jobs().recon_available(s)))
             .await?,
     ))
+}
+
+/// NUS Resampling mode: write the schedule (from a pattern, or every
+/// increment when there is none), then the resampled FID and its mask
+/// (`resampleNMR.com`, natively).
+#[utoipa::path(
+    post,
+    path = "/processing/nus/resample",
+    tag = "processing",
+    request_body = ResampleNusRequest,
+    responses(
+        (status = 200, description = "The files written", body = ResampledNus),
+        (status = 400, description = "A path or pattern does not fit, or the schedule does not fit the FID", body = ErrorResponse),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "FID not found", body = ErrorResponse),
+        (status = 422, description = "The FID is not uniform NMRPipe data", body = ErrorResponse),
+    )
+)]
+pub async fn resample_nus(
+    State(state): State<AppState>,
+    Json(req): Json<ResampleNusRequest>,
+) -> Result<Json<ResampledNus>, ApiError> {
+    let dir = state.sandbox.resolve(&req.dir)?;
+    Ok(Json(blocking(move || nus::resample(&dir, &req)).await?))
 }
 
 /// Settings ▸ Read Parameters: an nmrDraw `procParm.txt` as panel values.

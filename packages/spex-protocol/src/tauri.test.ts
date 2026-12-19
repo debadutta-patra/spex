@@ -290,6 +290,15 @@ describe("TauriDataProvider", () => {
     expect(calls.map((c) => c[0])).toEqual(["spexNusScript", "spexParseProcScript"]);
   });
 
+  it("resamples NUS data through spex_resample_nus", async () => {
+    const out = { output: "nus.fid", mask: "mask.fid", schedule: "nuslist_us", scheduleWritten: true, sampled: 128, increments: 256, scheduleText: "    0\n" };
+    const { commands, calls } = fakeCommands({ spexResampleNus: () => out });
+    const p = new TauriDataProvider({ commands });
+    const req = { dir: "hsqc", input: "test.fid", schedule: "nuslist_us", pattern: { kind: "every" as const, step: 2, offset: 0 } };
+    await expect(p.resampleNus(req)).resolves.toEqual(out);
+    expect(calls).toEqual([["spexResampleNus", [req]]]);
+  });
+
   it("runs a job, delivering events emitted before the command returned", async () => {
     const ev = fakeEvents();
     const { commands } = fakeCommands({
