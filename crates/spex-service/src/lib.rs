@@ -34,8 +34,8 @@ pub use conversion::{
 pub use events::{FileUpdated, JobEvent, JobUpdate, LogStream, ServiceEvent};
 pub use extract::{ExtractRequest, ExtractWritten, Proc1dRequest, Proc1dScript};
 pub use files::{
-    ComScriptDoc, DiffLine, GdbCell, GdbTableDoc, PatchPsRequest, PatchPsResponse, PsStage,
-    WriteComRequest,
+    ComScriptDoc, DiffLine, DirectoryEntry, DirectoryListing, GdbCell, GdbTableDoc, PatchPsRequest,
+    PatchPsResponse, PsStage, WriteComRequest,
 };
 pub use jobs::{JobInfo, JobRequest, JobService, JobState, PreparedJob, ResolvedJob};
 pub use nus::{NusPattern, ResampleNusRequest, ResampledNus};

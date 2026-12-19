@@ -27,6 +27,7 @@ import {
   type ProcParmReadRequest,
   type ProcParmWriteRequest,
   type ProcParmWritten,
+  type DirectoryListing,
   type ExtractRequest,
   type ExtractWritten,
   type Proc1dRequest,
@@ -53,6 +54,7 @@ const P = {
   tab: "/api/v1/files/tab",
   com: "/api/v1/files/com",
   patchPs: "/api/v1/files/com/patch-ps",
+  list: "/api/v1/files/list",
   inspect: "/api/v1/conversion/inspect",
   emit: "/api/v1/conversion/emit",
   expandNus: "/api/v1/conversion/expand-nus",
@@ -390,6 +392,10 @@ export class HttpDataProvider implements SpectrumDataProvider {
 
   async writeNusMask(dir: string, spec: ConversionSpec): Promise<string> {
     return (await this.json<{ file: string }>(P.nusMask, { json: { dir, spec } })).file;
+  }
+
+  async listDirectory(path: string): Promise<DirectoryListing> {
+    return this.json(P.list + query({ path }));
   }
 
   async processingDefaults(fid: string, script?: string, pseudo3d?: boolean): Promise<ProcessingDefaults> {

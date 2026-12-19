@@ -13,6 +13,7 @@
 // through the KeymapEngine in a native listener and call the controller
 // directly.
 
+import type { ContourLevels, ContourStyle } from "@spex/canvas";
 import { type Dsp, loadDsp } from "@spex/dsp-wasm";
 import type { JobHandle, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -37,6 +38,7 @@ import { JobLog, JobLogPanel } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
 import { type ExtractKind, extractAxes, hiddenAxes, parametersText, parseNmrPipeCommand, pointCoords } from "./menu-commands";
 import { ComparePane } from "./ComparePane";
+import type { CompareView } from "./compare-view";
 import { InfoWindow, NmrPipeCommandWindow, WriteDialog } from "./MenuWindows";
 import { rowPhaseForAxis } from "./phase-sync";
 import { PhasingRow } from "./PhasingRow";
@@ -126,6 +128,18 @@ export interface NmrDrawDebugHandle {
   clientOfPoint(x: number, y: number): { x: number; y: number };
   /** Ids of the traces that draw the active and appended slices, in that order. */
   sliceTraceIds(): string[];
+  /** The main view's contour colours and levels as its shader holds them (P1-33). */
+  contour(): ContourDebug;
+  /** The compare pane's contour shader and plane (Z, A), or null when it is closed (P1-33). */
+  compare(): (ContourDebug & { plane: { z: number; a: number } }) | null;
+  /** Opens `path` in the compare pane, as Compare does (P1-33 e2e); null closes it. */
+  openCompare(path: string | null): void;
+}
+
+/** A contour shader's style and levels, as the debug handle reports them. */
+export interface ContourDebug {
+  style: ContourStyle;
+  levels: ContourLevels;
 }
 
 /** A slice as the debug handle reports it. */
@@ -219,6 +233,8 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
   const getController = useCallback(() => controllerRef.current, []);
   /** NUS Resampling's Compare: the spectrum shown beside the view (P1-30). */
   const [compare, setCompare] = useState<string | null>(null);
+  const compareViewRef = useRef<CompareView | null>(null);
+  const onCompareView = useCallback((view: CompareView | null) => void (compareViewRef.current = view), []);
   const isSpectrumOpen = useCallback((id: string) => id in store.getState().spectra, [store]);
 
   const flash = useCallback((text: string) => {
@@ -461,6 +477,12 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         },
         clientOfPoint: (x, y) => controller.clientOfPoint(x, y),
         sliceTraceIds: () => controller.traces.ids.filter((id) => /^slice-(x|y|appended-\d+)$/.test(id)),
+        contour: () => ({ style: controller.pane.contour.getStyle(), levels: controller.pane.contour.getLevels() }),
+        compare: () => {
+          const v = compareViewRef.current;
+          return v ? { style: v.pane.contour.getStyle(), levels: v.pane.contour.getLevels(), plane: v.plane } : null;
+        },
+        openCompare: (path) => setCompare(path),
       };
     }
     return () => {
@@ -1226,6 +1248,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
               recentFiles={recentFiles}
               busy={status.kind === "loading"}
               pickPath={provider.pickPath ? () => provider.pickPath!({ directory: false }) : undefined}
+              chooser={provider}
               onOpen={openFile}
               onClose={() => {
                 setOpenDialog(false);
@@ -1290,9 +1313,11 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
               key={compare}
               path={compare}
               provider={provider}
+              store={store}
               controller={getController}
               isOpen={isSpectrumOpen}
               onClose={() => setCompare(null)}
+              onView={onCompareView}
             />
           )}
         </div>

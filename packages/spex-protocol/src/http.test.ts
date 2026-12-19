@@ -161,6 +161,7 @@ describe("HttpDataProvider requests", () => {
     await p.readComScript("x.com");
     await p.writeComScript("x.com", "text");
     await p.patchComPs({ path: "x.com", p0: 1, p1: 2, dim: 0 });
+    await p.listDirectory("hsqc dir");
     await p.inspectConversionDir("bruker_2d");
     await expect(p.emitFidCom({} as never)).resolves.toBe("fid");
     await expect(p.expandNus("nus", { input: "./ser_full" } as never)).resolves.toBe("ser_full");
@@ -173,17 +174,18 @@ describe("HttpDataProvider requests", () => {
       "GET /api/v1/files/com?path=x.com",
       "PUT /api/v1/files/com?path=x.com",
       "POST /api/v1/files/com/patch-ps",
+      "GET /api/v1/files/list?path=hsqc+dir",
       "POST /api/v1/conversion/inspect",
       "POST /api/v1/conversion/emit",
       "POST /api/v1/conversion/expand-nus",
       "POST /api/v1/conversion/nus-mask",
       "POST /api/v1/processing/nus/resample",
     ]);
-    expect(calls[10]![2]).toEqual({ dir: "hsqc", input: "test.fid", schedule: "nuslist_us", pattern: { kind: "random", count: 64, seed: 3 } });
+    expect(calls[11]![2]).toEqual({ dir: "hsqc", input: "test.fid", schedule: "nuslist_us", pattern: { kind: "random", count: 64, seed: 3 } });
+    expect(calls[10]![2]).toEqual({ dir: "nus", spec: { input: "./ser_full" } });
     expect(calls[9]![2]).toEqual({ dir: "nus", spec: { input: "./ser_full" } });
-    expect(calls[8]![2]).toEqual({ dir: "nus", spec: { input: "./ser_full" } });
     expect(calls[4]![2]).toEqual({ text: "text" });
-    expect(calls[6]![2]).toEqual({ dir: "bruker_2d" });
+    expect(calls[7]![2]).toEqual({ dir: "bruker_2d" });
   });
 });
 

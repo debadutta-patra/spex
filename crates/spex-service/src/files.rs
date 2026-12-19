@@ -364,6 +364,64 @@ pub fn patch_ps(path: &Path, req: &PatchPsRequest) -> Result<PatchPsResponse, Se
     })
 }
 
+/// One entry of a directory listing (Settings' "…" choosers on the web).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryEntry {
+    pub name: String,
+    /// The entry's path in the client's form (as the other routes take it).
+    pub path: String,
+    /// A directory (or a link to one).
+    pub dir: bool,
+}
+
+/// A directory's entries: directories first, then files, each by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryListing {
+    /// The directory, in the client's form (`""` is the workspace root).
+    pub path: String,
+    /// The directory above, when the client may list it.
+    pub parent: Option<String>,
+    pub entries: Vec<DirectoryEntry>,
+}
+
+/// The entries of `dir` as `(name, is directory)`: directories first, then
+/// files, each sorted by name. Hidden entries (a leading `.`) are left out.
+/// Blocking.
+pub fn list_directory(dir: &Path) -> Result<Vec<(String, bool)>, ServiceError> {
+    if dir.exists() && !dir.is_dir() {
+        return Err(ServiceError::BadRequest(format!(
+            "{} is not a directory",
+            dir.display()
+        )));
+    }
+    let read = std::fs::read_dir(dir).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => ServiceError::NotFound(dir.display().to_string()),
+        _ => ServiceError::Io(format!("{}: {e}", dir.display())),
+    })?;
+    let mut out: Vec<(String, bool)> = read
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            if name.starts_with('.') {
+                return None;
+            }
+            // Follows links, so a link to a directory lists as one.
+            let is_dir = std::fs::metadata(e.path())
+                .map(|m| m.is_dir())
+                .unwrap_or(false);
+            Some((name, is_dir))
+        })
+        .collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -473,5 +531,29 @@ mod tests {
             Err(ServiceError::NotFound(_))
         ));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn lists_directories_first_without_hidden_entries() {
+        let d = tmp("list");
+        std::fs::create_dir_all(d.join("ft")).unwrap();
+        std::fs::create_dir_all(d.join(".spex-scratch")).unwrap();
+        for f in ["test.fid", "mask.fid", ".hidden"] {
+            std::fs::write(d.join(f), b"").unwrap();
+        }
+        let got = list_directory(&d).unwrap();
+        assert_eq!(
+            got,
+            vec![
+                ("ft".to_owned(), true),
+                ("mask.fid".to_owned(), false),
+                ("test.fid".to_owned(), false),
+            ]
+        );
+        assert!(matches!(
+            list_directory(&d.join("missing")),
+            Err(ServiceError::NotFound(_))
+        ));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

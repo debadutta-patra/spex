@@ -452,6 +452,49 @@ async fn com_scripts_read_write_and_patch_ps() {
 }
 
 #[tokio::test]
+async fn directories_list_inside_the_sandbox() {
+    let f = Fixture::new("list");
+    std::fs::write(f.root.join(".hidden"), b"").unwrap();
+    let (status, root) = f.json(Method::GET, "/api/v1/files/list", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(root["path"], "");
+    assert!(root["parent"].is_null(), "the root has no parent to list");
+    let entries = root["entries"].as_array().unwrap();
+    let first_file = entries.iter().position(|e| e["dir"] == false).unwrap();
+    assert!(entries[..first_file].iter().all(|e| e["dir"] == true));
+    assert!(entries.iter().all(|e| e["name"] != ".hidden"));
+    assert!(entries.contains(&json!({"name": "cube3d", "path": "cube3d", "dir": true})));
+    assert!(entries.contains(&json!({"name": "peaks.tab", "path": "peaks.tab", "dir": false})));
+
+    let (status, sub) = f
+        .json(Method::GET, "/api/v1/files/list?path=cube3d", None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(sub["path"], "cube3d");
+    assert_eq!(sub["parent"], "");
+    assert!(
+        sub["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["path"].as_str().unwrap().starts_with("cube3d/"))
+    );
+
+    let (status, _) = f
+        .json(Method::GET, "/api/v1/files/list?path=..", None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = f
+        .json(Method::GET, "/api/v1/files/list?path=missing", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = f
+        .json(Method::GET, "/api/v1/files/list?path=peaks.tab", None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn conversion_inspects_and_emits() {
     let f = Fixture::new("conv");
     let (status, spec) = f
@@ -608,6 +651,7 @@ async fn openapi_lists_every_route() {
         ("/api/v1/files/com", "get"),
         ("/api/v1/files/com", "put"),
         ("/api/v1/files/com/patch-ps", "post"),
+        ("/api/v1/files/list", "get"),
         ("/api/v1/conversion/inspect", "post"),
         ("/api/v1/conversion/emit", "post"),
         ("/api/v1/processing/parm/read", "post"),

@@ -109,6 +109,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/files/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a directory inside the workspace roots: the web's file chooser
+         *     (Settings' "…" buttons). Directories first, hidden entries left out.
+         */
+        get: operations["list_directory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/files/tab": {
         parameters: {
             query?: never;
@@ -678,6 +698,22 @@ export interface components {
             decim: string;
             dspfvs: string;
             grpdly: string;
+        };
+        /** @description One entry of a directory listing (Settings' "…" choosers on the web). */
+        DirectoryEntry: {
+            name: string;
+            /** @description The entry's path in the client's form (as the other routes take it). */
+            path: string;
+            /** @description A directory (or a link to one). */
+            dir: boolean;
+        };
+        /** @description A directory's entries: directories first, then files, each by name. */
+        DirectoryListing: {
+            /** @description The directory, in the client's form (`""` is the workspace root). */
+            path: string;
+            /** @description The directory above, when the client may list it. */
+            parent?: string | null;
+            entries: components["schemas"]["DirectoryEntry"][];
         };
         /** @description JSON error body. */
         ErrorResponse: {
@@ -1308,6 +1344,7 @@ export interface components {
             notes: string[];
             /** @description The file as read. */
             text: string;
+            nus?: components["schemas"]["ProcParmNus"] | null;
         };
         /** @description NUS mode's keys of `procParm.txt`. */
         ProcParmNus: {
@@ -1942,6 +1979,46 @@ export interface operations {
                 };
             };
             /** @description File not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_directory: {
+        parameters: {
+            query?: {
+                path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The directory's entries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryListing"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Directory not found */
             404: {
                 headers: {
                     [name: string]: unknown;

@@ -16,6 +16,14 @@ export {
   PHASE2_TOOLTIP,
   type ShellCommand,
 } from "./menu-table";
+export {
+  canChooseFiles,
+  FileBrowser,
+  type FileBrowserProps,
+  FileChooserButton,
+  type FileChooserButtonProps,
+  type FileChooserProvider,
+} from "./FileChooser";
 export { OpenDialog, type OpenDialogProps } from "./OpenDialog";
 export { SpexApp, type SpexAppProps, type SpexView, windowTitle } from "./SpexApp";
 export { SpectrumTitle, type SpectrumTitleProps } from "./SpectrumTitle";

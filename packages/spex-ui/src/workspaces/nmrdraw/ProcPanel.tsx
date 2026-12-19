@@ -86,12 +86,13 @@ import type {
 } from "@spex/protocol";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
+import { FileChooserButton, type FileChooserProvider } from "../../shell/FileChooser";
 import { color, font, radius, space } from "../../shell/tokens";
 import { useSpexStore } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
 import { type DiffLine, diffLines } from "../conversion/line-diff";
 import { AUTOPHASE_DEFAULTS, AUTOPHASE_MODES, autoP0Text, autoPhaseRegion } from "./autophase";
-import { dirname, joinPath } from "./com-script";
+import { dirname, joinPath, relativePath } from "./com-script";
 import {
   type AxisKey,
   type AutoPhaseTextField,
@@ -1038,6 +1039,11 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
       const next = mergeLoaded(loaded.params, p);
       paramsRef.current = next;
       setParams(next);
+      // A file saved in NUS mode: its NUS Reconstruction and Extrapolate (P1-33).
+      const nus = loaded.nus;
+      if (nus) {
+        setNusForm((f) => (f ? withNusChoice(f, { method: nus.method, extrapolate: nus.extrapolate ?? true }) : f));
+      }
       setNotes(loaded.notes);
       setParmPath(path);
       setMessage({ kind: "info", text: `Read parameters from ${path}` });
@@ -1543,11 +1549,14 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
             <ResampleSection
               form={resample}
               busy={busy !== null}
+              chooser={provider}
+              dir={doc ? dirname(doc.path) : ""}
               onFiles={(patch) => {
                 const next = { ...resample, ...patch };
                 resampleRef.current = next;
                 setResample(next);
               }}
+              onChosen={(patch) => void resampleNow(patch)}
               onPattern={editPattern}
               onChoice={(choice) => (choice === "text" ? editPatternNow({ choice }) : void resampleNow({ choice }))}
               onResample={() => void resampleNow()}
@@ -1724,6 +1733,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
 
       {settingsOpen && doc && params && (
         <SettingsDialog
+          chooser={provider}
           doc={doc}
           params={params}
           nus={nusForm && nusDoc ? { form: nusForm, script: baseName(nusDoc.path) } : null}
@@ -1781,14 +1791,19 @@ const PATTERN_CHOICES: { value: PatternChoice; label: string; title: string }[] 
 interface ResampleSectionProps {
   form: ResampleForm;
   busy: boolean;
+  /** The "…" choosers' provider calls, and the directory names are relative to (the script's). */
+  chooser: FileChooserProvider;
+  dir: string;
   onFiles(patch: Partial<Pick<ResampleForm, "schedule" | "fid" | "resampled" | "mask">>): void;
+  /** A file chosen with "…": applied now (resampled), as typing it and pressing Enter. */
+  onChosen(patch: Partial<Pick<ResampleForm, "schedule" | "fid" | "resampled" | "mask">>): void;
   onPattern(patch: Partial<ResampleForm>): void;
   onChoice(choice: PatternChoice): void;
   onResample(): void;
 }
 
 /** nmrDraw's NUS Resampling section (its four files) and spex's schedule editor. */
-function ResampleSection({ form: f, busy, onFiles, onPattern, onChoice, onResample }: ResampleSectionProps) {
+function ResampleSection({ form: f, busy, chooser, dir, onFiles, onChosen, onPattern, onChoice, onResample }: ResampleSectionProps) {
   const num = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text.trim()) : Number.NaN);
   const file = (key: "schedule" | "fid" | "resampled" | "mask", label: string, short: string, title: string) => (
     <Field label={short} title={title}>
@@ -1800,6 +1815,14 @@ function ResampleSection({ form: f, busy, onFiles, onPattern, onChoice, onResamp
         onKeyDown={(e) => {
           if (e.key === "Enter") onResample();
         }}
+      />
+      <FileChooserButton
+        provider={chooser}
+        label={`Choose ${label}`}
+        dir={dir}
+        current={f[key]}
+        disabled={busy}
+        onChoose={(path) => onChosen({ [key]: relativePath(dir, path) })}
       />
     </Field>
   );
@@ -2446,6 +2469,7 @@ function Preset({
 
 /** nmrDraw's Settings window (Settings… on the panel). */
 function SettingsDialog({
+  chooser,
   doc,
   params,
   nus,
@@ -2461,6 +2485,8 @@ function SettingsDialog({
   onSave,
   onDone,
 }: {
+  /** The "…" choosers' provider calls (native dialog or the server's file list). */
+  chooser: FileChooserProvider;
   doc: ScriptDoc;
   params: ProcParams;
   /** NUS mode's form and NUS Script name; null in the normal panel. */
@@ -2497,17 +2523,32 @@ function SettingsDialog({
   }
   const problem = scriptNameProblem(name);
   const applyName = async () => (name.trim() === baseName(doc.path) ? true : onRename(name));
+  const dir = dirname(doc.path);
+  /** "…" beside a field: the chosen file, relative to the script's directory, applied as typing it. */
+  const choose = (field: string, current: string, apply: (value: string) => void, disabled = false) => (
+    <FileChooserButton
+      provider={chooser}
+      label={`Choose ${field}`}
+      dir={dir}
+      current={current}
+      disabled={disabled}
+      onChoose={(path) => apply(relativePath(dir, path))}
+    />
+  );
   return (
     <div role="dialog" aria-modal="true" aria-label="Processing settings" style={styles.dialog} data-testid="spex-proc-settings">
       <strong>Settings</strong>
       <Field label="FID Name" title="The FID the script reads, relative to the script's directory">
         <input aria-label="FID Name" style={styles.input} value={params.input} onChange={(e) => onFid(e.target.value)} />
+        {choose("FID Name", params.input, onFid)}
       </Field>
       <Field label="NUS Mask" title="NUS Mask: the sampling mask beside the expanded FID (mask/test%03d.fid, mask.fid); naming one switches to NUS mode">
         <input aria-label="NUS Mask" style={styles.input} placeholder="None" value={mask} onChange={(e) => setMask(e.target.value)} />
+        {choose("NUS Mask", mask, setMask)}
       </Field>
       <Field label="NUS Sched." title="NUS Schedule: the sampled increments (nuslist); naming one switches to NUS mode">
         <input aria-label="NUS Schedule" style={styles.input} placeholder="None" value={sample} onChange={(e) => setSample(e.target.value)} />
+        {choose("NUS Schedule", sample, setSample)}
       </Field>
       <Field label="Strips" title="Strip Options: the Strips button's arguments (Strips: Phase 2, P2-03)">
         <input aria-label="Strip Options" style={styles.input} value={stripArgs} onChange={(e) => onStripArgs(e.target.value)} />
@@ -2524,13 +2565,28 @@ function SettingsDialog({
             if (e.key === "Enter") void applyName();
           }}
         />
+        {choose("FT Script", name, (chosen) => {
+          // As typing the name and pressing Enter.
+          setName(chosen);
+          if (!scriptNameProblem(chosen) && chosen.trim() !== baseName(doc.path)) {
+            void onRename(chosen);
+          }
+        })}
       </Field>
       {problem && <p style={styles.error}>{problem}</p>}
       <Field label="NUS Script" title={nus ? "NUS Script: the reconstruction script Update writes, in the same directory" : "NUS Script: written in NUS mode (name a mask or schedule first)"}>
         <input aria-label="NUS Script" style={styles.input} disabled={!nus} value={nusName} onChange={(e) => setNusName(e.target.value)} />
+        {choose("NUS Script", nusName, setNusName, !nus)}
       </Field>
       <Field label="Parameters" title="nmrDraw's parameter file (procParm.txt), relative to the workspace">
         <input aria-label="Parameter file" style={styles.input} value={parm} onChange={(e) => setParm(e.target.value)} />
+        <FileChooserButton
+          provider={chooser}
+          label="Choose Parameter file"
+          dir={dirname(doc.path)}
+          current={relativePath(dirname(doc.path), parm)}
+          onChoose={setParm}
+        />
       </Field>
       <div style={styles.buttons}>
         <button type="button" disabled={busy || !parm.trim()} onClick={() => onRead(parm.trim())}>

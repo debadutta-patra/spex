@@ -10,6 +10,7 @@ import {
   joinPath,
   lineDiff,
   parseComPipelines,
+  relativePath,
   psForDim,
   scriptInput,
   splitArgs,
@@ -153,6 +154,23 @@ describe("formatting helpers", () => {
     expect(joinPath("", "nmrproc.com")).toBe("nmrproc.com");
     expect(joinPath("sub/", "x")).toBe("sub/x");
     expect(joinPath("sub", "/abs")).toBe("/abs");
+  });
+
+  it("relativePath gives a chooser's answer relative to the script's directory", () => {
+    expect(relativePath("e2e/hsqc", "e2e/hsqc/mask.fid")).toBe("mask.fid");
+    expect(relativePath("e2e/hsqc", "e2e/hsqc/mask/test001.fid")).toBe("mask/test001.fid");
+    expect(relativePath("e2e/hsqc", "e2e/other/nuslist")).toBe("../other/nuslist");
+    expect(relativePath("", "hsqc/nuslist")).toBe("hsqc/nuslist");
+    expect(relativePath("hsqc", "nuslist")).toBe("../nuslist");
+    expect(relativePath("/data/hsqc", "/data/hsqc/./mask.fid")).toBe("mask.fid");
+    expect(relativePath("/data/hsqc", "/elsewhere/x.fid")).toBe("../../elsewhere/x.fid");
+    // Mixed forms (or `..` in either) are left alone.
+    expect(relativePath("hsqc", "/data/x.fid")).toBe("/data/x.fid");
+    expect(relativePath("/data", "hsqc/x.fid")).toBe("hsqc/x.fid");
+    expect(relativePath("a/../b", "b/x")).toBe("b/x");
+    for (const [dir, file] of [["e2e/hsqc", "e2e/hsqc/a/b.fid"], ["e2e/hsqc", "e2e/x.fid"], ["/a/b", "/c/d"]] as const) {
+      expect(joinPath(dir, relativePath(dir, file)).split("/").reduce<string[]>((acc, s) => (s === ".." ? acc.slice(0, -1) : [...acc, s]), []).join("/")).toBe(file);
+    }
   });
 });
 

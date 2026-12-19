@@ -91,6 +91,38 @@ The probes ran by hand on 2026-12-19 (§5). Their outputs are kept in `~/spex-tr
 - **C8:** each file field in Settings (FID Name, NUS Mask, NUS Schedule, FT/NUS Script) and in the NUS Resampling section gets a "…" chooser, as nmrDraw has. Desktop: the native dialog through the existing provider call. Web: the server's sandboxed file browser that the Open dialog already uses. Choosing a file applies it as typing the path does.
 - **C9:** the compare pane draws with the store's contour colours and levels (the nmrDraw ramps). On 3D data it follows the main view's plane, as well as its ppm region, outside React (invariant 5).
 - **Gate:** `AGENTS.md` §4 with `pnpm test:e2e`: a chooser sets NUS Mask in both modes; the compare pane's colours match the main view's; stepping planes in the main view moves the pane on a 3D reconstruction.
+- **Done (2026-12-19, branch `claude/p1-33-choosers-compare-689f5b`):**
+  - **C8, choosers:**
+    - **Changed from the ticket:** the web had no sandboxed file browser (the Open dialog had a Browse… button on the desktop only). P1-33 adds one:
+      - `GET /files/list?path` (`spex_service::files::list_directory`, sandboxed in `spex-server`): directories first, hidden entries left out, paths in the client's form, `parent` only inside the root.
+      - The provider's optional `listDirectory` (HTTP only; the desktop keeps `pickPath`).
+      - `FileBrowser` and `FileChooserButton` in `spex-ui/src/shell/FileChooser.tsx`. The web Open dialog's Browse… now uses the same browser.
+    - Settings has a "…" beside FID Name, NUS Mask, NUS Schedule, FT Script, NUS Script and the parameter file. The NUS Resampling section has one beside each of its four files.
+    - The choice is made relative to the script's directory (`relativePath` in `com-script.ts`) and applied as typing it:
+      - FID Name: at once.
+      - NUS Mask, NUS Schedule and NUS Script: on Done.
+      - FT Script: renamed, as Enter does.
+      - The resampling section's files: resampled at once (`resampleNow`), as Enter does.
+    - The buttons are named "Choose <field>", so e2e locators of those fields now use `{ exact: true }`.
+  - **C9, compare pane:**
+    - `CompareView.bind(store, provider)` subscribes to the store: the contour ramps and levels go to its shader as uniforms.
+    - With Follow view on, a change of the main view's Z/A plane fetches the matching plane of the compared spectrum: the nearest by ppm (`matchPlane`), or the same index on time-domain axes. The latest request wins.
+    - The pane opens at the matching plane. Its canvas carries `data-plane` (`z,a`), as the main view's does.
+    - The debug handle gained `contour()`, `compare()` and `openCompare(path)`.
+  - **P1-32 leftover:** `ProcParmLoaded.nus` (method, script, Extrapolate) is set when the file has `NUS_FLAG 1`. In NUS or resampling mode, Read Parameters sets NUS Reconstruction and Extrapolate from it. The service test `parameter_files_are_read_and_written` and e2e `nmrdraw-nus.spec.ts` cover it.
+  - **Tests:**
+    - Rust: `list_directory` (service), `directories_list_inside_the_sandbox` (routes).
+    - Unit: `relativePath` and `compare-view.test.ts`.
+    - e2e:
+      - `nmrdraw-nus.spec.ts`: Settings ▸ NUS Mask's "…" in NUS mode, and Read Parameters.
+      - `nmrdraw-nus-resample.spec.ts`: the section's mask "…" in resampling mode resamples into the chosen file, and Settings' NUS Mask follows.
+      - `nmrdraw-compare.spec.ts`: colours and levels match the main view's on 2D, including after a ramp change and `+`. On the cube and on the HNCA cut's IST reconstruction beside its SMILE one (the references in `~/spex-try/nus-ref/ist-ref`), wheel steps move the pane's plane with no React commit, and Follow view off holds it.
+    - In `nmrdraw-compare.spec.ts` the pane is opened through the debug handle, not the Compare button: no uniform 3D FID was at hand to run resampling mode in 3D. The Compare button itself is still covered on 2D by `nmrdraw-nus-resample.spec.ts` (`SPEX_NMRPIPE=1`).
+  - **Gates:** `AGENTS.md` §4 all pass. The full `pnpm test:e2e` ran with `SPEX_NMRPIPE=1 SPEX_NMRBASE=/softwares/nmrpipe` (63 passed).
+  - **Not done:**
+    - Read Parameters does not enter NUS mode from a NUS-mode file when the panel is in the normal mode: that needs a mask, as Settings' NUS Mask does.
+    - The desktop's native dialog does not start in the script's directory: `pickPath` takes no start folder.
+    - Choosing one plane of a series (`mask/test002.fid`) is not turned into its template (`%03d`).
 
 ### `P1-34`: desktop packaging (`apps/desktop/src-tauri`, `spex-runner`)
 
