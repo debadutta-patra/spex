@@ -405,6 +405,57 @@
         }
       }
     },
+    "/api/v1/files/list": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "List a directory inside the workspace roots: the web's file chooser\n(Settings' \"…\" buttons). Directories first, hidden entries left out.",
+        "operationId": "list_directory",
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The directory's entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryListing"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Directory not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/files/tab": {
       "get": {
         "tags": [
@@ -2354,6 +2405,55 @@
           }
         }
       },
+      "DirectoryEntry": {
+        "type": "object",
+        "description": "One entry of a directory listing (Settings' \"…\" choosers on the web).",
+        "required": [
+          "name",
+          "path",
+          "dir"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "The entry's path in the client's form (as the other routes take it)."
+          },
+          "dir": {
+            "type": "boolean",
+            "description": "A directory (or a link to one)."
+          }
+        }
+      },
+      "DirectoryListing": {
+        "type": "object",
+        "description": "A directory's entries: directories first, then files, each by name.",
+        "required": [
+          "path",
+          "entries"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The directory, in the client's form (`\"\"` is the workspace root)."
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The directory above, when the client may list it."
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DirectoryEntry"
+            }
+          }
+        }
+      },
       "ErrorResponse": {
         "type": "object",
         "description": "JSON error body.",
@@ -4073,6 +4173,17 @@
           "text": {
             "type": "string",
             "description": "The file as read."
+          },
+          "nus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcParmNus",
+                "description": "NUS mode's keys when the file was saved in NUS mode (`NUS_FLAG 1`):\nthe NUS Reconstruction menu (`NUS_RECON_VAL`), the Extrapolate\ncheckbox (`EXTRAP_VAL`) and the NUS Script name."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

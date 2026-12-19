@@ -1,15 +1,18 @@
-// The compare pane (P1-30): a second, read-only plane drawn beside the main
-// view, as nmrDraw's resampling mode is used (the reconstruction of
+// The compare pane (P1-30, P1-33): a second, read-only plane drawn beside the
+// main view, as nmrDraw's resampling mode is used (the reconstruction of
 // subsampled data next to the full-data spectrum, docs/specs/P1_NUS.md §0.2).
 //
-// It owns its own WebGL2 context, pane and HUD. With `follow`, it shows the
-// same ppm region as the main view: the main camera's listener maps the view
-// through ppm into this plane's points and sets this camera directly (hot
-// path: no React, no store; invariant 5).
+// It owns its own WebGL2 context, pane and HUD, and draws with the store's
+// contour colours and levels (nmrDraw's ramps), as the main view does. With
+// `follow`, it shows the same ppm region as the main view, and on 3D/4D data
+// the plane nearest the main view's Z/A plane (by ppm). All of it happens in
+// camera and store listeners: uniforms, a camera window or a plane fetch, no
+// React render (invariant 5).
 
 import {
   type AxisCalibration,
   Camera2D,
+  type ContourLevels,
   ContextManager,
   defaultContourLevels,
   HudOverlay2D,
@@ -18,9 +21,11 @@ import {
   ppmToPoint,
   type ViewRect,
 } from "@spex/canvas";
-import type { PlaneFrame, SpectrumMetadata } from "@spex/protocol";
+import type { AxisMetadata, PlaneFrame, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
 
+import type { SpexData, SpexStore } from "../../state/store";
 import { NMRDRAW_FACTOR, PLOT_MARGINS } from "./plane-controller";
+import { planeRequest } from "./plane-stepper";
 
 /** `view` (points of `from`) as points of `to`, through ppm. */
 export function mapView(view: ViewRect, from: [AxisCalibration, AxisCalibration], to: [AxisCalibration, AxisCalibration]): ViewRect {
@@ -29,15 +34,50 @@ export function mapView(view: ViewRect, from: [AxisCalibration, AxisCalibration]
   return { x0: Math.min(x[0]!, x[1]!), x1: Math.max(x[0]!, x[1]!), y0: Math.min(y[0]!, y[1]!), y1: Math.max(y[0]!, y[1]!) };
 }
 
+/**
+ * The plane index of `to` that matches plane `index` of `from` along one
+ * axis: the nearest by ppm when both are frequency axes, the same index
+ * otherwise; always inside `to` (0 when `to` has no such axis).
+ */
+export function matchPlaneIndex(index: number, from: AxisMetadata | undefined, to: AxisMetadata | undefined): number {
+  if (!to || to.size <= 1) {
+    return 0;
+  }
+  const mapped =
+    from && from.domain !== "time" && to.domain !== "time" && from.obsMhz && to.obsMhz && from.swHz && to.swHz
+      ? ppmToPoint(pointToPpm(index, from), to)
+      : index;
+  return Math.min(Math.max(0, Math.round(Number.isFinite(mapped) ? mapped : 0)), to.size - 1);
+}
+
+/** The Z and A planes of `to` that match the main view's selection on `from`. */
+export function matchPlane(sel: { z: number; a: number }, from: SpectrumMetadata | null, to: SpectrumMetadata): { z: number; a: number } {
+  return { z: matchPlaneIndex(sel.z, from?.axes[2], to.axes[2]), a: matchPlaneIndex(sel.a, from?.axes[3], to.axes[3]) };
+}
+
 export class CompareView {
   readonly camera = new Camera2D();
   readonly manager: ContextManager;
   readonly pane: Plane2DPane;
   readonly hud: HudOverlay2D;
   private unfollow: (() => void) | null = null;
+  private unbind: (() => void) | null = null;
   private readonly observer: ResizeObserver;
+  private meta: SpectrumMetadata | null = null;
+  private frame: PlaneFrame | null = null;
+  /** The plane shown (Z, A of the compared spectrum). */
+  private shown = { z: 0, a: 0 };
+  /** Bumped by every plane request: an older answer is dropped. */
+  private ticket = 0;
+  private disposed = false;
+  private store: SpexStore | null = null;
+  private provider: Pick<SpectrumDataProvider, "fetchPlane"> | null = null;
 
-  constructor(container: HTMLElement, glCanvas: HTMLCanvasElement, hudCanvas: HTMLCanvasElement) {
+  constructor(
+    container: HTMLElement,
+    private readonly glCanvas: HTMLCanvasElement,
+    hudCanvas: HTMLCanvasElement,
+  ) {
     this.manager = new ContextManager(glCanvas);
     this.pane = new Plane2DPane(this.manager, { id: "compare", rect: { x: 0, y: 0, width: 1, height: 1 }, camera: this.camera });
     this.manager.addPane(this.pane);
@@ -47,21 +87,92 @@ export class CompareView {
     this.resize();
   }
 
+  /** The plane shown (Z and A indices of the compared spectrum). */
+  get plane(): { z: number; a: number } {
+    return { ...this.shown };
+  }
+
   /** Shows `frame` of `meta` (its first two axes), at full extent unless following. */
-  setPlane(meta: SpectrumMetadata, frame: PlaneFrame): void {
+  setPlane(meta: SpectrumMetadata, frame: PlaneFrame, at: { z: number; a: number } = { z: 0, a: 0 }): void {
     const [ax, ay] = meta.axes;
     if (!ax || !ay || frame.flags & 1 || frame.data.length !== frame.width * frame.height) {
       throw new Error(`${meta.path}: not a real 2D plane`);
     }
+    const first = this.meta?.id !== meta.id;
+    this.meta = meta;
+    this.frame = frame;
+    this.shown = { ...at };
+    this.glCanvas.dataset.plane = `${at.z},${at.a}`;
     this.camera.setData(frame.width, frame.height, [ax, ay]);
     this.pane.setPlane(`compare:${meta.id}`, frame, { resetLevels: false });
-    this.pane.setContourLevels(defaultContourLevels(frame, NMRDRAW_FACTOR));
-    this.hud.setLabels([ax.label, ay.label]);
-    this.camera.setView(this.camera.dataBounds);
+    if (first) {
+      // Until the store has levels (it has once the main view shows a plane).
+      this.pane.setContourLevels(defaultContourLevels(frame, NMRDRAW_FACTOR));
+      this.hud.setLabels([ax.label, ay.label]);
+      if (!this.unfollow) {
+        this.camera.setView(this.camera.dataBounds);
+      }
+    }
     this.manager.requestRender();
   }
 
-  /** Shows the same ppm region as `main` from now on; null stops. */
+  /**
+   * Draws with the store's contour colours and levels from now on, and with
+   * `follow` on, fetches the plane matching the main view's Z/A plane
+   * whenever it changes. Store listeners only: no React render.
+   */
+  bind(store: SpexStore, provider: Pick<SpectrumDataProvider, "fetchPlane">): void {
+    this.unbind?.();
+    const apply = (s: SpexData, prev: SpexData | null) => {
+      if (!prev || s.contour.positiveRamp !== prev.contour.positiveRamp || s.contour.negativeRamp !== prev.contour.negativeRamp) {
+        this.pane.contour.setStyle({ positiveRamp: s.contour.positiveRamp, negativeRamp: s.contour.negativeRamp });
+        this.manager.requestRender();
+      }
+      if (s.contour.levels && (!prev || s.contour.levels !== prev.contour.levels)) {
+        this.setLevels(s.contour.levels);
+      }
+      if (this.unfollow && (!prev || s.plane !== prev.plane || s.activeId !== prev.activeId || s.spectra !== prev.spectra)) {
+        void this.followPlane(s, provider);
+      }
+    };
+    this.unbind = store.subscribe((s, prev) => apply(s, prev));
+    this.store = store;
+    this.provider = provider;
+    apply(store.getState(), null);
+  }
+
+  private setLevels(levels: ContourLevels): void {
+    this.pane.setContourLevels(levels);
+    this.manager.requestRender();
+  }
+
+  /** Fetches and shows the plane matching the main view's (3D/4D); latest request wins. */
+  private async followPlane(s: SpexData, provider: Pick<SpectrumDataProvider, "fetchPlane">): Promise<void> {
+    const meta = this.meta;
+    if (!meta || meta.dims < 3) {
+      return;
+    }
+    const main = s.activeId ? (s.spectra[s.activeId] ?? null) : null;
+    const want = matchPlane(s.plane, main, meta);
+    if (want.z === this.shown.z && want.a === this.shown.a) {
+      this.ticket++;
+      return;
+    }
+    const ticket = ++this.ticket;
+    try {
+      const frame = await provider.fetchPlane(meta.id, planeRequest({ xAxis: 0, yAxis: 1, ...want }));
+      if (ticket === this.ticket && !this.disposed && this.meta === meta) {
+        this.setPlane(meta, frame, want);
+        delete this.glCanvas.dataset.error;
+      }
+    } catch (e) {
+      if (ticket === this.ticket && !this.disposed) {
+        this.glCanvas.dataset.error = e instanceof Error ? e.message : String(e);
+      }
+    }
+  }
+
+  /** Shows the same ppm region (and on 3D data the same plane) as `main` from now on; null stops. */
   follow(main: Camera2D | null): void {
     this.unfollow?.();
     this.unfollow = null;
@@ -77,6 +188,14 @@ export class CompareView {
     };
     this.unfollow = main.subscribe(sync);
     sync();
+    if (this.store && this.provider) {
+      void this.followPlane(this.store.getState(), this.provider);
+    }
+  }
+
+  /** The frame shown (read only), or null before the first. */
+  get planeFrame(): PlaneFrame | null {
+    return this.frame;
   }
 
   private resize(): void {
@@ -88,7 +207,9 @@ export class CompareView {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.unfollow?.();
+    this.unbind?.();
     this.observer.disconnect();
     this.hud.dispose();
     this.pane.dispose();

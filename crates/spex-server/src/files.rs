@@ -8,7 +8,10 @@ use spex_service::conversion::{
     self, ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, InspectConversionRequest,
     NusMask,
 };
-use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
+use spex_service::files::{
+    self, ComScriptDoc, DirectoryEntry, DirectoryListing, GdbTableDoc, PatchPsRequest,
+    PatchPsResponse,
+};
 use utoipa::IntoParams;
 
 use crate::AppState;
@@ -215,4 +218,56 @@ pub async fn write_nus_mask(
 )]
 pub async fn emit_fid_com(Json(spec): Json<ConversionSpec>) -> Result<Json<FidComText>, ApiError> {
     Ok(Json(conversion::emit(&spec)?))
+}
+
+/// A directory, relative to the first workspace root or absolute inside one
+/// (empty: the first root).
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DirQuery {
+    #[serde(default)]
+    pub path: String,
+}
+
+/// List a directory inside the workspace roots: the web's file chooser
+/// (Settings' "…" buttons). Directories first, hidden entries left out.
+#[utoipa::path(
+    get,
+    path = "/files/list",
+    tag = "files",
+    params(DirQuery),
+    responses(
+        (status = 200, description = "The directory's entries", body = DirectoryListing),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "Directory not found", body = ErrorResponse),
+    )
+)]
+pub async fn list_directory(
+    State(state): State<AppState>,
+    Query(q): Query<DirQuery>,
+) -> Result<Json<DirectoryListing>, ApiError> {
+    let sandbox = state.sandbox.clone();
+    let dir = sandbox.resolve(q.path.trim())?;
+    let names = {
+        let dir = dir.clone();
+        blocking(move || files::list_directory(&dir)).await?
+    };
+    // The parent is listed only while it stays inside the root holding `dir`.
+    let parent = dir
+        .parent()
+        .filter(|p| sandbox.roots().iter().any(|r| p.starts_with(r)))
+        .map(|p| sandbox.display_path(p));
+    let entries = names
+        .into_iter()
+        .map(|(name, dir_flag)| DirectoryEntry {
+            path: sandbox.display_path(&dir.join(&name)),
+            name,
+            dir: dir_flag,
+        })
+        .collect();
+    Ok(Json(DirectoryListing {
+        path: sandbox.display_path(&dir),
+        parent,
+        entries,
+    }))
 }

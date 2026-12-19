@@ -118,6 +118,7 @@ fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
                 .routes(routes!(files::read_tab, files::write_tab))
                 .routes(routes!(files::read_com, files::write_com))
                 .routes(routes!(files::patch_ps))
+                .routes(routes!(files::list_directory))
                 .routes(routes!(files::inspect_conversion))
                 .routes(routes!(files::emit_fid_com))
                 .routes(routes!(files::expand_nus))

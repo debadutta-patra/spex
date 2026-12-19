@@ -1,9 +1,11 @@
-// OpenDialog: File ▸ Open…. A path field with the recent files, and on the
-// desktop a "Browse…" button for the native file dialog (the provider's
-// optional `pickPath`).
+// OpenDialog: File ▸ Open…. A path field with the recent files, and a
+// "Browse…" button: the native file dialog on the desktop (the provider's
+// optional `pickPath`), the server's sandboxed file list on the web
+// (`listDirectory`, FileBrowser).
 
 import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
 
+import { FileBrowser, type FileChooserProvider } from "./FileChooser";
 import { color, radius, space } from "./tokens";
 
 export interface OpenDialogProps {
@@ -12,12 +14,15 @@ export interface OpenDialogProps {
   busy: boolean;
   /** The native "Open…" dialog, when the host has one. */
   pickPath?: (() => Promise<string | null>) | undefined;
+  /** The web's file list: a provider with `listDirectory` (used when there is no `pickPath`). */
+  chooser?: FileChooserProvider | undefined;
   onOpen(path: string): void;
   onClose(): void;
 }
 
-export function OpenDialog({ initialPath, recentFiles, busy, pickPath, onOpen, onClose }: OpenDialogProps) {
+export function OpenDialog({ initialPath, recentFiles, busy, pickPath, chooser, onOpen, onClose }: OpenDialogProps) {
   const [path, setPath] = useState(initialPath);
+  const [browsing, setBrowsing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -33,7 +38,11 @@ export function OpenDialog({ initialPath, recentFiles, busy, pickPath, onOpen, o
   };
 
   const browse = async () => {
-    const chosen = await pickPath?.();
+    if (!pickPath) {
+      setBrowsing(true);
+      return;
+    }
+    const chosen = await pickPath();
     if (chosen) {
       onOpen(chosen);
     }
@@ -71,8 +80,12 @@ export function OpenDialog({ initialPath, recentFiles, busy, pickPath, onOpen, o
             ))}
           </datalist>
         </label>
-        {pickPath && (
-          <button type="button" onClick={() => void browse()} title="Choose a file with the system dialog">
+        {(pickPath || chooser?.listDirectory) && (
+          <button
+            type="button"
+            onClick={() => void browse()}
+            title={pickPath ? "Choose a file with the system dialog" : "Choose a file in the server's workspace"}
+          >
             Browse…
           </button>
         )}
@@ -83,6 +96,19 @@ export function OpenDialog({ initialPath, recentFiles, busy, pickPath, onOpen, o
           Cancel
         </button>
       </form>
+      {browsing && chooser && (
+        <FileBrowser
+          title="Open spectrum"
+          provider={chooser}
+          dir={path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}
+          current={path.includes("/") ? path.slice(path.lastIndexOf("/") + 1) : path}
+          onChoose={(chosen) => {
+            setBrowsing(false);
+            onOpen(chosen);
+          }}
+          onClose={() => setBrowsing(false)}
+        />
+      )}
     </div>
   );
 }

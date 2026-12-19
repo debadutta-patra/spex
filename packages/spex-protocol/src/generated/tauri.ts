@@ -1388,6 +1388,12 @@ export type ProcParmLoaded_Deserialize = {
 	notes: string[],
 	/**  The file as read. */
 	text: string,
+	/**
+	 *  NUS mode's keys when the file was saved in NUS mode (`NUS_FLAG 1`):
+	 *  the NUS Reconstruction menu (`NUS_RECON_VAL`), the Extrapolate
+	 *  checkbox (`EXTRAP_VAL`) and the NUS Script name.
+	 */
+	nus?: ProcParmNus_Deserialize | null,
 };
 
 /**  The panel loaded from a parameter file. */
@@ -1403,6 +1409,12 @@ export type ProcParmLoaded_Serialize = {
 	notes: string[],
 	/**  The file as read. */
 	text: string,
+	/**
+	 *  NUS mode's keys when the file was saved in NUS mode (`NUS_FLAG 1`):
+	 *  the NUS Reconstruction menu (`NUS_RECON_VAL`), the Extrapolate
+	 *  checkbox (`EXTRAP_VAL`) and the NUS Script name.
+	 */
+	nus: ProcParmNus_Serialize | null,
 };
 
 /**  NUS mode's keys of `procParm.txt`. */

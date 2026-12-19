@@ -182,11 +182,11 @@ test.describe("processing panel", () => {
     // Save Parameters: procParm.txt beside the script, in nmrDraw's format.
     await p.getByRole("button", { name: "Settings…" }).click();
     const settings = page.getByRole("dialog", { name: "Processing settings" });
-    await expect(settings.getByLabel("FT Script")).toHaveValue("nmrproc.com");
+    await expect(settings.getByLabel("FT Script", { exact: true })).toHaveValue("nmrproc.com");
     // No mask beside this FID: NUS Mask and NUS Schedule are empty (naming one enters NUS mode, P1-29).
-    await expect(settings.getByLabel("NUS Mask")).toHaveValue("");
-    await expect(settings.getByLabel("NUS Schedule")).toHaveValue("");
-    await expect(settings.getByLabel("Parameter file")).toHaveValue(`${SCRATCH}/procParm.txt`);
+    await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("");
+    await expect(settings.getByLabel("NUS Schedule", { exact: true })).toHaveValue("");
+    await expect(settings.getByLabel("Parameter file", { exact: true })).toHaveValue(`${SCRATCH}/procParm.txt`);
     await settings.getByRole("button", { name: "Save Parameters…" }).click();
     await expect(p.getByTestId("spex-proc-message")).toHaveText(`Saved parameters to ${SCRATCH}/procParm.txt`);
     const parm = readFileSync(path.join(scratch, "procParm.txt"), "utf8");
@@ -197,7 +197,7 @@ test.describe("processing panel", () => {
     expect(parm).toContain("ftScriptName    nmrproc.com\n");
 
     // Rename the script (Settings ▸ FT Script); Update Script now also writes the parameter file.
-    await settings.getByLabel("FT Script").fill("my_ft.com");
+    await settings.getByLabel("FT Script", { exact: true }).fill("my_ft.com");
     await settings.getByRole("button", { name: "Done" }).click();
     await expect(settings).toHaveCount(0);
     await expect(p.getByTestId("spex-proc-script")).toContainText(`${SCRATCH}/my_ft.com (new)`);

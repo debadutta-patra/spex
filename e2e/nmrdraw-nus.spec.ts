@@ -148,6 +148,43 @@ test.describe("processing panel, NUS mode", () => {
     expect(parm).toMatch(/^nusScriptName\s+nmr_nus\.com$/m);
     await settings.getByRole("button", { name: "Done" }).click();
 
+    // Read Parameters sets NUS Reconstruction and Extrapolate from the file (P1-33).
+    await p.getByLabel("NUS Reconstruction").selectOption("ist");
+    await p.getByLabel("Extrapolate").uncheck();
+    await expect(p.getByLabel("Output", { exact: true })).toHaveValue("ist_nonuszf/test%03d.ft3");
+    await p.getByRole("button", { name: "Settings…" }).click();
+    await settings.getByRole("button", { name: "Read Parameters…" }).click();
+    await expect(p.getByTestId("spex-proc-message")).toHaveText(`Read parameters from ${SCRATCH}/procParm.txt`);
+    await expect(p.getByLabel("NUS Reconstruction")).toHaveValue("smile");
+    await expect(p.getByLabel("Extrapolate")).toBeChecked();
+    await expect(p.getByLabel("Output", { exact: true })).toHaveValue("smile/test%03d.ft3");
+
+    // Settings ▸ NUS Mask's "…" (P1-33): the server's file list on the web,
+    // starting in the script's directory; the choice is relative to it and
+    // applies on Done as a typed name does.
+    await settings.getByRole("button", { name: "Choose NUS Mask" }).click();
+    const browser = page.getByRole("dialog", { name: "Choose NUS Mask" });
+    await expect(browser.getByTestId("spex-file-browser-dir")).toHaveText(`/${SCRATCH}`);
+    await expect(browser.getByRole("option", { name: "mask/" })).toBeVisible();
+    await browser.getByRole("option", { name: "mask/" }).click();
+    await expect(browser.getByTestId("spex-file-browser-dir")).toHaveText(`/${SCRATCH}/mask`);
+    await browser.getByRole("option", { name: "test002.fid" }).click();
+    await browser.getByRole("button", { name: "Choose" }).click();
+    await expect(browser).toHaveCount(0);
+    await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("mask/test002.fid");
+    // Up, and Cancel leaves the field alone.
+    await settings.getByRole("button", { name: "Choose NUS Schedule" }).click();
+    const schedule = page.getByRole("dialog", { name: "Choose NUS Schedule" });
+    await schedule.getByRole("button", { name: "Up one directory" }).click();
+    await expect(schedule.getByTestId("spex-file-browser-dir")).toHaveText("/");
+    await schedule.getByRole("button", { name: "Cancel" }).click();
+    await expect(settings.getByLabel("NUS Schedule", { exact: true })).toHaveValue("nuslist");
+    await settings.getByRole("button", { name: "Done" }).click();
+    await p.getByRole("button", { name: "Settings…" }).click();
+    await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("mask/test002.fid");
+    await settings.getByLabel("NUS Mask", { exact: true }).fill("mask/test%03d.fid");
+    await settings.getByRole("button", { name: "Done" }).click();
+
     // Show Mask opens the sampling mask.
     await p.getByRole("button", { name: "Show Mask" }).click();
     await expect(p.getByRole("button", { name: "Show Mask" })).toHaveAttribute("aria-pressed", "true", { timeout: 30_000 });

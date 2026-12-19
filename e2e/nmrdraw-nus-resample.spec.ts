@@ -89,10 +89,10 @@ test.describe("processing panel, NUS Resampling mode", () => {
 
     // The NUS Resampling section's four files; NUS mode's panel otherwise.
     const section = p.getByTestId("spex-proc-resample");
-    await expect(section.getByLabel("NUS Schedule")).toHaveValue("nuslist_us");
-    await expect(section.getByLabel("FID Name")).toHaveValue("test.fid");
-    await expect(section.getByLabel("Resampled FID")).toHaveValue("nus.fid");
-    await expect(section.getByLabel("Resample Mask")).toHaveValue("mask.fid");
+    await expect(section.getByLabel("NUS Schedule", { exact: true })).toHaveValue("nuslist_us");
+    await expect(section.getByLabel("FID Name", { exact: true })).toHaveValue("test.fid");
+    await expect(section.getByLabel("Resampled FID", { exact: true })).toHaveValue("nus.fid");
+    await expect(section.getByLabel("Resample Mask", { exact: true })).toHaveValue("mask.fid");
     await expect(section.getByTestId("spex-proc-resample-count")).toHaveText("256 of 256 sampled");
     await expect(p.getByLabel("Output", { exact: true })).toHaveValue("ist_us.ft2");
     await expect(p.getByLabel("NUS Reconstruction")).toHaveValue("ist");
@@ -120,7 +120,7 @@ test.describe("processing panel, NUS Resampling mode", () => {
     await section.getByLabel("Schedule pattern").selectOption("text");
     await expect(section.getByLabel("Schedule text")).toHaveValue(random);
     await section.getByLabel("Schedule text").fill("    0\n    1\n    5\n");
-    await section.getByRole("button", { name: "Resample" }).click();
+    await section.getByRole("button", { name: "Resample", exact: true }).click();
     await expect(section.getByTestId("spex-proc-resample-count")).toHaveText("3 of 256 sampled");
     expect(readFileSync(path.join(scratch, "nuslist_us"), "utf8")).toBe("    0\n    1\n    5\n");
 
@@ -153,6 +153,35 @@ test.describe("processing panel, NUS Resampling mode", () => {
     await p.getByLabel("NUS Resampling").click();
     await expect(p).toHaveAttribute("data-mode", "ft");
 
+    expect(problems).toEqual([]);
+  });
+
+  test("the section's \"…\" chooses the resampling mask: it resamples into it, and Settings' NUS Mask follows", async ({ page }) => {
+    // Any file will do: the resample replaces it.
+    writeFileSync(path.join(scratch, "mask2.fid"), "");
+    const problems = await enterResampling(page);
+    const p = panel(page);
+    const section = p.getByTestId("spex-proc-resample");
+    await section.getByRole("button", { name: "Choose Resample Mask" }).click();
+    const browser = page.getByRole("dialog", { name: "Choose Resample Mask" });
+    // The server's file list, in the script's directory, the current mask selected.
+    await expect(browser.getByTestId("spex-file-browser-dir")).toHaveText(`/${SCRATCH}`);
+    await expect(browser.getByRole("option", { name: "mask.fid", exact: true })).toHaveAttribute("aria-selected", "true");
+    await browser.getByRole("option", { name: "mask2.fid" }).dblclick();
+    await expect(browser).toHaveCount(0);
+    await expect(section.getByLabel("Resample Mask", { exact: true })).toHaveValue("mask2.fid");
+    // Applied as a typed name and Enter: resampled into it.
+    await expect.poll(() => readFileSync(path.join(scratch, "mask2.fid")).equals(readFileSync(path.join(scratch, "mask.fid")))).toBe(true);
+    await idle(page);
+    await expect(section.getByTestId("spex-proc-resample-count")).toHaveText("256 of 256 sampled");
+    await p.getByRole("button", { name: "Settings…" }).click();
+    const settings = page.getByRole("dialog", { name: "Processing settings" });
+    await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("mask2.fid");
+    await settings.getByRole("button", { name: "Done" }).click();
+    await p.getByRole("button", { name: /^Update/ }).click();
+    await expect(p.getByTestId("spex-proc-message")).toContainText("NUS Script: nmr_nus.com");
+    expect(readFileSync(path.join(scratch, "nmr_nus.com"), "utf8")).toContain("-mask mask2.fid");
+    expect(readFileSync(path.join(scratch, "nmrproc.com"), "utf8")).toContain("-mask mask2.fid");
     expect(problems).toEqual([]);
   });
 

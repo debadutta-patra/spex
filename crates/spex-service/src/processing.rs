@@ -652,6 +652,10 @@ pub struct ProcParmLoaded {
     pub notes: Vec<String>,
     /// The file as read.
     pub text: String,
+    /// NUS mode's keys when the file was saved in NUS mode (`NUS_FLAG 1`):
+    /// the NUS Reconstruction menu (`NUS_RECON_VAL`), the Extrapolate
+    /// checkbox (`EXTRAP_VAL`) and the NUS Script name.
+    pub nus: Option<ProcParmNus>,
 }
 
 /// Body of `POST /processing/parm/write`: Settings ▸ Save Parameters.
@@ -677,7 +681,7 @@ pub struct ProcParmWriteRequest {
 }
 
 /// NUS mode's keys of `procParm.txt`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
@@ -1159,11 +1163,17 @@ pub fn read_parm(
         req.pseudo3d.unwrap_or(false),
     )
     .map_err(parm_error)?;
+    let nus = pp::NusParm::read(&parm).map_err(parm_error)?;
     Ok(ProcParmLoaded {
         params: load.params.into(),
         ft_script: load.ft_script,
         notes: load.notes,
         text,
+        nus: nus.nus.then(|| ProcParmNus {
+            method: nus.method.into(),
+            script: nus.script,
+            extrapolate: nus.extrapolate,
+        }),
     })
 }
 
@@ -1628,6 +1638,10 @@ mod tests {
         let json = serde_json::to_value(&loaded).unwrap();
         assert_eq!(json["params"]["y"]["lp"]["mode"], "b");
         assert_eq!(json["ftScript"], "nmrproc.com");
+        assert!(
+            loaded.nus.is_none(),
+            "a normal panel's file has no NUS keys"
+        );
 
         let bad = ProcParmWriteRequest {
             path: "procParm.txt".into(),
@@ -1669,7 +1683,7 @@ mod tests {
             &nus(Some(ProcParmNus {
                 method: ProcNusMethod::Smile,
                 script: "my_nus.com".into(),
-                extrapolate: true,
+                extrapolate: false,
             })),
         )
         .unwrap();
@@ -1678,9 +1692,31 @@ mod tests {
         assert_eq!(back.method, NusMethod::Smile);
         assert_eq!(back.script, "my_nus.com");
         assert!(w.text.contains("NUS_RECON_VAL"));
+        // Read Parameters gives them back (P1-33): method, Extrapolate, script.
+        let read_req = ProcParmReadRequest {
+            path: "procParm.txt".into(),
+            fid: "2d_hypercomplex.fid".into(),
+            script: None,
+            pseudo3d: None,
+        };
+        let loaded = read_parm(&fid, &parm, &read_req).unwrap();
+        assert_eq!(
+            loaded.nus,
+            Some(ProcParmNus {
+                method: ProcNusMethod::Smile,
+                script: "my_nus.com".into(),
+                extrapolate: false,
+            })
+        );
+        let json = serde_json::to_value(&loaded).unwrap();
+        assert_eq!(
+            json["nus"],
+            serde_json::json!({"method": "smile", "script": "my_nus.com", "extrapolate": false})
+        );
         let w = write_parm(&fid, &parm, &nus(None)).unwrap();
         let back = pp::NusParm::read(&pp::ProcParm::parse(&w.text).unwrap()).unwrap();
         assert!(!back.nus);
+        assert!(read_parm(&fid, &parm, &read_req).unwrap().nus.is_none());
         assert_eq!(back.script, "my_nus.com", "kept from the file");
         let bad = nus(Some(ProcParmNus {
             method: ProcNusMethod::Ist,

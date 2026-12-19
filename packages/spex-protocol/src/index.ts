@@ -44,6 +44,8 @@ export type GdbCell = Schemas["GdbCell"];
 export type ComScript = Schemas["ComScriptDoc"];
 export type PatchPsRequest = Schemas["PatchPsRequest"];
 export type PatchPsResponse = Schemas["PatchPsResponse"];
+export type DirectoryListing = Schemas["DirectoryListing"];
+export type DirectoryEntry = Schemas["DirectoryEntry"];
 
 /** Editable `fid.com` conversion parameters (`conv.tcl` parity). */
 export type ConversionSpec = Schemas["ConversionSpec"];
@@ -215,6 +217,12 @@ export interface SpectrumDataProvider {
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void;
   /** Native "Open…" dialog (desktop only); null when cancelled. */
   pickPath?(options: { directory: boolean }): Promise<string | null>;
+  /**
+   * A directory's entries inside the server's workspace roots (web only: its
+   * file chooser, where the desktop has `pickPath`). `""` lists the first
+   * root; paths come back in the form the other calls take.
+   */
+  listDirectory?(path: string): Promise<DirectoryListing>;
   /** Sets the native window's title (desktop only; a web page sets `document.title`). */
   setWindowTitle?(title: string): Promise<void>;
   /** Closes the app window: File ▸ Quit (desktop only). */
