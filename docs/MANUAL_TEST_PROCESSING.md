@@ -42,7 +42,17 @@ cp drb2d1/N-HSQC/{acqus,acqu2s,ser} ~/spex-try/hsqc/
 cp drb2d1/HNCO/{acqus,acqu2s,acqu3s,ser} ~/spex-try/hnco/
 cp -r drb2d1/HNcaCO/{acqus,acqu2s,acqu3s,ser,ft,ftproj} ~/spex-try/hncaco/
 cp NUS/HNcocaCB/{acqus,acqu2s,acqu3s,ser,nuslist} ~/spex-try/nus/
+cp -r titr ~/spex-try/
+cp -r hsqc ~/spex-try/varian-hsqc
 ```
+
+*(Optional, for the 7-point ligand titration overlay in §5)* Pre-convert and process `~/spex-try/titr` once with NMRPipe so `titr/ft/test001.ft2` (0 µM) through `titr/ft/test007.ft2` (1300 µM) are ready:
+
+```bash
+cd ~/spex-try/titr && ./conv.com && ./proc.com
+```
+
+*(Also copied into `test-data/` for upcoming Phase 3 & 4D verification: `methyl4d`, `t1`, `dosy`, `acme`, `blend`, `jmod`, and Varian `hsqc`.)*
 
 Start `spex-server` on `~/spex-try` with NMRPipe connected (terminal 1), then
 start the web app (terminal 2) from the repository root:
@@ -175,9 +185,8 @@ relative to `~/spex-try`.
 
 1. Switch to the **Overlay** workspace via the top-right **`Overlay`** button in the menu bar (or from `Spectrum`, open `hsqc/test.ft2`, choose `1D ▸ 1D Location ▸ Select Plane 1`, then open `hnco/ftproj/projXY.dat` and choose `Select Plane 2`).
 2. Add layers in the left layer stack:
-   - `hsqc/test.ft2`
-   - `hnco/ftproj/projXY.dat`
-   - `hncaco/ftproj/projXY.dat` (or `hsqc/ist_us.ft2` from §1b)
+   - **Heterogeneous size/SW test:** `hsqc/test.ft2`, `hnco/ftproj/projXY.dat`, and `hncaco/ftproj/projXY.dat` (or `hsqc/ist_us.ft2` from §1b).
+   - **Real ligand-titration CSP overlay:** `titr/ft/test001.ft2` (0 µM), `titr/ft/test004.ft2` (275 µM), and `titr/ft/test007.ft2` (1300 µM) — peaks visibly walk across the HSQC in distinct layer colors.
 3. Verify ppm-space alignment & layer styling:
    - Despite different matrix sizes and sweep widths between the 2D HSQC and the 3D `projXY.dat` projections, amide peaks align in `1H` / `15N` ppm space as you pan and zoom.
    - Change each layer's color palette, positive/negative visibility, contour `First` multiplier (`×` / `÷` or slider), and opacity; drag cards in the layer list to change draw order.
@@ -233,17 +242,29 @@ relative to `~/spex-try`.
    SPEX_DATA_ROOT=$HOME/spex-try SPEX_NMRBASE=/softwares/nmrpipe pnpm --filter @spex/desktop tauri dev
    ```
 
-2. **Installed bundle (`AppImage` / `.deb`):**
+2. **Installed bundle (`.deb` / `AppImage`):**
 
    ```bash
    pnpm build:wasm
    pnpm bundle:desktop
+   ```
+
+   On Ubuntu 25.x (where `glycin` sandboxes GTK pixbuf loaders via `bwrap`, which conflicts with AppImage's `/tmp/.mount_*` library paths), prefer the **`.deb`** bundle:
+
+   ```bash
+   sudo apt install ./target/release/bundle/deb/spex_0.1.0_amd64.deb
+   SPEX_NMRBASE=/softwares/nmrpipe spex
+   ```
+
+   Or on distros without the `glycin` AppImage conflict:
+
+   ```bash
    chmod +x target/release/bundle/appimage/spex_0.1.0_amd64.AppImage
    SPEX_NMRBASE=/softwares/nmrpipe ./target/release/bundle/appimage/spex_0.1.0_amd64.AppImage
    ```
 
    Verify in the desktop window:
-   - Terminal startup prints `spex-nus stand-in: /tmp/.mount_…/usr/bin/spex-nus`.
+   - Terminal startup prints `spex-nus stand-in: /usr/bin/spex-nus` (from `.deb`) or `/tmp/.mount_…/usr/bin/spex-nus` (from AppImage).
    - Native OS file chooser dialogs open from `File ▸ Open…`, `Settings ▸ …`, Peaks `.tab` load/save, and Overlay/Strips path pickers.
    - Run one quick NUS IST job (§1b or §3) from the AppImage window to confirm the bundled `spex-nus` sidecar executes end to end.
    - Spot-check `Spectrum` (peaks + calibration + vector export), `Overlay`, and `Strips` over Tauri binary IPC.
