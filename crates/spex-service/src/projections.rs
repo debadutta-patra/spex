@@ -9,9 +9,13 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use spex_core::dsp::noise_mad;
 use spex_core::storage::Spectrum;
-use spex_core::{ProjectionMode, ProjectionOptions, project};
+use spex_core::{
+    ProjectionMode, ProjectionOptions, ProjectionPair, project, project_pair, project_plane_1d,
+};
 
+use crate::spectra::{PlaneData, PlaneRequest};
 use crate::{ServiceError, SpexService};
 
 /// How points along the projected axes combine.
@@ -82,7 +86,163 @@ impl ProjectionsRequest {
     }
 }
 
+/// Projection combination mode for binary `POST /spectra/{id}/projection` (`P2-04`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum SpectrumProjectionMode {
+    #[default]
+    Skyline,
+    Sum,
+    Max,
+    Min,
+}
+
+impl SpectrumProjectionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Skyline => "skyline",
+            Self::Sum => "sum",
+            Self::Max => "max",
+            Self::Min => "min",
+        }
+    }
+
+    fn to_core(self) -> ProjectionMode {
+        match self {
+            Self::Skyline => ProjectionMode::Skyline,
+            Self::Sum => ProjectionMode::Sum,
+            Self::Max => ProjectionMode::Max,
+            Self::Min => ProjectionMode::Min,
+        }
+    }
+}
+
+/// Whether `POST /spectra/{id}/projection` returns a 1D edge projection (`height = 1`)
+/// or a 2D projection of a 3D/4D cube.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum SpectrumProjectionKind {
+    #[serde(rename = "1d")]
+    OneD,
+    #[serde(rename = "2d")]
+    TwoD,
+}
+
+/// Request body of `POST /spectra/{id}/projection` (`P2-04`).
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct SpectrumProjectionRequest {
+    pub kind: SpectrumProjectionKind,
+    #[serde(default)]
+    pub mode: SpectrumProjectionMode,
+    /// For `kind = "1d"`: `0` projects onto X (collapsing Y); `1` projects onto Y (collapsing X).
+    #[serde(default)]
+    pub axis: Option<u32>,
+    /// For `kind = "2d"`: axis pair `"XY"`, `"XZ"`, `"YZ"`, `"XA"`, `"YA"`, or `"ZA"`.
+    #[serde(default)]
+    pub pair: Option<String>,
+    /// For `kind = "1d"`: optional plane selection (defaults to the first XY real plane).
+    #[serde(default)]
+    pub plane: Option<PlaneRequest>,
+    /// For `kind = "2d"` with `mode = "sum"`: scale by number of summed points (default `false`).
+    #[serde(default)]
+    pub scale: Option<bool>,
+}
+
 impl SpexService {
+    /// Computes (and caches by registry version + request) a binary 1D or 2D
+    /// projection of open spectrum `id` (`P2-04`).
+    pub fn spectrum_projection(
+        &self,
+        id: &str,
+        req: &SpectrumProjectionRequest,
+    ) -> Result<PlaneData, ServiceError> {
+        let stamp_key = self.spectra().with_spectrum(id, |path, _spec| {
+            let (mt, len) = crate::file_stamp(path);
+            Ok(format!(
+                "{id}:{mt}:{len}:{:?}:{}:{:?}:{:?}:{:?}:{:?}",
+                req.kind,
+                req.mode.as_str(),
+                req.axis,
+                req.pair,
+                req.scale,
+                req.plane
+                    .as_ref()
+                    .map(|p| (p.x_axis, p.y_axis, p.fixed_indices))
+            ))
+        })?;
+
+        if let Some(cached) = self
+            .projections_cache
+            .lock()
+            .expect("projections_cache poisoned")
+            .get(&stamp_key)
+            .cloned()
+        {
+            return Ok(cached);
+        }
+
+        let computed = match req.kind {
+            SpectrumProjectionKind::OneD => {
+                let axis = req.axis.unwrap_or(0) as usize;
+                let plane_req = req.plane.clone().unwrap_or_default();
+                let plane = self.spectra().plane(id, &plane_req)?;
+                let buf = spex_core::PlaneBuffer {
+                    width: plane.width,
+                    height: plane.height,
+                    data: plane.data,
+                };
+                let vec1d = project_plane_1d(&buf, axis, req.mode.to_core())?;
+                let noise = noise_mad(&vec1d);
+                PlaneData {
+                    width: vec1d.len(),
+                    height: 1,
+                    noise_mad: noise,
+                    flags: 0,
+                    data: vec1d,
+                }
+            }
+            SpectrumProjectionKind::TwoD => {
+                let pair_str = req.pair.as_deref().unwrap_or("XY");
+                let pair: ProjectionPair = pair_str.parse().map_err(|_| {
+                    ServiceError::BadRequest(format!("invalid projection pair {pair_str:?}"))
+                })?;
+                let opts = ProjectionOptions {
+                    mode: req.mode.to_core(),
+                    abs: false,
+                    scale: req.scale.unwrap_or(false),
+                };
+                self.spectra().with_spectrum(id, |_path, spec| {
+                    let proj = project_pair(spec, pair, &opts)?;
+                    let noise = noise_mad(&proj.data);
+                    Ok(PlaneData {
+                        width: proj.width,
+                        height: proj.height,
+                        noise_mad: noise,
+                        flags: 0,
+                        data: proj.data,
+                    })
+                })?
+            }
+        };
+
+        let mut cache = self
+            .projections_cache
+            .lock()
+            .expect("projections_cache poisoned");
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        cache.insert(stamp_key, computed.clone());
+        Ok(computed)
+    }
+
     /// Writes every projection of the spectrum at `input` into `out_dir`
     /// (both resolved by the adapter). Blocking.
     pub fn write_projections(

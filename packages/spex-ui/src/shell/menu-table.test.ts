@@ -21,11 +21,10 @@ describe("MENUS", () => {
     expect(MENUS.map((m) => m.label)).toEqual(["File", "Draw", "1D", "Mouse", "Peak", "Proc"]);
   });
 
-  it("marks every Peak item and the later-phase items as Phase 2", () => {
-    expect(MENUS.find((m) => m.id === "peak")!.items.every((i) => i.phase2)).toBe(true);
-    for (const c of ["hardCopyPlot", "dotPlot", "peakMarks", "peakPick"] as const) {
-      expect(item(c).phase2, c).toBe(true);
-    }
+  it("marks remaining Phase 2 dotPlot item as Phase 2 and enables Peak and Print/Export items", () => {
+    expect(MENUS.find((m) => m.id === "peak")!.items.every((i) => !i.phase2)).toBe(true);
+    expect(item("hardCopyPlot").phase2).toBeFalsy();
+    expect(item("dotPlot").phase2).toBe(true);
   });
 
   it("labels each item once per menu", () => {
@@ -111,8 +110,11 @@ describe("menuItemState", () => {
     expect(menuItemState(item("limits2D"), () => false, "L")).toEqual({ enabled: false, tooltip: NOT_YET_TOOLTIP });
   });
 
-  it("shows Calibrate Axis and Shell Command disabled, with the reason", () => {
-    expect(menuItemState(item("calibrateAxis"), () => true, "C")).toEqual({ enabled: false, tooltip: CALIBRATE_TOOLTIP });
+  it("shows Shell Command disabled, with the reason, and Calibrate Axis enabled", () => {
+    expect(menuItemState(item("calibrateAxis"), () => true, "C")).toEqual({
+      enabled: true,
+      tooltip: "Calibrate Axis (C)",
+    });
     expect(menuItemState(item("shellCommand"), () => true, "!")).toEqual({ enabled: false, tooltip: SHELL_TOOLTIP });
     expect(SHELL_TOOLTIP).toMatch(/invariant 1/);
     expect(CALIBRATE_TOOLTIP).toMatch(/P2-01/);

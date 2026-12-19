@@ -456,6 +456,17 @@ impl SpectrumService {
         Ok(self.entry(id)?.1)
     }
 
+    /// Runs `f` with the canonical path and current mapped [`Spectrum`] of `id`
+    /// without holding the registry mutex.
+    pub(crate) fn with_spectrum<T>(
+        &self,
+        id: &str,
+        f: impl FnOnce(&Path, &Spectrum) -> Result<T, ServiceError>,
+    ) -> Result<T, ServiceError> {
+        let (path, handle) = self.entry(id)?;
+        f(&path, &handle.spectrum)
+    }
+
     /// Re-stats one spectrum and swaps in a new handle if its files changed.
     /// Returns whether it was swapped. A version that fails to open (e.g. a
     /// file still being written) keeps the old handle.

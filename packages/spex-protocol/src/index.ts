@@ -31,6 +31,18 @@ export type PlaneComponent = Schemas["PlaneComponent"];
 export type Slice1DRequest = Schemas["Slice1DRequest"];
 /** One cropped real strip of a batch. */
 export type StripRequest = Schemas["StripRequest"];
+/** Table-driven strip extraction request (`P2-03`). */
+export type StripsFromTableRequest = Schemas["StripsFromTableRequest"];
+/** Automated 1D–4D peak picker request (`P2-01`). */
+export type PickPeaksRequest = Schemas["PickPeaksRequest"];
+export type PeakExclusionBox = Schemas["PeakExclusionBox"];
+/** Interactive peak centering request/result (`P2-01`). */
+export type CenterPeakRequest = Schemas["CenterPeakRequest"];
+export type CenteredPeak = Schemas["CenteredPeak"];
+/** Chemical-shift axis calibration (`P2-01`). */
+export type AxisShift = Schemas["AxisShift"];
+export type CalibrateSpectrumRequest = Schemas["CalibrateSpectrumRequest"];
+export type CalibrateSpectrumResponse = Schemas["CalibrateSpectrumResponse"];
 
 /** A decoded 1D slice: `height` is 1; complex slices set flag bit 0 and
  * interleave real and imaginary values. */
@@ -75,6 +87,10 @@ export type ProjectionsRequest = Schemas["ProjectionsRequest"];
 export type ProjectionsWritten = Schemas["ProjectionsWritten"];
 export type ProjectionFile = Schemas["ProjectionFile"];
 export type ProjectionKind = Schemas["ProjectionKind"];
+/** Binary 1D/2D projection request (`POST /spectra/{id}/projection`, P2-04). */
+export type SpectrumProjectionRequest = Schemas["SpectrumProjectionRequest"];
+export type SpectrumProjectionKind = Schemas["SpectrumProjectionKind"];
+export type SpectrumProjectionMode = Schemas["SpectrumProjectionMode"];
 /** A vector or plane written as an NMRPipe file (Extract 2D, Write): P1-25. */
 export type ExtractRequest = Schemas["ExtractRequest"];
 export type ExtractWritten = Schemas["ExtractWritten"];
@@ -140,6 +156,16 @@ export interface SpectrumDataProvider {
   fetchSlice1D(id: string, req: Slice1DRequest): Promise<Slice1DFrame>;
   /** Strips in request order. */
   fetchStripsBatch(id: string, reqs: StripRequest[]): Promise<StripFrame[]>;
+  /** Table-driven strips indexed by a root `.tab` file (`P2-03`). */
+  stripsFromTable(id: string, req: StripsFromTableRequest): Promise<StripFrame[]>;
+  /** Binary 1D edge projection (`height = 1`) or 2D cube projection (`P2-04`). */
+  fetchProjection(id: string, req: SpectrumProjectionRequest): Promise<PlaneFrame>;
+  /** Automated 1D–4D peak picker returning a canonical GDB `.tab` table (`P2-01`). */
+  pickPeaks(id: string, req?: PickPeaksRequest): Promise<GdbTable>;
+  /** Parabolically centers an interactive peak click/drag (`P2-01`). */
+  centerPeak(id: string, req: CenterPeakRequest): Promise<CenteredPeak>;
+  /** Atomic `FDORIG` chemical-shift calibration (`P2-01`). */
+  calibrateSpectrum(id: string, req: CalibrateSpectrumRequest): Promise<CalibrateSpectrumResponse>;
   /** Starts a job; `onEvent` sees every event of this job, `started` first. */
   runJob(req: JobRequest, onEvent: (ev: JobEvent) => void): Promise<JobHandle>;
   listJobs(): Promise<JobInfo[]>;

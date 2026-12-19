@@ -10,6 +10,7 @@
 
 import { type AxisUnit, axisTicksInRange, niceTickStep, ppmToPoint, tickDecimals, unitText } from "./axis";
 import type { Camera2D } from "./camera";
+import type { PeakLayer } from "./peak-layer";
 
 export interface HudMargins {
   left: number;
@@ -95,6 +96,7 @@ export class HudOverlay2D {
   private pivot: { axis: PivotAxis; ppm: number } | null = null;
   private rubberBand: { x0: number; y0: number; x1: number; y1: number } | null = null;
   private markers: HudMarker[] = [];
+  private peaks: PeakLayer | null = null;
   private dpr = 1;
   private frameRequest: number | null = null;
   private disposed = false;
@@ -217,6 +219,12 @@ export class HudOverlay2D {
     this.requestRender();
   }
 
+  /** Attaches a {@link PeakLayer} whose labels are drawn inside the clipped plot area. */
+  setPeakLayer(peaks: PeakLayer | null): void {
+    this.peaks = peaks;
+    this.requestRender();
+  }
+
   getStyle(): HudStyle {
     return { ...this.style };
   }
@@ -271,6 +279,7 @@ export class HudOverlay2D {
     ctx.clip();
     this.drawPivot(plot);
     this.drawMarkers(plot);
+    this.peaks?.drawLabels(ctx, this.camera, plot);
     this.drawCrosshair(plot);
     this.drawRubberBand(plot);
     ctx.restore();

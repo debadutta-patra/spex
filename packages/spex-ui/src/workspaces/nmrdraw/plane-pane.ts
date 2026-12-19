@@ -12,6 +12,7 @@ import {
   type Pane,
   type PaneRect,
   type PaneRenderContext,
+  PeakLayer,
   Pixmap2DShader,
   type PlaneDrawMode,
   type PlaneSource,
@@ -27,6 +28,7 @@ export class NmrDrawPane implements Pane {
   visible = true;
   readonly contour: Contour2DShader;
   readonly pixmap: Pixmap2DShader;
+  readonly peaks: PeakLayer;
   private plane: PlaneTexture | null = null;
   private drawMode: PlaneDrawMode = "contour";
   private readonly unsubscribe: () => void;
@@ -41,6 +43,7 @@ export class NmrDrawPane implements Pane {
     this.rect = { x: 0, y: 0, width: 1, height: 1 };
     this.contour = new Contour2DShader(manager);
     this.pixmap = new Pixmap2DShader(manager);
+    this.peaks = new PeakLayer(manager);
     this.unsubscribe = camera.subscribe(() => manager.requestRender());
   }
 
@@ -90,10 +93,12 @@ export class NmrDrawPane implements Pane {
       }
     }
     this.traces.draw(ctx, this.camera);
+    this.peaks.draw(ctx, this.camera);
   }
 
   dispose(): void {
     this.unsubscribe();
+    this.peaks.dispose();
     this.traces.dispose();
     this.pixmap.dispose();
   }

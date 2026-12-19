@@ -11,8 +11,10 @@ use spex_core::wire::{
     encode_strip_batch,
 };
 use spex_service::{
-    HeaderText, OpenSpectrumRequest, PlaneComponent, PlaneData, PlaneRegion, PlaneRequest,
-    Slice1DRequest, SpectrumMetadata, StripRequest,
+    CalibrateSpectrumRequest, CalibrateSpectrumResponse, CenterPeakRequest, CenteredPeak,
+    GdbTableDoc, HeaderText, OpenSpectrumRequest, PickPeaksRequest, PlaneComponent, PlaneData,
+    PlaneRegion, PlaneRequest, Slice1DRequest, SpectrumMetadata, SpectrumProjectionRequest,
+    StripRequest, StripsFromTableRequest,
 };
 use utoipa::IntoParams;
 
@@ -22,6 +24,8 @@ pub use crate::error::{ApiError, ErrorResponse};
 
 /// Response header naming the sample type of a binary body.
 pub const HEADER_DTYPE: &str = "X-Dtype";
+/// Response header naming the projection mode (`max|min|sum|skyline`, P2-04).
+pub const HEADER_PROJECTION: &str = "X-Projection";
 
 /// `meta` with its path shown relative to the workspace root that holds it.
 pub(crate) fn for_display(state: &AppState, mut meta: SpectrumMetadata) -> SpectrumMetadata {
@@ -292,6 +296,38 @@ pub async fn post_strips(
     Ok(response)
 }
 
+/// Extracts strips indexed by a root `.tab` table (`P2-03`), returning a §3.2
+/// packed binary batch.
+#[utoipa::path(
+    post,
+    path = "/spectra/{id}/strips/from-table",
+    tag = "spectra",
+    params(("id" = String, Path, description = "Spectrum id")),
+    request_body = StripsFromTableRequest,
+    responses(
+        (status = 200, description = "Strip batch", content_type = "application/octet-stream",
+         body = inline(String)),
+        (status = 400, description = "Invalid axes, width, or row index", body = ErrorResponse),
+        (status = 403, description = "Table path outside workspace roots", body = ErrorResponse),
+        (status = 404, description = "Unknown spectrum id or missing table", body = ErrorResponse),
+    )
+)]
+pub async fn post_strips_from_table(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<StripsFromTableRequest>,
+) -> Result<Response, ApiError> {
+    let tab_path = state.sandbox.resolve(&req.tab_path)?;
+    let service = state.service.clone();
+    let strips = blocking(move || service.strips_from_table(&id, &tab_path, &req)).await?;
+    let mut response = strip_batch(&strips).into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    Ok(response)
+}
+
 /// Encodes strips as a §3.2 batch.
 pub fn strip_batch(strips: &[PlaneData]) -> Vec<u8> {
     encode_strip_batch(strips.iter().map(|s| {
@@ -305,4 +341,111 @@ pub fn strip_batch(strips: &[PlaneData]) -> Vec<u8> {
         )
     }))
     .expect("the service sizes every strip to its header")
+}
+
+/// Binary 1D or 2D projection of an open spectrum (`P2-04`), with
+/// `X-Projection: max|min|sum|skyline` and standard §3.1 plane headers.
+#[utoipa::path(
+    post,
+    path = "/spectra/{id}/projection",
+    tag = "spectra",
+    params(("id" = String, Path, description = "Spectrum id")),
+    request_body = SpectrumProjectionRequest,
+    responses(
+        (status = 200, description = "Binary projection frame", content_type = "application/octet-stream",
+         body = inline(String)),
+        (status = 400, description = "Invalid projection request", body = ErrorResponse),
+        (status = 404, description = "Unknown id", body = ErrorResponse),
+    )
+)]
+pub async fn post_projection(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<SpectrumProjectionRequest>,
+) -> Result<Response, ApiError> {
+    let mode_str = req.mode.as_str();
+    let service = state.service.clone();
+    let frame = blocking(move || service.spectrum_projection(&id, &req)).await?;
+    let mut response = binary_frame(frame);
+    response
+        .headers_mut()
+        .insert(HEADER_PROJECTION, HeaderValue::from_static(mode_str));
+    Ok(response)
+}
+
+/// Automated 1D–4D peak picker (`P2-01`), returning a canonical GDB `.tab` table.
+#[utoipa::path(
+    post,
+    path = "/spectra/{id}/peaks/pick",
+    tag = "spectra",
+    params(("id" = String, Path, description = "Spectrum id")),
+    request_body = PickPeaksRequest,
+    responses(
+        (status = 200, description = "Picked peak table", body = GdbTableDoc),
+        (status = 400, description = "Invalid region or options", body = ErrorResponse),
+        (status = 404, description = "Unknown id", body = ErrorResponse),
+    )
+)]
+pub async fn post_pick_peaks(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<PickPeaksRequest>,
+) -> Result<Json<GdbTableDoc>, ApiError> {
+    let service = state.service.clone();
+    let tab = blocking(move || service.pick_peaks(&id, &req)).await?;
+    Ok(Json(tab))
+}
+
+/// Parabolically centers one interactive peak click or drag release (`P2-01`).
+#[utoipa::path(
+    post,
+    path = "/spectra/{id}/peaks/center",
+    tag = "spectra",
+    params(("id" = String, Path, description = "Spectrum id")),
+    request_body = CenterPeakRequest,
+    responses(
+        (status = 200, description = "Centered peak", body = CenteredPeak),
+        (status = 400, description = "Invalid coordinates", body = ErrorResponse),
+        (status = 404, description = "Unknown id", body = ErrorResponse),
+    )
+)]
+pub async fn post_center_peak(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<CenterPeakRequest>,
+) -> Result<Json<CenteredPeak>, ApiError> {
+    let service = state.service.clone();
+    let centered = blocking(move || service.center_peak(&id, &req)).await?;
+    Ok(Json(centered))
+}
+
+/// Shifts `FDORIG` for chemical shift calibration via atomic staged writes (`P2-01`).
+#[utoipa::path(
+    post,
+    path = "/spectra/{id}/calibrate",
+    tag = "spectra",
+    params(("id" = String, Path, description = "Spectrum id")),
+    request_body = CalibrateSpectrumRequest,
+    responses(
+        (status = 200, description = "Calibrated spectrum metadata and sethdr command", body = CalibrateSpectrumResponse),
+        (status = 400, description = "Invalid shift or axis", body = ErrorResponse),
+        (status = 404, description = "Unknown id", body = ErrorResponse),
+    )
+)]
+pub async fn post_calibrate_spectrum(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<CalibrateSpectrumRequest>,
+) -> Result<Json<CalibrateSpectrumResponse>, ApiError> {
+    let service = state.service.clone();
+    let meta = blocking({
+        let service = service.clone();
+        let id = id.clone();
+        move || service.spectra().metadata(&id)
+    })
+    .await?;
+    let display = state.sandbox.display_path(std::path::Path::new(&meta.path));
+    let mut resp = blocking(move || service.calibrate_spectrum(&id, &req, &display)).await?;
+    resp.metadata = for_display(&state, resp.metadata);
+    Ok(Json(resp))
 }

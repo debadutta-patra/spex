@@ -6,11 +6,15 @@ export function initialSpectrumPath(search: string): string {
   return new URLSearchParams(search).get("file") || DEFAULT_SPECTRUM;
 }
 
-export type ShellWorkspace = "nmrDraw" | "conversion";
+export type ShellWorkspace = "nmrDraw" | "conversion" | "overlay" | "strips";
 
-/** `?workspace=conversion` starts in the conversion workspace; nmrDraw otherwise. */
+/** `?workspace=conversion|overlay|strips` starts in that workspace; nmrDraw otherwise. */
 export function initialWorkspace(search: string): ShellWorkspace {
-  return new URLSearchParams(search).get("workspace") === "conversion" ? "conversion" : "nmrDraw";
+  const ws = new URLSearchParams(search).get("workspace");
+  if (ws === "conversion" || ws === "overlay" || ws === "strips") {
+    return ws;
+  }
+  return "nmrDraw";
 }
 
 /** Spectrometer directory scanned when the conversion workspace opens (`?dir=`). */

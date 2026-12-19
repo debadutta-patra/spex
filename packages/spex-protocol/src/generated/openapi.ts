@@ -439,6 +439,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/spectra/{id}/calibrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Shifts `FDORIG` for chemical shift calibration via atomic staged writes (`P2-01`). */
+        post: operations["post_calibrate_spectrum"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/spectra/{id}/header": {
         parameters: {
             query?: never;
@@ -450,6 +467,40 @@ export interface paths {
         get: operations["get_header"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spectra/{id}/peaks/center": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Parabolically centers one interactive peak click or drag release (`P2-01`). */
+        post: operations["post_center_peak"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spectra/{id}/peaks/pick": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Automated 1D–4D peak picker (`P2-01`), returning a canonical GDB `.tab` table. */
+        post: operations["post_pick_peaks"];
         delete?: never;
         options?: never;
         head?: never;
@@ -470,6 +521,26 @@ export interface paths {
         get: operations["get_plane"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spectra/{id}/projection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Binary 1D or 2D projection of an open spectrum (`P2-04`), with
+         *     `X-Projection: max|min|sum|skyline` and standard §3.1 plane headers.
+         */
+        post: operations["post_projection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -512,6 +583,26 @@ export interface paths {
          *     little-endian `f32` values. Strips come back in request order.
          */
         post: operations["post_strips"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/spectra/{id}/strips/from-table": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extracts strips indexed by a root `.tab` table (`P2-03`), returning a §3.2
+         *     packed binary batch.
+         */
+        post: operations["post_strips_from_table"];
         delete?: never;
         options?: never;
         head?: never;
@@ -596,11 +687,66 @@ export interface components {
              */
             extX1?: number;
         };
+        /** @description One axis shift for [`CalibrateSpectrumRequest`]. */
+        AxisShift: {
+            /**
+             * Format: int32
+             * @description Physical axis index (`0` = X, `1` = Y, `2` = Z, `3` = A).
+             */
+            axis: number;
+            /**
+             * Format: double
+             * @description Chemical-shift offset `ppm_true - ppm_current`.
+             */
+            deltaPpm: number;
+        };
         /** @description `bruk2pipe` options. */
         BrukerOptions: {
             bigEndian: boolean;
             digitalFilter?: components["schemas"]["DigitalFilter"] | null;
             float64: boolean;
+        };
+        /** @description Request body of `POST /spectra/{id}/calibrate`. */
+        CalibrateSpectrumRequest: {
+            shifts: components["schemas"]["AxisShift"][];
+        };
+        /** @description Response of `POST /spectra/{id}/calibrate`. */
+        CalibrateSpectrumResponse: {
+            metadata: components["schemas"]["SpectrumMetadata"];
+            /** @description Equivalent NMRPipe `sethdr` command text for the user's records (D2-2). */
+            sethdrCommand: string;
+            /**
+             * Format: int32
+             * @description Number of plane files updated atomically.
+             */
+            filesUpdated: number;
+        };
+        /** @description Request body of `POST /spectra/{id}/peaks/center`. */
+        CenterPeakRequest: {
+            /** @description 0-based coordinates `[x, y, z, a]`. */
+            coords: number[];
+            /**
+             * Format: int32
+             * @description Local extremum search half-width in points (default `2`).
+             */
+            searchRadius?: number | null;
+        };
+        /** @description One interactively centered peak (`POST /spectra/{id}/peaks/center`). */
+        CenteredPeak: {
+            /** Format: int32 */
+            dims: number;
+            /** @description 1-based sub-point coordinates `[x, y, z, a]`. */
+            axis: number[];
+            delta: number[];
+            ppm: number[];
+            widthPts: number[];
+            widthHz: number[];
+            /** Format: double */
+            height: number;
+            /** Format: double */
+            dheight: number;
+            /** Format: double */
+            volume: number;
         };
         /** @description A `.com` script and its `PS` stages. */
         ComScriptDoc: {
@@ -1075,6 +1221,40 @@ export interface components {
              * @description Number of `PS` stages patched.
              */
             stagesPatched: number;
+        };
+        /** @description One ppm exclusion box for [`PickPeaksRequest`]. */
+        PeakExclusionBox: {
+            x: number[];
+            y?: number[] | null;
+            z?: number[] | null;
+            a?: number[] | null;
+        };
+        /** @description Request body of `POST /spectra/{id}/peaks/pick`. */
+        PickPeaksRequest: {
+            /**
+             * Format: double
+             * @description Positive height threshold; defaults to `5 * noise_mad`.
+             */
+            hi?: number | null;
+            /**
+             * Format: double
+             * @description Optional negative height threshold (magnitude; `0` disables negative peaks).
+             */
+            lo?: number | null;
+            /** @description Whether to pick negative peaks when `lo` is absent (default `true`). */
+            pickNegative?: boolean | null;
+            /** @description Minimum separation in points `[x, y, z, a]` (default `[1, 1, 1, 1]`). */
+            minSeparation?: number[] | null;
+            /** @description Optional half-open point region `[[x0, x1], [y0, y1], [z0, z1], [a0, a1]]`. */
+            region?: number[][] | null;
+            /** @description Optional list of `[z, a]` plane indices to scan (3D/4D). */
+            planeIndices?: number[][] | null;
+            /** @description Rectangular exclusion masks in ppm. */
+            excludePpm?: components["schemas"]["PeakExclusionBox"][];
+            /** @description Exact 0-based points `[x, y, z, a]` to exclude. */
+            excludePoints?: number[][];
+            /** @description Whether to compute box-sum volumes (default `true`). */
+            computeVolume?: boolean | null;
         };
         /**
          * @description Which part of complex data a plane returns.
@@ -1636,6 +1816,32 @@ export interface components {
              */
             noiseMad: number | null;
         };
+        /**
+         * @description Whether `POST /spectra/{id}/projection` returns a 1D edge projection (`height = 1`)
+         *     or a 2D projection of a 3D/4D cube.
+         * @enum {string}
+         */
+        SpectrumProjectionKind: "1d" | "2d";
+        /**
+         * @description Projection combination mode for binary `POST /spectra/{id}/projection` (`P2-04`).
+         * @enum {string}
+         */
+        SpectrumProjectionMode: "skyline" | "sum" | "max" | "min";
+        /** @description Request body of `POST /spectra/{id}/projection` (`P2-04`). */
+        SpectrumProjectionRequest: {
+            kind: components["schemas"]["SpectrumProjectionKind"];
+            mode?: components["schemas"]["SpectrumProjectionMode"];
+            /**
+             * Format: int32
+             * @description For `kind = "1d"`: `0` projects onto X (collapsing Y); `1` projects onto Y (collapsing X).
+             */
+            axis?: number | null;
+            /** @description For `kind = "2d"`: axis pair `"XY"`, `"XZ"`, `"YZ"`, `"XA"`, `"YA"`, or `"ZA"`. */
+            pair?: string | null;
+            plane?: components["schemas"]["PlaneRequest"] | null;
+            /** @description For `kind = "2d"` with `mode = "sum"`: scale by number of summed points (default `false`). */
+            scale?: boolean | null;
+        };
         /** @description A request for one cropped real strip (`spex_core::reader::StripRequest`). */
         StripRequest: {
             /** @description Caller's label; strips come back in request order. */
@@ -1649,6 +1855,35 @@ export interface components {
             xRange: number[];
             /** @description Half-open point range along `y_axis`. */
             yRange: number[];
+        };
+        /** @description Request body of `POST /spectra/{id}/strips/from-table`. */
+        StripsFromTableRequest: {
+            /** @description Path to the root `.tab` peak table. */
+            tabPath: string;
+            /**
+             * Format: int32
+             * @description Horizontal strip axis (physical: `0` = X .. `3` = A).
+             */
+            xAxis: number;
+            /**
+             * Format: int32
+             * @description Vertical strip axis (physical: `0` = X .. `3` = A).
+             */
+            yAxis: number;
+            /**
+             * Format: double
+             * @description Strip width along `xAxis` in ppm (converted to a constant point width).
+             */
+            widthPpm: number;
+            /** @description Optional vertical crop `[ppmA, ppmB]` along `yAxis`. */
+            yRangePpm?: number[] | null;
+            /** @description Optional explicit column names for physical axes 0..3 (default `X_PPM`/`X_AXIS`, ...). */
+            xColumn?: string | null;
+            yColumn?: string | null;
+            zColumn?: string | null;
+            aColumn?: string | null;
+            /** @description Optional subset of 0-based table row indices to extract (for virtual scrolling). */
+            rowIndices?: number[] | null;
         };
         /** @description `var2pipe` options. */
         VarianOptions: {
@@ -2913,6 +3148,51 @@ export interface operations {
             };
         };
     };
+    post_calibrate_spectrum: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Spectrum id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalibrateSpectrumRequest"];
+            };
+        };
+        responses: {
+            /** @description Calibrated spectrum metadata and sethdr command */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalibrateSpectrumResponse"];
+                };
+            };
+            /** @description Invalid shift or axis */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unknown id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_header: {
         parameters: {
             query?: never;
@@ -2932,6 +3212,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HeaderText"];
+                };
+            };
+            /** @description Unknown id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    post_center_peak: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Spectrum id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CenterPeakRequest"];
+            };
+        };
+        responses: {
+            /** @description Centered peak */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CenteredPeak"];
+                };
+            };
+            /** @description Invalid coordinates */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unknown id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    post_pick_peaks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Spectrum id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PickPeaksRequest"];
+            };
+        };
+        responses: {
+            /** @description Picked peak table */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GdbTableDoc"];
+                };
+            };
+            /** @description Invalid region or options */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Unknown id */
@@ -2992,6 +3362,51 @@ export interface operations {
                 };
             };
             /** @description Axes, indices or region outside the data */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unknown id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    post_projection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Spectrum id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpectrumProjectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Binary projection frame */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Invalid projection request */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3106,6 +3521,60 @@ export interface operations {
                 };
             };
             /** @description Unknown id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    post_strips_from_table: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Spectrum id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StripsFromTableRequest"];
+            };
+        };
+        responses: {
+            /** @description Strip batch */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Invalid axes, width, or row index */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Table path outside workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unknown spectrum id or missing table */
             404: {
                 headers: {
                     [name: string]: unknown;

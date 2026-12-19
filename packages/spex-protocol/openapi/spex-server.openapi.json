@@ -1518,6 +1518,68 @@
         }
       }
     },
+    "/api/v1/spectra/{id}/calibrate": {
+      "post": {
+        "tags": [
+          "spectra"
+        ],
+        "summary": "Shifts `FDORIG` for chemical shift calibration via atomic staged writes (`P2-01`).",
+        "operationId": "post_calibrate_spectrum",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Spectrum id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalibrateSpectrumRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Calibrated spectrum metadata and sethdr command",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalibrateSpectrumResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid shift or axis",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/spectra/{id}/header": {
       "get": {
         "tags": [
@@ -1543,6 +1605,130 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HeaderText"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/spectra/{id}/peaks/center": {
+      "post": {
+        "tags": [
+          "spectra"
+        ],
+        "summary": "Parabolically centers one interactive peak click or drag release (`P2-01`).",
+        "operationId": "post_center_peak",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Spectrum id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CenterPeakRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Centered peak",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CenteredPeak"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid coordinates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/spectra/{id}/peaks/pick": {
+      "post": {
+        "tags": [
+          "spectra"
+        ],
+        "summary": "Automated 1D–4D peak picker (`P2-01`), returning a canonical GDB `.tab` table.",
+        "operationId": "post_pick_peaks",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Spectrum id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PickPeaksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Picked peak table",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GdbTableDoc"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid region or options",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1741,6 +1927,68 @@
           },
           "400": {
             "description": "Axes, indices or region outside the data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/spectra/{id}/projection": {
+      "post": {
+        "tags": [
+          "spectra"
+        ],
+        "summary": "Binary 1D or 2D projection of an open spectrum (`P2-04`), with\n`X-Projection: max|min|sum|skyline` and standard §3.1 plane headers.",
+        "operationId": "post_projection",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Spectrum id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpectrumProjectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Binary projection frame",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid projection request",
             "content": {
               "application/json": {
                 "schema": {
@@ -1978,6 +2226,78 @@
         }
       }
     },
+    "/api/v1/spectra/{id}/strips/from-table": {
+      "post": {
+        "tags": [
+          "spectra"
+        ],
+        "summary": "Extracts strips indexed by a root `.tab` table (`P2-03`), returning a §3.2\npacked binary batch.",
+        "operationId": "post_strips_from_table",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Spectrum id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StripsFromTableRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Strip batch",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid axes, width, or row index",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Table path outside workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown spectrum id or missing table",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ws": {
       "get": {
         "tags": [
@@ -2074,6 +2394,27 @@
           }
         }
       },
+      "AxisShift": {
+        "type": "object",
+        "description": "One axis shift for [`CalibrateSpectrumRequest`].",
+        "required": [
+          "axis",
+          "deltaPpm"
+        ],
+        "properties": {
+          "axis": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Physical axis index (`0` = X, `1` = Y, `2` = Z, `3` = A).",
+            "minimum": 0
+          },
+          "deltaPpm": {
+            "type": "number",
+            "format": "double",
+            "description": "Chemical-shift offset `ppm_true - ppm_current`."
+          }
+        }
+      },
       "BrukerOptions": {
         "type": "object",
         "description": "`bruk2pipe` options.",
@@ -2097,6 +2438,141 @@
           },
           "float64": {
             "type": "boolean"
+          }
+        }
+      },
+      "CalibrateSpectrumRequest": {
+        "type": "object",
+        "description": "Request body of `POST /spectra/{id}/calibrate`.",
+        "required": [
+          "shifts"
+        ],
+        "properties": {
+          "shifts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AxisShift"
+            }
+          }
+        }
+      },
+      "CalibrateSpectrumResponse": {
+        "type": "object",
+        "description": "Response of `POST /spectra/{id}/calibrate`.",
+        "required": [
+          "metadata",
+          "sethdrCommand",
+          "filesUpdated"
+        ],
+        "properties": {
+          "metadata": {
+            "$ref": "#/components/schemas/SpectrumMetadata"
+          },
+          "sethdrCommand": {
+            "type": "string",
+            "description": "Equivalent NMRPipe `sethdr` command text for the user's records (D2-2)."
+          },
+          "filesUpdated": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of plane files updated atomically.",
+            "minimum": 0
+          }
+        }
+      },
+      "CenterPeakRequest": {
+        "type": "object",
+        "description": "Request body of `POST /spectra/{id}/peaks/center`.",
+        "required": [
+          "coords"
+        ],
+        "properties": {
+          "coords": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "0-based coordinates `[x, y, z, a]`."
+          },
+          "searchRadius": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Local extremum search half-width in points (default `2`).",
+            "minimum": 0
+          }
+        }
+      },
+      "CenteredPeak": {
+        "type": "object",
+        "description": "One interactively centered peak (`POST /spectra/{id}/peaks/center`).",
+        "required": [
+          "dims",
+          "axis",
+          "delta",
+          "ppm",
+          "widthPts",
+          "widthHz",
+          "height",
+          "dheight",
+          "volume"
+        ],
+        "properties": {
+          "dims": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "axis": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "1-based sub-point coordinates `[x, y, z, a]`."
+          },
+          "delta": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "ppm": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "widthPts": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "widthHz": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "height": {
+            "type": "number",
+            "format": "double"
+          },
+          "dheight": {
+            "type": "number",
+            "format": "double"
+          },
+          "volume": {
+            "type": "number",
+            "format": "double"
           }
         }
       },
@@ -3424,6 +3900,149 @@
             "format": "int32",
             "description": "Number of `PS` stages patched.",
             "minimum": 0
+          }
+        }
+      },
+      "PeakExclusionBox": {
+        "type": "object",
+        "description": "One ppm exclusion box for [`PickPeaksRequest`].",
+        "required": [
+          "x"
+        ],
+        "properties": {
+          "x": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "y": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "z": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "a": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          }
+        }
+      },
+      "PickPeaksRequest": {
+        "type": "object",
+        "description": "Request body of `POST /spectra/{id}/peaks/pick`.",
+        "properties": {
+          "hi": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Positive height threshold; defaults to `5 * noise_mad`."
+          },
+          "lo": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Optional negative height threshold (magnitude; `0` disables negative peaks)."
+          },
+          "pickNegative": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to pick negative peaks when `lo` is absent (default `true`)."
+          },
+          "minSeparation": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Minimum separation in points `[x, y, z, a]` (default `[1, 1, 1, 1]`)."
+          },
+          "region": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            },
+            "description": "Optional half-open point region `[[x0, x1], [y0, y1], [z0, z1], [a0, a1]]`."
+          },
+          "planeIndices": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            },
+            "description": "Optional list of `[z, a]` plane indices to scan (3D/4D)."
+          },
+          "excludePpm": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PeakExclusionBox"
+            },
+            "description": "Rectangular exclusion masks in ppm."
+          },
+          "excludePoints": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            },
+            "description": "Exact 0-based points `[x, y, z, a]` to exclude."
+          },
+          "computeVolume": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether to compute box-sum volumes (default `true`)."
           }
         }
       },
@@ -4864,6 +5483,73 @@
           }
         }
       },
+      "SpectrumProjectionKind": {
+        "type": "string",
+        "description": "Whether `POST /spectra/{id}/projection` returns a 1D edge projection (`height = 1`)\nor a 2D projection of a 3D/4D cube.",
+        "enum": [
+          "1d",
+          "2d"
+        ]
+      },
+      "SpectrumProjectionMode": {
+        "type": "string",
+        "description": "Projection combination mode for binary `POST /spectra/{id}/projection` (`P2-04`).",
+        "enum": [
+          "skyline",
+          "sum",
+          "max",
+          "min"
+        ]
+      },
+      "SpectrumProjectionRequest": {
+        "type": "object",
+        "description": "Request body of `POST /spectra/{id}/projection` (`P2-04`).",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SpectrumProjectionKind"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/SpectrumProjectionMode"
+          },
+          "axis": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "For `kind = \"1d\"`: `0` projects onto X (collapsing Y); `1` projects onto Y (collapsing X).",
+            "minimum": 0
+          },
+          "pair": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For `kind = \"2d\"`: axis pair `\"XY\"`, `\"XZ\"`, `\"YZ\"`, `\"XA\"`, `\"YA\"`, or `\"ZA\"`."
+          },
+          "plane": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlaneRequest",
+                "description": "For `kind = \"1d\"`: optional plane selection (defaults to the first XY real plane)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scale": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "For `kind = \"2d\"` with `mode = \"sum\"`: scale by number of summed points (default `false`)."
+          }
+        }
+      },
       "StripRequest": {
         "type": "object",
         "description": "A request for one cropped real strip (`spex_core::reader::StripRequest`).",
@@ -4914,6 +5600,87 @@
               "minimum": 0
             },
             "description": "Half-open point range along `y_axis`."
+          }
+        }
+      },
+      "StripsFromTableRequest": {
+        "type": "object",
+        "description": "Request body of `POST /spectra/{id}/strips/from-table`.",
+        "required": [
+          "tabPath",
+          "xAxis",
+          "yAxis",
+          "widthPpm"
+        ],
+        "properties": {
+          "tabPath": {
+            "type": "string",
+            "description": "Path to the root `.tab` peak table."
+          },
+          "xAxis": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Horizontal strip axis (physical: `0` = X .. `3` = A).",
+            "minimum": 0
+          },
+          "yAxis": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Vertical strip axis (physical: `0` = X .. `3` = A).",
+            "minimum": 0
+          },
+          "widthPpm": {
+            "type": "number",
+            "format": "double",
+            "description": "Strip width along `xAxis` in ppm (converted to a constant point width)."
+          },
+          "yRangePpm": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "Optional vertical crop `[ppmA, ppmB]` along `yAxis`."
+          },
+          "xColumn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional explicit column names for physical axes 0..3 (default `X_PPM`/`X_AXIS`, ...)."
+          },
+          "yColumn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "zColumn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "aColumn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rowIndices": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "description": "Optional subset of 0-based table row indices to extract (for virtual scrolling)."
           }
         }
       },

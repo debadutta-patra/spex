@@ -193,6 +193,8 @@ export interface ProcPanelProps {
   onEditScript(): void;
   /** Opens `path` in the view with `beside` next to it (NUS Resampling's Compare). */
   onCompare?(path: string, beside: string): void;
+  /** Open the Strip-Plot workspace with the current spectrum & Strip Options (P2-03). */
+  onOpenStrips?(options?: { spectrumPath?: string; stripArgs?: string }): void;
 }
 
 /** The script the form belongs to, as last read from or written to disk. */
@@ -231,7 +233,7 @@ type Message = { kind: "info" | "error"; text: string } | null;
 /** Phase typed in the form settles into the phasing row after this many ms. */
 const PHASE_SETTLE_MS = 150;
 
-const STRIPS_TOOLTIP = "Phase 2 (P2-03)";
+const STRIPS_TOOLTIP = "Open the 3D/4D Strip-Plot Browser (P2-03)";
 /** Methods nmrDraw lists that need a program NMRPipe does not ship: disabled unless found. */
 const OPTIONAL_METHODS: readonly ProcNusMethod[] = ["hmsIst", "nesta", "maxEnt"];
 const AUX_TOOLTIP = "Other Options: extra basicFT arguments, which spex does not pass yet";
@@ -239,7 +241,7 @@ const AUX_TOOLTIP = "Other Options: extra basicFT arguments, which spex does not
 /** A pattern number typed in the NUS Resampling section resamples after this many ms. */
 const RESAMPLE_SETTLE_MS = 400;
 
-export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelProps) {
+export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips }: ProcPanelProps) {
   const { store, provider } = tools;
   const meta = useSpexStore(activeSpectrum);
   const comPath = useSpexStore((s) => s.nmrdraw.comPath);
@@ -1403,7 +1405,18 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
             </button>
           ))}
           {!nusMode && (
-            <button type="button" style={styles.small} title={STRIPS_TOOLTIP} disabled>
+            <button
+              type="button"
+              style={styles.small}
+              title={STRIPS_TOOLTIP}
+              disabled={!onOpenStrips}
+              onClick={() =>
+                onOpenStrips?.({
+                  ...(meta?.path ? { spectrumPath: meta.path } : {}),
+                  stripArgs,
+                })
+              }
+            >
               Strips
             </button>
           )}
@@ -1445,7 +1458,18 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
               {showButton(`Show NUS ${f.pair}`, f.path, `the reconstruction's ${f.pair} projection`)}
             </span>
           ))}
-          <button type="button" style={styles.small} title={STRIPS_TOOLTIP} disabled>
+          <button
+            type="button"
+            style={styles.small}
+            title={STRIPS_TOOLTIP}
+            disabled={!onOpenStrips}
+            onClick={() =>
+              onOpenStrips?.({
+                ...(meta?.path ? { spectrumPath: meta.path } : {}),
+                stripArgs,
+              })
+            }
+          >
             Strips
           </button>
         </div>
@@ -2551,7 +2575,7 @@ function SettingsDialog({
         <input aria-label="NUS Schedule" style={styles.input} placeholder="None" value={sample} onChange={(e) => setSample(e.target.value)} />
         {choose("NUS Schedule", sample, setSample)}
       </Field>
-      <Field label="Strips" title="Strip Options: the Strips button's arguments (Strips: Phase 2, P2-03)">
+      <Field label="Strips" title="Strip Options: arguments passed to the 3D/4D Strip-Plot Browser (P2-03)">
         <input aria-label="Strip Options" style={styles.input} value={stripArgs} onChange={(e) => onStripArgs(e.target.value)} />
       </Field>
       <Field label="FT Script" title="The script Update Script writes, in the same directory (nmrDraw's default is nmr_ft.com; spex's is nmrproc.com)">

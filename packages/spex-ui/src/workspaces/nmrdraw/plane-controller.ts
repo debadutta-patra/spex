@@ -144,6 +144,14 @@ export interface PlaneControllerOptions {
   onMessage?: (text: string) => void;
   /** The point under the cursor (0-based indices of the plane), or null when it leaves. Hot path. */
   onCursor?: (point: { x: number; y: number } | null) => void;
+  /** Peak Edit mode callbacks (P2-01). Drags mutate PeakLayer directly; only release commits. */
+  onPeakInsert?: (point: { x: number; y: number }) => void;
+  onPeakMove?: (peakLayerIndex: number, point: { x: number; y: number }) => void;
+  onPeakDelete?: (peakLayerIndex: number) => void;
+  onPeakSelect?: (peakLayerIndex: number) => void;
+  onTogglePeakLabels?: () => void;
+  /** 1D Location ▸ Select Plane 1/2 (P2-02 overlay selector). */
+  onSelectOverlayPlane?: (slot: 1 | 2) => void;
 }
 
 type Drag =
@@ -156,7 +164,8 @@ type Drag =
   | { kind: "boxMove"; id: number; x: number; y: number }
   | { kind: "scale"; id: number; x: number; y: number; gain: number; offset: number; what: "scale" | "offset" }
   | { kind: "point"; id: number; which: 1 | 2 | 0; last: number }
-  | { kind: "locate"; id: number };
+  | { kind: "locate"; id: number }
+  | { kind: "peak"; id: number; index: number; moved: boolean };
 
 /** Below this many points a 1D Location point is snapped to the slice. */
 const LOCATION_SPAN = 1 / 3;
@@ -179,6 +188,12 @@ export class PlaneController {
   private readonly onInfo: PlaneControllerOptions["onInfo"];
   private readonly onMessage: PlaneControllerOptions["onMessage"];
   private readonly onCursor: PlaneControllerOptions["onCursor"];
+  private readonly onPeakInsert: PlaneControllerOptions["onPeakInsert"];
+  private readonly onPeakMove: PlaneControllerOptions["onPeakMove"];
+  private readonly onPeakDelete: PlaneControllerOptions["onPeakDelete"];
+  private readonly onPeakSelect: PlaneControllerOptions["onPeakSelect"];
+  private readonly onTogglePeakLabels: PlaneControllerOptions["onTogglePeakLabels"];
+  private readonly onSelectOverlayPlane: PlaneControllerOptions["onSelectOverlayPlane"];
   /** Units of the plane's X and Y (ticks and readout). */
   private units: [AxisUnit, AxisUnit] = ["ppm", "ppm"];
   private frame: PlaneFrame | null = null;
@@ -207,11 +222,19 @@ export class PlaneController {
     this.onInfo = options.onInfo;
     this.onMessage = options.onMessage;
     this.onCursor = options.onCursor;
+    this.onPeakInsert = options.onPeakInsert;
+    this.onPeakMove = options.onPeakMove;
+    this.onPeakDelete = options.onPeakDelete;
+    this.onPeakSelect = options.onPeakSelect;
+    this.onTogglePeakLabels = options.onTogglePeakLabels;
+    this.onSelectOverlayPlane = options.onSelectOverlayPlane;
     this.manager = new ContextManager(options.glCanvas);
     this.traces = new Trace1DRenderer(this.manager);
     this.pane = new NmrDrawPane(this.manager, this.camera, this.traces);
     this.manager.addPane(this.pane);
     this.hud = new HudOverlay2D(options.hudCanvas, this.camera, { margins: PLOT_MARGINS });
+    this.hud.setPeakLayer(this.pane.peaks);
+    this.pane.peaks.setChangeListener(() => this.hud.requestRender());
     this.slices = new SliceOverlay({ camera: this.camera, hud: this.hud, traces: this.traces });
 
     this.keymap = this.store.getState().keymapMode;
@@ -312,6 +335,10 @@ export class PlaneController {
 
   get hasPlane(): boolean {
     return this.frame !== null;
+  }
+
+  get currentFrame(): PlaneFrame | null {
+    return this.frame;
   }
 
   /** The shown plane's values (row-major, row 0 = Y point 1), or null. Read only. */
@@ -765,7 +792,11 @@ export class PlaneController {
       }
       case "selectPlane1":
       case "selectPlane2":
-        this.onMessage?.("1D Location ▸ Select Plane: not available in spex");
+        if (this.onSelectOverlayPlane) {
+          this.onSelectOverlayPlane(role === "selectPlane1" ? 1 : 2);
+        } else {
+          this.onMessage?.("1D Location ▸ Select Plane: open the Overlay workspace to compare planes");
+        }
         return false;
       case "saveInfo":
         this.locate(p, true);
@@ -803,11 +834,35 @@ export class PlaneController {
       case "zoomMode":
         this.setMouseMode("zoom");
         return false;
-      case "insertPeak":
-      case "modifyPeak":
-      case "deletePeak":
+      case "insertPeak": {
+        const hit = this.pane.peaks.hitTest(p.x, p.y, this.camera);
+        if (hit >= 0) {
+          this.pane.peaks.setSelected(hit);
+          this.drag = { kind: "peak", id, index: hit, moved: false };
+          return true;
+        }
+        const pt = this.camera.screenToPoint(p.x, p.y);
+        this.onPeakInsert?.(pt);
+        return false;
+      }
+      case "modifyPeak": {
+        const hit = this.pane.peaks.hitTest(p.x, p.y, this.camera);
+        if (hit >= 0) {
+          this.pane.peaks.setSelected(hit);
+          this.drag = { kind: "peak", id, index: hit, moved: false };
+          return true;
+        }
+        return false;
+      }
+      case "deletePeak": {
+        const hit = this.pane.peaks.hitTest(p.x, p.y, this.camera);
+        if (hit >= 0) {
+          this.onPeakDelete?.(hit);
+        }
+        return false;
+      }
       case "editMode":
-        this.onMessage?.("Peak editing comes with Phase 2");
+        this.onTogglePeakLabels?.();
         return false;
       default:
         return false;
@@ -822,6 +877,9 @@ export class PlaneController {
     }
     if (this.frame && this.inside(p)) {
       this.hud.setCursor(p);
+      if (this.mouse === "peakEdit" && !drag) {
+        this.pane.peaks.setHovered(this.pane.peaks.hitTest(p.x, p.y, this.camera));
+      }
       const q = this.camera.screenToPoint(p.x, p.y);
       this.writeReadout(q.x, q.y);
       if (this.onCursor && this.frame) {
@@ -897,6 +955,16 @@ export class PlaneController {
       case "locate":
         this.locate(this.clampToPlot(p), false);
         break;
+      case "peak": {
+        // Hot-path peak drag: mutates PeakLayer typed array directly (zero React commits).
+        const q = this.clampToPlot(p);
+        const ppm = this.camera.screenToPpm(q.x, q.y);
+        if (Number.isFinite(ppm.x) && Number.isFinite(ppm.y)) {
+          this.pane.peaks.setPeakPosition(drag.index, ppm.x, ppm.y);
+          drag.moved = true;
+        }
+        break;
+      }
     }
   }
 
@@ -918,6 +986,13 @@ export class PlaneController {
       this.borderPivot(drag.axis, this.plotPoint(event), true);
     } else if (drag.kind === "pan" && drag.moved) {
       this.commitView();
+    } else if (drag.kind === "peak") {
+      if (drag.moved && event.type === "pointerup") {
+        const pt = this.camera.screenToPoint(this.clampToPlot(this.plotPoint(event)).x, this.clampToPlot(this.plotPoint(event)).y);
+        this.onPeakMove?.(drag.index, pt);
+      } else {
+        this.onPeakSelect?.(drag.index);
+      }
     } else if (drag.kind === "box" && this.zoomBox) {
       const b = this.zoomBox;
       if (Math.abs(b.x1 - b.x0) < 3 || Math.abs(b.y1 - b.y0) < 3) {

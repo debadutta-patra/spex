@@ -15,6 +15,8 @@ export function App() {
   const [store] = useState(() => createSpexStore());
   // Recent files and panel sizes are kept between visits.
   useEffect(() => persistSpexStore(store, window.localStorage), [store]);
+  const ws = initialWorkspace(search);
+  const initialView = ws === "nmrDraw" ? "spectrum" : ws;
   return (
     <main>
       <Root>
@@ -22,7 +24,7 @@ export function App() {
           provider={provider}
           store={store}
           initialPath={initialSpectrumPath(search)}
-          initialView={initialWorkspace(search) === "conversion" ? "conversion" : "spectrum"}
+          initialView={initialView}
           initialConversionDir={initialConversionDir(search)}
           debugHandle={import.meta.env.DEV}
         />

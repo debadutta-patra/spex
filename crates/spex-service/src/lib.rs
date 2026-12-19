@@ -16,12 +16,15 @@ pub mod extract;
 pub mod files;
 pub mod jobs;
 pub mod nus;
+pub mod peaks;
 pub mod processing;
 pub mod projections;
 pub mod spectra;
+pub mod strips;
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use spex_core::CoreError;
@@ -39,15 +42,23 @@ pub use files::{
 };
 pub use jobs::{JobInfo, JobRequest, JobService, JobState, PreparedJob, ResolvedJob};
 pub use nus::{NusPattern, ResampleNusRequest, ResampledNus};
+pub use peaks::{
+    AxisShift, CalibrateSpectrumRequest, CalibrateSpectrumResponse, CenterPeakRequest,
+    CenteredPeak, PeakExclusionBox, PickPeaksRequest,
+};
 pub use processing::{
     ParsedProcScript, ProcParams, ProcParmLoaded, ProcParmReadRequest, ProcParmWriteRequest,
     ProcParmWritten, ProcScriptText, ProcessingDefaults, ProcessingDefaultsRequest,
 };
-pub use projections::{ProjectionFile, ProjectionKind, ProjectionsRequest, ProjectionsWritten};
+pub use projections::{
+    ProjectionFile, ProjectionKind, ProjectionsRequest, ProjectionsWritten, SpectrumProjectionKind,
+    SpectrumProjectionMode, SpectrumProjectionRequest,
+};
 pub use spectra::{
     AxisDomain, AxisMetadata, DataRange, HeaderPhase, HeaderText, PlaneComponent, PlaneData,
     PlaneRegion, PlaneRequest, Slice1DRequest, SpectrumMetadata, SpectrumService, StripRequest,
 };
+pub use strips::StripsFromTableRequest;
 
 /// Capacity of the event broadcast channel. A client that falls further
 /// behind misses events and should refetch.
@@ -121,6 +132,7 @@ pub struct SpexService {
     spectra: Arc<SpectrumService>,
     jobs: JobService,
     events: broadcast::Sender<ServiceEvent>,
+    projections_cache: Mutex<HashMap<String, PlaneData>>,
 }
 
 impl SpexService {
@@ -133,6 +145,7 @@ impl SpexService {
             spectra,
             jobs,
             events,
+            projections_cache: Mutex::new(HashMap::new()),
         }
     }
 

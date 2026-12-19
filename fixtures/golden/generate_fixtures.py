@@ -505,12 +505,84 @@ nmrPipe -in 2d_hypercomplex.fid \
     }
 
 
+def generate_overlay_variants() -> dict:
+    """Synthetic 2D variants for P2-02 overlay alignment tests:
+    - `2d_overlay_shift.ft2`: same grid as `2d_real.ft2`, peaks shifted +0.200 ppm in 1H.
+    - `2d_overlay_sw.ft2`: different size (96x48) and sweep widths, peaks at the EXACT
+      same chemical shifts as `2d_real.ft2` so ppm-space alignment is verifiable to < 1 px.
+    """
+    # Exact peak chemical shifts of 2d_real.ft2 (128x64):
+    # G12: (32, 16), A24: (64, 32), L47: (96, 48)
+    base_peaks = [
+        {"ass": "G12", "x_ppm": point_to_ppm(32, 128, 4800.0, 4800.78, 800.13), "y_ppm": point_to_ppm(16, 64, 2400.0, 8513.40, 81.08), "amp": 120.0},
+        {"ass": "A24", "x_ppm": point_to_ppm(64, 128, 4800.0, 4800.78, 800.13), "y_ppm": point_to_ppm(32, 64, 2400.0, 8513.40, 81.08), "amp": 95.0},
+        {"ass": "L47", "x_ppm": point_to_ppm(96, 128, 4800.0, 4800.78, 800.13), "y_ppm": point_to_ppm(48, 64, 2400.0, 8513.40, 81.08), "amp": -75.0},
+    ]
+
+    def ppm_to_pt(ppm: float, n: int, sw: float, orig: float, obs: float) -> float:
+        return (n - 1) - (ppm * obs - orig) * n / sw
+
+    def build_variant(filename: str, seed: int, nx: int, ny: int, sw_x: float, orig_x: float, sw_y: float, orig_y: float, dx_ppm: float) -> dict:
+        rng = np.random.default_rng(seed)
+        obs_x, obs_y = 800.13, 81.08
+        yy, xx = np.mgrid[0:ny, 0:nx].astype(np.float32)
+        plane = rng.normal(0.0, 0.35, size=(ny, nx)).astype(np.float32)
+        for pk in base_peaks:
+            px = ppm_to_pt(pk["x_ppm"] + dx_ppm, nx, sw_x, orig_x, obs_x)
+            py = ppm_to_pt(pk["y_ppm"], ny, sw_y, orig_y, obs_y)
+            gx, gy = 2.0, 1.8
+            lx = (gx ** 2) / ((xx - px) ** 2 + gx ** 2)
+            ly = (gy ** 2) / ((yy - py) ** 2 + gy ** 2)
+            plane += (pk["amp"] * lx * ly).astype(np.float32)
+
+        fdata = make_base_fdata(2, "<")
+        fdata[FDSIZE] = float(nx)
+        fdata[FDSPECNUM] = float(ny)
+        fdata[FDQUADFLAG] = 1.0
+        fdata[FDF2QUADFLAG] = 1.0
+        fdata[FDF1QUADFLAG] = 1.0
+        fdata[FDF2FTFLAG] = 1.0
+        fdata[FDF1FTFLAG] = 1.0
+        fdata[FDF2SW] = sw_x
+        fdata[FDF2OBS] = obs_x
+        fdata[FDF2ORIG] = orig_x
+        fdata[FDF2CAR] = (orig_x + 0.5 * sw_x) / obs_x
+        fdata[FDF1SW] = sw_y
+        fdata[FDF1OBS] = obs_y
+        fdata[FDF1ORIG] = orig_y
+        fdata[FDF1CAR] = (orig_y + 0.5 * sw_y) / obs_y
+        fdata[FDMAX] = float(np.max(plane))
+        fdata[FDMIN] = float(np.min(plane))
+        fdata[FDSCALEFLAG] = 1.0
+        fdata[FD2DPHASE] = float(FD_STATES)
+        pack_label(fdata, FDF2LABEL, "HN", "<")
+        pack_label(fdata, FDF1LABEL, "N15", "<")
+
+        p = OUT_DIR / filename
+        digest = write_pipe_file(p, fdata, plane, "<")
+        return {
+            "file": filename,
+            "sha256": digest,
+            "dims": 2,
+            "endian": "le",
+            "shape": [ny, nx],
+            "x_ppm_bounds": [point_to_ppm(0, nx, sw_x, orig_x, obs_x), point_to_ppm(nx - 1, nx, sw_x, orig_x, obs_x)],
+            "y_ppm_bounds": [point_to_ppm(0, ny, sw_y, orig_y, obs_y), point_to_ppm(ny - 1, ny, sw_y, orig_y, obs_y)],
+        }
+
+    return {
+        "2d_overlay_shift": build_variant("2d_overlay_shift.ft2", 202, 128, 64, 4800.0, 4800.78, 2400.0, 8513.40, +0.200),
+        "2d_overlay_sw": build_variant("2d_overlay_sw.ft2", 203, 96, 48, 4000.0, 5200.84, 2000.0, 8756.64, 0.0),
+    }
+
+
 def main() -> None:
     d1 = generate_1d_real()
     d2_le, d2_be, peaks = generate_2d_real_pair()
     d2_hc = generate_2d_hypercomplex_fid()
     d3 = generate_3d_multifile_cube()
     support = generate_supporting_fixtures(peaks, d2_le)
+    overlays = generate_overlay_variants()
 
     manifest = {
         "generator_version": "0.2.0",
@@ -520,6 +592,7 @@ def main() -> None:
             "2d_real_be": d2_be,
             "2d_hypercomplex": d2_hc,
             "cube3d": d3,
+            **overlays,
             **support,
         },
     }

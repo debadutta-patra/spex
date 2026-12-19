@@ -5,6 +5,10 @@ import { decodeHttpPlane, decodeStripBatch, type PlaneFrame, type StripFrame } f
 import type { components, paths } from "./generated/openapi";
 import {
   JobEventRouter,
+  type CalibrateSpectrumRequest,
+  type CalibrateSpectrumResponse,
+  type CenterPeakRequest,
+  type CenteredPeak,
   type ComScript,
   type ConversionSpec,
   type FileUpdatedEvent,
@@ -16,6 +20,7 @@ import {
   type JobRequest,
   type PatchPsRequest,
   type PatchPsResponse,
+  type PickPeaksRequest,
   type PlaneRequest,
   type NusScriptParams,
   type NusScriptPlan,
@@ -40,7 +45,9 @@ import {
   type Slice1DRequest,
   type SpectrumDataProvider,
   type SpectrumMetadata,
+  type SpectrumProjectionRequest,
   type StripRequest,
+  type StripsFromTableRequest,
 } from "./index";
 
 const P = {
@@ -51,6 +58,11 @@ const P = {
   slice: "/api/v1/spectra/{id}/slice1d",
   header: "/api/v1/spectra/{id}/header",
   strips: "/api/v1/spectra/{id}/strips",
+  stripsFromTable: "/api/v1/spectra/{id}/strips/from-table",
+  projection: "/api/v1/spectra/{id}/projection",
+  pickPeaks: "/api/v1/spectra/{id}/peaks/pick",
+  centerPeak: "/api/v1/spectra/{id}/peaks/center",
+  calibrate: "/api/v1/spectra/{id}/calibrate",
   tab: "/api/v1/files/tab",
   com: "/api/v1/files/com",
   patchPs: "/api/v1/files/com/patch-ps",
@@ -314,6 +326,28 @@ export class HttpDataProvider implements SpectrumDataProvider {
   async fetchStripsBatch(id: string, reqs: StripRequest[]): Promise<StripFrame[]> {
     const response = await this.request(withId(P.strips, id), "application/octet-stream", { json: reqs });
     return decodeStripBatch(await response.arrayBuffer());
+  }
+
+  async stripsFromTable(id: string, req: StripsFromTableRequest): Promise<StripFrame[]> {
+    const response = await this.request(withId(P.stripsFromTable, id), "application/octet-stream", { json: req });
+    return decodeStripBatch(await response.arrayBuffer());
+  }
+
+  async fetchProjection(id: string, req: SpectrumProjectionRequest): Promise<PlaneFrame> {
+    const response = await this.request(withId(P.projection, id), "application/octet-stream", { json: req });
+    return decodeHttpPlane(await response.arrayBuffer(), response.headers);
+  }
+
+  async pickPeaks(id: string, req: PickPeaksRequest = {}): Promise<GdbTable> {
+    return this.json(withId(P.pickPeaks, id), { json: req });
+  }
+
+  async centerPeak(id: string, req: CenterPeakRequest): Promise<CenteredPeak> {
+    return this.json(withId(P.centerPeak, id), { json: req });
+  }
+
+  async calibrateSpectrum(id: string, req: CalibrateSpectrumRequest): Promise<CalibrateSpectrumResponse> {
+    return this.json(withId(P.calibrate, id), { json: req });
   }
 
   private ensureJobListener(): void {

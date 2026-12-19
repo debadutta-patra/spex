@@ -433,33 +433,150 @@ pub fn read_slice<S: PlaneSource + ?Sized>(
 }
 
 /// Reads several real strips into one packed buffer.
+///
+/// Groups reads by stored XY plane index so that every stored plane is visited
+/// at most once across the entire strip batch, even for XZ/YZ/XA/YA/ZA strips
+/// spanning many planes of a multi-file `%03d.ft3` cube (`P2-03`).
 pub fn read_strips<S: PlaneSource + ?Sized>(
     src: &S,
     reqs: &[StripRequest],
 ) -> Result<PackedStripsBuffer, CoreError> {
+    if reqs.is_empty() {
+        return Ok(PackedStripsBuffer::default());
+    }
+    let lay = src.layout();
+    let order = src.plane_header().byte_order();
+    let (x_stride, z_stored) = (lay.x_stride(), lay.axes[2].stored());
+    let plane_bytes = lay.plane_bytes();
+
+    struct Plan {
+        x_axis: usize,
+        y_axis: usize,
+        x_range: [usize; 2],
+        y_range: [usize; 2],
+        base: [usize; 4],
+        width: usize,
+        offset: usize,
+    }
+
     let mut out = PackedStripsBuffer::default();
-    for r in reqs {
-        let plane = read_plane(
-            src,
-            &PlaneRequest {
-                x_axis: r.x_axis,
-                y_axis: r.y_axis,
-                fixed_indices: r.fixed_indices,
-                component: QuadComponent::Real,
-                region: Some(Region2D {
-                    x: r.x_range,
-                    y: r.y_range,
-                }),
-            },
-        )?;
+    let mut plans = Vec::with_capacity(reqs.len());
+    type StripPlaneTask = (usize, Option<usize>, Option<usize>);
+    let mut by_plane: std::collections::BTreeMap<usize, Vec<StripPlaneTask>> =
+        std::collections::BTreeMap::new();
+
+    for (idx, r) in reqs.iter().enumerate() {
+        check_axis(lay, r.x_axis)?;
+        check_axis(lay, r.y_axis)?;
+        if r.x_axis == r.y_axis {
+            return Err(CoreError::OutOfBounds(format!(
+                "plane axes must differ, got axis {} twice",
+                r.x_axis
+            )));
+        }
+        check_range(lay, r.x_axis, r.x_range)?;
+        check_range(lay, r.y_axis, r.y_range)?;
+
+        let mut base = [0usize; 4];
+        for k in 0..4 {
+            if k == r.x_axis || k == r.y_axis {
+                continue;
+            }
+            let pt = if k < lay.dims { r.fixed_indices[k] } else { 0 };
+            if pt >= lay.points(k) {
+                return Err(CoreError::OutOfBounds(format!(
+                    "point {pt} is outside axis {k} (0..{})",
+                    lay.points(k)
+                )));
+            }
+            base[k] = lay.stored_index(k, pt, false);
+        }
+
+        let width = r.x_range[1] - r.x_range[0];
+        let height = r.y_range[1] - r.y_range[0];
+        let offset = out.data.len();
         out.strips.push(StripInfo {
             id: r.id.clone(),
-            width: plane.width,
-            height: plane.height,
-            offset: out.data.len(),
+            width,
+            height,
+            offset,
         });
-        out.data.extend_from_slice(&plane.data);
+        out.data.resize(offset + width * height, 0.0f32);
+
+        let p_outer = r.x_axis >= 2;
+        let q_outer = r.y_axis >= 2;
+        let outer_u = if p_outer { r.x_range } else { [0, 1] };
+        let outer_v = if q_outer { r.y_range } else { [0, 1] };
+        for vo in outer_v[0]..outer_v[1] {
+            for uo in outer_u[0]..outer_u[1] {
+                let mut s = base;
+                if p_outer {
+                    s[r.x_axis] = lay.stored_index(r.x_axis, uo, false);
+                }
+                if q_outer {
+                    s[r.y_axis] = lay.stored_index(r.y_axis, vo, false);
+                }
+                let plane = s[2] + s[3] * z_stored;
+                by_plane.entry(plane).or_default().push((
+                    idx,
+                    p_outer.then_some(uo),
+                    q_outer.then_some(vo),
+                ));
+            }
+        }
+
+        plans.push(Plan {
+            x_axis: r.x_axis,
+            y_axis: r.y_axis,
+            x_range: r.x_range,
+            y_range: r.y_range,
+            base,
+            width,
+            offset,
+        });
     }
+
+    let mut failure = None;
+    for (plane, tasks) in by_plane {
+        src.visit_plane(plane, &mut |bytes: &[u8]| {
+            if bytes.len() != plane_bytes {
+                failure = Some((plane, bytes.len()));
+                return;
+            }
+            for &(idx, fixed_u, fixed_v) in &tasks {
+                let p = &plans[idx];
+                let us = match fixed_u {
+                    Some(u) => [u, u + 1],
+                    None => p.x_range,
+                };
+                let vs = match fixed_v {
+                    Some(v) => [v, v + 1],
+                    None => p.y_range,
+                };
+                let mut s = p.base;
+                for v in vs[0]..vs[1] {
+                    if fixed_v.is_none() {
+                        s[p.y_axis] = lay.stored_index(p.y_axis, v, false);
+                    }
+                    let row_off = p.offset + (v - p.y_range[0]) * p.width;
+                    for u in us[0]..us[1] {
+                        if fixed_u.is_none() {
+                            s[p.x_axis] = lay.stored_index(p.x_axis, u, false);
+                        }
+                        let off = (s[1] * x_stride + s[0]) * 4;
+                        let w: [u8; 4] = bytes[off..off + 4].try_into().expect("4 bytes");
+                        out.data[row_off + (u - p.x_range[0])] = order.read_f32(w);
+                    }
+                }
+            }
+        })?;
+        if let Some((pl, len)) = failure {
+            return Err(CoreError::InvalidHeader(format!(
+                "plane {pl} has {len} bytes, expected {plane_bytes}"
+            )));
+        }
+    }
+
     Ok(out)
 }
 

@@ -52,6 +52,22 @@ export {
   WebGLUnavailableError,
 } from "./context-manager";
 export {
+  type ContourLevelPolylines,
+  exportEps,
+  exportPdf,
+  exportSvg,
+  exportVector,
+  extractContours,
+  type Point2,
+  type Polyline,
+  prepareVectorScene,
+  type VectorExportFormat,
+  type VectorExportLayer,
+  type VectorExportMargins,
+  type VectorExportProjections,
+  type VectorExportScene,
+} from "./export";
+export {
   DEFAULT_HUD_STYLE,
   formatTick,
   type HudMargins,
@@ -76,6 +92,23 @@ export {
   stepContourLevels,
   validContourLevels,
 } from "./levels";
+export {
+  checkNucleiCompatibility,
+  CrosshairBus,
+  mapPpmViewToLayer,
+  MultiOverlayCompositor,
+  normalizeNucleus,
+  type OverlayLayerSpec,
+} from "./overlay-compositor";
+export {
+  DEFAULT_PEAK_STYLE,
+  type ExportPeak,
+  PEAK_FLAG_HOVERED,
+  PEAK_FLAG_NEGATIVE,
+  PEAK_FLAG_SELECTED,
+  PeakLayer,
+  type PeakLayerStyle,
+} from "./peak-layer";
 export { Plane2DPane, type Plane2DPaneOptions, type PlaneDrawMode } from "./plane-pane";
 export {
   Contour2DShader,
@@ -85,6 +118,13 @@ export {
   type PixmapScale,
 } from "./plane-shaders";
 export { PlaneViewer } from "./plane-viewer";
+export {
+  computeStripWindow,
+  STRIP_MARGINS,
+  StripGridPane,
+  type StripSlotMeta,
+  type StripWindowRange,
+} from "./strip-grid";
 export {
   type PlaneSource,
   type PlaneTexture,

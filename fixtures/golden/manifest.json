@@ -266,6 +266,42 @@
         ]
       }
     },
+    "2d_overlay_shift": {
+      "file": "2d_overlay_shift.ft2",
+      "sha256": "3fe7a51412abc9ab6469aac9ebe8e754e01ebc93299a292521f1657009857c92",
+      "dims": 2,
+      "endian": "le",
+      "shape": [
+        64,
+        128
+      ],
+      "x_ppm_bounds": [
+        11.952157774361664,
+        6.0
+      ],
+      "y_ppm_bounds": [
+        134.13788850518006,
+        105.0
+      ]
+    },
+    "2d_overlay_sw": {
+      "file": "2d_overlay_sw.ft2",
+      "sha256": "23db588dfd4cf762fafe05cec662f8c8d5aa3d792df412afa9294dc7d7973cfd",
+      "dims": 2,
+      "endian": "le",
+      "shape": [
+        48,
+        96
+      ],
+      "x_ppm_bounds": [
+        11.447106511858488,
+        6.49999375101546
+      ],
+      "y_ppm_bounds": [
+        132.1530998191087,
+        108.0
+      ]
+    },
     "peaks_tab": {
       "file": "peaks.tab",
       "sha256": "8ad32f9194a0a8f90a443a9ca96ba74db21fc5460d33fd04153a55f247c91e12",

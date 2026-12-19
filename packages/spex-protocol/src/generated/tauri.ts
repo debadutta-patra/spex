@@ -31,6 +31,16 @@ export const commands = {
 	spexGetSlice1d: (id: string, req: Slice1DRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<unknown>("spex_get_slice1d", { id, req }, options),
 	/** Returns strips as one §3.2 batch frame, in request order. */
 	spexGetStrips: (id: string, reqs: StripRequest_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<unknown>("spex_get_strips", { id, reqs }, options),
+	/** Returns table-driven strips as one §3.2 batch frame (`P2-03`). */
+	spexStripsFromTable: (id: string, req: StripsFromTableRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<unknown>("spex_strips_from_table", { id, req }, options),
+	/** Binary 1D or 2D projection as a §3.1 IPC frame (`P2-04`). */
+	spexGetProjection: (id: string, req: SpectrumProjectionRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<unknown>("spex_get_projection", { id, req }, options),
+	/** Automated 1D–4D peak picker (`P2-01`). */
+	spexPickPeaks: (id: string, req: PickPeaksRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<GdbTableDoc_Serialize>("spex_pick_peaks", { id, req }, options),
+	/** Parabolically centers one interactive peak click or drag release (`P2-01`). */
+	spexCenterPeak: (id: string, req: CenterPeakRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CenteredPeak>("spex_center_peak", { id, req }, options),
+	/** Atomic chemical-shift calibration (`FDORIG` update, `P2-01`). */
+	spexCalibrateSpectrum: (id: string, req: CalibrateSpectrumRequest, options?: InvokeOptions) => __TAURI_INVOKE<CalibrateSpectrumResponse_Serialize>("spex_calibrate_spectrum", { id, req }, options),
 	/** Reads a GDB `.tab` table. */
 	spexReadTab: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<GdbTableDoc_Serialize>("spex_read_tab", { path }, options),
 	/** Writes a GDB `.tab` table (staged, then renamed). */
@@ -207,6 +217,14 @@ export type AxisMetadata_Serialize = {
 	extX1?: number,
 };
 
+/**  One axis shift for [`CalibrateSpectrumRequest`]. */
+export type AxisShift = {
+	/**  Physical axis index (`0` = X, `1` = Y, `2` = Z, `3` = A). */
+	axis: number,
+	/**  Chemical-shift offset `ppm_true - ppm_current`. */
+	deltaPpm: number | null,
+};
+
 /**  `bruk2pipe` options. */
 export type BrukerOptions = BrukerOptions_Serialize | BrukerOptions_Deserialize;
 
@@ -222,6 +240,65 @@ export type BrukerOptions_Serialize = {
 	bigEndian: boolean,
 	digitalFilter: DigitalFilter | null,
 	float64: boolean,
+};
+
+/**  Request body of `POST /spectra/{id}/calibrate`. */
+export type CalibrateSpectrumRequest = {
+	shifts: AxisShift[],
+};
+
+/**  Response of `POST /spectra/{id}/calibrate`. */
+export type CalibrateSpectrumResponse = CalibrateSpectrumResponse_Serialize | CalibrateSpectrumResponse_Deserialize;
+
+/**  Response of `POST /spectra/{id}/calibrate`. */
+export type CalibrateSpectrumResponse_Deserialize = {
+	metadata: SpectrumMetadata_Deserialize,
+	/**  Equivalent NMRPipe `sethdr` command text for the user's records (D2-2). */
+	sethdrCommand: string,
+	/**  Number of plane files updated atomically. */
+	filesUpdated: number,
+};
+
+/**  Response of `POST /spectra/{id}/calibrate`. */
+export type CalibrateSpectrumResponse_Serialize = {
+	metadata: SpectrumMetadata_Serialize,
+	/**  Equivalent NMRPipe `sethdr` command text for the user's records (D2-2). */
+	sethdrCommand: string,
+	/**  Number of plane files updated atomically. */
+	filesUpdated: number,
+};
+
+/**  Request body of `POST /spectra/{id}/peaks/center`. */
+export type CenterPeakRequest = CenterPeakRequest_Serialize | CenterPeakRequest_Deserialize;
+
+/**  Request body of `POST /spectra/{id}/peaks/center`. */
+export type CenterPeakRequest_Deserialize = {
+	/**  0-based coordinates `[x, y, z, a]`. */
+	coords: [(number | null), (number | null), (number | null), (number | null)],
+	/**  Local extremum search half-width in points (default `2`). */
+	searchRadius?: number | null,
+};
+
+/**  Request body of `POST /spectra/{id}/peaks/center`. */
+export type CenterPeakRequest_Serialize = {
+	/**  0-based coordinates `[x, y, z, a]`. */
+	coords: [(number | null), (number | null), (number | null), (number | null)],
+	/**  Local extremum search half-width in points (default `2`). */
+	searchRadius: number | null,
+};
+
+/**  One interactively centered peak (`POST /spectra/{id}/peaks/center`). */
+export type CenteredPeak = {
+	dims: number,
+	/**  1-based sub-point coordinates `[x, y, z, a]`. */
+	axis: [(number | null), (number | null), (number | null), (number | null)],
+	delta: [(number | null), (number | null), (number | null), (number | null)],
+	ppm: [(number | null), (number | null), (number | null), (number | null)],
+	widthPts: [(number | null), (number | null), (number | null), (number | null)],
+	widthHz: [(number | null), (number | null), (number | null), (number | null)],
+	height: number | null,
+	dheight: number | null,
+	volume: number | null,
 };
 
 /**  A `.com` script and its `PS` stages. */
@@ -829,6 +906,72 @@ export type PatchPsResponse = {
 	diff: DiffLine[],
 	/**  Number of `PS` stages patched. */
 	stagesPatched: number,
+};
+
+/**  One ppm exclusion box for [`PickPeaksRequest`]. */
+export type PeakExclusionBox = PeakExclusionBox_Serialize | PeakExclusionBox_Deserialize;
+
+/**  One ppm exclusion box for [`PickPeaksRequest`]. */
+export type PeakExclusionBox_Deserialize = {
+	x: [(number | null), (number | null)],
+	y?: [(number | null), (number | null)] | null,
+	z?: [(number | null), (number | null)] | null,
+	a?: [(number | null), (number | null)] | null,
+};
+
+/**  One ppm exclusion box for [`PickPeaksRequest`]. */
+export type PeakExclusionBox_Serialize = {
+	x: [(number | null), (number | null)],
+	y: [(number | null), (number | null)] | null,
+	z: [(number | null), (number | null)] | null,
+	a: [(number | null), (number | null)] | null,
+};
+
+/**  Request body of `POST /spectra/{id}/peaks/pick`. */
+export type PickPeaksRequest = PickPeaksRequest_Serialize | PickPeaksRequest_Deserialize;
+
+/**  Request body of `POST /spectra/{id}/peaks/pick`. */
+export type PickPeaksRequest_Deserialize = {
+	/**  Positive height threshold; defaults to `5 * noise_mad`. */
+	hi?: number | null,
+	/**  Optional negative height threshold (magnitude; `0` disables negative peaks). */
+	lo?: number | null,
+	/**  Whether to pick negative peaks when `lo` is absent (default `true`). */
+	pickNegative?: boolean | null,
+	/**  Minimum separation in points `[x, y, z, a]` (default `[1, 1, 1, 1]`). */
+	minSeparation?: [number, number, number, number] | null,
+	/**  Optional half-open point region `[[x0, x1], [y0, y1], [z0, z1], [a0, a1]]`. */
+	region?: [([number, number]), ([number, number]), ([number, number]), ([number, number])] | null,
+	/**  Optional list of `[z, a]` plane indices to scan (3D/4D). */
+	planeIndices?: ([number, number])[] | null,
+	/**  Rectangular exclusion masks in ppm. */
+	excludePpm?: PeakExclusionBox_Deserialize[],
+	/**  Exact 0-based points `[x, y, z, a]` to exclude. */
+	excludePoints?: ([number, number, number, number])[],
+	/**  Whether to compute box-sum volumes (default `true`). */
+	computeVolume?: boolean | null,
+};
+
+/**  Request body of `POST /spectra/{id}/peaks/pick`. */
+export type PickPeaksRequest_Serialize = {
+	/**  Positive height threshold; defaults to `5 * noise_mad`. */
+	hi: number | null,
+	/**  Optional negative height threshold (magnitude; `0` disables negative peaks). */
+	lo: number | null,
+	/**  Whether to pick negative peaks when `lo` is absent (default `true`). */
+	pickNegative: boolean | null,
+	/**  Minimum separation in points `[x, y, z, a]` (default `[1, 1, 1, 1]`). */
+	minSeparation: [number, number, number, number] | null,
+	/**  Optional half-open point region `[[x0, x1], [y0, y1], [z0, z1], [a0, a1]]`. */
+	region: [([number, number]), ([number, number]), ([number, number]), ([number, number])] | null,
+	/**  Optional list of `[z, a]` plane indices to scan (3D/4D). */
+	planeIndices: ([number, number])[] | null,
+	/**  Rectangular exclusion masks in ppm. */
+	excludePpm: PeakExclusionBox_Serialize[],
+	/**  Exact 0-based points `[x, y, z, a]` to exclude. */
+	excludePoints: ([number, number, number, number])[],
+	/**  Whether to compute box-sum volumes (default `true`). */
+	computeVolume: boolean | null,
 };
 
 /**  Which part of complex data a plane returns. */
@@ -1999,6 +2142,46 @@ export type SpectrumMetadata_Serialize = {
 };
 
 /**
+ *  Whether `POST /spectra/{id}/projection` returns a 1D edge projection (`height = 1`)
+ *  or a 2D projection of a 3D/4D cube.
+ */
+export type SpectrumProjectionKind = "1d" | "2d";
+
+/**  Projection combination mode for binary `POST /spectra/{id}/projection` (`P2-04`). */
+export type SpectrumProjectionMode = "skyline" | "sum" | "max" | "min";
+
+/**  Request body of `POST /spectra/{id}/projection` (`P2-04`). */
+export type SpectrumProjectionRequest = SpectrumProjectionRequest_Serialize | SpectrumProjectionRequest_Deserialize;
+
+/**  Request body of `POST /spectra/{id}/projection` (`P2-04`). */
+export type SpectrumProjectionRequest_Deserialize = {
+	kind: SpectrumProjectionKind,
+	mode?: SpectrumProjectionMode,
+	/**  For `kind = "1d"`: `0` projects onto X (collapsing Y); `1` projects onto Y (collapsing X). */
+	axis?: number | null,
+	/**  For `kind = "2d"`: axis pair `"XY"`, `"XZ"`, `"YZ"`, `"XA"`, `"YA"`, or `"ZA"`. */
+	pair?: string | null,
+	/**  For `kind = "1d"`: optional plane selection (defaults to the first XY real plane). */
+	plane?: PlaneRequest_Deserialize | null,
+	/**  For `kind = "2d"` with `mode = "sum"`: scale by number of summed points (default `false`). */
+	scale?: boolean | null,
+};
+
+/**  Request body of `POST /spectra/{id}/projection` (`P2-04`). */
+export type SpectrumProjectionRequest_Serialize = {
+	kind: SpectrumProjectionKind,
+	mode: SpectrumProjectionMode,
+	/**  For `kind = "1d"`: `0` projects onto X (collapsing Y); `1` projects onto Y (collapsing X). */
+	axis: number | null,
+	/**  For `kind = "2d"`: axis pair `"XY"`, `"XZ"`, `"YZ"`, `"XA"`, `"YA"`, or `"ZA"`. */
+	pair: string | null,
+	/**  For `kind = "1d"`: optional plane selection (defaults to the first XY real plane). */
+	plane: PlaneRequest_Serialize | null,
+	/**  For `kind = "2d"` with `mode = "sum"`: scale by number of summed points (default `false`). */
+	scale: boolean | null,
+};
+
+/**
  *  A file was replaced and open spectra reloaded (the server's
  *  `{"type":"fileUpdated"}` messages).
  */
@@ -2034,6 +2217,51 @@ export type StripRequest_Serialize = {
 	xRange: [number, number],
 	/**  Half-open point range along `y_axis`. */
 	yRange: [number, number],
+};
+
+/**  Request body of `POST /spectra/{id}/strips/from-table`. */
+export type StripsFromTableRequest = StripsFromTableRequest_Serialize | StripsFromTableRequest_Deserialize;
+
+/**  Request body of `POST /spectra/{id}/strips/from-table`. */
+export type StripsFromTableRequest_Deserialize = {
+	/**  Path to the root `.tab` peak table. */
+	tabPath: string,
+	/**  Horizontal strip axis (physical: `0` = X .. `3` = A). */
+	xAxis: number,
+	/**  Vertical strip axis (physical: `0` = X .. `3` = A). */
+	yAxis: number,
+	/**  Strip width along `xAxis` in ppm (converted to a constant point width). */
+	widthPpm: number | null,
+	/**  Optional vertical crop `[ppmA, ppmB]` along `yAxis`. */
+	yRangePpm?: [(number | null), (number | null)] | null,
+	/**  Optional explicit column names for physical axes 0..3 (default `X_PPM`/`X_AXIS`, ...). */
+	xColumn?: string | null,
+	yColumn?: string | null,
+	zColumn?: string | null,
+	aColumn?: string | null,
+	/**  Optional subset of 0-based table row indices to extract (for virtual scrolling). */
+	rowIndices?: number[] | null,
+};
+
+/**  Request body of `POST /spectra/{id}/strips/from-table`. */
+export type StripsFromTableRequest_Serialize = {
+	/**  Path to the root `.tab` peak table. */
+	tabPath: string,
+	/**  Horizontal strip axis (physical: `0` = X .. `3` = A). */
+	xAxis: number,
+	/**  Vertical strip axis (physical: `0` = X .. `3` = A). */
+	yAxis: number,
+	/**  Strip width along `xAxis` in ppm (converted to a constant point width). */
+	widthPpm: number | null,
+	/**  Optional vertical crop `[ppmA, ppmB]` along `yAxis`. */
+	yRangePpm: [(number | null), (number | null)] | null,
+	/**  Optional explicit column names for physical axes 0..3 (default `X_PPM`/`X_AXIS`, ...). */
+	xColumn: string | null,
+	yColumn: string | null,
+	zColumn: string | null,
+	aColumn: string | null,
+	/**  Optional subset of 0-based table row indices to extract (for virtual scrolling). */
+	rowIndices: number[] | null,
 };
 
 /**  `var2pipe` options. */

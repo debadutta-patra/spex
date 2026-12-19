@@ -32,10 +32,10 @@ use crate::fdata::{
     FDPIPEFLAG, FDQUADFLAG, FDSIZE, FDSLICECOUNT0, FDSLICECOUNT1, FDSPECNUM, FDTRANSPOSED,
     FdataHeader, dim_indices,
 };
-use crate::reader::PlaneSource;
+use crate::reader::{PlaneBuffer, PlaneSource};
 
 /// How points along the projected axes combine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProjectionMode {
     /// Largest magnitude, sign kept (`-skyline`, the default).
@@ -43,6 +43,21 @@ pub enum ProjectionMode {
     Skyline,
     /// Summation (`-sum`).
     Sum,
+    /// Signed maximum along the projected axis (`max`).
+    Max,
+    /// Signed minimum along the projected axis (`min`).
+    Min,
+}
+
+impl ProjectionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Skyline => "skyline",
+            Self::Sum => "sum",
+            Self::Max => "max",
+            Self::Min => "min",
+        }
+    }
 }
 
 /// The scripts' options: `-skyline`/`-sum`, `-abs`, `-scale`/`-noscale`.
@@ -188,11 +203,16 @@ pub fn project<S: PlaneSource + ?Sized>(
         return Err(CoreError::InvalidHeader("an axis has no points".into()));
     }
 
+    let init_val = match opts.mode {
+        ProjectionMode::Max => f32::NEG_INFINITY,
+        ProjectionMode::Min => f32::INFINITY,
+        ProjectionMode::Skyline | ProjectionMode::Sum => 0.0f32,
+    };
     let mut acc: Vec<Vec<f32>> = pairs
         .iter()
         .map(|p| {
             let [x, y, ..] = p.axes();
-            vec![0.0f32; points[x] * points[y]]
+            vec![init_val; points[x] * points[y]]
         })
         .collect();
     // For each pair: (row stride owner, column owner) in FID axes.
@@ -211,7 +231,7 @@ pub fn project<S: PlaneSource + ?Sized>(
     let y_complex = lay.axes[1].complex;
     let z_stored = lay.axes[2].stored();
     let (z_complex, a_complex) = (lay.axes[2].complex, lay.axes[3].complex);
-    let skyline = opts.mode == ProjectionMode::Skyline;
+    let mode = opts.mode;
 
     for plane in 0..lay.plane_count() {
         let (zs, a_s) = (plane % z_stored, plane / z_stored);
@@ -238,12 +258,23 @@ pub fn project<S: PlaneSource + ?Sized>(
                     let fid = [s[stored[0]], s[stored[1]], s[stored[2]], s[stored[3]]];
                     for (out, &(kx, ky)) in acc.iter_mut().zip(&kept) {
                         let cell = &mut out[fid[ky] * points[kx] + fid[kx]];
-                        if skyline {
-                            if v.abs() > cell.abs() {
-                                *cell = v;
+                        match mode {
+                            ProjectionMode::Skyline => {
+                                if v.abs() > cell.abs() {
+                                    *cell = v;
+                                }
                             }
-                        } else {
-                            *cell += v;
+                            ProjectionMode::Sum => *cell += v,
+                            ProjectionMode::Max => {
+                                if v > *cell {
+                                    *cell = v;
+                                }
+                            }
+                            ProjectionMode::Min => {
+                                if v < *cell {
+                                    *cell = v;
+                                }
+                            }
                         }
                     }
                 }
@@ -257,7 +288,7 @@ pub fn project<S: PlaneSource + ?Sized>(
         .zip(acc)
         .map(|(&pair, mut data)| {
             let [x, y, ..] = pair.axes();
-            if !skyline && opts.scale {
+            if mode == ProjectionMode::Sum && opts.scale {
                 let n = (total / (points[x] * points[y])) as f32;
                 for v in &mut data {
                     *v /= n;
@@ -272,6 +303,92 @@ pub fn project<S: PlaneSource + ?Sized>(
             })
         })
         .collect()
+}
+
+/// Computes a 1D edge projection of a 2D `plane` (`P2-04`):
+/// - `axis == 0`: returns a `plane.width`-length projection along X (collapsing Y).
+/// - `axis == 1`: returns a `plane.height`-length projection along Y (collapsing X).
+pub fn project_plane_1d(
+    plane: &PlaneBuffer,
+    axis: usize,
+    mode: ProjectionMode,
+) -> Result<Vec<f32>, CoreError> {
+    if plane.width == 0 || plane.height == 0 {
+        return Err(CoreError::InvalidHeader(
+            "cannot project an empty plane".into(),
+        ));
+    }
+    let nx = plane.width;
+    let ny = plane.height;
+    let init = match mode {
+        ProjectionMode::Max => f32::NEG_INFINITY,
+        ProjectionMode::Min => f32::INFINITY,
+        ProjectionMode::Skyline | ProjectionMode::Sum => 0.0f32,
+    };
+    match axis {
+        0 => {
+            let mut out = vec![init; nx];
+            for y in 0..ny {
+                let row = &plane.data[y * nx..(y + 1) * nx];
+                for (cell, &v) in out.iter_mut().zip(row) {
+                    combine_projection(cell, v, mode);
+                }
+            }
+            Ok(out)
+        }
+        1 => {
+            let mut out = vec![init; ny];
+            for (y, cell) in out.iter_mut().enumerate() {
+                let row = &plane.data[y * nx..(y + 1) * nx];
+                for &v in row {
+                    combine_projection(cell, v, mode);
+                }
+            }
+            Ok(out)
+        }
+        _ => Err(CoreError::OutOfBounds(format!(
+            "1D plane projection axis must be 0 (X) or 1 (Y), got {axis}"
+        ))),
+    }
+}
+
+#[inline]
+fn combine_projection(cell: &mut f32, v: f32, mode: ProjectionMode) {
+    match mode {
+        ProjectionMode::Skyline => {
+            if v.abs() > cell.abs() {
+                *cell = v;
+            }
+        }
+        ProjectionMode::Sum => *cell += v,
+        ProjectionMode::Max => {
+            if v > *cell {
+                *cell = v;
+            }
+        }
+        ProjectionMode::Min => {
+            if v < *cell {
+                *cell = v;
+            }
+        }
+    }
+}
+
+/// Computes a single 2D projection (`pair`) of a 3D or 4D dataset by streaming
+/// planes once without loading the full cube (`P2-04`).
+pub fn project_pair<S: PlaneSource + ?Sized>(
+    src: &S,
+    pair: ProjectionPair,
+    opts: &ProjectionOptions,
+) -> Result<Projection, CoreError> {
+    let all = project(src, opts)?;
+    all.into_iter().find(|p| p.pair == pair).ok_or_else(|| {
+        CoreError::Unsupported(format!(
+            "projection {} is not valid for {}D data",
+            pair.name(),
+            src.layout().dims
+        ))
+    })
 }
 
 /// The first plane's header made into the projection's 2D header.
@@ -531,5 +648,104 @@ mod tests {
         let src = MemorySpectrum::from_bytes(encode_file(&h, &[1.0; 4]).unwrap()).unwrap();
         assert!(project(&src, &ProjectionOptions::default()).is_err());
         assert_eq!("xz".parse::<ProjectionPair>().unwrap(), ProjectionPair::Xz);
+    }
+
+    #[test]
+    fn one_d_projections_of_golden_2d_peak_at_generator_positions() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/golden/2d_real.ft2");
+        let spec = crate::storage::Spectrum::open(path).unwrap();
+        let plane = spec.read_plane_2d().unwrap();
+
+        let px_max = project_plane_1d(&plane, 0, ProjectionMode::Max).unwrap();
+        let py_max = project_plane_1d(&plane, 1, ProjectionMode::Max).unwrap();
+        let px_sky = project_plane_1d(&plane, 0, ProjectionMode::Skyline).unwrap();
+        let px_min = project_plane_1d(&plane, 0, ProjectionMode::Min).unwrap();
+
+        assert_eq!(px_max.len(), 128);
+        assert_eq!(py_max.len(), 64);
+        // Strongest positive peak G12 is at (x=32, y=16); negative peak L47 is at (x=96, y=48).
+        let argmax = |v: &[f32]| {
+            v.iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap()
+                .0
+        };
+        let argmin = |v: &[f32]| {
+            v.iter()
+                .enumerate()
+                .min_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap()
+                .0
+        };
+        assert_eq!(argmax(&px_max), 32);
+        assert_eq!(argmax(&py_max), 16);
+        assert_eq!(argmin(&px_min), 96);
+        // Skyline keeps negative sign at x=96!
+        assert!(px_sky[96] < -70.0, "skyline at x=96: {}", px_sky[96]);
+    }
+
+    #[test]
+    fn cube3d_max_sum_skyline_match_brute_force_over_read_plane() {
+        use crate::reader::{PlaneRequest, QuadComponent, SpectrumReader};
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/golden/cube3d/test%03d.ft3");
+        let spec = crate::storage::Spectrum::open(path).unwrap();
+        let nx = spec.layout().points(0);
+        let ny = spec.layout().points(1);
+        let nz = spec.layout().points(2);
+
+        let mut brute_max = vec![f32::NEG_INFINITY; nx * ny];
+        let mut brute_sum = vec![0.0f32; nx * ny];
+        let mut brute_sky = vec![0.0f32; nx * ny];
+        for z in 0..nz {
+            let p = spec
+                .read_plane_le(&PlaneRequest {
+                    x_axis: 0,
+                    y_axis: 1,
+                    fixed_indices: [0, 0, z, 0],
+                    component: QuadComponent::Real,
+                    region: None,
+                })
+                .unwrap();
+            for i in 0..nx * ny {
+                let v = p.data[i];
+                if v > brute_max[i] {
+                    brute_max[i] = v;
+                }
+                brute_sum[i] += v;
+                if v.abs() > brute_sky[i].abs() {
+                    brute_sky[i] = v;
+                }
+            }
+        }
+
+        let got_max = project_pair(
+            &spec,
+            ProjectionPair::Xy,
+            &ProjectionOptions {
+                mode: ProjectionMode::Max,
+                abs: false,
+                scale: false,
+            },
+        )
+        .unwrap();
+        let got_sum = project_pair(
+            &spec,
+            ProjectionPair::Xy,
+            &ProjectionOptions {
+                mode: ProjectionMode::Sum,
+                abs: false,
+                scale: false,
+            },
+        )
+        .unwrap();
+        let got_sky =
+            project_pair(&spec, ProjectionPair::Xy, &ProjectionOptions::default()).unwrap();
+
+        assert_eq!(got_max.data, brute_max);
+        assert_eq!(got_sum.data, brute_sum);
+        assert_eq!(got_sky.data, brute_sky);
     }
 }

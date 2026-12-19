@@ -1,0 +1,402 @@
+// StripGridPane: renders many narrow 3D/4D contour strips inside one WebGL2
+// ContextManager with a shared Y (ppm) camera, horizontal virtual scrolling
+// bounded to `visible + 4` resident textures, and a 2D HUD match line (P2-03).
+
+import { type AxisCalibration, axisTicksInRange, niceTickStep, pointToPpm, ppmToPoint } from "./axis";
+import { Camera2D } from "./camera";
+import { DEFAULT_BACKGROUND, type HsvRamp, NMRDRAW_NEGATIVE_RAMP, NMRDRAW_POSITIVE_RAMP, type Rgba } from "./color";
+import { type ContextManager, type Pane, type PaneRect, type PaneRenderContext, paneToDevice } from "./context-manager";
+import { formatTick } from "./hud";
+import { type ContourLevels } from "./levels";
+import { Contour2DShader } from "./plane-shaders";
+import type { PlaneSource, PlaneTexture } from "./texture-pool";
+
+export interface StripSlotMeta {
+  /** Unique texture key for this strip slot. */
+  key: string;
+  /** Primary label (e.g. peak `ASS`). */
+  label: string;
+  /** Secondary label (e.g. `Z ppm` or spectrum tag). */
+  subLabel: string;
+  /** Group index for `-pair` mode styling (0 = primary, 1 = partner). */
+  pairSlot?: 0 | 1;
+  positiveRamp?: HsvRamp;
+  negativeRamp?: HsvRamp;
+  levels?: ContourLevels;
+}
+
+export interface StripWindowRange {
+  firstVisible: number;
+  lastVisible: number;
+  visibleCount: number;
+  /** Inclusive buffer window `[keepStart, keepEnd]` with at most `visibleCount + 4` items. */
+  keepStart: number;
+  keepEnd: number;
+}
+
+/** Pure virtual-scroll window calculation guaranteeing `keepEnd - keepStart + 1 <= visibleCount + 4`. */
+export function computeStripWindow(
+  totalStrips: number,
+  viewportWidth: number,
+  scrollLeft: number,
+  stripPitchPx: number,
+): StripWindowRange {
+  if (totalStrips <= 0 || viewportWidth <= 0 || stripPitchPx <= 0) {
+    return { firstVisible: 0, lastVisible: -1, visibleCount: 0, keepStart: 0, keepEnd: -1 };
+  }
+  const firstVisible = Math.max(0, Math.min(totalStrips - 1, Math.floor(scrollLeft / stripPitchPx)));
+  const lastVisible = Math.max(
+    firstVisible,
+    Math.min(totalStrips - 1, Math.ceil((scrollLeft + viewportWidth) / stripPitchPx) - 1),
+  );
+  const visibleCount = lastVisible - firstVisible + 1;
+  const keepStart = Math.max(0, firstVisible - 2);
+  const keepEnd = Math.min(totalStrips - 1, lastVisible + 2);
+  return { firstVisible, lastVisible, visibleCount, keepStart, keepEnd };
+}
+
+export const STRIP_MARGINS = { left: 58, right: 8, top: 34, bottom: 16 };
+
+export class StripGridPane implements Pane {
+  readonly id: string;
+  rect: PaneRect;
+  background: Rgba = DEFAULT_BACKGROUND;
+  visible = true;
+
+  private readonly shader: Contour2DShader;
+  private readonly sharedCamera = new Camera2D();
+  private readonly viewBuf = new Float32Array(4);
+  private slots: StripSlotMeta[] = [];
+  private readonly textures = new Map<string, PlaneTexture>();
+  private yCal: AxisCalibration | null = null;
+  private yPoints = 1;
+  private yView: [number, number] = [-0.5, 0.5];
+  private scrollLeft = 0;
+  private stripWidthPx = 92;
+  private gapPx = 4;
+  private matchLineY: number | null = null;
+  private defaultLevels: ContourLevels = { fhi: 5, mult: 1.4, plev: 14, nlev: 14 };
+
+  constructor(
+    private readonly manager: ContextManager,
+    options: { id?: string; rect?: PaneRect; stripWidthPx?: number; gapPx?: number } = {},
+  ) {
+    this.id = options.id ?? "strip-grid";
+    this.rect = options.rect ? { ...options.rect } : { x: 0, y: 0, width: 1, height: 1 };
+    this.stripWidthPx = options.stripWidthPx ?? 92;
+    this.gapPx = options.gapPx ?? 4;
+    this.shader = new Contour2DShader(manager);
+  }
+
+  get pitchPx(): number {
+    return this.stripWidthPx + this.gapPx;
+  }
+
+  get totalContentWidth(): number {
+    return this.slots.length * this.pitchPx;
+  }
+
+  get residentTextureCount(): number {
+    return this.textures.size;
+  }
+
+  get stripCount(): number {
+    return this.slots.length;
+  }
+
+  setRect(rect: PaneRect): void {
+    this.rect = { ...rect };
+    this.evictOutsideWindow();
+    this.manager.requestRender();
+  }
+
+  setYAxis(cal: AxisCalibration, resetView = true): void {
+    this.yCal = { ...cal };
+    this.yPoints = Math.max(1, cal.size);
+    if (resetView) {
+      this.yView = [-0.5, this.yPoints - 0.5];
+    }
+    this.manager.requestRender();
+  }
+
+  setDefaultLevels(levels: ContourLevels): void {
+    this.defaultLevels = { ...levels };
+    this.manager.requestRender();
+  }
+
+  setSlots(slots: StripSlotMeta[]): void {
+    this.slots = slots.map((s) => ({ ...s }));
+    const validKeys = new Set(this.slots.map((s) => s.key));
+    for (const key of [...this.textures.keys()]) {
+      if (!validKeys.has(key)) {
+        this.manager.textures.release(key);
+        this.textures.delete(key);
+      }
+    }
+    this.evictOutsideWindow();
+    this.manager.requestRender();
+  }
+
+  setScrollLeft(px: number): StripWindowRange {
+    this.scrollLeft = Math.max(0, px);
+    const win = this.evictOutsideWindow();
+    this.manager.requestRender();
+    return win;
+  }
+
+  /** Zooms the shared Y axis around a CSS pixel coordinate inside the plot area. */
+  zoomYAt(plotY: number, factor: number): void {
+    const plotH = Math.max(1, this.rect.height);
+    const frac = 1 - Math.max(0, Math.min(1, plotY / plotH));
+    const [y0, y1] = this.yView;
+    const anchor = y0 + frac * (y1 - y0);
+    const span = Math.max(2, Math.min(this.yPoints, (y1 - y0) * factor));
+    let ny0 = anchor - frac * span;
+    let ny1 = ny0 + span;
+    if (ny0 < -0.5) {
+      ny0 = -0.5;
+      ny1 = Math.min(this.yPoints - 0.5, ny0 + span);
+    }
+    if (ny1 > this.yPoints - 0.5) {
+      ny1 = this.yPoints - 0.5;
+      ny0 = Math.max(-0.5, ny1 - span);
+    }
+    this.yView = [ny0, ny1];
+    this.manager.requestRender();
+  }
+
+  panYBy(deltaPx: number): void {
+    const plotH = Math.max(1, this.rect.height);
+    const span = this.yView[1] - this.yView[0];
+    const dy = (deltaPx / plotH) * span;
+    let ny0 = this.yView[0] + dy;
+    let ny1 = this.yView[1] + dy;
+    if (ny0 < -0.5) {
+      ny0 = -0.5;
+      ny1 = ny0 + span;
+    }
+    if (ny1 > this.yPoints - 0.5) {
+      ny1 = this.yPoints - 0.5;
+      ny0 = ny1 - span;
+    }
+    this.yView = [ny0, ny1];
+    this.manager.requestRender();
+  }
+
+  resetYView(): void {
+    this.yView = [-0.5, this.yPoints - 0.5];
+    this.manager.requestRender();
+  }
+
+  setMatchLineY(plotY: number | null): void {
+    this.matchLineY = plotY;
+  }
+
+  visibleWindow(): StripWindowRange {
+    return computeStripWindow(this.slots.length, this.rect.width, this.scrollLeft, this.pitchPx);
+  }
+
+  hasTexture(key: string): boolean {
+    return this.textures.has(key);
+  }
+
+  /** Uploads a strip texture and enforces the `visible + 4` residency bound. */
+  setStripData(key: string, source: PlaneSource): void {
+    const tex = this.manager.textures.upload(key, source);
+    this.textures.set(key, tex);
+    this.evictOutsideWindow();
+    this.manager.requestRender();
+  }
+
+  /** Returns the strip slot index at CSS coordinate `plotX` inside the strip area, or `-1`. */
+  hitStripIndex(plotX: number): number {
+    if (plotX < 0 || plotX > this.rect.width || this.slots.length === 0) {
+      return -1;
+    }
+    const idx = Math.floor((this.scrollLeft + plotX) / this.pitchPx);
+    return idx >= 0 && idx < this.slots.length ? idx : -1;
+  }
+
+  /** Evicts any textures outside `[keepStart, keepEnd]` (bounded by `visible + 4`). */
+  evictOutsideWindow(): StripWindowRange {
+    const win = this.visibleWindow();
+    const keep = new Set<string>();
+    if (win.lastVisible >= win.firstVisible) {
+      for (let i = win.keepStart; i <= win.keepEnd; i++) {
+        const slot = this.slots[i];
+        if (slot) {
+          keep.add(slot.key);
+        }
+      }
+    }
+    for (const key of [...this.textures.keys()]) {
+      if (!keep.has(key)) {
+        this.manager.textures.release(key);
+        this.textures.delete(key);
+      }
+    }
+    return win;
+  }
+
+  render(ctx: PaneRenderContext): void {
+    const win = this.visibleWindow();
+    if (win.lastVisible < win.firstVisible) {
+      return;
+    }
+    const { gl, devicePixelRatio } = ctx;
+    const canvasH = gl.drawingBufferHeight;
+
+    for (let i = win.firstVisible; i <= win.lastVisible; i++) {
+      const slot = this.slots[i];
+      if (!slot) {
+        continue;
+      }
+      const tex = this.textures.get(slot.key);
+      if (!tex) {
+        continue;
+      }
+      const sx = this.rect.x + i * this.pitchPx - this.scrollLeft;
+      const sw = this.stripWidthPx;
+      // Clip to outer pane bounds
+      const clipX0 = Math.max(this.rect.x, sx);
+      const clipX1 = Math.min(this.rect.x + this.rect.width, sx + sw);
+      if (clipX1 <= clipX0) {
+        continue;
+      }
+      const subRect: PaneRect = { x: sx, y: this.rect.y, width: sw, height: this.rect.height };
+      const dev = paneToDevice(subRect, canvasH, devicePixelRatio);
+      const scissorDev = paneToDevice(
+        { x: clipX0, y: this.rect.y, width: clipX1 - clipX0, height: this.rect.height },
+        canvasH,
+        devicePixelRatio,
+      );
+      gl.viewport(dev.x, dev.y, Math.max(1, dev.width), Math.max(1, dev.height));
+      gl.scissor(scissorDev.x, scissorDev.y, Math.max(1, scissorDev.width), Math.max(1, scissorDev.height));
+
+      this.shader.setLevels(slot.levels ?? this.defaultLevels);
+      this.shader.setStyle({
+        positiveRamp: slot.positiveRamp ?? NMRDRAW_POSITIVE_RAMP,
+        negativeRamp: slot.negativeRamp ?? NMRDRAW_NEGATIVE_RAMP,
+        opacity: 1,
+      });
+      this.viewBuf[0] = -0.5;
+      this.viewBuf[1] = this.yView[0];
+      this.viewBuf[2] = tex.width - 0.5;
+      this.viewBuf[3] = this.yView[1];
+      this.shader.draw(
+        { ...ctx, rect: subRect, device: dev },
+        tex,
+        this.sharedCamera,
+        this.viewBuf,
+      );
+    }
+  }
+
+  /** Draws shared Y ppm axis, per-strip labels, separators, and imperative match line on 2D HUD. */
+  drawHud(ctx: CanvasRenderingContext2D, width: number, height: number): void {
+    ctx.clearRect(0, 0, width, height);
+    const { x: plotX, y: plotY, width: plotW, height: plotH } = this.rect;
+    const bottom = plotY + plotH;
+
+    // Frame
+    ctx.strokeStyle = "#5b6573";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(plotX - 0.5, plotY - 0.5, plotW + 1, plotH + 1);
+
+    // Shared Y ticks
+    if (this.yCal) {
+      const yTicks = axisTicksInRange(this.yCal, this.yView[0], this.yView[1], 7, "ppm");
+      const step = yTicks.length > 1 ? Math.abs(yTicks[1]!.value - yTicks[0]!.value) : niceTickStep(1, 1);
+      ctx.font = "11px sans-serif";
+      ctx.fillStyle = "#c9d1d9";
+      ctx.strokeStyle = "#8b949e";
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.beginPath();
+      for (const t of yTicks) {
+        const y = Math.round(bottom - t.fraction * plotH) + 0.5;
+        ctx.moveTo(plotX, y);
+        ctx.lineTo(plotX - 5, y);
+      }
+      ctx.stroke();
+      for (const t of yTicks) {
+        ctx.fillText(formatTick(t.value, step), plotX - 7, bottom - t.fraction * plotH);
+      }
+    }
+
+    // Visible strip headers and dividers
+    const win = this.visibleWindow();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(plotX, 0, plotW, height);
+    ctx.clip();
+    for (let i = win.firstVisible; i <= win.lastVisible; i++) {
+      const slot = this.slots[i];
+      if (!slot) {
+        continue;
+      }
+      const sx = plotX + i * this.pitchPx - this.scrollLeft;
+      const cx = sx + this.stripWidthPx / 2;
+
+      // Divider
+      ctx.strokeStyle = slot.pairSlot === 1 ? "rgba(91, 101, 115, 0.35)" : "rgba(139, 148, 158, 0.55)";
+      ctx.beginPath();
+      ctx.moveTo(Math.round(sx) + 0.5, plotY);
+      ctx.lineTo(Math.round(sx) + 0.5, bottom);
+      ctx.stroke();
+
+      // Header text
+      ctx.textAlign = "center";
+      ctx.font = "600 11px sans-serif";
+      ctx.fillStyle = slot.pairSlot === 1 ? "#4ade80" : "#e6edf3";
+      ctx.textBaseline = "top";
+      ctx.fillText(slot.label, cx, 4, this.stripWidthPx - 4);
+      ctx.font = "10px monospace";
+      ctx.fillStyle = "#8b949e";
+      ctx.fillText(slot.subLabel, cx, 18, this.stripWidthPx - 4);
+    }
+
+    // Imperative horizontal match line across all visible strips
+    if (this.matchLineY !== null && this.matchLineY >= 0 && this.matchLineY <= plotH) {
+      const my = Math.round(plotY + this.matchLineY) + 0.5;
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(plotX, my);
+      ctx.lineTo(plotX + plotW, my);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (this.yCal) {
+        const frac = 1 - this.matchLineY / Math.max(1, plotH);
+        const yPt = this.yView[0] + frac * (this.yView[1] - this.yView[0]);
+        const ppm = pointToPpm(yPt, this.yCal);
+        const badge = `${ppm.toFixed(2)} ppm`;
+        ctx.fillStyle = "rgba(20, 26, 34, 0.85)";
+        ctx.fillRect(plotX + 4, my - 15, 68, 14);
+        ctx.fillStyle = "#fbbf24";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "top";
+        ctx.font = "10px monospace";
+        ctx.fillText(badge, plotX + 7, my - 13);
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Converts a Y ppm coordinate into the current view's plotY CSS pixel. */
+  yPpmToPlotY(ppm: number): number | null {
+    if (!this.yCal) {
+      return null;
+    }
+    const pt = ppmToPoint(ppm, this.yCal);
+    const frac = (pt - this.yView[0]) / Math.max(1e-9, this.yView[1] - this.yView[0]);
+    return (1 - frac) * this.rect.height;
+  }
+
+  dispose(): void {
+    for (const key of [...this.textures.keys()]) {
+      this.manager.textures.release(key);
+    }
+    this.textures.clear();
+  }
+}

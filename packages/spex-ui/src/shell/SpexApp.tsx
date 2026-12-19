@@ -1,8 +1,7 @@
-// SpexApp: the whole window, as the web and desktop apps show it. The
-// spectrum view (NmrDrawWorkspace in the shell) fills the window; File ▸
-// Convert spectrometer data… replaces it with the conversion view, which has
-// "Back to spectrum", and whose "Open result" returns to the spectrum with
-// the converted file open. The window title names the open file.
+// SpexApp: the whole window, as the web and desktop apps show it. Hosts the
+// shared workspaces (`spectrum` / NmrDrawWorkspace, `overlay`, `strips`,
+// `conversion`) with an inline switcher in the menu bar (zero vertical height
+// change on NmrDrawWorkspace) and a unified top header on secondary workspaces.
 
 import type { SpectrumDataProvider } from "@spex/protocol";
 import { type CSSProperties, useEffect, useState } from "react";
@@ -11,9 +10,11 @@ import { SpexStoreProvider } from "../state/react";
 import { activeSpectrum, createSpexStore, type SpexStore } from "../state/store";
 import { ConversionWorkspace } from "../workspaces/conversion/ConversionWorkspace";
 import { NmrDrawWorkspace } from "../workspaces/nmrdraw/NmrDrawWorkspace";
-import { color, font, size, space } from "./tokens";
+import { OverlayWorkspace } from "../workspaces/overlay/OverlayWorkspace";
+import { type StripJumpTarget, StripWorkspace } from "../workspaces/strips/StripWorkspace";
+import { color, font, radius, size, space } from "./tokens";
 
-export type SpexView = "spectrum" | "conversion";
+export type SpexView = "spectrum" | "overlay" | "strips" | "conversion";
 
 export interface SpexAppProps {
   provider: SpectrumDataProvider;
@@ -30,12 +31,46 @@ export interface SpexAppProps {
   appName?: string;
 }
 
+const WORKSPACE_TABS: readonly { id: SpexView; label: string }[] = [
+  { id: "spectrum", label: "Spectrum" },
+  { id: "overlay", label: "Overlay" },
+  { id: "strips", label: "Strips" },
+];
+
 /** The window title: the open file, then the application. */
 export function windowTitle(view: SpexView, path: string | null, appName = "spex"): string {
   if (view === "conversion") {
     return `Convert spectrometer data — ${appName}`;
   }
+  if (view === "overlay") {
+    return `Overlay — ${appName}`;
+  }
+  if (view === "strips") {
+    return `Strips — ${appName}`;
+  }
   return path ? `${path} — ${appName}` : appName;
+}
+
+function WorkspaceNav({ active, onSelect }: { active: SpexView; onSelect(view: SpexView): void }) {
+  return (
+    <nav aria-label="Workspaces" data-testid="spex-workspace-nav" style={styles.nav}>
+      {WORKSPACE_TABS.map((tab) => {
+        const current = active === tab.id;
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            aria-pressed={current}
+            data-workspace={tab.id}
+            style={{ ...styles.navButton, ...(current ? styles.navButtonActive : {}) }}
+            onClick={() => onSelect(tab.id)}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
+    </nav>
+  );
 }
 
 export function SpexApp({
@@ -50,6 +85,8 @@ export function SpexApp({
   const [store] = useState(() => given ?? createSpexStore());
   const [view, setView] = useState<SpexView>(initialView);
   const [spectrumPath, setSpectrumPath] = useState(initialPath);
+  const [overlayPaths, setOverlayPaths] = useState<string[] | undefined>(undefined);
+  const [stripOpts, setStripOpts] = useState<{ spectrumPath?: string; stripArgs?: string }>({});
   const [path, setPath] = useState<string | null>(() => activeSpectrum(store.getState())?.path ?? null);
 
   useEffect(
@@ -74,6 +111,15 @@ export function SpexApp({
     setView("spectrum");
   };
 
+  const jumpFromStrip = (target: StripJumpTarget) => {
+    if (target.z !== undefined) {
+      store.getState().actions.selectPlane({ z: target.z });
+    }
+    backToSpectrum(target.path);
+  };
+
+  const nav = <WorkspaceNav active={view} onSelect={(next) => (next === "spectrum" ? backToSpectrum() : setView(next))} />;
+
   return (
     <SpexStoreProvider store={store}>
       {view === "spectrum" ? (
@@ -82,15 +128,29 @@ export function SpexApp({
           store={store}
           {...(spectrumPath ? { initialPath: spectrumPath } : {})}
           debugHandle={debugHandle}
+          workspaceNav={nav}
           onConvert={() => setView("conversion")}
+          onOpenOverlay={(paths) => {
+            if (paths && paths.length > 0) {
+              setOverlayPaths(paths);
+            }
+            setView("overlay");
+          }}
+          onOpenStrips={(opts) => {
+            if (opts) {
+              setStripOpts(opts);
+            }
+            setView("strips");
+          }}
         />
-      ) : (
+      ) : view === "conversion" ? (
         <div style={styles.conversion} data-testid="spex-conversion-view">
           <header style={styles.header}>
             <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
               ← Back to spectrum
             </button>
             <h1 style={styles.title}>Convert spectrometer data</h1>
+            <div style={styles.headerRight}>{nav}</div>
           </header>
           <div style={styles.body}>
             <ConversionWorkspace
@@ -98,6 +158,43 @@ export function SpexApp({
               store={store}
               initialDir={initialConversionDir}
               onOpenResult={(p) => backToSpectrum(p)}
+            />
+          </div>
+        </div>
+      ) : view === "overlay" ? (
+        <div style={styles.conversion} data-testid="spex-overlay-view">
+          <header style={styles.header}>
+            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+              ← Back to spectrum
+            </button>
+            <h1 style={styles.title}>2D Overlay</h1>
+            <div style={styles.headerRight}>{nav}</div>
+          </header>
+          <div style={styles.fullBody}>
+            <OverlayWorkspace
+              provider={provider}
+              store={store}
+              initialPaths={overlayPaths}
+              debugHandle={debugHandle}
+            />
+          </div>
+        </div>
+      ) : (
+        <div style={styles.conversion} data-testid="spex-strips-view">
+          <header style={styles.header}>
+            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+              ← Back to spectrum
+            </button>
+            <h1 style={styles.title}>3D/4D Strips</h1>
+            <div style={styles.headerRight}>{nav}</div>
+          </header>
+          <div style={styles.fullBody}>
+            <StripWorkspace
+              provider={provider}
+              initialSpectrumPath={stripOpts.spectrumPath ?? activeSpectrum(store.getState())?.path}
+              initialStripArgs={stripOpts.stripArgs}
+              onJumpToPeak={jumpFromStrip}
+              debugHandle={debugHandle}
             />
           </div>
         </div>
@@ -118,6 +215,25 @@ const styles = {
     background: color.chrome,
     borderBottom: `1px solid ${color.border}`,
   },
+  headerRight: { marginLeft: "auto", display: "flex", alignItems: "center" },
   title: { margin: 0, fontSize: font.size.lg, fontWeight: 600 },
   body: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: `${space.md}px ${space.xl}px` },
+  fullBody: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" },
+  nav: { display: "flex", alignItems: "center", gap: space.xs },
+  navButton: {
+    background: "transparent",
+    color: color.textMuted,
+    border: `1px solid transparent`,
+    borderRadius: radius.sm,
+    padding: `1px ${space.md}px`,
+    fontSize: font.size.md,
+    fontFamily: font.ui,
+    cursor: "pointer",
+    lineHeight: "18px",
+  },
+  navButtonActive: {
+    background: color.surface,
+    color: color.text,
+    borderColor: color.border,
+  },
 } satisfies Record<string, CSSProperties>;

@@ -7,6 +7,7 @@ pub mod error;
 pub mod extract;
 pub mod fdata;
 pub mod gdb;
+pub mod peaks;
 pub mod project;
 pub mod reader;
 pub mod showhdr;
@@ -23,7 +24,14 @@ pub use fdata::{
     ByteOrder, FDATA_BYTES, FDATA_FLOATS, FDFLTORDER_MAGIC, FdataHeader, PhysicalAxis, SizeReading,
 };
 pub use gdb::{GdbTable, GdbValue};
-pub use project::{Projection, ProjectionMode, ProjectionOptions, ProjectionPair, project};
+pub use peaks::{
+    DEFAULT_PICK_NOISE_MULT, Peak, PickOptions, PpmExclusion, calibrate_header, center_peak,
+    peaks_to_gdb, pick,
+};
+pub use project::{
+    Projection, ProjectionMode, ProjectionOptions, ProjectionPair, project, project_pair,
+    project_plane_1d,
+};
 pub use reader::{
     DataLayout, MemorySpectrum, PackedStripsBuffer, PlaneBuffer, PlaneRequest, QuadComponent,
     Region2D, Slice1D, SpectrumReader, StripRequest,

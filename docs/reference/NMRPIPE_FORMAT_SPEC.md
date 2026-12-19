@@ -147,3 +147,22 @@ FORMAT %5d %9.3f %9.3f %8.3f %8.3f %+e %s
 - Preserve all `REMARK` and `DATA` lines verbatim in order on round-trip writes.
 - Parse `VARS` column names and `FORMAT` printf specifiers (`%d`, `%f`, `%e`, `%s`) to infer typed `GdbValue` (`Int`, `Float`, `String`).
 - Support quoted strings or `None` placeholders in `ASS` / string columns.
+
+### Peak Tables (`P2-01`, `nmrDraw` / `peakHN.tcl` Conventions)
+
+Peak tables produced by `spex` (`crates/spex-core/src/peaks.rs`) follow `nmrDraw`'s `detect.tab` / `peakHN.tcl` schema:
+
+- **`DATA <AXIS>` lines:** For each physical axis (`X_AXIS`, `Y_AXIS`, and `Z_AXIS`/`A_AXIS` in 3D/4D), records the nucleus label, 1-based point range (`1 N`), and ppm bounds (`ppm(0)` to `ppm(N-1)`).
+- **Canonical `VARS` columns:**
+  - `INDEX` (`%5d`): 1-based peak number.
+  - `X_AXIS`, `Y_AXIS` (`Z_AXIS`, `A_AXIS`) (`%8.3f`): **1-based** sub-point coordinates (`0-based + 1.0`).
+  - `DX`, `DY` (`DZ`, `DA`) (`%6.3f`): parabolic sub-point offset from the nearest integer point.
+  - `X_PPM`, `Y_PPM` (`Z_PPM`, `A_PPM`) (`%8.3f`): chemical shift in ppm computed from `AxisCalibration::point_to_ppm(axis - 1.0)`.
+  - `XW`, `YW` (`ZW`, `AW`) (`%7.3f`): full-width at half-maximum in points.
+  - `XW_HZ`, `YW_HZ` (`ZW_HZ`, `AW_HZ`) (`%8.3f`): full-width at half-maximum in Hz.
+  - `HEIGHT` (`%+e`): signed peak intensity at the interpolated center.
+  - `DHEIGHT` (`%+e`): estimated height error (scaled MAD noise).
+  - `VOL` (`%+e`): integrated peak box volume (`0.0` when not computed).
+  - `TYPE` (`%2d`): peak type code (`1` = detected/valid peak).
+  - `ASS` (`%s`): assignment label, or `None` when unassigned.
+- Unknown columns and existing `REMARK`/`DATA` headers in user-provided `.tab` files are preserved verbatim on round-trip saves.
