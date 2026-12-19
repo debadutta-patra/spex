@@ -13,17 +13,17 @@
 // through the KeymapEngine in a native listener and call the controller
 // directly.
 
-import type { ContourLevels, ContourStyle } from "@spex/canvas";
+import type { ContourLevels, ContourStyle, VectorExportProjections, VectorExportScene } from "@spex/canvas";
 import { type Dsp, loadDsp } from "@spex/dsp-wasm";
 import type { JobHandle, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isEditableTarget, KeymapEngine } from "../../keymap/engine";
 import { CommandRow, type CursorListener } from "../../shell/CommandRow";
 import { Dock } from "../../shell/Dock";
 import { LeftPanel } from "../../shell/LeftPanel";
 import { MenuBar } from "../../shell/MenuBar";
-import { CALIBRATE_TOOLTIP, type MenuCommand, SHELL_TOOLTIP } from "../../shell/menu-table";
+import { type MenuCommand, SHELL_TOOLTIP } from "../../shell/menu-table";
 import { OpenDialog } from "../../shell/OpenDialog";
 import { SpectrumTitle } from "../../shell/SpectrumTitle";
 import { StatusBar } from "../../shell/StatusBar";
@@ -51,7 +51,24 @@ import { PLOT_MARGINS, PlaneController } from "./plane-controller";
 import { clampSelection, PlaneStepper } from "./plane-stepper";
 import type { Slice } from "./slice-overlay";
 import { errorText, LatestQueue, type NmrDrawTools, phaseDim, Slot } from "./tools";
+import { ExportDialog } from "./ExportDialog";
 import { TrialPanel } from "./TrialPanel";
+import { CalibrateDialog } from "./peaks/CalibrateDialog";
+import {
+  addPeakToTable,
+  commitPeakEdit,
+  createEmptyPeakTable,
+  deletePeakFromTable,
+  initialPeakSession,
+  movePeakInTable,
+  parsePeakRows,
+  type PeakSession,
+  peaksForPlane,
+  redoPeaks,
+  relabelPeakInTable,
+  undoPeaks,
+} from "./peaks/model";
+import { PeaksPanel } from "./peaks/PeaksPanel";
 
 export interface NmrDrawWorkspaceProps {
   provider: SpectrumDataProvider;
@@ -63,6 +80,12 @@ export interface NmrDrawWorkspaceProps {
   debugHandle?: boolean;
   /** File ▸ Convert spectrometer data…: the host shows its conversion view. Hidden without it. */
   onConvert?: () => void;
+  /** Optional workspace switcher rendered inline in the MenuBar. */
+  workspaceNav?: ReactNode;
+  /** Open the Strip-Plot workspace (ProcPanel Strips button, P2-03). */
+  onOpenStrips?: (options?: { spectrumPath?: string; stripArgs?: string }) => void;
+  /** Open the Overlay workspace (1D Location Select Plane 1/2, P2-02). */
+  onOpenOverlay?: (paths?: string[]) => void;
 }
 
 type Status =
@@ -134,6 +157,8 @@ export interface NmrDrawDebugHandle {
   compare(): (ContourDebug & { plane: { z: number; a: number } }) | null;
   /** Opens `path` in the compare pane, as Compare does (P1-33 e2e); null closes it. */
   openCompare(path: string | null): void;
+  /** Current peaks summary for P2-01 e2e tests. */
+  peaks(): { count: number; dirty: boolean; labels: string[]; xyPpm: number[] };
 }
 
 /** A contour shader's style and levels, as the debug handle reports them. */
@@ -175,7 +200,7 @@ declare global {
 /** Dock panels mounted on demand (the job log always is). */
 type DockTool = Exclude<DockTab, "log">;
 
-function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspaceProps) {
+function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, onOpenOverlay, onOpenStrips }: NmrDrawWorkspaceProps) {
   const store = useSpexStoreApi();
   const rootRef = useRef<HTMLElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
@@ -236,6 +261,42 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
   const compareViewRef = useRef<CompareView | null>(null);
   const onCompareView = useCallback((view: CompareView | null) => void (compareViewRef.current = view), []);
   const isSpectrumOpen = useCallback((id: string) => id in store.getState().spectra, [store]);
+  const openOverlayRef = useRef(onOpenOverlay);
+  useEffect(() => {
+    openOverlayRef.current = onOpenOverlay;
+  }, [onOpenOverlay]);
+  // ---- P2-01 peaks & chemical-shift calibration ----
+  const [peaksOpen, setPeaksOpen] = useState(false);
+  const [calibrateOpen, setCalibrateOpen] = useState(false);
+  const [peakEditMode, setPeakEditMode] = useState(false);
+  // ---- P2-04 edge projections & vector export ----
+  const [edgeProjectionsOn, setEdgeProjectionsOn] = useState(false);
+  const edgeProjectionsOnRef = useRef(edgeProjectionsOn);
+  const edgeProjDataRef = useRef<VectorExportProjections | undefined>(undefined);
+  const [exportProjSnapshot, setExportProjSnapshot] = useState<VectorExportProjections | undefined>(undefined);
+  const edgeProjReqSeqRef = useRef(0);
+  const [exportScene, setExportScene] = useState<Omit<
+    VectorExportScene,
+    "widthPt" | "heightPt" | "lineWidth" | "fontSize" | "background" | "foreground" | "includePeaks" | "includeLabels" | "projections"
+  > | null>(null);
+  const [peakSession, setPeakSession] = useState<PeakSession>(() => initialPeakSession());
+  const peakSessionRef = useRef<PeakSession>(peakSession);
+  peakSessionRef.current = peakSession;
+  /** Maps PeakLayer index -> rowIndex in peakSession.table. */
+  const peakRowMapRef = useRef<number[]>([]);
+  const peakCallbacksRef = useRef<{
+    insert(pt: { x: number; y: number }): void;
+    move(layerIdx: number, pt: { x: number; y: number }): void;
+    del(layerIdx: number): void;
+    select(layerIdx: number): void;
+    toggleLabels(): void;
+  }>({
+    insert: () => undefined,
+    move: () => undefined,
+    del: () => undefined,
+    select: () => undefined,
+    toggleLabels: () => undefined,
+  });
 
   const flash = useCallback((text: string) => {
     if (messageRef.current) {
@@ -448,6 +509,21 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
           }
           cursorSlot.get()?.(point);
         },
+        onPeakInsert: (pt) => peakCallbacksRef.current.insert(pt),
+        onPeakMove: (idx, pt) => peakCallbacksRef.current.move(idx, pt),
+        onPeakDelete: (idx) => peakCallbacksRef.current.del(idx),
+        onPeakSelect: (idx) => peakCallbacksRef.current.select(idx),
+        onTogglePeakLabels: () => peakCallbacksRef.current.toggleLabels(),
+        onSelectOverlayPlane: (slot) => {
+          const cur = activeSpectrum(store.getState())?.path;
+          const prev = previousRef.current;
+          const paths = [cur, prev].filter((p): p is string => !!p);
+          if (openOverlayRef.current) {
+            openOverlayRef.current(paths);
+          } else {
+            flash(`1D Location ▸ Select Plane ${slot}: open the Overlay workspace`);
+          }
+        },
       });
     } catch (e) {
       glCanvas.dataset.state = "error";
@@ -483,6 +559,15 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
           return v ? { style: v.pane.contour.getStyle(), levels: v.pane.contour.getLevels(), plane: v.plane } : null;
         },
         openCompare: (path) => setCompare(path),
+        peaks: () => {
+          const layer = controller.pane.peaks;
+          return {
+            count: layer.peakCount,
+            dirty: peakSessionRef.current.dirty,
+            labels: [...layer.getLabels()],
+            xyPpm: Array.from(layer.getPositionsPpm()),
+          };
+        },
       };
     }
     return () => {
@@ -635,12 +720,118 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
     }
   }, [load, apply, store]);
 
-  // Plane selection changes from keys or other store writers: show them.
+  const activeMeta = useSpexStore((s) => activeSpectrum(s));
+
+  // Imperative PeakLayer synchronization (zero React commits on plane stepping).
+  const syncPeakLayer = useCallback(
+    (session: PeakSession, plane: PlaneSelection, metaArg: SpectrumMetadata | null) => {
+      const layer = controllerRef.current?.pane.peaks;
+      if (!layer) {
+        return;
+      }
+      const rows = parsePeakRows(session.table, metaArg);
+      const projected = peaksForPlane(
+        rows,
+        session.selectedRow,
+        metaArg
+          ? {
+              xAxis: plane.xAxis,
+              yAxis: plane.yAxis,
+              z: plane.z,
+              a: plane.a,
+              dims: metaArg.dims,
+            }
+          : undefined,
+      );
+      peakRowMapRef.current = projected.rowIndices;
+      layer.setVisible(session.showPeaks);
+      layer.setShowLabels(session.showLabels);
+      layer.setPeaks(projected.xyPpm, projected.flags, projected.labels);
+    },
+    [],
+  );
+
+  // Imperative 1D edge projections synchronization (zero React commits on plane stepping).
+  const syncEdgeProjections = useCallback(
+    (enabled: boolean, plane: PlaneSelection, metaArg: SpectrumMetadata | null) => {
+      const controller = controllerRef.current;
+      if (!controller) {
+        return;
+      }
+      const seq = ++edgeProjReqSeqRef.current;
+      if (!enabled || !metaArg || metaArg.dims < 2) {
+        controller.traces.removeTrace("proj-x");
+        controller.traces.removeTrace("proj-y");
+        edgeProjDataRef.current = undefined;
+        return;
+      }
+      const planeReq = {
+        xAxis: plane.xAxis,
+        yAxis: plane.yAxis,
+        fixedIndices: [0, 0, plane.z, plane.a],
+        component: "real" as const,
+      };
+      void Promise.all([
+        provider.fetchProjection(metaArg.id, { kind: "1d", mode: "skyline", axis: 0, plane: planeReq }),
+        provider.fetchProjection(metaArg.id, { kind: "1d", mode: "skyline", axis: 1, plane: planeReq }),
+      ])
+        .then(([px, py]) => {
+          if (seq !== edgeProjReqSeqRef.current || !controllerRef.current) {
+            return;
+          }
+          const maxOf = (arr: Float32Array) => {
+            let m = 0;
+            for (const v of arr) {
+              const a = Math.abs(v);
+              if (a > m && Number.isFinite(a)) {
+                m = a;
+              }
+            }
+            return m || 1;
+          };
+          const mx = maxOf(px.data);
+          const my = maxOf(py.data);
+          controllerRef.current.traces.setTrace("proj-x", {
+            axis: "x",
+            data: px.data,
+            color: [0.38, 0.72, 0.98, 0.9],
+            orientation: "horizontal",
+            along: "camera-x",
+            valueRange: [-mx * 6.0, mx * 1.15],
+            lineWidth: 1.25,
+          });
+          controllerRef.current.traces.setTrace("proj-y", {
+            axis: "y",
+            data: py.data,
+            color: [0.38, 0.72, 0.98, 0.9],
+            orientation: "vertical",
+            along: "camera-y",
+            valueRange: [-my * 0.15, my * 6.5],
+            lineWidth: 1.25,
+          });
+          edgeProjDataRef.current = { top: px.data, left: py.data };
+        })
+        .catch((e) => {
+          if (seq === edgeProjReqSeqRef.current) {
+            flash(`Projection: ${errorText(e)}`);
+          }
+        });
+    },
+    [provider, flash],
+  );
+
+  // Plane selection changes from keys or other store writers: show them (and keep
+  // peaks + optional edge projections in sync without triggering a React commit).
   useEffect(
     () =>
       store.subscribe((s, prev) => {
         if (s.plane === prev.plane) {
           return;
+        }
+        const m = activeSpectrum(s);
+        syncPeakLayer(peakSessionRef.current, s.plane, m);
+        if (edgeProjectionsOnRef.current) {
+          syncEdgeProjections(true, s.plane, m);
         }
         const shown = shownRef.current;
         if (!shown || shown.id !== s.activeId || prev.activeId !== s.activeId) {
@@ -651,7 +842,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
           void showSelection(s.plane);
         }
       }),
-    [store, showSelection],
+    [store, showSelection, syncPeakLayer, syncEdgeProjections],
   );
 
   /** Steps the plane by whole points along Z and A (one store write). */
@@ -671,6 +862,85 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
     [store, flash],
   );
 
+  // P2-04: Toggleable 1D edge projections rendered inside Trace1DRenderer.
+  useEffect(() => {
+    edgeProjectionsOnRef.current = edgeProjectionsOn;
+    syncEdgeProjections(edgeProjectionsOn, store.getState().plane, activeMeta);
+  }, [edgeProjectionsOn, activeMeta, store, syncEdgeProjections]);
+
+  // Keep PeakLayer synchronized with the cold PeakSession and active spectrum.
+  useEffect(() => {
+    syncPeakLayer(peakSession, store.getState().plane, activeMeta);
+  }, [peakSession, activeMeta, store, syncPeakLayer]);
+
+  // Wire hot-path controller callbacks to cold peak-session updates.
+  peakCallbacksRef.current = {
+    insert: (pt) => {
+      const s = store.getState();
+      const m = activeSpectrum(s);
+      if (!m) {
+        return;
+      }
+      const coords = [0, 0, s.plane.z, s.plane.a];
+      coords[s.plane.xAxis] = pt.x;
+      coords[s.plane.yAxis] = pt.y;
+      void provider
+        .centerPeak(m.id, { coords, searchRadius: 2 })
+        .then((centered) => {
+          setPeakSession((prev) => {
+            const base = prev.table ?? createEmptyPeakTable(m);
+            const next = addPeakToTable(base, centered);
+            return commitPeakEdit(prev, next, next.rows.length - 1);
+          });
+          setPeaksOpen(true);
+        })
+        .catch((e) => flash(`Peak insert: ${errorText(e)}`));
+    },
+    move: (layerIdx, pt) => {
+      const rowIdx = peakRowMapRef.current[layerIdx];
+      const s = store.getState();
+      const m = activeSpectrum(s);
+      if (rowIdx === undefined || !m) {
+        return;
+      }
+      const coords = [0, 0, s.plane.z, s.plane.a];
+      coords[s.plane.xAxis] = pt.x;
+      coords[s.plane.yAxis] = pt.y;
+      void provider
+        .centerPeak(m.id, { coords, searchRadius: 2 })
+        .then((centered) => {
+          setPeakSession((prev) => {
+            if (!prev.table) {
+              return prev;
+            }
+            return commitPeakEdit(prev, movePeakInTable(prev.table, rowIdx, centered), rowIdx);
+          });
+        })
+        .catch((e) => flash(`Peak move: ${errorText(e)}`));
+    },
+    del: (layerIdx) => {
+      const rowIdx = peakRowMapRef.current[layerIdx];
+      if (rowIdx === undefined) {
+        return;
+      }
+      setPeakSession((prev) => {
+        if (!prev.table) {
+          return prev;
+        }
+        return commitPeakEdit(prev, deletePeakFromTable(prev.table, rowIdx), Math.max(0, rowIdx - 1));
+      });
+    },
+    select: (layerIdx) => {
+      const rowIdx = peakRowMapRef.current[layerIdx];
+      if (rowIdx !== undefined) {
+        setPeakSession((prev) => ({ ...prev, selectedRow: rowIdx }));
+      }
+    },
+    toggleLabels: () => {
+      setPeakSession((prev) => ({ ...prev, showLabels: !prev.showLabels }));
+    },
+  };
+
   // A replaced file (job output, external nmrPipe run) reloads the view and keeps the camera.
   useEffect(
     () =>
@@ -683,6 +953,17 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
             reload();
           } else {
             flash("The file changed on disk; Read (r) shows it (2D Settings ▸ Auto Read is off)");
+          }
+        }
+        const tabPath = peakSessionRef.current.path;
+        if (tabPath && (ev.path === tabPath || ev.path.endsWith(`/${tabPath}`))) {
+          if (peakSessionRef.current.dirty) {
+            setPeakSession((prev) => ({ ...prev, externalConflict: true }));
+          } else {
+            void provider
+              .readGdbTable(tabPath)
+              .then((table) => setPeakSession((prev) => ({ ...prev, table, dirty: false, externalConflict: false })))
+              .catch(() => undefined);
           }
         }
       }),
@@ -980,7 +1261,20 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
       slice1DBoth: () => setMouseMode("sliceBoth"),
       slice1DLocation: () => setMouseMode("location1D"),
       slice1DZoom: () => setMouseMode("zoom1D"),
-      peakEdit: () => setMouseMode("peakEdit"),
+      peakEdit: () => {
+        setMouseMode("peakEdit");
+        setPeakEditMode(true);
+        setPeaksOpen(true);
+      },
+      peakPick: () => {
+        setMouseMode("peakEdit");
+        setPeakEditMode(true);
+        setPeaksOpen(true);
+      },
+      peakDetection: () => setPeaksOpen(true),
+      drawLabels: () => setPeakSession((prev) => ({ ...prev, showPeaks: true, showLabels: true })),
+      eraseLabels: () => setPeakSession((prev) => ({ ...prev, showLabels: false })),
+      peakMarks: () => setPeakSession((prev) => ({ ...prev, showPeaks: !prev.showPeaks })),
       settings2D: () => setSettingsWindow((w) => (w === "settings2D" ? null : "settings2D")),
       settings1D: () => setSettingsWindow((w) => (w === "settings1D" ? null : "settings1D")),
       limits2D: () => setSettingsWindow((w) => (w === "limits2D" ? null : "limits2D")),
@@ -1027,7 +1321,40 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
           flash("Previous Data: no other file has been shown");
         }
       },
-      calibrateAxis: () => flash(`C) Calibrate Axis: ${CALIBRATE_TOOLTIP}`),
+      calibrateAxis: () => setCalibrateOpen(true),
+      hardCopyPlot: () => {
+        const controller = controllerRef.current;
+        const m = activeSpectrum(store.getState());
+        const frame = controller?.currentFrame;
+        if (!controller || !m || !frame || !controller.camera.calibration) {
+          flash("Print/Export: open a 2D spectrum first");
+          return;
+        }
+        const style = controller.pane.contour.getStyle();
+        const levels = controller.pane.contour.getLevels();
+        const cal = controller.camera.calibration;
+        const sel = store.getState().plane;
+        setExportProjSnapshot(edgeProjectionsOnRef.current ? edgeProjDataRef.current : undefined);
+        setExportScene({
+          view: { ...controller.camera.view },
+          calibration: cal,
+          axisLabels: [m.axes[sel.xAxis]?.label ?? "X", m.axes[sel.yAxis]?.label ?? "Y"],
+          axisUnits: controller.hud.getUnits(),
+          layers: [
+            {
+              id: m.id,
+              plane: frame,
+              calibration: cal,
+              levels,
+              positiveRamp: style.positiveRamp,
+              negativeRamp: style.negativeRamp,
+              opacity: style.opacity,
+            },
+          ],
+          peaks: controller.pane.peaks.getExportPeaks(controller.camera),
+        });
+      },
+      edgeProjections: () => setEdgeProjectionsOn((v) => !v),
       shellCommand: () => flash(`!) Shell Command: ${SHELL_TOOLTIP}`),
       macroEdit: () => toggleTool("script"),
       cancel: () => controllerRef.current?.cancelDrag(),
@@ -1143,6 +1470,8 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         return drawMode === "both";
       case "toggleAspectLock":
         return aspectLock;
+      case "edgeProjections":
+        return edgeProjectionsOn;
       case "phaseSettings":
         return phaseOpen;
       case "mouseZoom2D":
@@ -1213,6 +1542,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
         dispatch={runMenuCommand}
         recentFiles={recentFiles}
         onOpenRecent={openFile}
+        workspaces={workspaceNav}
         title={<SpectrumTitle store={store} />}
       />
 
@@ -1239,6 +1569,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
               openFile(path);
               setCompare(beside);
             }}
+            {...(onOpenStrips ? { onOpenStrips } : {})}
           />
         </LeftPanel>
         <div style={styles.plotArea}>
@@ -1307,7 +1638,126 @@ function Shell({ provider, initialPath, debugHandle, onConvert }: NmrDrawWorkspa
           >
             <canvas ref={glRef} data-testid="spex-plane-canvas" data-state="idle" style={styles.gl} />
             <canvas ref={hudRef} data-testid="spex-hud-canvas" style={styles.hud} />
+            <PeaksPanel
+              open={peaksOpen}
+              onClose={() => {
+                setPeaksOpen(false);
+                viewerRef.current?.focus({ preventScroll: true });
+              }}
+              provider={provider}
+              meta={meta}
+              session={peakSession}
+              peakEditMode={peakEditMode}
+              onTogglePeakEditMode={() => {
+                const next = !peakEditMode;
+                setPeakEditMode(next);
+                setMouseMode(next ? "peakEdit" : "none");
+              }}
+              onPick={async ({ hi, pickNegative, minSepX, minSepY }) => {
+                if (!meta) {
+                  return;
+                }
+                const table = await provider.pickPeaks(meta.id, {
+                  hi,
+                  pickNegative,
+                  minSeparation: [minSepX, minSepY, 1, 1],
+                });
+                setPeakSession((prev) => ({
+                  ...commitPeakEdit(prev, table, table.rows.length > 0 ? 0 : -1),
+                  path: prev.path ?? joinPath(dirname(meta.path), "peaks.tab"),
+                  showPeaks: true,
+                }));
+              }}
+              onLoad={async (path) => {
+                const table = await provider.readGdbTable(path);
+                setPeakSession((prev) => ({
+                  ...prev,
+                  path,
+                  table,
+                  dirty: false,
+                  selectedRow: table.rows.length > 0 ? 0 : -1,
+                  past: [],
+                  future: [],
+                  showPeaks: true,
+                  externalConflict: false,
+                }));
+              }}
+              onSave={async (path) => {
+                if (!peakSession.table) {
+                  return;
+                }
+                const saved = await provider.writeGdbTable(path, peakSession.table);
+                setPeakSession((prev) => ({
+                  ...prev,
+                  path,
+                  table: saved,
+                  dirty: false,
+                  externalConflict: false,
+                }));
+                flash(`Saved ${path}`);
+              }}
+              onSelectRow={(rowIndex) => setPeakSession((prev) => ({ ...prev, selectedRow: rowIndex }))}
+              onRelabel={(rowIndex, ass) =>
+                setPeakSession((prev) =>
+                  prev.table ? commitPeakEdit(prev, relabelPeakInTable(prev.table, rowIndex, ass), rowIndex) : prev,
+                )
+              }
+              onDelete={(rowIndex) =>
+                setPeakSession((prev) =>
+                  prev.table ? commitPeakEdit(prev, deletePeakFromTable(prev.table, rowIndex), Math.max(0, rowIndex - 1)) : prev,
+                )
+              }
+              onUndo={() => setPeakSession(undoPeaks)}
+              onRedo={() => setPeakSession(redoPeaks)}
+              onToggleShowPeaks={(show) => setPeakSession((prev) => ({ ...prev, showPeaks: show }))}
+              onToggleShowLabels={(show) => setPeakSession((prev) => ({ ...prev, showLabels: show }))}
+              onResolveConflict={(action) => {
+                if (action === "keep") {
+                  setPeakSession((prev) => ({ ...prev, externalConflict: false }));
+                } else if (peakSession.path) {
+                  void provider.readGdbTable(peakSession.path).then((table) =>
+                    setPeakSession((prev) => ({
+                      ...prev,
+                      table,
+                      dirty: false,
+                      externalConflict: false,
+                    })),
+                  );
+                }
+              }}
+              onOpenCalibrate={() => setCalibrateOpen(true)}
+            />
           </div>
+          <CalibrateDialog
+            open={calibrateOpen}
+            onClose={() => {
+              setCalibrateOpen(false);
+              viewerRef.current?.focus({ preventScroll: true });
+            }}
+            meta={meta}
+            referencePeak={
+              parsePeakRows(peakSession.table, meta).find((r) => r.rowIndex === peakSession.selectedRow) ?? null
+            }
+            onApply={async (shifts) => {
+              if (!meta) {
+                throw new Error("No open spectrum");
+              }
+              const resp = await provider.calibrateSpectrum(meta.id, { shifts });
+              store.getState().actions.openSpectrum(resp.metadata);
+              reload();
+              flash(`Calibrated: ${resp.sethdrCommand}`);
+              return resp;
+            }}
+          />
+          <ExportDialog
+            open={exportScene !== null}
+            onClose={() => {
+              setExportScene(null);
+              viewerRef.current?.focus({ preventScroll: true });
+            }}
+            baseScene={exportScene}
+            availableProjections={exportProjSnapshot}
+          />
           {compare && (
             <ComparePane
               key={compare}

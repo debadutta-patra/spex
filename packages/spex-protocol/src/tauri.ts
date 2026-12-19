@@ -5,14 +5,23 @@
 
 import { WireFormatError, decodeStripBatch, decodeTauriPlaneFrame, type PlaneFrame, type StripFrame } from "./codec";
 import type {
+  CalibrateSpectrumResponse_Serialize as TauriCalibrateSpectrumResponse,
+  CenteredPeak as TauriCenteredPeak,
   commands as generatedCommands,
   ConversionSpec_Serialize as TauriConversionSpec,
+  PickPeaksRequest_Deserialize as TauriPickPeaksRequest,
   SpexFileUpdated as TauriFileUpdated,
   SpexJobEvent as TauriJobUpdate,
   SpectrumMetadata_Serialize as TauriSpectrumMetadata,
+  SpectrumProjectionRequest_Deserialize as TauriSpectrumProjectionRequest,
+  StripsFromTableRequest_Deserialize as TauriStripsFromTableRequest,
 } from "./generated/tauri";
 import {
   JobEventRouter,
+  type CalibrateSpectrumRequest,
+  type CalibrateSpectrumResponse,
+  type CenterPeakRequest,
+  type CenteredPeak,
   type ComScript,
   type ConversionSpec,
   type FileUpdatedEvent,
@@ -25,6 +34,7 @@ import {
   type JobUpdate,
   type PatchPsRequest,
   type PatchPsResponse,
+  type PickPeaksRequest,
   type PlaneRequest,
   type NusScriptParams,
   type NusScriptPlan,
@@ -47,7 +57,9 @@ import {
   type Slice1DRequest,
   type SpectrumDataProvider,
   type SpectrumMetadata,
+  type SpectrumProjectionRequest,
   type StripRequest,
+  type StripsFromTableRequest,
 } from "./index";
 
 /** The tauri-specta command surface this adapter uses. */
@@ -61,6 +73,11 @@ export type TauriCommands = Pick<
   | "spexGetPlane"
   | "spexGetSlice1d"
   | "spexGetStrips"
+  | "spexStripsFromTable"
+  | "spexGetProjection"
+  | "spexPickPeaks"
+  | "spexCenterPeak"
+  | "spexCalibrateSpectrum"
   | "spexReadTab"
   | "spexWriteTab"
   | "spexReadCom"
@@ -151,6 +168,32 @@ export function toSpectrumMetadata(meta: TauriSpectrumMetadata): SpectrumMetadat
       min: finite(meta.dataRange.min, "dataRange.min"),
       max: finite(meta.dataRange.max, "dataRange.max"),
     },
+  };
+}
+
+function finite4(arr: [(number | null), (number | null), (number | null), (number | null)], what: string): number[] {
+  return arr.map((v, i) => finite(v, `${what}[${i}]`));
+}
+
+export function toCenteredPeak(p: TauriCenteredPeak): CenteredPeak {
+  return {
+    dims: p.dims,
+    axis: finite4(p.axis, "CenteredPeak.axis"),
+    delta: finite4(p.delta, "CenteredPeak.delta"),
+    ppm: finite4(p.ppm, "CenteredPeak.ppm"),
+    widthPts: finite4(p.widthPts, "CenteredPeak.widthPts"),
+    widthHz: finite4(p.widthHz, "CenteredPeak.widthHz"),
+    height: finite(p.height, "CenteredPeak.height"),
+    dheight: finite(p.dheight, "CenteredPeak.dheight"),
+    volume: finite(p.volume, "CenteredPeak.volume"),
+  };
+}
+
+export function toCalibrateSpectrumResponse(r: TauriCalibrateSpectrumResponse): CalibrateSpectrumResponse {
+  return {
+    metadata: toSpectrumMetadata(r.metadata),
+    sethdrCommand: r.sethdrCommand,
+    filesUpdated: r.filesUpdated,
   };
 }
 
@@ -286,6 +329,35 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async fetchStripsBatch(id: string, reqs: StripRequest[]): Promise<StripFrame[]> {
     return decodeStripBatch(await (await this.commands()).spexGetStrips(id, reqs.map(toTauriStripRequest)));
+  }
+
+  async stripsFromTable(id: string, req: StripsFromTableRequest): Promise<StripFrame[]> {
+    return decodeStripBatch(
+      await (await this.commands()).spexStripsFromTable(id, req as unknown as TauriStripsFromTableRequest),
+    );
+  }
+
+  async fetchProjection(id: string, req: SpectrumProjectionRequest): Promise<PlaneFrame> {
+    return decodeTauriPlaneFrame(
+      await (await this.commands()).spexGetProjection(id, req as unknown as TauriSpectrumProjectionRequest),
+    );
+  }
+
+  async pickPeaks(id: string, req: PickPeaksRequest = {}): Promise<GdbTable> {
+    return await (await this.commands()).spexPickPeaks(id, req as unknown as TauriPickPeaksRequest);
+  }
+
+  async centerPeak(id: string, req: CenterPeakRequest): Promise<CenteredPeak> {
+    return toCenteredPeak(
+      await (await this.commands()).spexCenterPeak(id, {
+        coords: tuple(req.coords, 4, "coords"),
+        ...(req.searchRadius !== undefined && { searchRadius: req.searchRadius }),
+      }),
+    );
+  }
+
+  async calibrateSpectrum(id: string, req: CalibrateSpectrumRequest): Promise<CalibrateSpectrumResponse> {
+    return toCalibrateSpectrumResponse(await (await this.commands()).spexCalibrateSpectrum(id, req));
   }
 
   private ensureJobListener(): Promise<() => void> {

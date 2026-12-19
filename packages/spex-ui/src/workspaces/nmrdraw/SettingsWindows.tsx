@@ -124,11 +124,8 @@ export function Settings2DWindow({ store, onClose }: WindowProps) {
   );
 }
 
-const PEAK_LABEL = "Peak labels come with Phase 2";
 const COLOR_DISABLED: Partial<Record<Color1D, string>> = {
   erase: "The plot background follows spex's theme",
-  peakLabel1D: PEAK_LABEL,
-  peakLabel2D: PEAK_LABEL,
 };
 
 /** 1D Settings (`s`): nmrDraw's "1D Drawing", with its twelve colours. */

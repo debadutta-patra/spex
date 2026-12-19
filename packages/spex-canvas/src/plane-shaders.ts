@@ -38,15 +38,20 @@ function drawTiles(
   u: Uniforms<(typeof TILE_UNIFORMS)[number]>,
   plane: PlaneTexture,
   camera: Camera2D,
+  viewOverride?: Float32Array,
 ): void {
-  const view = camera.viewUniform();
+  const view = viewOverride ?? camera.viewUniform();
+  const minX = Math.min(view[0]!, view[2]!);
+  const maxX = Math.max(view[0]!, view[2]!);
+  const minY = Math.min(view[1]!, view[3]!);
+  const maxY = Math.max(view[1]!, view[3]!);
   gl.uniform4fv(u.u_view, view);
   gl.uniform1i(u.u_plane, 0);
   gl.activeTexture(gl.TEXTURE0);
   gl.bindVertexArray(manager.emptyVao);
   for (const tile of plane.tiles) {
     // Skip tiles entirely outside the view.
-    if (tile.quad[2] <= view[0]! || tile.quad[0] >= view[2]! || tile.quad[3] <= view[1]! || tile.quad[1] >= view[3]!) {
+    if (tile.quad[2] <= minX || tile.quad[0] >= maxX || tile.quad[3] <= minY || tile.quad[1] >= maxY) {
       continue;
     }
     gl.uniform4f(u.u_quad, tile.quad[0], tile.quad[1], tile.quad[2], tile.quad[3]);
@@ -119,7 +124,7 @@ export class Contour2DShader {
     this.manager.requestRender();
   }
 
-  draw(ctx: PaneRenderContext, plane: PlaneTexture, camera: Camera2D): void {
+  draw(ctx: PaneRenderContext, plane: PlaneTexture, camera: Camera2D, viewOverride?: Float32Array): void {
     const { gl } = ctx;
     const { levels, style } = this;
     if (!validContourLevels(levels) || (levels.plev < 1 && levels.nlev < 1)) {
@@ -141,7 +146,7 @@ export class Contour2DShader {
     gl.uniform1f(u.u_opacity, style.opacity);
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    drawTiles(gl, this.manager, u, plane, camera);
+    drawTiles(gl, this.manager, u, plane, camera, viewOverride);
     gl.disable(gl.BLEND);
   }
 }
@@ -208,7 +213,7 @@ export class Pixmap2DShader {
     this.manager.requestRender();
   }
 
-  draw(ctx: PaneRenderContext, plane: PlaneTexture, camera: Camera2D): void {
+  draw(ctx: PaneRenderContext, plane: PlaneTexture, camera: Camera2D, viewOverride?: Float32Array): void {
     const { gl } = ctx;
     gl.useProgram(this.program);
     const u = this.u;
@@ -220,7 +225,7 @@ export class Pixmap2DShader {
     gl.uniform1i(u.u_lut, 1);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.lutTexture);
-    drawTiles(gl, this.manager, u, plane, camera);
+    drawTiles(gl, this.manager, u, plane, camera, viewOverride);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE0);

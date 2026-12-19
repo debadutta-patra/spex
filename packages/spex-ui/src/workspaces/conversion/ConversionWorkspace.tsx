@@ -9,6 +9,7 @@
 import type { ConversionSpec, JobHandle, SpectrumDataProvider } from "@spex/protocol";
 import { type CSSProperties, type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { FileBrowser } from "../../shell/FileChooser";
 import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore } from "../../state/react";
 import type { SpexStore } from "../../state/store";
 import { NmrDrawWorkspace } from "../nmrdraw/NmrDrawWorkspace";
@@ -96,6 +97,7 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
   const [disk, setDisk] = useState<{ path: string; version: number; text: string | null } | null>(null);
   const [showDiff, setShowDiff] = useState(false);
   const [run, setRun] = useState<RunStatus>({ kind: "idle" });
+  const [browsing, setBrowsing] = useState(false);
   const [embeddedResult, setEmbeddedResult] = useState<string | null>(null);
   const handleRef = useRef<JobHandle | null>(null);
   const logRef = useRef<HTMLPreElement>(null);
@@ -187,6 +189,9 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
 
   const browse = async () => {
     if (!provider.pickPath) {
+      if (provider.listDirectory) {
+        setBrowsing(true);
+      }
       return;
     }
     try {
@@ -292,8 +297,17 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
             ))}
           </datalist>
         </label>
-        {provider.pickPath && (
-          <button type="button" onClick={() => void browse()} disabled={scan.kind === "scanning" || running}>
+        {(provider.pickPath || provider.listDirectory) && (
+          <button
+            type="button"
+            onClick={() => void browse()}
+            disabled={scan.kind === "scanning" || running}
+            title={
+              provider.pickPath
+                ? "Choose an experiment directory with the system dialog"
+                : "Choose an experiment directory in the server's workspace"
+            }
+          >
             Browse…
           </button>
         )}
@@ -312,6 +326,21 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
           </span>
         )}
       </form>
+
+      {browsing && provider.listDirectory && (
+        <FileBrowser
+          title="Choose spectrometer directory"
+          provider={provider}
+          dir={dir.trim()}
+          directory
+          onChoose={(chosen) => {
+            setBrowsing(false);
+            actions.setDir(chosen);
+            void scanDir(chosen);
+          }}
+          onClose={() => setBrowsing(false)}
+        />
+      )}
 
       {spec && messages.length > 0 && (
         <ul style={styles.messages} data-testid="spex-conv-messages">

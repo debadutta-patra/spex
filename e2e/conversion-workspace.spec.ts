@@ -63,6 +63,26 @@ async function serviceEmit(page: Page, spec: Spec): Promise<string> {
   return ((await res.json()) as { text: string }).text;
 }
 
+test("Browse selects an experiment directory in the web app and scans it", async ({ page }) => {
+  const problems = watchProblems(page);
+  await page.goto("/?workspace=conversion");
+
+  await page.getByRole("button", { name: "Browse…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Choose spectrometer directory" });
+  await expect(dialog.getByTestId("spex-file-browser-dir")).toHaveText("/");
+
+  await dialog.getByRole("option", { name: `${DATA_DIR}/` }).click();
+  await expect(dialog.getByTestId("spex-file-browser-dir")).toHaveText(`/${DATA_DIR}`);
+  await expect(dialog.getByRole("option", { name: "acqus" })).toHaveAttribute("aria-disabled", "true");
+
+  await dialog.getByRole("button", { name: "Choose" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByLabel("Spectrometer directory")).toHaveValue(DATA_DIR);
+  await expect(page.getByTestId("spex-conv-vendor")).toHaveText("bruker → bruk2pipe, 2D");
+  await expect(page.getByTestId("spex-conv-preview")).toHaveAttribute("data-state", "ready");
+  expect(problems).toEqual([]);
+});
+
 test("scan, edit one field, preview equals the service emitter", async ({ page }) => {
   const problems = watchProblems(page);
   await scan(page);

@@ -11,9 +11,11 @@ describe("initialSpectrumPath", () => {
 });
 
 describe("initialWorkspace", () => {
-  it("starts in nmrDraw unless ?workspace=conversion", () => {
+  it("starts in nmrDraw unless ?workspace=conversion|overlay|strips", () => {
     expect(initialWorkspace("")).toBe("nmrDraw");
     expect(initialWorkspace("?workspace=conversion")).toBe("conversion");
+    expect(initialWorkspace("?workspace=overlay")).toBe("overlay");
+    expect(initialWorkspace("?workspace=strips")).toBe("strips");
     expect(initialWorkspace("?workspace=bogus")).toBe("nmrDraw");
   });
 });

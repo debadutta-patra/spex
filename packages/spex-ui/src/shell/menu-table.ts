@@ -20,7 +20,8 @@ export type ShellCommand =
   | "cancelJob"
   | "planeXY"
   | "planeXZ"
-  | "planeYZ";
+  | "planeYZ"
+  | "edgeProjections";
 
 /** What a menu item dispatches: a keymap action or a menu-only command. */
 export type MenuCommand = KeyAction | ShellCommand;
@@ -70,10 +71,10 @@ export const MENUS: readonly MenuSpec[] = [
       { command: "convert", label: "Convert spectrometer data…", separator: true },
       { command: "parameters", label: "Parameters", separator: true },
       { command: "infoWindow", label: "Info Window" },
-      { command: "calibrateAxis", label: "Calibrate Axis", disabled: CALIBRATE_TOOLTIP },
+      { command: "calibrateAxis", label: "Calibrate Axis" },
       { command: "macroEdit", label: "Read/Edit script" },
       { command: "write", label: "Write…", separator: true },
-      { command: "hardCopyPlot", label: "Print/Export…", phase2: true },
+      { command: "hardCopyPlot", label: "Print/Export…" },
       { command: "shellCommand", label: "Shell Command", disabled: SHELL_TOOLTIP, separator: true },
       { command: "quit", label: "Quit", hostOnly: true, separator: true },
     ],
@@ -97,7 +98,8 @@ export const MENUS: readonly MenuSpec[] = [
       { command: "planeXY", label: "Plane XY", check: "radio", separator: true },
       { command: "planeXZ", label: "Plane XZ", check: "radio" },
       { command: "planeYZ", label: "Plane YZ", check: "radio" },
-      { command: "dotPlot", label: "Dot plot", phase2: true, separator: true },
+      { command: "edgeProjections", label: "Edge projections", check: "checkbox", separator: true },
+      { command: "dotPlot", label: "Dot plot", phase2: true },
     ],
   },
   {
@@ -115,7 +117,7 @@ export const MENUS: readonly MenuSpec[] = [
       { command: "extract2DZA", label: "Extract 2D ZA (4D)" },
       { command: "slice1DFull", label: "1D Full", separator: true },
       { command: "settings1D", label: "1D Settings…" },
-      { command: "peakMarks", label: "1D peak marks", phase2: true, separator: true },
+      { command: "peakMarks", label: "1D peak marks", separator: true },
     ],
   },
   {
@@ -132,17 +134,17 @@ export const MENUS: readonly MenuSpec[] = [
       { command: "mouseZoom2D", label: "2D Zoom", check: "radio" },
       { command: "mouseExit", label: "Exit Mode", check: "radio" },
       { command: "phasePivot", label: "Phase pivot", separator: true },
-      { command: "peakPick", label: "Peak pick", phase2: true, separator: true },
+      { command: "peakPick", label: "Peak pick", separator: true },
     ],
   },
   {
     id: "peak",
     label: "Peak",
     items: [
-      { command: "peakDetection", label: "Peak detection", phase2: true },
-      { command: "peakEdit", label: "Peak edit", phase2: true },
-      { command: "drawLabels", label: "Draw labels", phase2: true },
-      { command: "eraseLabels", label: "Erase labels", phase2: true },
+      { command: "peakDetection", label: "Peak detection" },
+      { command: "peakEdit", label: "Peak edit" },
+      { command: "drawLabels", label: "Draw labels" },
+      { command: "eraseLabels", label: "Erase labels" },
     ],
   },
   {

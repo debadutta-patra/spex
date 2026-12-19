@@ -231,17 +231,19 @@ test.describe("nmrDraw menu commands", () => {
     expect(problems).toEqual([]);
   });
 
-  test("C and ! are shown disabled with their tooltips; N lists the ten presets", async ({ page }) => {
+  test("C opens Calibrate Axis, ! is shown disabled, and N lists the ten presets", async ({ page }) => {
     const problems = await openWorkspace(page, "2d_real.ft2");
     const file = await openMenu(page, "File");
     const calibrate = file.getByRole("menuitem", { name: /Calibrate Axis/ });
-    await expect(calibrate).toHaveAttribute("aria-disabled", "true");
-    await expect(calibrate).toHaveAttribute("title", /P2-01/);
+    await expect(calibrate).not.toHaveAttribute("aria-disabled", "true");
     await expect(file.getByRole("menuitem", { name: /Shell Command/ })).toHaveAttribute("aria-disabled", "true");
     await page.keyboard.press("Escape");
     await hoverPlot(page, 0.5, 0.5);
     await page.keyboard.press("C");
-    await expect(message(page)).toContainText("P2-01");
+    const calDialog = page.getByTestId("spex-calibrate-dialog");
+    await expect(calDialog).toBeVisible();
+    await calDialog.getByRole("button", { name: "Done" }).click();
+    await expect(calDialog).toHaveCount(0);
 
     await page.keyboard.press("N");
     const win = page.getByTestId("spex-nmrpipe-command");

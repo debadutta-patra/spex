@@ -10,7 +10,7 @@ import type { SpexStore } from "../packages/spex-ui/src/state/store";
 type W = Window & { spexNmrDraw?: { store: SpexStore } };
 
 /** Menu items of later phases (packages/spex-ui/src/shell/menu-table.ts). */
-const PHASE2 = ["hardCopyPlot", "dotPlot", "peakMarks", "peakPick", "peakDetection", "peakEdit", "drawLabels", "eraseLabels"];
+const PHASE2 = ["dotPlot"];
 
 /**
  * Enabled items not clicked in the sweep: Convert leaves the spectrum view
@@ -87,6 +87,17 @@ test("every enabled menu item fires its command; Phase 2 items are disabled", as
         const id = { settings2D: "spex-settings-2d", settings1D: "spex-settings-1d", limits2D: "spex-limits-2d" }[command];
         await expect(page.getByTestId(id)).toBeVisible();
         await page.getByTestId(id).getByRole("button", { name: "Done" }).click();
+      } else if (command === "calibrateAxis") {
+        await expect(page.getByTestId("spex-calibrate-dialog")).toBeVisible();
+        await page.getByTestId("spex-calibrate-dialog").getByRole("button", { name: "Done" }).click();
+      } else if (command === "hardCopyPlot") {
+        await expect(page.getByTestId("spex-export-dialog")).toBeVisible();
+        await page.getByTestId("spex-export-dialog").getByRole("button", { name: "Done" }).click();
+      } else if (command === "peakDetection" || command === "peakEdit" || command === "peakPick") {
+        const panel = page.getByTestId("spex-peaks-panel");
+        if (await panel.isVisible()) {
+          await panel.getByRole("button", { name: "Close peaks panel" }).click();
+        }
       }
     }
   }
@@ -95,12 +106,10 @@ test("every enabled menu item fires its command; Phase 2 items are disabled", as
     expect(disabled, command).toContain(command);
     expect(fired, command).not.toContain(command);
   }
-  // Phase 2 items say so in their tooltip.
-  const peak = await openMenu(page, "Peak");
-  for (const el of await peak.getByRole("menuitem").all()) {
-    await expect(el).toHaveAttribute("aria-disabled", "true");
-    await expect(el).toHaveAttribute("title", "Phase 2");
-  }
+  // Remaining Phase 2 items say so in their tooltip.
+  const draw = await openMenu(page, "Draw");
+  await expect(draw.locator('[data-command="dotPlot"]')).toHaveAttribute("aria-disabled", "true");
+  await expect(draw.locator('[data-command="dotPlot"]')).toHaveAttribute("title", "Phase 2");
   await page.keyboard.press("Escape");
   // Quit is a desktop item: hidden on the web.
   const file = await openMenu(page, "File");

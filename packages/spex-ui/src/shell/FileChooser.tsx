@@ -26,19 +26,21 @@ export interface FileChooserButtonProps {
   dir: string;
   /** The field's current value, selected in the browser when it lies in `dir`. */
   current?: string;
+  /** When true, chooses a directory instead of a file. */
+  directory?: boolean | undefined;
   disabled?: boolean;
   onChoose(path: string): void;
 }
 
-/** "…": a file for the field beside it. Renders nothing when the host has no chooser. */
-export function FileChooserButton({ provider, label, dir, current, disabled, onChoose }: FileChooserButtonProps) {
+/** "…": a file or directory for the field beside it. Renders nothing when the host has no chooser. */
+export function FileChooserButton({ provider, label, dir, current, directory, disabled, onChoose }: FileChooserButtonProps) {
   const [browsing, setBrowsing] = useState(false);
   if (!canChooseFiles(provider)) {
     return null;
   }
   const open = async () => {
     if (provider.pickPath) {
-      const chosen = await provider.pickPath({ directory: false });
+      const chosen = await provider.pickPath({ directory: Boolean(directory) });
       if (chosen) {
         onChoose(chosen);
       }
@@ -57,6 +59,7 @@ export function FileChooserButton({ provider, label, dir, current, disabled, onC
           provider={provider}
           dir={dir}
           current={current}
+          directory={directory}
           onChoose={(path) => {
             setBrowsing(false);
             onChoose(path);
@@ -76,17 +79,19 @@ export interface FileBrowserProps {
   dir: string;
   /** A name (relative to `dir`) to select at first. */
   current?: string | undefined;
+  /** When true, chooses the navigated directory instead of a file. */
+  directory?: boolean | undefined;
   onChoose(path: string): void;
   onClose(): void;
 }
 
 /** The web's file chooser: one directory of the server's workspace at a time. */
-export function FileBrowser({ title, provider, dir, current, onChoose, onClose }: FileBrowserProps) {
+export function FileBrowser({ title, provider, dir, current, directory = false, onChoose, onClose }: FileBrowserProps) {
   const [listing, setListing] = useState<DirectoryListing | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const request = useRef(0);
-  const start = useRef({ dir, current });
+  const start = useRef({ dir, current, directory });
 
   const go = useCallback(
     async (path: string): Promise<DirectoryListing | null> => {
@@ -114,10 +119,13 @@ export function FileBrowser({ title, provider, dir, current, onChoose, onClose }
   );
 
   useEffect(() => {
-    const { dir, current } = start.current;
+    const { dir, current, directory } = start.current;
     void go(dir)
       .then((l) => (l || !dir ? l : go("")))
       .then((l) => {
+        if (directory) {
+          return;
+        }
         const name = current?.trim();
         if (l && name && !name.includes("/")) {
           const hit = l.entries.find((e) => !e.dir && e.name === name);
@@ -159,33 +167,44 @@ export function FileBrowser({ title, provider, dir, current, onChoose, onClose }
         </code>
       </div>
       <ul role="listbox" aria-label="Files" style={styles.list}>
-        {listing?.entries.map((e) => (
-          <li
-            key={e.path}
-            role="option"
-            aria-selected={selected === e.path}
-            data-dir={e.dir ? "" : undefined}
-            tabIndex={0}
-            style={{
-              ...styles.item,
-              ...(selected === e.path ? styles.selected : null),
-            }}
-            onClick={() => (e.dir ? void go(e.path) : setSelected(e.path))}
-            onDoubleClick={() => !e.dir && onChoose(e.path)}
-            onKeyDown={(k) => {
-              if (k.key === "Enter") {
-                k.preventDefault();
+        {listing?.entries.map((e) => {
+          const fileDisabled = directory && !e.dir;
+          return (
+            <li
+              key={e.path}
+              role="option"
+              aria-selected={!fileDisabled && selected === e.path}
+              aria-disabled={fileDisabled ? "true" : undefined}
+              data-dir={e.dir ? "" : undefined}
+              tabIndex={fileDisabled ? -1 : 0}
+              style={{
+                ...styles.item,
+                ...(fileDisabled ? styles.itemDisabled : null),
+                ...(!fileDisabled && selected === e.path ? styles.selected : null),
+              }}
+              onClick={() => {
                 if (e.dir) {
                   void go(e.path);
-                } else {
-                  onChoose(e.path);
+                } else if (!directory) {
+                  setSelected(e.path);
                 }
-              }
-            }}
-          >
-            {e.dir ? `${e.name}/` : e.name}
-          </li>
-        ))}
+              }}
+              onDoubleClick={() => !directory && !e.dir && onChoose(e.path)}
+              onKeyDown={(k) => {
+                if (k.key === "Enter") {
+                  k.preventDefault();
+                  if (e.dir) {
+                    void go(e.path);
+                  } else if (!directory) {
+                    onChoose(e.path);
+                  }
+                }
+              }}
+            >
+              {e.dir ? `${e.name}/` : e.name}
+            </li>
+          );
+        })}
         {listing && listing.entries.length === 0 && <li style={styles.empty}>(empty)</li>}
       </ul>
       {error && (
@@ -194,9 +213,20 @@ export function FileBrowser({ title, provider, dir, current, onChoose, onClose }
         </p>
       )}
       <div style={styles.buttons}>
-        <button type="button" disabled={!selected} onClick={() => selected && onChoose(selected)}>
-          Choose
-        </button>
+        {directory ? (
+          <button
+            type="button"
+            disabled={!listing}
+            title={listing ? `Choose /${listing.path}` : undefined}
+            onClick={() => listing && onChoose(listing.path || ".")}
+          >
+            Choose
+          </button>
+        ) : (
+          <button type="button" disabled={!selected} onClick={() => selected && onChoose(selected)}>
+            Choose
+          </button>
+        )}
         <button type="button" onClick={onClose}>
           Cancel
         </button>
@@ -250,6 +280,10 @@ const styles = {
     padding: `${space.xs}px ${space.sm}px`,
     cursor: "pointer",
     whiteSpace: "nowrap",
+  },
+  itemDisabled: {
+    color: color.textMuted,
+    cursor: "default",
   },
   selected: { background: color.hover },
   empty: { padding: space.sm, color: color.textMuted },

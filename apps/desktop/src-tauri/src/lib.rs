@@ -22,10 +22,12 @@ use spex_service::processing::{
     ProcessingDefaultsRequest,
 };
 use spex_service::{
+    CalibrateSpectrumRequest, CalibrateSpectrumResponse, CenterPeakRequest, CenteredPeak,
     ExtractRequest, ExtractWritten, FileUpdated, HeaderText, HealthResponse, JobInfo, JobRequest,
-    JobUpdate, NmrPipeConfig, PlaneData, PlaneRequest, Proc1dRequest, Proc1dScript,
-    ProjectionsRequest, ProjectionsWritten, ResampleNusRequest, ResampledNus, ResolvedJob,
-    ServiceError, ServiceEvent, Slice1DRequest, SpectrumMetadata, SpexService, StripRequest,
+    JobUpdate, NmrPipeConfig, PickPeaksRequest, PlaneData, PlaneRequest, Proc1dRequest,
+    Proc1dScript, ProjectionsRequest, ProjectionsWritten, ResampleNusRequest, ResampledNus,
+    ResolvedJob, ServiceError, ServiceEvent, Slice1DRequest, SpectrumMetadata,
+    SpectrumProjectionRequest, SpexService, StripRequest, StripsFromTableRequest,
 };
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -237,6 +239,88 @@ async fn spex_get_strips(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// Returns table-driven strips as one §3.2 batch frame (`P2-03`).
+#[tauri::command]
+async fn spex_strips_from_table(
+    service: Svc<'_>,
+    id: String,
+    req: StripsFromTableRequest,
+) -> Result<tauri::ipc::Response, String> {
+    let service = Arc::clone(&service);
+    let bytes = blocking(move || {
+        let tab = data_root().join(&req.tab_path);
+        let strips = service.strips_from_table(&id, &tab, &req).map_err(err)?;
+        encode_strip_batch(strips.iter().map(|s| {
+            (
+                StripFrameHeader {
+                    width: s.width as u32,
+                    height: s.height as u32,
+                    noise_mad: s.noise_mad,
+                },
+                s.data.as_slice(),
+            )
+        }))
+        .map_err(err)
+    })
+    .await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Binary 1D or 2D projection as a §3.1 IPC frame (`P2-04`).
+#[tauri::command]
+async fn spex_get_projection(
+    service: Svc<'_>,
+    id: String,
+    req: SpectrumProjectionRequest,
+) -> Result<tauri::ipc::Response, String> {
+    let service = Arc::clone(&service);
+    let bytes = blocking(move || {
+        let frame = service.spectrum_projection(&id, &req).map_err(err)?;
+        ipc_frame(&frame)
+    })
+    .await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Automated 1D–4D peak picker (`P2-01`).
+#[tauri::command]
+async fn spex_pick_peaks(
+    service: Svc<'_>,
+    id: String,
+    req: PickPeaksRequest,
+) -> Result<GdbTableDoc, String> {
+    let service = Arc::clone(&service);
+    blocking(move || service.pick_peaks(&id, &req).map_err(err)).await
+}
+
+/// Parabolically centers one interactive peak click or drag release (`P2-01`).
+#[tauri::command]
+async fn spex_center_peak(
+    service: Svc<'_>,
+    id: String,
+    req: CenterPeakRequest,
+) -> Result<CenteredPeak, String> {
+    let service = Arc::clone(&service);
+    blocking(move || service.center_peak(&id, &req).map_err(err)).await
+}
+
+/// Atomic chemical-shift calibration (`FDORIG` update, `P2-01`).
+#[tauri::command]
+async fn spex_calibrate_spectrum(
+    service: Svc<'_>,
+    id: String,
+    req: CalibrateSpectrumRequest,
+) -> Result<CalibrateSpectrumResponse, String> {
+    let service = Arc::clone(&service);
+    blocking(move || {
+        let meta = service.spectra().metadata(&id).map_err(err)?;
+        service
+            .calibrate_spectrum(&id, &req, &meta.path)
+            .map_err(err)
+    })
+    .await
+}
+
 /// Reads a GDB `.tab` table.
 #[tauri::command]
 async fn spex_read_tab(path: String) -> Result<GdbTableDoc, String> {
@@ -445,6 +529,11 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_get_plane,
             spex_get_slice1d,
             spex_get_strips,
+            spex_strips_from_table,
+            spex_get_projection,
+            spex_pick_peaks,
+            spex_center_peak,
+            spex_calibrate_spectrum,
             spex_read_tab,
             spex_write_tab,
             spex_read_com,

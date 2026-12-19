@@ -80,8 +80,7 @@ test.describe("projections", () => {
     await expect(p.getByTestId("spex-proc-hand-edited")).toHaveCount(0);
     const row = p.getByTestId("spex-proc-projections");
     await expect(row.getByRole("button")).toHaveText(["Show XY", "Show XZ", "Show YZ", "Strips"]);
-    await expect(row.getByRole("button", { name: "Strips" })).toBeDisabled();
-    await expect(row.getByRole("button", { name: "Strips" })).toHaveAttribute("title", "Phase 2 (P2-03)");
+    await expect(row.getByRole("button", { name: "Strips" })).toBeEnabled();
 
     // What the panel asks for after Execute: the projections, beside the script.
     const res = await page.request.post("/api/v1/processing/projections", {
