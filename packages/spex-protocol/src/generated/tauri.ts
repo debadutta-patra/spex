@@ -1371,6 +1371,13 @@ export type ProcParmLoaded_Serialize = {
 	text: string,
 };
 
+/**  NUS mode's keys of `procParm.txt`. */
+export type ProcParmNus = {
+	method: ProcNusMethod,
+	/**  The NUS Script's file name (`nmr_nus.com`). */
+	script: string,
+};
+
 /**
  *  Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
  *  Parameters.
@@ -1428,6 +1435,12 @@ export type ProcParmWriteRequest_Deserialize = {
 	params: ProcParams_Deserialize,
 	/**  Settings ▸ FT Script (`ftScriptName`). */
 	ftScript: string,
+	/**
+	 *  NUS mode: `NUS_FLAG 1`, the reconstruction (`NUS_RECON_VAL`) and
+	 *  Settings ▸ NUS Script (`nusScriptName`). Absent in the normal panel,
+	 *  which writes `NUS_FLAG 0` over a file that had it.
+	 */
+	nus?: ProcParmNus | null,
 };
 
 /**  Body of `POST /processing/parm/write`: Settings ▸ Save Parameters. */
@@ -1442,6 +1455,12 @@ export type ProcParmWriteRequest_Serialize = {
 	params: ProcParams_Serialize,
 	/**  Settings ▸ FT Script (`ftScriptName`). */
 	ftScript: string,
+	/**
+	 *  NUS mode: `NUS_FLAG 1`, the reconstruction (`NUS_RECON_VAL`) and
+	 *  Settings ▸ NUS Script (`nusScriptName`). Absent in the normal panel,
+	 *  which writes `NUS_FLAG 0` over a file that had it.
+	 */
+	nus?: ProcParmNus | null,
 };
 
 /**  The parameter file as written. */

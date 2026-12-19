@@ -532,6 +532,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
         fid: scriptFiles(target.path, written).fid,
         params: written,
         ftScript: baseName(target.path),
+        ...nusParm(),
       });
       setNotes(w.notes);
       wrote += ` and ${parmPath}`;
@@ -551,6 +552,13 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
       editor.setText(updated, true);
     }
     setMessage({ kind: "info", text: wrote });
+  };
+
+  /** NUS mode's keys of the parameter file (NUS_FLAG, NUS_RECON_VAL, nusScriptName). */
+  const nusParm = () => {
+    const nf = nusFormRef.current;
+    const nd = nusDocRef.current;
+    return nf && nd ? { nus: { method: nf.method, script: baseName(nd.path) } } : {};
   };
 
   /** What Update replaces without asking: a file the panel wrote or read and nobody changed since. */
@@ -648,9 +656,16 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
     }
   };
 
-  /** Edit FT / Edit NUS: the Script tab on that script. */
-  const editScript = (path: string) => {
-    store.getState().actions.setComPath(path);
+  /**
+   * Edit FT / Edit NUS: the Script tab on that script. Edit NUS leaves the
+   * processing script (what phasing and Trial follow) as it is.
+   */
+  const editScript = (path: string, nus = false) => {
+    if (nus) {
+      store.getState().actions.setEditPath(path);
+    } else {
+      store.getState().actions.setComPath(path);
+    }
     onEditScript();
   };
 
@@ -1016,6 +1031,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
         fid: scriptFiles(target.path, p).fid,
         params: p,
         ftScript: baseName(target.path),
+        ...nusParm(),
       });
       setNotes(w.notes);
       setParmPath(path);
@@ -1189,7 +1205,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
             <button type="button" style={styles.small} title={`Edit FT: open ${doc.path} in the Script tab`} onClick={() => editScript(doc.path)}>
               Edit FT
             </button>
-            <button type="button" style={styles.small} title={`Edit NUS: open ${nusDoc.path} in the Script tab`} onClick={() => editScript(nusDoc.path)}>
+            <button type="button" style={styles.small} title={`Edit NUS: open ${nusDoc.path} in the Script tab`} onClick={() => editScript(nusDoc.path, true)}>
               Edit NUS
             </button>
             <button

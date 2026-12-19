@@ -4043,6 +4043,23 @@
           }
         }
       },
+      "ProcParmNus": {
+        "type": "object",
+        "description": "NUS mode's keys of `procParm.txt`.",
+        "required": [
+          "method",
+          "script"
+        ],
+        "properties": {
+          "method": {
+            "$ref": "#/components/schemas/ProcNusMethod"
+          },
+          "script": {
+            "type": "string",
+            "description": "The NUS Script's file name (`nmr_nus.com`)."
+          }
+        }
+      },
       "ProcParmReadRequest": {
         "type": "object",
         "description": "Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read\nParameters.",
@@ -4099,6 +4116,17 @@
           "ftScript": {
             "type": "string",
             "description": "Settings ▸ FT Script (`ftScriptName`)."
+          },
+          "nus": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProcParmNus",
+                "description": "NUS mode: `NUS_FLAG 1`, the reconstruction (`NUS_RECON_VAL`) and\nSettings ▸ NUS Script (`nusScriptName`). Absent in the normal panel,\nwhich writes `NUS_FLAG 0` over a file that had it."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

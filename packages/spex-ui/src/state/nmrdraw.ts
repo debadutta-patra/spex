@@ -43,6 +43,11 @@ export interface NmrDrawSettings {
   phase: PhaseSettings;
   /** The `.com` script phasing writes to and the macro editor shows. */
   comPath: string | null;
+  /**
+   * The Script tab's file when it is not that script (NUS mode's Edit NUS:
+   * `nmr_nus.com`, which has no PS stages to phase); null shows `comPath`.
+   */
+  editPath: string | null;
   trial: TrialSettings;
 }
 
@@ -52,6 +57,7 @@ export function initialNmrDrawSettings(): NmrDrawSettings {
   return {
     phase: { ...DEFAULT_PHASE },
     comPath: null,
+    editPath: null,
     trial: {
       steps: [
         { fn: "SP", args: "-off 0.5 -end 0.98 -pow 2 -c 0.5" },
@@ -81,9 +87,19 @@ export function phaseSet(state: SpexData, next: Partial<PhaseSettings>): Partial
   return { nmrdraw: { ...state.nmrdraw, phase } };
 }
 
+/** The processing script; the Script tab shows it again. */
 export function comPathSet(state: SpexData, path: string | null): Partial<SpexData> {
   const trimmed = path?.trim() || null;
-  return trimmed === state.nmrdraw.comPath ? {} : { nmrdraw: { ...state.nmrdraw, comPath: trimmed } };
+  const n = state.nmrdraw;
+  return trimmed === n.comPath && n.editPath === null ? {} : { nmrdraw: { ...n, comPath: trimmed, editPath: null } };
+}
+
+/** Shows `path` in the Script tab without making it the script phasing follows. */
+export function editPathSet(state: SpexData, path: string | null): Partial<SpexData> {
+  const trimmed = path?.trim() || null;
+  const n = state.nmrdraw;
+  const next = trimmed === n.comPath ? null : trimmed;
+  return next === n.editPath ? {} : { nmrdraw: { ...n, editPath: next } };
 }
 
 export function trialSet(state: SpexData, next: Partial<TrialSettings>): Partial<SpexData> {

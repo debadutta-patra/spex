@@ -1305,6 +1305,12 @@ export interface components {
             /** @description The file as read. */
             text: string;
         };
+        /** @description NUS mode's keys of `procParm.txt`. */
+        ProcParmNus: {
+            method: components["schemas"]["ProcNusMethod"];
+            /** @description The NUS Script's file name (`nmr_nus.com`). */
+            script: string;
+        };
         /**
          * @description Body of `POST /processing/parm/read`: nmrDraw's Settings ▸ Read
          *     Parameters.
@@ -1334,6 +1340,7 @@ export interface components {
             params: components["schemas"]["ProcParams"];
             /** @description Settings ▸ FT Script (`ftScriptName`). */
             ftScript: string;
+            nus?: components["schemas"]["ProcParmNus"] | null;
         };
         /** @description The parameter file as written. */
         ProcParmWritten: {

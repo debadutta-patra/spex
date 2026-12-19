@@ -563,6 +563,23 @@ pub struct ProcParmWriteRequest {
     pub params: ProcParams,
     /// Settings ▸ FT Script (`ftScriptName`).
     pub ft_script: String,
+    /// NUS mode: `NUS_FLAG 1`, the reconstruction (`NUS_RECON_VAL`) and
+    /// Settings ▸ NUS Script (`nusScriptName`). Absent in the normal panel,
+    /// which writes `NUS_FLAG 0` over a file that had it.
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub nus: Option<ProcParmNus>,
+}
+
+/// NUS mode's keys of `procParm.txt`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ProcParmNus {
+    pub method: ProcNusMethod,
+    /// The NUS Script's file name (`nmr_nus.com`).
+    pub script: String,
 }
 
 /// The parameter file as written.
@@ -1050,8 +1067,26 @@ pub fn write_parm(
         .ok()
         .and_then(|t| pp::ProcParm::parse(&t).ok());
     let params: ps::ProcParams = req.params.clone().into();
-    let (parm, notes) =
+    let (mut parm, notes) =
         pp::parm_from_params(&params, &info, name, base.as_ref()).map_err(parm_error)?;
+    match &req.nus {
+        Some(n) => {
+            let script = n.script.trim();
+            if script.is_empty() || script.chars().any(char::is_control) || script.contains('/') {
+                return Err(ServiceError::BadRequest(format!(
+                    "NUS Script {script:?}: give a file name, such as nmr_nus.com"
+                )));
+            }
+            pp::NusParm {
+                nus: true,
+                method: n.method.into(),
+                script: script.into(),
+            }
+            .write(&mut parm);
+        }
+        None if parm.get("NUS_FLAG").is_some_and(|v| v != "0") => parm.set("NUS_FLAG", "0"),
+        None => {}
+    }
     let text = parm.to_text();
     crate::files::write_atomic(parm_path, text.as_bytes())?;
     Ok(ProcParmWritten { text, notes })
@@ -1429,6 +1464,7 @@ mod tests {
                 fid: "2d_hypercomplex.fid".into(),
                 params: params.clone(),
                 ft_script: "nmrproc.com".into(),
+                nus: None,
             },
         )
         .unwrap();
@@ -1460,8 +1496,9 @@ mod tests {
         let bad = ProcParmWriteRequest {
             path: "procParm.txt".into(),
             fid: "2d_hypercomplex.fid".into(),
-            params,
+            params: params.clone(),
             ft_script: "../x.com".into(),
+            nus: None,
         };
         assert!(matches!(
             write_parm(&fid, &parm, &bad),
@@ -1479,6 +1516,43 @@ mod tests {
             },
         );
         assert!(matches!(err, Err(ServiceError::BadRequest(_))));
+
+        // NUS mode's Save Parameters: NUS_FLAG, NUS_RECON_VAL, nusScriptName;
+        // the normal panel then turns NUS_FLAG off again.
+        std::fs::remove_file(&parm).unwrap();
+        let nus = |nus| ProcParmWriteRequest {
+            path: "procParm.txt".into(),
+            fid: "2d_hypercomplex.fid".into(),
+            params: params.clone(),
+            ft_script: "nmr_ft.com".into(),
+            nus,
+        };
+        let w = write_parm(
+            &fid,
+            &parm,
+            &nus(Some(ProcParmNus {
+                method: ProcNusMethod::Smile,
+                script: "my_nus.com".into(),
+            })),
+        )
+        .unwrap();
+        let back = pp::NusParm::read(&pp::ProcParm::parse(&w.text).unwrap()).unwrap();
+        assert!(back.nus);
+        assert_eq!(back.method, NusMethod::Smile);
+        assert_eq!(back.script, "my_nus.com");
+        assert!(w.text.contains("NUS_RECON_VAL"));
+        let w = write_parm(&fid, &parm, &nus(None)).unwrap();
+        let back = pp::NusParm::read(&pp::ProcParm::parse(&w.text).unwrap()).unwrap();
+        assert!(!back.nus);
+        assert_eq!(back.script, "my_nus.com", "kept from the file");
+        let bad = nus(Some(ProcParmNus {
+            method: ProcNusMethod::Ist,
+            script: "a/b.com".into(),
+        }));
+        assert!(matches!(
+            write_parm(&fid, &parm, &bad),
+            Err(ServiceError::BadRequest(_))
+        ));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
