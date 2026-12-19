@@ -273,7 +273,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
     !!meta &&
     !!owner &&
     (samePath(meta.path, owner) ||
-      (!!docState && !!paramsState && ownsPath(docState.path, paramsState, meta.path)) ||
+      (!!docState && !!paramsState && ownsPath(docState.path, paramsState, meta.path, docState.handEdited ? docState.disk : null)) ||
       (!!docState && !!nusFormState && nusOwnsPath(docState.path, nusFormState, meta.path)) ||
       (!!docState && !!resampleState && samePath(meta.path, joinPath(dirname(docState.path), resampleState.resampled))));
   const doc = showing ? docState : null;
@@ -461,7 +461,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
     const p = paramsRef.current;
     const nf = nusFormRef.current;
     if (current && p) {
-      if (ownsPath(current.path, p, target.path) || (nf && nusOwnsPath(current.path, nf, target.path))) {
+      if (ownsPath(current.path, p, target.path, current.handEdited ? current.disk : null) || (nf && nusOwnsPath(current.path, nf, target.path))) {
         return;
       }
     }
@@ -1163,7 +1163,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
     let autoNote: string | null = null;
     if (ok && p && p.x.p0 === "Auto" && (target.saved?.x.p0 === "Auto" || eventP0 !== null)) {
       // As nmrDraw: the field shows the P0 found; the script keeps Auto.
-      const ft = scriptFiles(target.path, p).ft;
+      const ft = scriptFiles(target.path, p, target.handEdited ? target.disk : null).ft;
       const header = await headerXP0(ft);
       const found = header ?? eventP0;
       if (found !== null) {
@@ -1193,7 +1193,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
         // nmrDraw's script ends with proj3D.tcl / proj4D.tcl -axis -outDir ftproj.
         const outDir = projectionDir(target.path);
         try {
-          await provider.writeProjections({ input: scriptFiles(target.path, ran).ft, outDir });
+          await provider.writeProjections({ input: scriptFiles(target.path, ran, target.handEdited ? target.disk : null).ft, outDir });
           setMessage({
             kind: "info",
             text: `Script finished${autoNote ? `: ${autoNote};` : ","} projections written to ${outDir}: Show FT or Show XY… opens them.`,
@@ -1245,7 +1245,8 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
 
   // ---- view ----
 
-  const files = doc && params ? scriptFiles(doc.path, params) : null;
+  // A script edited by hand: Show FID / Show FT follow its own -in / -out.
+  const files = doc && params ? scriptFiles(doc.path, params, doc.handEdited ? doc.disk : null) : null;
   const projections = doc && params ? projectionFiles(doc.path, params) : null;
   const nusMode = !!doc && !!nusDoc && !!nusForm;
   const nusPaths = doc && nusForm ? nusFiles(doc.path, nusForm) : null;

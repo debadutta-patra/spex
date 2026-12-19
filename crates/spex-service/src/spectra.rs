@@ -357,6 +357,8 @@ impl SpectrumService {
     }
 
     /// Opens `path` (an already-resolved filesystem path) and describes it.
+    /// One plane of a multi-file set (`ft/test001.ft3`) opens its whole set
+    /// (`ft/test%03d.ft3`) when the set opens.
     /// Opening an open path returns its id; if its files changed since, the
     /// new version is swapped in under the same id. `metadata.path` is the
     /// canonical path; adapters may rewrite it for display.
@@ -369,6 +371,14 @@ impl SpectrumService {
             return self.metadata(&id);
         }
         let handle = Arc::new(Handle::open(&path)?);
+        // One plane of a multi-file set (`test001.ft3`, as a file chooser
+        // offers it) can only read that plane; open the set it belongs to.
+        if handle.spectrum.is_one_plane_of_set()
+            && let Some(template) = Spectrum::series_template(&path)
+            && Handle::open(&template).is_ok()
+        {
+            return self.open(&template);
+        }
         let id = {
             let mut reg = self.lock();
             if let Some(id) = reg.by_path.get(&path) {
@@ -862,6 +872,22 @@ mod tests {
             .unwrap();
         assert_eq!((slice.width, slice.height, slice.flags), (512, 1, 0));
         assert_eq!(slice.data[128], 99.81645);
+    }
+
+    #[test]
+    fn one_plane_of_a_set_opens_the_set() {
+        let service = SpectrumService::new();
+        let set = service.open(&golden("cube3d/test%03d.ft3")).unwrap();
+        let plane = service.open(&golden("cube3d/test005.ft3")).unwrap();
+        assert_eq!(plane.id, set.id);
+        assert_eq!(plane.file_template.as_deref(), Some("test%03d.ft3"));
+        // A plane other than the file's own reads: the view opens 3D data at
+        // its middle plane.
+        let req = PlaneRequest {
+            fixed_indices: [0, 0, 3, 0],
+            ..PlaneRequest::default()
+        };
+        assert!(service.plane(&plane.id, &req).is_ok());
     }
 
     #[test]

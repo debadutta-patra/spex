@@ -19,6 +19,7 @@ import {
   sameParams,
   samePath,
   scriptFiles,
+  scriptIo,
   BASELINES,
   baseName,
   baselineChoice,
@@ -348,6 +349,22 @@ describe("paths and data", () => {
     expect(samePath("a/b.fid", "a/c.fid")).toBe(false);
   });
 
+  it("takes a hand-edited script's own input and output", () => {
+    // The golden nmrproc.com: one line, its output after `-ov`.
+    const text =
+      "#!/bin/csh\n\n# -out not.this\nnmrPipe -in 2d_hypercomplex.fid | nmrPipe -fn FT -auto | nmrPipe -fn TP   -ov -out 2d_processed.ft2\n";
+    expect(scriptFiles("data/nmrproc.com", defaults2d(), text)).toEqual({
+      fid: "data/2d_hypercomplex.fid",
+      ft: "data/2d_processed.ft2",
+    });
+    // Continued lines and several -out: the last one is the result.
+    const multi = "xyz2pipe -in fid/test%03d.fid -x \\\n| nmrPipe -fn FT -out tmp.ft1 -ov\nnmrPipe -in tmp.ft1 \\\n  -out ft/test%03d.ft3 -ov\n";
+    expect(scriptIo(multi)).toEqual({ input: "fid/test%03d.fid", output: "ft/test%03d.ft3" });
+    // Shell variables and no text: the form's names stay.
+    expect(scriptFiles("nmrproc.com", defaults2d(), "nmrPipe -in $in -out $out\n")).toEqual({ fid: "test.fid", ft: "test.ft2" });
+    expect(scriptFiles("nmrproc.com", defaults2d(), null)).toEqual({ fid: "test.fid", ft: "test.ft2" });
+  });
+
   it("tells a FID from processed data and offers the planes it has", () => {
     const axis = (domain: "time" | "freq", size: number) => ({ domain, size }) as never;
     expect(isFid({ axes: [axis("time", 512), axis("time", 128)] })).toBe(true);
@@ -376,6 +393,10 @@ describe("paths and data", () => {
     expect(ownsPath("hnco/nmrproc.com", d3, "hnco/ftproj/projXZ.dat")).toBe(true);
     expect(ownsPath("hnco/nmrproc.com", d3, "./hnco/ft/test%03d.ft3")).toBe(true);
     expect(ownsPath("hnco/nmrproc.com", d3, "hnco/other.ft2")).toBe(false);
+    // A hand-edited script owns the files it names, not the form's defaults.
+    const hand = "nmrPipe -in 2d_hypercomplex.fid | nmrPipe -fn FT -auto -ov -out 2d_processed.ft2\n";
+    expect(ownsPath("data/nmrproc.com", defaults2d(), "data/2d_processed.ft2", hand)).toBe(true);
+    expect(ownsPath("data/nmrproc.com", defaults2d(), "data/test.ft2", hand)).toBe(false);
   });
 
   it("recognises a missing file from either transport", () => {

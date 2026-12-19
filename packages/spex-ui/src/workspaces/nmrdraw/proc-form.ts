@@ -566,10 +566,31 @@ function canonical(v: unknown): string {
   return JSON.stringify(v);
 }
 
-/** The script's input and output as paths the provider opens (they are relative to the script's directory). */
-export function scriptFiles(script: string, p: ProcParams): { fid: string; ft: string } {
+/**
+ * The script's input and output as paths the provider opens (they are
+ * relative to the script's directory). For a script edited by hand the form
+ * shows only processing defaults, so pass its `text`: its first `-in` and
+ * last `-out` (`scriptIo`) win over the form's names.
+ */
+export function scriptFiles(script: string, p: ProcParams, text?: string | null): { fid: string; ft: string } {
   const dir = dirname(script);
-  return { fid: joinPath(dir, p.input), ft: joinPath(dir, p.output) };
+  const io = text ? scriptIo(text) : {};
+  return { fid: joinPath(dir, io.input ?? p.input), ft: joinPath(dir, io.output ?? p.output) };
+}
+
+/**
+ * A script's input (its first `-in`) and output (its last `-out`), as
+ * written; a value with a shell variable (`$name`) is left out.
+ */
+export function scriptIo(text: string): { input?: string | undefined; output?: string | undefined } {
+  const plain = (v: string | undefined) => (v && !v.includes("$") ? v : undefined);
+  const code = text
+    .split("\n")
+    .filter((l) => !l.trimStart().startsWith("#"))
+    .join("\n");
+  const input = /(?:^|\s)-in\s+(\S+)/.exec(code)?.[1];
+  const outs = [...code.matchAll(/(?:^|\s)-out\s+(\S+)/g)];
+  return { input: plain(input), output: plain(outs.at(-1)?.[1]) };
 }
 
 /**
@@ -601,8 +622,8 @@ export function projectionDir(script: string): string {
 }
 
 /** True when `path` is the script's input, output or one of its projections. */
-export function ownsPath(script: string, p: ProcParams, path: string): boolean {
-  const files = scriptFiles(script, p);
+export function ownsPath(script: string, p: ProcParams, path: string, text?: string | null): boolean {
+  const files = scriptFiles(script, p, text);
   return (
     samePath(path, files.fid) ||
     samePath(path, files.ft) ||
