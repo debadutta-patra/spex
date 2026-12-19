@@ -1,6 +1,6 @@
 # P1-PP: nmrDraw processing parity (auto-phase and native processing behaviour)
 
-Status: **done** (2026-12-18). Tickets `P1-19` to `P1-26` are implemented and merged; each ticket's Done entry says how it was checked. Still open: NUS (§5.5, now [`P1_NUS.md`](P1_NUS.md)), `-xz/-xa` plane extraction (§5.7), and the `-sum -scale` factor of projections (`P1-24`). §0.1 records how the real nmrDraw behaved when it was run by hand; it overrides anything below that was read from the binary's strings.
+Status: **done** (2026-12-18). Tickets `P1-19` to `P1-26` are implemented and merged; each ticket's Done entry says how it was checked. Still open: `-xz/-xa` plane extraction (§5.7) and the `-sum -scale` factor of projections (`P1-24`), planned in [`P1_CLOSEOUT.md`](P1_CLOSEOUT.md) (`P1-31`). NUS (§5.5) is done in [`P1_NUS.md`](P1_NUS.md). §0.1 records how the real nmrDraw behaved when it was run by hand; it overrides anything below that was read from the binary's strings.
 
 `P1_UI_REDESIGN.md` gave spex nmrDraw's layout and a `basicFT2/3.com` processing form. This spec closes the gaps that remain between spex and what the 64-bit nmrDraw actually does when you process data, starting with automatic phase correction of the direct dimension, which spex does not have.
 

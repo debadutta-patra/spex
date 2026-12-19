@@ -168,6 +168,8 @@ The scripts write fixed-name temporary files in their working folder (`ist_*.ft1
 
 ## 5. Open questions and hand checks
 
+The items still open here and in the tickets' Not-done notes are planned or deferred in [`P1_CLOSEOUT.md`](P1_CLOSEOUT.md) (2026-12-19).
+
 1. **Reference runs under `nmrWish`:** to prove the stand-ins (`addPipe.tcl` → `addNMR`, the native `nusCompress`), NMRPipe's own `ist3D.com`/`resampleNMR.com` must run once as NMRPipe ships them, which runs `nmrWish`. That is a hand run, like the nmrDraw probes, never from spex. **Approved 2026-12-18:** `P1-28` may run NMRPipe's own `ist3D.com` once by hand under `nmrWish` to make the reference output (and keep it beside the other references in `~/spex-try/nus-ref/`).
 2. **Varian NUS** (`sampling.sch`): `spex-conv` reads Varian, and `P1-27` reads `sampling.sch` (and every schedule `findNUSInput` lists) as `nusExpand.tcl` does. Expanding Varian NUS data (`nusExpand.tcl -mode varian`, `vj2pipe.tcl`'s path) is a follow-up: no reference data here.
 3. **4D NUS** (`ist4D.com`, `hmsIST4D.com`, `nesta4D.com`): not covered by these tickets.
