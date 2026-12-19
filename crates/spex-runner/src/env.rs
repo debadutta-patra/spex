@@ -125,15 +125,20 @@ pub fn recon_program(script: &str) -> Option<&'static [&'static str]> {
 pub const NUS_STANDINS: &[&str] = &["addPipe.tcl", "readROI", "nusExpand.tcl", "nusCompress.tcl"];
 
 /// The `spex-nus` stand-in binary: `$SPEX_NUS_BIN`, else `spex-nus` beside
-/// the running executable (the server or desktop binary; cargo builds it
-/// into the same `target/<profile>/`). The desktop bundle must ship it next
-/// to the app binary.
+/// the running executable ([`nus_standin_beside`]).
 pub fn find_nus_standin() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("SPEX_NUS_BIN") {
         let p = PathBuf::from(p);
         return p.is_file().then_some(p);
     }
-    let exe = std::env::current_exe().ok()?;
+    nus_standin_beside(&std::env::current_exe().ok()?)
+}
+
+/// `spex-nus` in the directory of executable `exe`, if it is a file. Cargo
+/// builds it into the server's and desktop's `target/<profile>/`; the
+/// desktop bundle ships it as a Tauri sidecar, which the AppImage and the
+/// `.deb` install as `usr/bin/spex-nus` beside the app binary (P1-34).
+pub fn nus_standin_beside(exe: &Path) -> Option<PathBuf> {
     Some(exe.parent()?.join("spex-nus")).filter(|p| p.is_file())
 }
 

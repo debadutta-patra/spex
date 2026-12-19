@@ -44,3 +44,6 @@ Thumbs.db
 
 # Local NMR data sets (cut-down copies live in crates/*/tests/data)
 /test-data/
+
+# Tauri sidecars, built by apps/desktop/scripts/build-sidecar.mjs (P1-34)
+apps/desktop/src-tauri/binaries/
