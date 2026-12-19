@@ -1286,7 +1286,7 @@ export type ProcParams_Deserialize = {
 	 *  2D only: process one XY plane of the 3D/4D plane series `input`
 	 *  (`basicFT2.com -xy`).
 	 */
-	xyPlane?: ProcXyPlane | null,
+	xyPlane?: ProcXyPlane_Deserialize | null,
 	/**
 	 *  NUS-style extrapolation of uniform data (Special ▸ NUS-Style
 	 *  Extrapolation; 2D and 3D, IST and RIST): `output` is the
@@ -1329,7 +1329,7 @@ export type ProcParams_Serialize = {
 	 *  2D only: process one XY plane of the 3D/4D plane series `input`
 	 *  (`basicFT2.com -xy`).
 	 */
-	xyPlane?: ProcXyPlane,
+	xyPlane?: ProcXyPlane_Serialize,
 	/**
 	 *  NUS-style extrapolation of uniform data (Special ▸ NUS-Style
 	 *  Extrapolation; 2D and 3D, IST and RIST): `output` is the
@@ -1470,6 +1470,12 @@ export type ProcParmWritten = {
 	notes: string[],
 };
 
+/**
+ *  Which plane `basicFT2.com` extracts: `xy` (`-xy`, `ext_xy.com`), `xz`
+ *  (`-xz`, `ext_xz.com`) or `xa` (`-xa`, `ext_xa.com`, 4D only).
+ */
+export type ProcPlaneAxes = "xy" | "xz" | "xa";
+
 /**  Script text: the result of emit, the body of parse. */
 export type ProcScriptText = {
 	text: string,
@@ -1488,16 +1494,59 @@ export type ProcSolvent =
 export type ProcWindow = "SP" | "EM" | "GM" | "GMB" | "TM" | "TRI" | "JMOD";
 
 /**
- *  `basicFT2.com -xy`: one XY plane of a 3D/4D plane-series FID
- *  (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), copied out by
- *  `ext_xy.com` and processed as 2D.
+ *  `basicFT2.com -xy`, `-xz` or `-xa`: one plane of a 3D/4D plane-series
+ *  FID (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), extracted by
+ *  `ext_xy.com`, `ext_xz.com` or `ext_xa.com` and processed as 2D.
  */
-export type ProcXyPlane = {
+export type ProcXyPlane = ProcXyPlane_Serialize | ProcXyPlane_Deserialize;
+
+/**
+ *  `basicFT2.com -xy`, `-xz` or `-xa`: one plane of a 3D/4D plane-series
+ *  FID (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), extracted by
+ *  `ext_xy.com`, `ext_xz.com` or `ext_xa.com` and processed as 2D.
+ */
+export type ProcXyPlane_Deserialize = {
+	/**  Which plane (default `xy`). */
+	axes?: ProcPlaneAxes,
 	/**
-	 *  The scratch FID `ext_xy.com` writes and the pipeline reads (the
-	 *  runner keeps it in the job's own directory).
+	 *  The scratch FID the extraction script writes and the pipeline reads
+	 *  (the runner keeps it in the job's own directory).
 	 */
 	temp: string,
+	/**
+	 *  `-yPlane`: the Y coordinate of an XZ or XA plane, counting FID
+	 *  records from 1; 1 (the default) for an XY plane.
+	 */
+	y?: number,
+	/**
+	 *  `-zPlane`: the Z coordinate, counting FID planes from 1 (1 and 2 are
+	 *  the real and imaginary parts of the first increment).
+	 */
+	z: number,
+	/**  `-aPlane`: the A coordinate (4D), from 1. */
+	a: number,
+	/**  Remove the scratch FID at the end (`-noclean` keeps it). */
+	clean: boolean,
+};
+
+/**
+ *  `basicFT2.com -xy`, `-xz` or `-xa`: one plane of a 3D/4D plane-series
+ *  FID (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), extracted by
+ *  `ext_xy.com`, `ext_xz.com` or `ext_xa.com` and processed as 2D.
+ */
+export type ProcXyPlane_Serialize = {
+	/**  Which plane (default `xy`). */
+	axes: ProcPlaneAxes,
+	/**
+	 *  The scratch FID the extraction script writes and the pipeline reads
+	 *  (the runner keeps it in the job's own directory).
+	 */
+	temp: string,
+	/**
+	 *  `-yPlane`: the Y coordinate of an XZ or XA plane, counting FID
+	 *  records from 1; 1 (the default) for an XY plane.
+	 */
+	y: number,
 	/**
 	 *  `-zPlane`: the Z coordinate, counting FID planes from 1 (1 and 2 are
 	 *  the real and imaginary parts of the first increment).

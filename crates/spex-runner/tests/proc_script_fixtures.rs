@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use spex_core::fdata::{FdataHeader, PhysicalAxis};
 use spex_runner::proc_script::{
     self, AutoPhaseArgs, AutoPhaseMode, Baseline, Extract, FidInfo, FtOptions, LinearPrediction,
-    LpMode, Phase, ProcParams, Solvent, Window, XyPlane, ZfMode,
+    LpMode, Phase, PlaneAxes, ProcParams, Solvent, Window, XyPlane, ZfMode,
 };
 
 fn data(name: &str) -> PathBuf {
@@ -592,11 +592,102 @@ fn hnco_xy_auto() {
     );
 }
 
-/// What `-xy` does not cover: `-xz` (`ext_xz.com` runs `readROI` under
-/// nmrWish), inputs that are not plane series, and broken forms.
+/// A plane of `axes` from `hdr` and `input`, with the fixture's scratch
+/// name.
+fn plane(hdr: &str, input: &str, axes: PlaneAxes, fixture: &str) -> ProcParams {
+    let mut p = ProcParams::plane_defaults(&info(hdr), input, axes).unwrap();
+    let text = read(fixture);
+    let prefix = format!("{} {input} ", axes.script());
+    let temp = text
+        .lines()
+        .find_map(|l| l.strip_prefix(prefix.as_str()))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap();
+    p.xy_plane.as_mut().unwrap().temp = temp.into();
+    p
+}
+
+/// P1-31: `basicFT2.com -xz` and `-xa` (`ext_xz.com IN T Y A`, `ext_xa.com
+/// IN T Y Z`; with `-xP0 Auto`, `-apzPlane`/`-apaPlane` as for `-xy`).
+#[test]
+fn hnco_xz_and_h4d_xa() {
+    // basicFT2.com -in fid/test%03d.fid -xz
+    let p = plane(
+        "hnco_test001.fid.hdr",
+        "fid/test%03d.fid",
+        PlaneAxes::Xz,
+        "hnco_xz.com",
+    );
+    check("hnco_xz.com", &p);
+    // -xz -yPlane 2 -xP0 Auto
+    let mut p = auto(
+        plane(
+            "hnco_test001.fid.hdr",
+            "fid/test%03d.fid",
+            PlaneAxes::Xz,
+            "hnco_xz_y2_auto.com",
+        ),
+        AutoPhaseArgs::default(),
+    );
+    p.xy_plane.as_mut().unwrap().y = 2;
+    check("hnco_xz_y2_auto.com", &p);
+    // -xz -yPlane 3 -noclean
+    let mut p = plane(
+        "hnco_test001.fid.hdr",
+        "fid/test%03d.fid",
+        PlaneAxes::Xz,
+        "hnco_xz_y3.com",
+    );
+    let xy = p.xy_plane.as_mut().unwrap();
+    (xy.y, xy.clean) = (3, false);
+    check("hnco_xz_y3.com", &p);
+    // 4D: -xa -yPlane 2 -zPlane 3
+    let four = "fid/test%03d%03d.fid";
+    let mut p = plane("h4d_test001001.fid.hdr", four, PlaneAxes::Xa, "h4d_xa.com");
+    let xy = p.xy_plane.as_mut().unwrap();
+    (xy.y, xy.z) = (2, 3);
+    check("h4d_xa.com", &p);
+    // 4D: -xz -yPlane 3 -aPlane 2 -xP0 Auto
+    let mut p = auto(
+        plane(
+            "h4d_test001001.fid.hdr",
+            four,
+            PlaneAxes::Xz,
+            "h4d_xz_auto.com",
+        ),
+        AutoPhaseArgs::default(),
+    );
+    let xy = p.xy_plane.as_mut().unwrap();
+    (xy.y, xy.a) = (3, 2);
+    check("h4d_xz_auto.com", &p);
+
+    // An XA plane needs 4D; a coordinate the plane does not have stays 1.
+    assert!(
+        ProcParams::plane_defaults(
+            &info("hnco_test001.fid.hdr"),
+            "fid/test%03d.fid",
+            PlaneAxes::Xa
+        )
+        .is_err()
+    );
+    let mut p = plane(
+        "hnco_test001.fid.hdr",
+        "fid/test%03d.fid",
+        PlaneAxes::Xz,
+        "hnco_xz.com",
+    );
+    p.xy_plane.as_mut().unwrap().z = 2;
+    assert!(proc_script::emit(&p).is_err());
+    let mut p =
+        ProcParams::xy_plane_defaults(&info("hnco_test001.fid.hdr"), "fid/test%03d.fid").unwrap();
+    p.xy_plane.as_mut().unwrap().y = 2;
+    assert!(proc_script::emit(&p).is_err());
+}
+
+/// What the plane model does not cover: inputs that are not plane series,
+/// and broken forms.
 #[test]
 fn xy_plane_limits() {
-    assert_eq!(proc_script::parse(&read("hnco_xz.com")), None);
     let text = read("hnco_xy.com");
     // The pipeline must read the plane ext_xy.com wrote.
     let other = text.replace("nmrPipe -in tmp136156.fid", "nmrPipe -in other.fid");

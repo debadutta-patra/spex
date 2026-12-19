@@ -486,3 +486,326 @@ fn hnco_cut_pseudo3d_job_copies_tau() {
         ]
     );
 }
+
+// ---- P1-31: -xz/-xa planes through the readROI stand-in ----
+
+/// `$SPEX_NUS_BIN`, else `target/<profile>/spex-nus` above this test
+/// binary (`cargo test --workspace` builds it; or `cargo build -p spex-conv
+/// --bin spex-nus`).
+fn spex_nus() -> PathBuf {
+    if let Some(p) = std::env::var_os("SPEX_NUS_BIN") {
+        return p.into();
+    }
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors()
+        .skip(1)
+        .take(6)
+        .map(|d| d.join("spex-nus"))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| panic!("spex-nus not built above {}", exe.display()))
+}
+
+/// Runs `text` in `dir` with the `spex-nus` stand-ins; panics on failure.
+fn run_nus(dir: &Path, text: &str) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let r = runner().with_nus_standin(Some(spex_nus()));
+    rt.block_on(r.run_script(&ComScript::parse(text), dir))
+        .unwrap_or_else(|e| panic!("script failed: {e}\n{text}"));
+}
+
+/// Header and data of an NMRPipe file.
+fn read_pipe(path: &Path) -> (spex_core::fdata::FdataHeader, Vec<f32>) {
+    let b = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let h = spex_core::fdata::FdataHeader::parse(&b).unwrap();
+    let v = b[2048..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect();
+    (h, v)
+}
+
+/// The processed plane equals the reference processed the same way: data
+/// value for value, and the header values a 2D reader uses (sizes, axis
+/// order, quadrature, extraction, transposition, calibration and labels).
+fn assert_same_2d(out: &Path, reference: &Path) {
+    use spex_core::fdata::*;
+    let (h, v) = read_pipe(out);
+    let (r, w) = read_pipe(reference);
+    assert_eq!(v.len(), w.len(), "data size");
+    let differ = v.iter().zip(&w).filter(|(a, b)| a != b).count();
+    assert_eq!(
+        differ, 0,
+        "{differ} values differ from the 64-bit-tool reference"
+    );
+    let mut fields = vec![
+        ("FDSIZE", FDSIZE),
+        ("FDSPECNUM", FDSPECNUM),
+        ("FDDIMORDER1", FDDIMORDER1),
+        ("FDDIMORDER2", FDDIMORDER2),
+        ("FDQUADFLAG", FDQUADFLAG),
+        ("FDTRANSPOSED", FDTRANSPOSED),
+        ("FD2DPHASE", FD2DPHASE),
+    ];
+    for ax in [PhysicalAxis::X, PhysicalAxis::Y] {
+        let idx = dim_indices(h.dim_code(ax).unwrap()).unwrap();
+        fields.extend([
+            ("NDQUADFLAG", idx.quad_flag),
+            ("NDSW", idx.sw),
+            ("NDOBS", idx.obs),
+            ("NDORIG", idx.orig),
+            ("NDCAR", idx.car),
+            ("NDX1", idx.x1),
+            ("NDX1+1 (NDXN)", idx.x1 + 1),
+            ("NDFTSIZE", idx.ft_size),
+            ("NDAPOD", idx.apod),
+        ]);
+        assert_eq!(h.label(ax).unwrap(), r.label(ax).unwrap(), "{ax:?} label");
+        assert_eq!(h.is_complex(ax), r.is_complex(ax), "{ax:?} quad");
+    }
+    for (name, i) in fields {
+        assert_eq!(h.get(i), r.get(i), "{name} (float {i})");
+    }
+}
+
+/// `plane` of the plane series `input` (in `t`) as a processed 2D job, then
+/// the same script on `reference` (a plane file built with 64-bit tools,
+/// copied in place of the extraction): both results must agree.
+fn plane_job_matches(
+    t: &TempDir,
+    info: &spex_runner::FidInfo,
+    input: &str,
+    plane: spex_runner::proc_script::XyPlane,
+    reference: &str,
+    auto: bool,
+) {
+    use spex_runner::proc_script::{self as ps, Phase};
+    let mut p = ps::ProcParams::plane_defaults(info, input, plane.axes).unwrap();
+    p.xy_plane = Some(plane.clone());
+    if auto {
+        p.x.p0 = Phase::Auto;
+    }
+    let text = ps::emit(&p).unwrap();
+    let ext = text
+        .lines()
+        .find(|l| l.starts_with(plane.axes.script()))
+        .unwrap_or_else(|| panic!("{text}"))
+        .to_string();
+    assert_eq!(ps::parse(&text).unwrap().xy_plane, Some(plane.clone()));
+    run_nus(&t.0, &text);
+    // The reference: the plane file, as a plain 2D file (nmrPipe reads a
+    // plane of a 4D series given as one file as nothing), copied where the
+    // extraction would put it. The data are not touched.
+    let mut bytes = std::fs::read(t.0.join(reference)).unwrap();
+    for (i, v) in [
+        (spex_core::fdata::FDDIMCOUNT, 2.0f32),
+        (spex_core::fdata::FDFILECOUNT, 1.0),
+    ] {
+        bytes[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    std::fs::write(t.0.join("ref_plane.fid"), bytes).unwrap();
+    let ref_text = text
+        .replace(&ext, &format!("/bin/cp ref_plane.fid {}", plane.temp))
+        .replace(&format!("-out {}", p.output), "-out ref.ft2");
+    run(&t.0, &ref_text);
+    assert_same_2d(&t.0.join(&p.output), &t.0.join("ref.ft2"));
+    for f in [p.output.as_str(), "ref.ft2", "ref_plane.fid"] {
+        std::fs::remove_file(t.0.join(f)).unwrap();
+    }
+}
+
+fn plane(
+    axes: spex_runner::proc_script::PlaneAxes,
+    y: u32,
+    z: u32,
+    a: u32,
+) -> spex_runner::proc_script::XyPlane {
+    spex_runner::proc_script::XyPlane {
+        axes,
+        y,
+        z,
+        a,
+        ..spex_runner::proc_script::XyPlane::first()
+    }
+}
+
+/// P1-31: `basicFT2.com -xz` on the HNCO cut. `ext_xz.com` runs NMRPipe's
+/// own script with spex's `readROI`: (1) the stand-in's stream is the
+/// source's floats bit for bit, laid out as the plane built with 64-bit
+/// tools (`xyz2pipe -z | nmrPipe -fn TP | pipe2xyz`) says; (2) every Y
+/// record's XZ plane, processed as a job (with `-xP0 Auto` once), equals
+/// that reference processed the same way; nothing is left beside the data.
+#[test]
+fn hnco_cut_xz_planes_match_64bit_tools() {
+    use spex_runner::proc_script::{FidInfo, PlaneAxes};
+
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let t = TempDir::new("hnco-xz");
+    hnco_cut(&t);
+    run(
+        &t.0,
+        "xyz2pipe -in fid/test%03d.fid -z | nmrPipe -fn TP | pipe2xyz -out ref/xz%03d.fid -ov\n",
+    );
+
+    // (1) The stream for ext_xz.com's yLoc 2 (Y records 3 and 4: the real
+    // and imaginary parts of X at Y record 2).
+    let args: Vec<String> = "-in fid/test%03d.fid -ndim 3 -complex -silent -x X_AXIS 0% 100% \
+                             -y Z_AXIS 0% 100% -z Y_AXIS 3 4 -out stdout"
+        .split_whitespace()
+        .map(String::from)
+        .collect();
+    let req = spex_conv::nus::roi::RoiRead::parse(&args).unwrap();
+    let mut stream = Vec::new();
+    spex_conv::nus::roi::read_region(&req, &t.0, &mut stream).unwrap();
+    let plane_bytes = std::fs::read(t.0.join("ref/xz002.fid")).unwrap();
+    let (rows, n) = (4, 512);
+    let s = &stream[2048..];
+    assert_eq!(s.len(), rows * 2 * n * 4);
+    for r in 0..rows {
+        let row = &plane_bytes[2048 + r * 2 * n * 4..][..2 * n * 4];
+        assert_eq!(
+            &s[r * n * 4..][..n * 4],
+            &row[..n * 4],
+            "real part, Z row {r}"
+        );
+        assert_eq!(
+            &s[(rows + r) * n * 4..][..n * 4],
+            &row[n * 4..],
+            "imaginary part, Z row {r}"
+        );
+    }
+
+    // (2) Processed planes.
+    let first = Spectrum::open(t.0.join("fid/test001.fid")).unwrap();
+    let info = FidInfo {
+        ndim: 3,
+        x_label: first.header().label(PhysicalAxis::X).unwrap(),
+        td: Vec::new(),
+    };
+    for y in 1..=8 {
+        plane_job_matches(
+            &t,
+            &info,
+            "fid/test%03d.fid",
+            plane(PlaneAxes::Xz, y, 1, 1),
+            &format!("ref/xz{y:03}.fid"),
+            y == 2,
+        );
+    }
+    assert_eq!(
+        names(&t.0),
+        ["acqu2s", "acqu3s", "acqus", "fid", "ref", "ser"]
+    );
+}
+
+/// P1-31: a small 4D plane series (the HNCO cut's records read as 4 Y × 4 Z
+/// × 2 A by `bruk2pipe -ndim 4`): `basicFT2.com -xa` and `-xz` planes,
+/// processed as jobs through `ext_xa.com`/`ext_xz.com` and the stand-in,
+/// equal the planes built with `xyz2pipe -a`/`-z | nmrPipe -fn TP |
+/// pipe2xyz`, processed the same way.
+#[test]
+fn h4d_xa_and_xz_planes_match_64bit_tools() {
+    use spex_runner::proc_script::{FidInfo, PlaneAxes};
+
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let t = TempDir::new("h4d-xa");
+    let src = repo("crates/spex-conv/tests/data/bruker_drb2d1_hnco");
+    std::fs::copy(src.join("ser"), t.0.join("ser")).unwrap();
+    run(
+        &t.0,
+        "bruk2pipe -in ./ser -bad 0.0 -ext -aswap -AMX -decim 2666.66666666667 -dspfvs 20 \
+         -grpdly 67.9861755371094 -xN 1024 -yN 4 -zN 4 -aN 2 -xT 512 -yT 2 -zT 2 -aT 1 \
+         -xMODE DQD -yMODE Complex -zMODE Complex -aMODE Complex -xSW 7500 -ySW 1672.777 \
+         -zSW 1660.507 -aSW 1500 -xOBS 600.237 -yOBS 60.828 -zOBS 150.955 -aOBS 150.955 \
+         -xCAR 4.74 -yCAR 116.541 -zCAR 176.167 -aCAR 56 -xLAB HN -yLAB 15N -zLAB 13C \
+         -aLAB CA -ndim 4 -aq2D Complex | pipe2xyz -x -out fid/test%03d%03d.fid -ov\n\
+         xyz2pipe -in fid/test%03d%03d.fid -a | nmrPipe -fn TP | pipe2xyz -out refa/xa%03d%03d.fid -ov\n\
+         xyz2pipe -in fid/test%03d%03d.fid -z | nmrPipe -fn TP | pipe2xyz -out refz/xz%03d%03d.fid -ov\n",
+    );
+    let info = FidInfo {
+        ndim: 4,
+        x_label: "HN".into(),
+        td: Vec::new(),
+    };
+    let input = "fid/test%03d%03d.fid";
+    // The references' files: xa<Z><Y> (axis order X A Y Z), xz<A><Y>. (Two
+    // folders: the runner replaces a template output's whole folder.)
+    for (y, z) in [(1, 1), (2, 3), (4, 4)] {
+        plane_job_matches(
+            &t,
+            &info,
+            input,
+            plane(PlaneAxes::Xa, y, z, 1),
+            &format!("refa/xa{z:03}{y:03}.fid"),
+            (y, z) == (2, 3),
+        );
+    }
+    for (y, a) in [(1, 1), (3, 2)] {
+        plane_job_matches(
+            &t,
+            &info,
+            input,
+            plane(PlaneAxes::Xz, y, 1, a),
+            &format!("refz/xz{a:03}{y:03}.fid"),
+            false,
+        );
+    }
+    assert_eq!(names(&t.0), ["fid", "refa", "refz", "ser"]);
+}
+
+/// P1-31: a 3D script whose auto-phase works on the XZ plane
+/// (`basicFT3.com -apxz`): `basicAutoPhase.com` runs `basicFT2.com -xz`,
+/// whose `ext_xz.com` now reads the plane through the stand-in, so the job
+/// finishes and reports a P0.
+#[test]
+fn hnco_cut_apxz_auto_phase_job() {
+    use spex_runner::proc_script::{self as ps, AutoPhaseArgs, FidInfo, Phase};
+
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let t = TempDir::new("hnco-apxz");
+    hnco_cut(&t);
+    let first = Spectrum::open(t.0.join("fid/test001.fid")).unwrap();
+    let info = FidInfo {
+        ndim: 3,
+        x_label: first.header().label(PhysicalAxis::X).unwrap(),
+        td: Vec::new(),
+    };
+    let mut p = ps::ProcParams::defaults(&info, "fid/test%03d.fid").unwrap();
+    p.x.p0 = Phase::Auto;
+    p.autophase = Some(AutoPhaseArgs {
+        xz: true,
+        ..Default::default()
+    });
+    let text = ps::emit(&p).unwrap();
+    assert!(text.contains(" -apxz"), "{text}");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let r = runner().with_nus_standin(Some(spex_nus()));
+    let mut logs = r.subscribe_logs();
+    rt.block_on(r.run_script(&ComScript::parse(&text), &t.0))
+        .unwrap_or_else(|e| panic!("script failed: {e}\n{text}"));
+    let mut p0 = None;
+    while let Ok(l) = logs.try_recv() {
+        if let spex_runner::LogLine::Stdout(line) = l {
+            p0 = p0.or(ps::autophase_result(&line));
+        }
+    }
+    assert!(p0.is_some(), "no Auto-Phase xP0 line");
+    let ft = Spectrum::open(t.0.join(&p.output)).unwrap();
+    assert_eq!(ft.header().dim_count(), 3);
+}

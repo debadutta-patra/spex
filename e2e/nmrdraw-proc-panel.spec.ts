@@ -85,8 +85,8 @@ test.describe("processing panel", () => {
     await expect(p.getByLabel("Output", { exact: true })).toHaveValue("test.ft2");
     await expect(p.getByLabel("Other Options")).toBeDisabled();
     await expect(p.getByLabel("Exchange Y and Z Axis")).toBeDisabled();
-    // One XY plane (basicFT2.com -xy) is for 3D/4D plane series only.
-    await expect(p.getByLabel("XY Plane Only")).toHaveCount(0);
+    // One plane (basicFT2.com -xy/-xz/-xa) is for 3D/4D plane series only.
+    await expect(p.getByLabel("One Plane Only")).toHaveCount(0);
     // nmrDraw's menus: SOL, baseline, presets (Auto on X only).
     await expect(p.getByLabel("X solvent filter")).toHaveValue("none");
     await expect(p.getByLabel("X baseline")).toHaveValue("none");

@@ -95,8 +95,20 @@ repository).
        -noexec -script hnco_xy_z3_auto.com
    basicFT2.com -in fid/test%03d.fid -xy -tmpPrefix xyplane -yFTARG alt \
        -noexec -script hnco_xy_tmp.com
-   # not modelled: ext_xz.com always runs readROI under nmrWish
    basicFT2.com -in fid/test%03d.fid -xz -noexec -script hnco_xz.com
+   ```
+
+   and for `-xz`/`-xa` (P1-31, 2026-12-19, the same way; `hnco_xz.com`
+   above was not modelled before P1-31). The 4D ones ran in a folder of
+   `fid/test%03d%03d.fid` files that hold only `h4d_test001001.fid.hdr`
+   (`-noexec` reads headers only):
+
+   ```csh
+   basicFT2.com -in fid/test%03d.fid -xz -yPlane 2 -xP0 Auto -noexec -script hnco_xz_y2_auto.com
+   basicFT2.com -in fid/test%03d.fid -xz -yPlane 3 -noclean -noexec -script hnco_xz_y3.com
+   basicFT2.com -in fid/test%03d%03d.fid -xa -yPlane 2 -zPlane 3 -noexec -script h4d_xa.com
+   basicFT2.com -in fid/test%03d%03d.fid -xz -yPlane 3 -aPlane 2 -xP0 Auto \
+       -noexec -script h4d_xz_auto.com
    ```
 
    NMRPipe names the scratch plane `tmp<pid>.fid`; the tests take each

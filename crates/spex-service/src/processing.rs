@@ -259,17 +259,37 @@ pub struct ProcAutoPhase {
     pub a_plane: Option<u32>,
 }
 
-/// `basicFT2.com -xy`: one XY plane of a 3D/4D plane-series FID
-/// (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), copied out by
-/// `ext_xy.com` and processed as 2D.
+/// Which plane `basicFT2.com` extracts: `xy` (`-xy`, `ext_xy.com`), `xz`
+/// (`-xz`, `ext_xz.com`) or `xa` (`-xa`, `ext_xa.com`, 4D only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum ProcPlaneAxes {
+    #[default]
+    Xy,
+    Xz,
+    Xa,
+}
+
+/// `basicFT2.com -xy`, `-xz` or `-xa`: one plane of a 3D/4D plane-series
+/// FID (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), extracted by
+/// `ext_xy.com`, `ext_xz.com` or `ext_xa.com` and processed as 2D.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ProcXyPlane {
-    /// The scratch FID `ext_xy.com` writes and the pipeline reads (the
-    /// runner keeps it in the job's own directory).
+    /// Which plane (default `xy`).
+    #[serde(default)]
+    pub axes: ProcPlaneAxes,
+    /// The scratch FID the extraction script writes and the pipeline reads
+    /// (the runner keeps it in the job's own directory).
     pub temp: String,
+    /// `-yPlane`: the Y coordinate of an XZ or XA plane, counting FID
+    /// records from 1; 1 (the default) for an XY plane.
+    #[serde(default = "one")]
+    pub y: u32,
     /// `-zPlane`: the Z coordinate, counting FID planes from 1 (1 and 2 are
     /// the real and imaginary parts of the first increment).
     pub z: u32,
@@ -279,10 +299,36 @@ pub struct ProcXyPlane {
     pub clean: bool,
 }
 
+fn one() -> u32 {
+    1
+}
+
+impl From<ps::PlaneAxes> for ProcPlaneAxes {
+    fn from(a: ps::PlaneAxes) -> Self {
+        match a {
+            ps::PlaneAxes::Xy => Self::Xy,
+            ps::PlaneAxes::Xz => Self::Xz,
+            ps::PlaneAxes::Xa => Self::Xa,
+        }
+    }
+}
+
+impl From<ProcPlaneAxes> for ps::PlaneAxes {
+    fn from(a: ProcPlaneAxes) -> Self {
+        match a {
+            ProcPlaneAxes::Xy => Self::Xy,
+            ProcPlaneAxes::Xz => Self::Xz,
+            ProcPlaneAxes::Xa => Self::Xa,
+        }
+    }
+}
+
 impl From<ps::XyPlane> for ProcXyPlane {
     fn from(x: ps::XyPlane) -> Self {
         Self {
+            axes: x.axes.into(),
             temp: x.temp,
+            y: x.y,
             z: x.z,
             a: x.a,
             clean: x.clean,
@@ -293,7 +339,9 @@ impl From<ps::XyPlane> for ProcXyPlane {
 impl From<ProcXyPlane> for ps::XyPlane {
     fn from(x: ProcXyPlane) -> Self {
         Self {
+            axes: x.axes.into(),
             temp: x.temp,
+            y: x.y,
             z: x.z,
             a: x.a,
             clean: x.clean,

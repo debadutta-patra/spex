@@ -8,8 +8,9 @@
 //!   byte-equal substitute: it clears `FDSCALEFLAG`.)
 //! - [`read_roi`]: `readROI`'s statistics mode, `-vec vEstNoise vMaxAbs`
 //!   over a whole real spectrum, which `specStat.com -stat istMaxRes` runs
-//!   for IST's default `-istMaxRes Auto`. Nothing else: every other use of
-//!   `readROI` stays refused.
+//!   for IST's default `-istMaxRes Auto`, and the complex region reads of
+//!   NMRPipe's plane extraction scripts ([`super::roi`], `P1-31`). Every
+//!   other use of `readROI` stays refused.
 //!
 //! [`est_noise`] is NMRPipe's `vEstNoise` (`getNoise64`), ported from the
 //! routine's machine code in `nmrWish` 12.6: a running-mean high-pass, then
@@ -293,8 +294,21 @@ fn trim_zeros(s: &str) -> &str {
 /// `specStat.com` calls it: a whole single-file real spectrum
 /// (`-x X_AXIS 0% 100%` and so on, or no region), printing one value per
 /// vector function. Anything else is refused.
+///
+/// A complex region read (`-complex`, as `ext_xy.com`, `ext_xz.com` and
+/// `ext_xa.com` make it) goes to [`super::roi`].
 pub fn read_roi(args: &[String], cwd: &Path, stdout: &mut dyn Write) -> Result<(), ConvError> {
     const T: &str = "readROI arguments";
+    if super::roi::is_region_read(args) {
+        let req = super::roi::RoiRead::parse(args)?;
+        if req.out == "stdout" {
+            return super::roi::read_region(&req, cwd, stdout);
+        }
+        return Err(bad(
+            T,
+            format!("-out {}: spex-nus writes regions to stdout only", req.out),
+        ));
+    }
     let mut input = None;
     let mut ndim = None;
     let mut vecs: Vec<&str> = Vec::new();

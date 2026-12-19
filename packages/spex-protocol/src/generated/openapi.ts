@@ -1348,6 +1348,12 @@ export interface components {
             /** @description What the file could not hold (another window, LP -pred, ...). */
             notes: string[];
         };
+        /**
+         * @description Which plane `basicFT2.com` extracts: `xy` (`-xy`, `ext_xy.com`), `xz`
+         *     (`-xz`, `ext_xz.com`) or `xa` (`-xa`, `ext_xa.com`, 4D only).
+         * @enum {string}
+         */
+        ProcPlaneAxes: "xy" | "xz" | "xa";
         /** @description Script text: the result of emit, the body of parse. */
         ProcScriptText: {
             text: string;
@@ -1363,16 +1369,24 @@ export interface components {
          */
         ProcWindow: "SP" | "EM" | "GM" | "GMB" | "TM" | "TRI" | "JMOD";
         /**
-         * @description `basicFT2.com -xy`: one XY plane of a 3D/4D plane-series FID
-         *     (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), copied out by
-         *     `ext_xy.com` and processed as 2D.
+         * @description `basicFT2.com -xy`, `-xz` or `-xa`: one plane of a 3D/4D plane-series
+         *     FID (`fid/test%03d.fid`, 4D `fid/test%03d%03d.fid`), extracted by
+         *     `ext_xy.com`, `ext_xz.com` or `ext_xa.com` and processed as 2D.
          */
         ProcXyPlane: {
+            /** @description Which plane (default `xy`). */
+            axes?: components["schemas"]["ProcPlaneAxes"];
             /**
-             * @description The scratch FID `ext_xy.com` writes and the pipeline reads (the
-             *     runner keeps it in the job's own directory).
+             * @description The scratch FID the extraction script writes and the pipeline reads
+             *     (the runner keeps it in the job's own directory).
              */
             temp: string;
+            /**
+             * Format: int32
+             * @description `-yPlane`: the Y coordinate of an XZ or XA plane, counting FID
+             *     records from 1; 1 (the default) for an XY plane.
+             */
+            y?: number;
             /**
              * Format: int32
              * @description `-zPlane`: the Z coordinate, counting FID planes from 1 (1 and 2 are

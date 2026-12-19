@@ -37,6 +37,8 @@ import {
   setRegion,
   shapeOf,
   toXyPlane,
+  planeAxes,
+  planeCoords,
   withScriptName,
   setFirstPoint,
   setLp,
@@ -431,9 +433,28 @@ describe("XY plane (basicFT2.com -xy)", () => {
     expect(xy.output).toBe("test.ft2");
     expect(xy.y!.p1).toBe("180");
     expect([xy.z, xy.intermediate, xy.exchangeYz]).toEqual([null, null, false]);
-    expect(xy.xyPlane).toEqual({ temp: "tmp_xy.fid", z: 1, a: 1, clean: true });
+    expect(xy.xyPlane).toEqual({ axes: "xy", temp: "tmp_xy.fid", y: 1, z: 1, a: 1, clean: true });
     expect(validate(xy)).toEqual([]);
     expect(canTakeXyPlane(xy)).toBe(true);
+  });
+
+  it("an XZ plane takes Z's settings for its second axis; XA needs 4D (P1-31)", () => {
+    const three = updateAxis(defaults3d(), "z", (a) => ({ ...a, p1: "90" }));
+    const xz = toXyPlane(three, { axes: "xz", temp: "tmp_xy.fid", y: 2, z: 1, a: 1, clean: true });
+    expect(shapeOf(xz)).toBe("2D");
+    expect(xz.y!.p1).toBe("90");
+    expect(validate(xz)).toEqual([]);
+    expect(planeCoords("xz", false)).toEqual(["y"]);
+    expect(planeCoords("xy", true)).toEqual(["z", "a"]);
+    expect(planeCoords("xa", true)).toEqual(["y", "z"]);
+    // A coordinate the plane does not have must stay 1.
+    expect(validate({ ...xz, xyPlane: { ...xz.xyPlane!, z: 2 } })[0]).toMatch(/not a coordinate/);
+    expect(validate({ ...xz, xyPlane: { ...xz.xyPlane!, y: 0 } })[0]).toMatch(/counts from 1/);
+    const xa = { ...xz, xyPlane: { ...xz.xyPlane!, axes: "xa" as const } };
+    expect(validate(xa)[0]).toMatch(/4D plane series/);
+    expect(validate({ ...xa, input: "fid/test%03d%03d.fid" })).toEqual([]);
+    // An older plane without axes or y is an XY plane.
+    expect(planeAxes({ temp: "t.fid", z: 1, a: 1, clean: true })).toBe("xy");
   });
 
   it("needs a plane-series FID and planes from 1", () => {

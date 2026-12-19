@@ -35,17 +35,28 @@ pub const ALLOWED_TOOLS: &[&str] = &[
 /// - `basicFT`'s `-xP0 Auto` block runs `basicAutoPhase.com`, which runs
 ///   `basicFT2.com` (2D–4D) or `basicFT1.com` (1D), `nmrPipe -fn HT` and
 ///   [`ALLOWED_TOOLS`]' `phaseNMR` (P1-20);
-/// - `basicFT2.com -xy` runs `ext_xy.com`, which copies one plane of a
-///   plane-series FID with `/bin/cp` (its `readROI` branch, for single-file
-///   3D or cube-series 4D input, runs under `nmrWish` and trips);
+/// - `basicFT2.com -xy`, `-xz` and `-xa` run `ext_xy.com`, `ext_xz.com` and
+///   `ext_xa.com`: `ext_xy.com` copies one plane of a plane-series FID with
+///   `/bin/cp`; otherwise (single-file 3D or cube-series 4D input, and
+///   always for `ext_xz.com`/`ext_xa.com`) they read the plane with
+///   `readROI -complex` (an `nmrWish` script, so the job gets the `spex-nus`
+///   stand-in, P1-31) and `nmrPipe -fn MAC -macro $NMRTXT/x?_ri.M`;
 /// - `basicFT2.com -pseudo3D` ends with `copyTau.com`, which copies header
 ///   values (`FDTAU`, titles …) into the output planes with `sethdr`;
-/// - the NUS reconstruction scripts ([`RECON_SCRIPTS`], P1-28).
+/// - the NUS reconstruction scripts ([`RECON_SCRIPTS`], P1-28), and
+///   `specStat.com`, which basicFT's IST extrapolation script (spex's
+///   included) calls itself for `-istMaxRes` (it reads the spectrum with
+///   `readROI -vec`, the `spex-nus` stand-in).
+///
+/// A script calling any other `.com` script of `$NMRBASE/com` is refused
+/// before it runs (P1-31).
 pub const SCRIPT_TOOLS: &[&str] = &[
     "basicAutoPhase.com",
     "basicFT1.com",
     "basicFT2.com",
     "ext_xy.com",
+    "ext_xz.com",
+    "ext_xa.com",
     "copyTau.com",
     "ist2D.com",
     "ist3D.com",
@@ -56,6 +67,7 @@ pub const SCRIPT_TOOLS: &[&str] = &[
     "nesta2D.com",
     "nesta3D.com",
     "maxent3D.com",
+    "specStat.com",
 ];
 
 /// NMRPipe's NUS reconstruction scripts (`docs/specs/P1_NUS.md`, P1-28).
@@ -104,7 +116,10 @@ pub fn recon_program(script: &str) -> Option<&'static [&'static str]> {
 /// spex stand-ins: links to the `spex-nus` binary (`spex_conv::nus`), which
 /// acts as the script it is named after. `readROI` is only stood in for its
 /// statistics mode (`-vec vEstNoise vMaxAbs` over a whole spectrum, for
-/// `specStat.com -stat istMaxRes`); anything else fails the job.
+/// `specStat.com -stat istMaxRes`) and the `-ndim 3 -complex` region reads
+/// of the plane extraction scripts (`ext_xy.com`, `ext_xz.com`,
+/// `ext_xa.com`; every job gets that stand-in, P1-31); anything else fails
+/// the job.
 /// `nusExpand.tcl`/`nusCompress.tcl` are not reached by these scripts
 /// (traced), but hand-written scripts may call them.
 pub const NUS_STANDINS: &[&str] = &["addPipe.tcl", "readROI", "nusExpand.tcl", "nusCompress.tcl"];
@@ -142,20 +157,12 @@ pub const SCRIPT_HELPERS: &[&str] = &[
 
 /// Programs that must never be executed, directly or from a `.com` script:
 /// `nmrDraw`, `nmrWish`, and NMRPipe scripts that always run under
-/// `nmrWish`: `readROI` (a Tcl script started by `exec nmrWish`; a job that
-/// runs a reconstruction script gets the [`NUS_STANDINS`] one instead),
-/// `ext_xz.com`/`ext_xa.com` (`basicFT2.com -xz/-xa`), which always call
-/// it, and `nmrProgress.tcl` (the reconstruction scripts' `-progress`
-/// window, which spex turns off). Scripts with a job directory also find a
-/// tripwire under each name.
-pub const FORBIDDEN_TOOLS: &[&str] = &[
-    "nmrDraw",
-    "nmrWish",
-    "readROI",
-    "ext_xz.com",
-    "ext_xa.com",
-    "nmrProgress.tcl",
-];
+/// `nmrWish`: `readROI` (a Tcl script started by `exec nmrWish`; nested
+/// calls reach the [`NUS_STANDINS`] one instead when `spex-nus` is found)
+/// and `nmrProgress.tcl` (the reconstruction scripts' `-progress` window,
+/// which spex turns off). Every script job also finds a tripwire under each
+/// name (P1-31).
+pub const FORBIDDEN_TOOLS: &[&str] = &["nmrDraw", "nmrWish", "readROI", "nmrProgress.tcl"];
 
 /// Known 32-bit NMRPipe bin trees.
 pub const LEGACY_32BIT_BINTYPES: &[&str] = &["linux9", "linux", "mac", "sgi6x", "sol", "winxp"];
@@ -510,8 +517,8 @@ mod tests {
             "nmrDraw",
             "nmrProgress.tcl",
             "prettyPrintCmnd.tcl",
-            "ext_xz.com",
-            "ext_xa.com",
+            "ext_xyz.com",
+            "rescale.com",
             "readROI",
         ] {
             assert!(matches!(

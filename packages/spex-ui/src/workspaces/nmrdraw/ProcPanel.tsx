@@ -76,6 +76,7 @@ import type {
   ProcParams,
   ProcSolvent,
   ProcWindow,
+  ProcPlaneAxes,
   ProcXyPlane,
   SpectrumMetadata,
 } from "@spex/protocol";
@@ -97,6 +98,9 @@ import {
   baselineChoice,
   baseName,
   canTakeXyPlane,
+  PLANE_CHOICES,
+  planeAxes,
+  planeCoords,
   defaultParmPath,
   formatCount,
   dimAxisKey,
@@ -1064,6 +1068,29 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
     }
   };
 
+  /** One Plane Only's plane: XY, XZ or XA, from the 3D/4D defaults (X keeps its settings). */
+  const setPlaneAxes = async (axes: ProcPlaneAxes) => {
+    const target = docRef.current;
+    const p = paramsRef.current;
+    if (!target || !p?.xyPlane) {
+      return;
+    }
+    setBusy("load");
+    try {
+      const d = await provider.processingDefaults(scriptFiles(target.path, p).fid, target.path, false);
+      const plane: ProcXyPlane = { ...p.xyPlane, axes, y: 1, z: 1, a: 1 };
+      const next = toXyPlane({ ...d.params, x: p.x }, plane, p.output);
+      paramsRef.current = next;
+      setParams(next);
+      setNotes(d.notes);
+      setMessage(null);
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const execute = async () => {
     const target = docRef.current;
     if (!target) {
@@ -1563,8 +1590,8 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
                   )}
                   {canTakeXyPlane(params) && (
                     <Check
-                      label="XY Plane Only"
-                      title="Process one XY plane of the plane-series FID as 2D (basicFT2.com -xy); the X and Y settings stay, switching back starts from the defaults"
+                      label="One Plane Only"
+                      title="Process one plane of the plane-series FID as 2D (basicFT2.com -xy, -xz or -xa); X and the plane's other axis keep their settings, switching back starts from the defaults"
                       checked={!!params.xyPlane}
                       disabled={busy !== null}
                       onChange={(on) => (on ? edit((p) => toXyPlane(p)) : void setPseudo3d(false))}
@@ -1574,6 +1601,8 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare }: ProcPanelP
                     <XyPlaneFields
                       plane={params.xyPlane}
                       fourD={formatCount(params.input) === 2}
+                      disabled={busy !== null}
+                      onAxes={(axes) => void setPlaneAxes(axes)}
                       onChange={(patch) => edit((p) => (p.xyPlane ? { ...p, xyPlane: { ...p.xyPlane, ...patch } } : p))}
                     />
                   )}
@@ -1972,31 +2001,52 @@ function AutoPhaseSection({ ap, xLabel, shape, onChange }: AutoPhaseSectionProps
   );
 }
 
-// ---- XY plane (basicFT2.com -xy) ----
+// ---- One plane (basicFT2.com -xy/-xz/-xa) ----
+
+const PLANE_COORD_TITLES: Record<"y" | "z" | "a", [string, string]> = {
+  y: ["Y Plane", "FID record of the plane on Y, from 1 (1 and 2: the real and imaginary parts of the first Y increment); basicFT2.com -yPlane"],
+  z: ["Z Plane", "FID plane to process, from 1 (1 and 2: the real and imaginary parts of the first Z increment); basicFT2.com -zPlane"],
+  a: ["A Plane", "A coordinate of the plane, from 1; basicFT2.com -aPlane"],
+};
 
 function XyPlaneFields({
   plane,
   fourD,
+  disabled,
+  onAxes,
   onChange,
 }: {
   plane: ProcXyPlane;
   fourD: boolean;
+  disabled: boolean;
+  onAxes: (axes: ProcPlaneAxes) => void;
   onChange: (patch: Partial<ProcXyPlane>) => void;
 }) {
-  const field = (key: "z" | "a", label: string, title: string) => (
-    <Field label={label} title={title}>
-      <input
-        aria-label={`XY ${label}`}
-        style={styles.input}
-        value={intText(plane[key])}
-        onChange={(e) => onChange({ [key]: optionalInt(e.target.value) ?? 0 })}
-      />
-    </Field>
-  );
+  const axes = planeAxes(plane);
   return (
     <>
-      {field("z", "Z Plane", "FID plane to process, from 1 (1 and 2: the real and imaginary parts of the first Z increment); basicFT2.com -zPlane")}
-      {fourD && field("a", "A Plane", "A coordinate of the plane, from 1; basicFT2.com -aPlane")}
+      <Field label="Plane" title="Which plane to process: basicFT2.com -xy, -xz or -xa (XA for 4D only); changing it starts that plane from the defaults, X keeping its settings">
+        <select aria-label="Plane axes" style={styles.input} value={axes} disabled={disabled} onChange={(e) => onAxes(e.target.value as ProcPlaneAxes)}>
+          {PLANE_CHOICES.filter((c) => fourD || !c.fourD).map((c) => (
+            <option key={c.value} value={c.value} title={c.title}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+      {planeCoords(axes, fourD).map((key) => {
+        const [label, title] = PLANE_COORD_TITLES[key];
+        return (
+          <Field key={key} label={label} title={title}>
+            <input
+              aria-label={`Plane ${label}`}
+              style={styles.input}
+              value={intText(plane[key] ?? 1)}
+              onChange={(e) => onChange({ [key]: optionalInt(e.target.value) ?? 0 })}
+            />
+          </Field>
+        );
+      })}
     </>
   );
 }
