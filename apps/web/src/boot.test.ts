@@ -17,6 +17,9 @@ describe("initialWorkspace", () => {
     expect(initialWorkspace("?workspace=overlay")).toBe("overlay");
     expect(initialWorkspace("?workspace=strips")).toBe("strips");
     expect(initialWorkspace("?workspace=plotTab")).toBe("plotTab");
+    expect(initialWorkspace("?workspace=seriesFit")).toBe("seriesFit");
+    expect(initialWorkspace("?workspace=coupling")).toBe("coupling");
+    expect(initialWorkspace("?workspace=imageStack")).toBe("imageStack");
     expect(initialWorkspace("?workspace=bogus")).toBe("nmrDraw");
   });
 });

@@ -11,6 +11,7 @@
 
 pub mod config;
 pub mod conversion;
+pub mod coupling;
 pub mod events;
 pub mod extract;
 pub mod files;
@@ -19,6 +20,8 @@ pub mod nus;
 pub mod peaks;
 pub mod processing;
 pub mod projections;
+pub mod roi;
+pub mod series_fit;
 pub mod spectra;
 pub mod strips;
 

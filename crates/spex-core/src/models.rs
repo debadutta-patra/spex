@@ -99,6 +99,440 @@ pub fn eval_voigt(xs: &[f32], center: f64, fwhm_l: f64, fwhm_g: f64, height: f64
         .collect()
 }
 
+/// 1D J-coupled doublet (in-phase `+` or anti-phase `-`) centered at `center`
+/// with splitting `j_split` (in the same units as `xs`, e.g. Hz or ppm).
+pub fn eval_doublet(
+    xs: &[f32],
+    center: f64,
+    fwhm: f64,
+    height: f64,
+    j_split: f64,
+    anti_phase: bool,
+) -> Vec<f32> {
+    let half_j = j_split * 0.5;
+    let a = eval_lorentzian(xs, center - half_j, fwhm, height * 0.5);
+    let b = eval_lorentzian(xs, center + half_j, fwhm, height * 0.5);
+    let sign = if anti_phase { -1.0_f32 } else { 1.0_f32 };
+    a.into_iter().zip(b).map(|(l, r)| l + sign * r).collect()
+}
+
+/// 1D simulated peak lineshape kind (`sim1D`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LineshapeKind {
+    Lorentzian,
+    Gaussian,
+    Voigt,
+    Doublet,
+}
+
+/// Specification of one simulated 1D peak (`sim1D`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimPeakSpec {
+    pub label: String,
+    pub kind: LineshapeKind,
+    pub center: f64,
+    pub fwhm: f64,
+    #[serde(default)]
+    pub fwhm_g: f64,
+    pub height: f64,
+    #[serde(default)]
+    pub j_split: f64,
+    #[serde(default)]
+    pub anti_phase: bool,
+}
+
+/// Output of 1D multi-component lineshape simulation (`sim1D`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sim1DResult {
+    pub x: Vec<f32>,
+    pub total: Vec<f32>,
+    pub components: Vec<Vec<f32>>,
+    pub residual: Option<Vec<f32>>,
+    pub rms: Option<f64>,
+}
+
+/// Evaluates a sum of 1D lineshape components on `xs`, optionally computing
+/// the residual and RMS against a `measured` 1D trace of the same length.
+pub fn simulate_1d_lineshapes(
+    xs: &[f32],
+    peaks: &[SimPeakSpec],
+    measured: Option<&[f32]>,
+) -> Result<Sim1DResult, CoreError> {
+    if let Some(m) = measured
+        && m.len() != xs.len()
+    {
+        return Err(CoreError::OutOfBounds(format!(
+            "measured trace length {} differs from x length {}",
+            m.len(),
+            xs.len()
+        )));
+    }
+    let mut total = vec![0.0_f32; xs.len()];
+    let mut components = Vec::with_capacity(peaks.len());
+    for peak in peaks {
+        let comp = match peak.kind {
+            LineshapeKind::Lorentzian => eval_lorentzian(xs, peak.center, peak.fwhm, peak.height),
+            LineshapeKind::Gaussian => eval_gaussian(xs, peak.center, peak.fwhm, peak.height),
+            LineshapeKind::Voigt => {
+                let fg = if peak.fwhm_g > 0.0 {
+                    peak.fwhm_g
+                } else {
+                    peak.fwhm
+                };
+                eval_voigt(xs, peak.center, peak.fwhm, fg, peak.height)
+            }
+            LineshapeKind::Doublet => eval_doublet(
+                xs,
+                peak.center,
+                peak.fwhm,
+                peak.height,
+                peak.j_split,
+                peak.anti_phase,
+            ),
+        };
+        for (t, &c) in total.iter_mut().zip(&comp) {
+            *t += c;
+        }
+        components.push(comp);
+    }
+    let (residual, rms) = if let Some(m) = measured {
+        let mut res = Vec::with_capacity(xs.len());
+        let mut ss = 0.0_f64;
+        for (&obs, &sim) in m.iter().zip(&total) {
+            let r = obs - sim;
+            res.push(r);
+            ss += f64::from(r) * f64::from(r);
+        }
+        let rms_val = if xs.is_empty() {
+            0.0
+        } else {
+            (ss / xs.len() as f64).sqrt()
+        };
+        (Some(res), Some(rms_val))
+    } else {
+        (None, None)
+    };
+    Ok(Sim1DResult {
+        x: xs.to_vec(),
+        total,
+        components,
+        residual,
+        rms,
+    })
+}
+
+/// General nonlinear least-squares fit result with parameter standard errors.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParamFit {
+    pub params: Vec<f64>,
+    pub errors: Vec<f64>,
+    pub chi2: f64,
+    pub r_squared: f64,
+    pub rmse: f64,
+}
+
+/// Solves a small dense linear system `A x = b` (`n x n`) via Gaussian
+/// elimination with partial pivoting. Returns `None` if singular.
+pub(crate) fn solve_linear_system(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len();
+    for col in 0..n {
+        let mut pivot_row = col;
+        let mut max_val = a[col][col].abs();
+        for (row, row_vec) in a.iter().enumerate().skip(col + 1) {
+            let v = row_vec[col].abs();
+            if v > max_val {
+                max_val = v;
+                pivot_row = row;
+            }
+        }
+        if max_val <= 1e-30 || !max_val.is_finite() {
+            return None;
+        }
+        if pivot_row != col {
+            a.swap(col, pivot_row);
+            b.swap(col, pivot_row);
+        }
+        let pivot = a[col][col];
+        for row in (col + 1)..n {
+            let factor = a[row][col] / pivot;
+            a[row][col] = 0.0;
+            for k in (col + 1)..n {
+                a[row][k] -= factor * a[col][k];
+            }
+            b[row] -= factor * b[col];
+        }
+    }
+    let mut x = vec![0.0_f64; n];
+    for i in (0..n).rev() {
+        let mut sum = b[i];
+        for k in (i + 1)..n {
+            sum -= a[i][k] * x[k];
+        }
+        let v = sum / a[i][i];
+        if !v.is_finite() {
+            return None;
+        }
+        x[i] = v;
+    }
+    Some(x)
+}
+
+/// Estimates 1-sigma parameter standard errors from the Gauss-Newton normal
+/// matrix `J^T J` and residual sum of squares `sse`.
+fn parameter_errors_from_jtj(jtj: &[Vec<f64>], sse: f64, n_obs: usize) -> Vec<f64> {
+    let p = jtj.len();
+    let dof = n_obs.saturating_sub(p).max(1) as f64;
+    let s2 = sse / dof;
+    let mut errs = vec![0.0_f64; p];
+    for j in 0..p {
+        let mut rhs = vec![0.0_f64; p];
+        rhs[j] = 1.0;
+        let mut mat = jtj.to_vec();
+        for (i, row) in mat.iter_mut().enumerate() {
+            row[i] += 1e-18 * row[i].abs().max(1.0);
+        }
+        if let Some(col) = solve_linear_system(mat, rhs) {
+            let var = (s2 * col[j]).max(0.0);
+            errs[j] = if var.is_finite() { var.sqrt() } else { 0.0 };
+        }
+    }
+    errs
+}
+
+/// Generic Levenberg-Marquardt nonlinear least-squares solver with analytic
+/// value+Jacobian callback.
+pub(crate) fn levenberg_marquardt<F>(
+    pairs: &[(f64, f64)],
+    mut params: Vec<f64>,
+    max_iter: usize,
+    eval_val_jac: F,
+) -> Result<ParamFit, CoreError>
+where
+    F: Fn(f64, &[f64]) -> (f64, Vec<f64>),
+{
+    let p = params.len();
+    if pairs.len() < p {
+        return Err(CoreError::OutOfBounds(format!(
+            "fit requires at least {p} finite points, got {}",
+            pairs.len()
+        )));
+    }
+    let eval_sse = |theta: &[f64]| -> f64 {
+        let mut s = 0.0;
+        for &(x, y) in pairs {
+            let (pred, _) = eval_val_jac(x, theta);
+            if !pred.is_finite() {
+                return f64::INFINITY;
+            }
+            let r = y - pred;
+            s += r * r;
+        }
+        s
+    };
+
+    let mut sse = eval_sse(&params);
+    let mut lambda = 1e-3_f64;
+
+    for _ in 0..max_iter {
+        let mut h = vec![vec![0.0_f64; p]; p];
+        let mut g = vec![0.0_f64; p];
+        for &(x, y) in pairs {
+            let (pred, jac) = eval_val_jac(x, &params);
+            if !pred.is_finite() || jac.iter().any(|v| !v.is_finite()) {
+                continue;
+            }
+            let r = y - pred;
+            for i in 0..p {
+                g[i] += jac[i] * r;
+                for j in i..p {
+                    h[i][j] += jac[i] * jac[j];
+                }
+            }
+        }
+        for i in 0..p {
+            for j in 0..i {
+                h[i][j] = h[j][i];
+            }
+        }
+        let mut damped = h.clone();
+        for (i, row) in damped.iter_mut().enumerate() {
+            row[i] += lambda * row[i].abs().max(1e-12);
+        }
+        let Some(step) = solve_linear_system(damped, g) else {
+            lambda = (lambda * 10.0).min(1e12);
+            continue;
+        };
+        let cand: Vec<f64> = params.iter().zip(&step).map(|(a, d)| a + d).collect();
+        let cand_sse = eval_sse(&cand);
+        if cand_sse.is_finite() && cand_sse < sse {
+            let rel = (sse - cand_sse) / sse.max(1e-30);
+            params = cand;
+            sse = cand_sse;
+            lambda = (lambda * 0.3).max(1e-12);
+            if rel < 1e-12 {
+                break;
+            }
+        } else {
+            lambda = (lambda * 10.0).min(1e12);
+            if lambda >= 1e12 {
+                break;
+            }
+        }
+    }
+
+    let mut jtj = vec![vec![0.0_f64; p]; p];
+    let mut ys = Vec::with_capacity(pairs.len());
+    let mut preds = Vec::with_capacity(pairs.len());
+    for &(x, y) in pairs {
+        let (pred, jac) = eval_val_jac(x, &params);
+        ys.push(y);
+        preds.push(pred);
+        for i in 0..p {
+            for j in i..p {
+                jtj[i][j] += jac[i] * jac[j];
+            }
+        }
+    }
+    for i in 0..p {
+        for j in 0..i {
+            jtj[i][j] = jtj[j][i];
+        }
+    }
+    let errors = parameter_errors_from_jtj(&jtj, sse, pairs.len());
+    let (r_squared, rmse) = goodness_of_fit(&ys, &preds);
+    Ok(ParamFit {
+        params,
+        errors,
+        chi2: sse,
+        r_squared,
+        rmse,
+    })
+}
+
+/// Fits 2-parameter exponential decay `y(x) = amp * exp(-rate * x)` and returns
+/// parameter standard errors and `chi2`.
+pub fn fit_exp_decay_2p_with_errors(xs: &[f32], ys: &[f32]) -> Result<ParamFit, CoreError> {
+    let pairs = collect_finite_pairs(xs, ys)?;
+    let init = fit_exp_decay_2p(xs, ys)?;
+    let x_scale = pairs
+        .iter()
+        .map(|(x, _)| x.abs())
+        .fold(0.0_f64, f64::max)
+        .max(1.0);
+    let mut fit = levenberg_marquardt(&pairs, vec![init.amp, init.rate * x_scale], 40, |x, th| {
+        let xn = x / x_scale;
+        let e = (-th[1] * xn).exp();
+        (th[0] * e, vec![e, -th[0] * xn * e])
+    })?;
+    fit.params[1] /= x_scale;
+    fit.errors[1] /= x_scale;
+    Ok(fit)
+}
+
+/// Fits 3-parameter exponential decay `y(x) = amp * exp(-rate * x) + offset`.
+pub fn fit_exp_decay_3p(xs: &[f32], ys: &[f32]) -> Result<ParamFit, CoreError> {
+    let pairs = collect_finite_pairs(xs, ys)?;
+    if pairs.len() < 3 {
+        return Err(CoreError::OutOfBounds(
+            "3-parameter exponential fit requires at least 3 finite points".into(),
+        ));
+    }
+    let x_scale = pairs
+        .iter()
+        .map(|(x, _)| x.abs())
+        .fold(0.0_f64, f64::max)
+        .max(1.0);
+    let (y_first, y_last) = (pairs[0].1, pairs[pairs.len() - 1].1);
+    let offset0 = y_last * 0.5;
+    let amp0 = (y_first - offset0).max(1e-6);
+    let rate0 = fit_exp_decay_2p(xs, ys)
+        .map(|f| f.rate.clamp(1e-6 / x_scale, 20.0 / x_scale))
+        .unwrap_or(1.0 / x_scale);
+    let mut fit =
+        levenberg_marquardt(&pairs, vec![amp0, rate0 * x_scale, offset0], 60, |x, th| {
+            let xn = x / x_scale;
+            let e = (-th[1] * xn).exp();
+            (th[0] * e + th[2], vec![e, -th[0] * xn * e, 1.0])
+        })?;
+    fit.params[1] /= x_scale;
+    fit.errors[1] /= x_scale;
+    Ok(fit)
+}
+
+/// Fits 3-parameter exponential recovery `y(x) = plateau - amp * exp(-rate * x)`.
+pub fn fit_exp_recovery_3p(xs: &[f32], ys: &[f32]) -> Result<ParamFit, CoreError> {
+    let pairs = collect_finite_pairs(xs, ys)?;
+    if pairs.len() < 3 {
+        return Err(CoreError::OutOfBounds(
+            "3-parameter recovery fit requires at least 3 finite points".into(),
+        ));
+    }
+    let x_scale = pairs
+        .iter()
+        .map(|(x, _)| x.abs())
+        .fold(0.0_f64, f64::max)
+        .max(1.0);
+    let plateau0 = pairs
+        .iter()
+        .map(|(_, y)| *y)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let amp0 = (plateau0 - pairs[0].1).max(1e-6);
+    let mut fit = levenberg_marquardt(&pairs, vec![amp0, 1.0, plateau0], 60, |x, th| {
+        let xn = x / x_scale;
+        let e = (-th[1] * xn).exp();
+        (th[2] - th[0] * e, vec![-e, th[0] * xn * e, 1.0])
+    })?;
+    fit.params[1] /= x_scale;
+    fit.errors[1] /= x_scale;
+    Ok(fit)
+}
+
+/// Fits 4-parameter bi-exponential decay
+/// `y(x) = amp1 * exp(-rate1 * x) + amp2 * exp(-rate2 * x)`.
+pub fn fit_biexp_decay_4p(xs: &[f32], ys: &[f32]) -> Result<ParamFit, CoreError> {
+    let pairs = collect_finite_pairs(xs, ys)?;
+    if pairs.len() < 4 {
+        return Err(CoreError::OutOfBounds(
+            "4-parameter bi-exponential fit requires at least 4 finite points".into(),
+        ));
+    }
+    let x_scale = pairs
+        .iter()
+        .map(|(x, _)| x.abs())
+        .fold(0.0_f64, f64::max)
+        .max(1.0);
+    let base = fit_exp_decay_2p(xs, ys).unwrap_or(ExpDecayFit {
+        amp: pairs[0].1,
+        rate: 1.0 / x_scale,
+        r_squared: 0.0,
+        rmse: 0.0,
+    });
+    let r_base = (base.rate * x_scale).clamp(0.1, 10.0);
+    let mut fit = levenberg_marquardt(
+        &pairs,
+        vec![base.amp * 0.6, r_base * 0.4, base.amp * 0.4, r_base * 2.5],
+        80,
+        |x, th| {
+            let xn = x / x_scale;
+            let e1 = (-th[1] * xn).exp();
+            let e2 = (-th[3] * xn).exp();
+            (
+                th[0] * e1 + th[2] * e2,
+                vec![e1, -th[0] * xn * e1, e2, -th[2] * xn * e2],
+            )
+        },
+    )?;
+    fit.params[1] /= x_scale;
+    fit.errors[1] /= x_scale;
+    fit.params[3] /= x_scale;
+    fit.errors[3] /= x_scale;
+    Ok(fit)
+}
+
 // ---- Quick XY overlay fitters (P3-01) ---------------------------------------
 
 /// Result of an ordinary least-squares linear fit `y = intercept + slope * x`.

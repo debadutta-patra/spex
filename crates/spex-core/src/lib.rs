@@ -2,15 +2,18 @@
 //! GDB `.tab` support, 1D DSP (FFT/Hilbert/phasing), peak picking, and Phase 3 models.
 
 pub mod axis;
+pub mod coupling;
 pub mod dsp;
 pub mod error;
 pub mod extract;
 pub mod fdata;
+pub mod fits;
 pub mod gdb;
 pub mod models;
 pub mod peaks;
 pub mod project;
 pub mod reader;
+pub mod roi;
 pub mod showhdr;
 #[cfg(feature = "native-io")]
 pub mod storage;

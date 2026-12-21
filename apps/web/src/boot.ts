@@ -6,12 +6,28 @@ export function initialSpectrumPath(search: string): string {
   return new URLSearchParams(search).get("file") || DEFAULT_SPECTRUM;
 }
 
-export type ShellWorkspace = "nmrDraw" | "conversion" | "overlay" | "strips" | "plotTab";
+export type ShellWorkspace =
+  | "nmrDraw"
+  | "conversion"
+  | "overlay"
+  | "strips"
+  | "plotTab"
+  | "seriesFit"
+  | "coupling"
+  | "imageStack";
 
-/** `?workspace=conversion|overlay|strips|plotTab` starts in that workspace; nmrDraw otherwise. */
+/** `?workspace=conversion|overlay|strips|plotTab|seriesFit|coupling|imageStack` starts in that workspace; nmrDraw otherwise. */
 export function initialWorkspace(search: string): ShellWorkspace {
   const ws = new URLSearchParams(search).get("workspace");
-  if (ws === "conversion" || ws === "overlay" || ws === "strips" || ws === "plotTab") {
+  if (
+    ws === "conversion" ||
+    ws === "overlay" ||
+    ws === "strips" ||
+    ws === "plotTab" ||
+    ws === "seriesFit" ||
+    ws === "coupling" ||
+    ws === "imageStack"
+  ) {
     return ws;
   }
   return "nmrDraw";

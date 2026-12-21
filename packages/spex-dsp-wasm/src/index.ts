@@ -69,6 +69,178 @@ export interface XyFitOverlay {
   curveY: number[];
 }
 
+export type DecayModelKind = "expDecay2p" | "expDecay3p" | "expRecovery3p" | "biExpDecay4p" | "stejskalTanner";
+
+export interface ModelXyOverride {
+  index: number;
+  amp: number;
+  ampErr: number;
+  rate: number;
+  rateErr: number;
+  offset?: number | null;
+  offsetErr?: number | null;
+  chi2: number;
+}
+
+export interface EvolutionCard {
+  index: number;
+  assignment: string;
+  xPpm: number;
+  yPpm: number;
+  model: DecayModelKind;
+  xs: number[];
+  ys: number[];
+  yErr: number[];
+  fitX: number[];
+  fitY: number[];
+  residuals: number[];
+  amp: number;
+  ampErr: number;
+  rate: number;
+  rateErr: number;
+  offset?: number | null;
+  offsetErr?: number | null;
+  chi2: number;
+  rSquared: number;
+  rmse: number;
+  source: string;
+}
+
+export type LineshapeKind = "lorentzian" | "gaussian" | "voigt" | "doublet";
+
+export interface SimPeakSpec {
+  label: string;
+  kind: LineshapeKind;
+  center: number;
+  fwhm: number;
+  fwhmG?: number;
+  height: number;
+  jSplit?: number;
+  antiPhase?: boolean;
+}
+
+export interface Sim1DResult {
+  x: number[];
+  total: number[];
+  components: number[][];
+  residual?: number[] | null;
+  rms?: number | null;
+}
+
+export interface DosyPeakFit {
+  col: number;
+  ppm: number;
+  amp: number;
+  diffCoeff: number;
+  diffErr: number;
+  rSquared: number;
+}
+
+export interface DosyResult {
+  nx: number;
+  nd: number;
+  ppmAxis: number[];
+  dAxis: number[];
+  map2d: number[];
+  peaks: DosyPeakFit[];
+}
+
+export type IpapOrder = "sumDif" | "difSum";
+
+export interface PeakCoord {
+  index: number;
+  xPpm: number;
+  yPpm: number;
+  height: number;
+  assignment: string;
+  yErrPpm?: number;
+}
+
+export interface IpapPair {
+  id: number;
+  assignment: string;
+  sumIndex: number;
+  difIndex: number;
+  xPpm: number;
+  ySumPpm: number;
+  yDifPpm: number;
+  yMidPpm: number;
+  jHz: number;
+  djHz: number;
+  rdcHz?: number | null;
+  drdcHz?: number | null;
+  dxPpm: number;
+  manual: boolean;
+}
+
+export interface IpApCombined {
+  sum: number[];
+  dif: number[];
+}
+
+export interface AcmeSignalSpec {
+  signal: number;
+  jActive: number;
+  xPos: number;
+  xWidth: number;
+  xPassive: [number, number, number];
+  jHi: number;
+  yPos: number;
+  yWidth: number;
+  yPassive: [number, number, number];
+  amp: number;
+}
+
+export interface AcmeFitResult {
+  signal: AcmeSignalSpec;
+  jActiveErr: number;
+  rms: number;
+  nx: number;
+  ny: number;
+  model2d: number[];
+  residual2d: number[];
+}
+
+export type RoiShape =
+  | { kind: "box"; x0: number; y0: number; x1: number; y1: number }
+  | { kind: "polygon"; vertices: [number, number][] };
+
+export interface RoiFrameStats {
+  frame: number;
+  pixelCount: number;
+  mean: number;
+  stdDev: number;
+  min: number;
+  max: number;
+  sum: number;
+}
+
+export interface HistogramResult {
+  edges: number[];
+  counts: number[];
+  min: number;
+  max: number;
+  mean: number;
+  stdDev: number;
+}
+
+export interface StackPcaResult {
+  nComponents: number;
+  nFrames: number;
+  nx: number;
+  ny: number;
+  eigenvalues: number[];
+  explainedVariance: number[];
+  loadings: number[];
+  scores: number[];
+}
+
+export interface ImageStackAnalysis {
+  roiStats: RoiFrameStats[];
+  histogram: HistogramResult;
+  pca: StackPcaResult;
+}
+
 /** The DSP functions. Each call copies its inputs into WASM memory once and
  *  returns new arrays owned by JavaScript. Bad input (non-finite phases,
  *  `re`/`im` of different lengths) throws an `Error`. */
@@ -119,6 +291,57 @@ export interface Dsp {
   /** Fits a linear or 2-parameter exponential decay model to `(xs, ys)` and
    *  evaluates the curve at `sampleXs`. */
   fitXy(xs: Float32Array, ys: Float32Array, sampleXs: Float32Array, kind: XyFitKind): XyFitOverlay;
+  fitEvolutionTable(
+    tableText: string,
+    delays: Float32Array,
+    model: DecayModelKind,
+    overrides: ModelXyOverride[],
+  ): EvolutionCard[];
+  simulate1dLineshapes(
+    xs: Float32Array,
+    peaks: SimPeakSpec[],
+    measured?: Float32Array | null,
+  ): Sim1DResult;
+  fitDosyPlane(
+    plane: Float32Array,
+    nx: number,
+    ny: number,
+    ppmAxis: Float32Array,
+    bValues: Float32Array,
+    dMin: number,
+    dMax: number,
+    nd: number,
+    snrThreshold: number,
+  ): DosyResult;
+  combineIpAp(ip: Float32Array, ap: Float32Array): IpApCombined;
+  pairIpapDoublets(
+    sumPeaks: PeakCoord[],
+    difPeaks: PeakCoord[],
+    yObsMhz: number,
+    xTolPpm: number,
+    jMinHz: number,
+    jMaxHz: number,
+    order: IpapOrder,
+  ): IpapPair[];
+  fitAcmeRegion(
+    region: Float32Array,
+    xHz: Float64Array,
+    yHz: Float64Array,
+    initial: AcmeSignalSpec,
+  ): AcmeFitResult;
+  analyzeImageStack(
+    stack: Float32Array,
+    nFrames: number,
+    nx: number,
+    ny: number,
+    xAxis: Float32Array,
+    yAxis: Float32Array,
+    roi: RoiShape,
+    activeFrame: number,
+    nComponents: number,
+    center: boolean,
+    scale: boolean,
+  ): ImageStackAnalysis;
 }
 
 /** Where to load the `.wasm` from. Browsers and bundlers need nothing (the
@@ -144,6 +367,13 @@ async function instantiate(wasm: WasmSource | undefined): Promise<Dsp> {
     autophase: mod.autophase,
     noiseMad: mod.noiseMad,
     fitXy: mod.fitXy,
+    fitEvolutionTable: mod.fitEvolutionTable,
+    simulate1dLineshapes: mod.simulate1dLineshapes,
+    fitDosyPlane: mod.fitDosyPlane,
+    combineIpAp: mod.combineIpAp,
+    pairIpapDoublets: mod.pairIpapDoublets,
+    fitAcmeRegion: mod.fitAcmeRegion,
+    analyzeImageStack: mod.analyzeImageStack,
   };
 }
 

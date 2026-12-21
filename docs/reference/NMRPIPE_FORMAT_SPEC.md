@@ -166,3 +166,56 @@ Peak tables produced by `spex` (`crates/spex-core/src/peaks.rs`) follow `nmrDraw
   - `TYPE` (`%2d`): peak type code (`1` = detected/valid peak).
   - `ASS` (`%s`): assignment label, or `None` when unassigned.
 - Unknown columns and existing `REMARK`/`DATA` headers in user-provided `.tab` files are preserved verbatim on round-trip saves.
+
+---
+
+## 6. Fit and Series Outputs (`P3-02`–`P3-04`)
+
+This section documents the verified GDB `.tab` and binary NMRPipe formats produced by 64-bit NMRPipe 12.6/13.0 quantitative tools (`seriesTab`, `nlinLS`, `modelXY`, `pcaNMR`, `imClassify`) and `ipap.tcl` / `acme2D.M`.
+
+### 6.1 Series Intensity Tables (`seriesTab` / `nlinLS`)
+
+Both `seriesTab` and `nlinLS` append per-plane relative intensity columns to a standard peak table (`INDEX X_AXIS DX X_PPM X_HZ XW XW_HZ X1 X3 Y_AXIS DY Y_PPM Y_HZ YW YW_HZ Y1 Y3 HEIGHT DHEIGHT VOL PCHI2 TYPE ASS CLUSTID MEMCNT`):
+
+- **Directives:** Both tools emit `NULLVALUE -666` and `NULLSTRING *` header directives alongside `DATA`/`REMARK` lines (preserved by `spex-core::gdb::GdbTable`).
+- **Evolution columns:** For a series of $K$ planes (`0 .. K-1`), intensities are normalized relative to plane 0 (`%7.4f`) and named by the series dimension prefix:
+  - `Y_A0`, `Y_A1`, …, `Y_A{K-1}` (pseudo-2D series),
+  - `Z_A0`, `Z_A1`, …, `Z_A{K-1}` (pseudo-3D / 2D series, default for `seriesTab -adVar VOL` and `nlinLS`),
+  - `A_A0`, `A_A1`, …, `A_A{K-1}` (pseudo-4D series).
+- **Absolute scale:** Multiplying `Z_A{k}` by `HEIGHT` (or `VOL` when `-adVar VOL`) recovers the unnormalized plane-$k$ intensity. `seriesTab` requires the full standard peak table columns in its input `-in` table.
+
+### 6.2 `modelXY` M-Language Macros & Fit Summary Tables
+
+`modelXY` (verified from `/softwares/nmrpipe/nmrtxt/{exp.M,exp2.M,titr.M}` and live 64-bit runs) evaluates a C-like M-language macro (`-macro <macro.M>`) against inline numeric lists (`-x <xList> -y <yList> -p <pList> -noise <nList>`), user string variables (`-str outName <file>`), and Monte Carlo error estimation (`-gc <count>` / `-cf <confid>`):
+
+- **Macro syntax:**
+  - The point count variable is `xyCount`; loop counters are floating-point and must be formatted with `%.0f` (never `%d`).
+  - Outer `if (reportFlag) { ... };` blocks **must** terminate with a trailing semicolon (`};`), and top-level macro code does not permit `return;`.
+  - File output uses `fd = dOpen( outName, "w" ); (void) fprintf( fd, ... ); (void) dClose( fd );` with at most **3 format arguments** per `fprintf` call; literal `%` characters in `FORMAT` lines must be escaped as `%%`.
+  - Standard outputs expose fitted parameters (`amp`, `rate`, etc.), Monte Carlo standard deviations in `eList[0..p-1]`, and residual chi-squared `lsRes`.
+- **Per-peak fit tables (`fit001.tab`, …):** Standard GDB `.tab` with `VARS` containing parameter values, parameter errors (`DAMP`, `DRATE`, `DOFFSET` or `E0`, `E1`, …), `CHI2`/`RMS`, and/or `X`, `Y`, `FIT`, `RES` columns.
+
+### 6.3 2D DOSY (`dosyView.tcl`)
+
+A 2D DOSY spectrum is a pseudo-2D NMRPipe `.ft2` (`FDSIZE` = chemical shift points, `FDSPECNUM` = $K$ gradient strengths) paired with a 1-column gradient/b-value list (`dosy_b.txt` or `bList.txt`, one $b_k$ value per row in $10^{10}\text{ m}^{-2}\text{s}$ or user units):
+
+- Signal decay along the indirect index follows the Stejskal–Tanner equation:
+  $$I(b_k) = I_0 \exp(-D \cdot b_k)$$
+- `spex` projects each fitted column/peak $(I_0, D, \sigma_D)$ onto a pseudo-2D $(\text{ppm}, D)$ map where each peak is rendered as a Gaussian along the $D$ axis with width $\max(\sigma_D, \Delta D_{\min})$.
+
+### 6.4 IP/AP & RDC (`ipap.tcl`) and COSY `ACME` (`acme2D.M`)
+
+- **IP/AP (`ipap.tcl`):** Combines in-phase (`ip.ft2`) and anti-phase (`ap.ft2`) planes via `addNMR -add` (`sum.ft2`, component at $\delta_0 - J/2$) and `addNMR -sub` (`dif.ft2`, component at $\delta_0 + J/2$). For `SumDif` ordering (the `ipap.tcl` default),
+  $$J = (\delta_{\text{dif}} - \delta_{\text{sum}}) \cdot \text{FDOBS}$$
+  and for `DifSum` ordering the sign is negated. Residual dipolar couplings are $\text{RDC} = J_{\text{aligned}} - J_{\text{isotropic}}$ (in Hz). Exported `.tab` tables preserve peak columns and add `J`, `DJ`, `RDC`, `DRDC`, and `ASS`.
+- **COSY `ACME` (`acme2D.M`):** Writes `acme.tab` with `VARS SIGNAL VARNAME ADJUSTABLE VALUE` (`FORMAT %d %s %d %f`). Each fitted signal (`SIGNAL >= 1`) emits 12 rows (`jActive`, `xPos`, `xWidth`, `xPassive1`, `xPassive2`, `xPassive3`, `jHi`, `yPos`, `yWidth`, `yPassive1`, `yPassive2`, `yPassive3`), followed by 6 summary rows with `SIGNAL = 0` (`rms`, `N`, `sum`, `sumAbs`, `avgAmp`, `fitFlag`).
+
+### 6.5 Image Stack PCA & Classification (`pcaNMR` / `imClassify`)
+
+Verified from `/softwares/nmrpipe/com/{pcaNMR.com,pcaView.tcl,imClassify.com}` and live 64-bit `pcaNMR -help`:
+
+- **Matrix convention:** `pcaNMR` treats the $M = N_x \cdot N_y$ spatial pixels as *objects* and the $K$ stack frames as *variables*, forming $X \in \mathbb{R}^{M \times K}$ (with optional mean-centering / unit-variance scaling) and decomposing $X \approx T P^\top$:
+  - **`-load load.dat`:** 2D NMRPipe binary float matrix (`FDSIZE = K`, `FDSPECNUM = n_comp`), where row $c$ is the unit-norm per-frame loading vector $p_c \in \mathbb{R}^K$.
+  - **`-score score%03d.dat`:** Series of `n_comp` 2D NMRPipe spatial planes (`nx × ny`), where plane $c$ is the spatial score image $t_c = X p_c$.
+  - **`stdout`:** GDB table with `VARS COMP ITER VAR MAX CHI2 PCHI EXPL SIG` summarizing explained variance (`EXPL`) and significance (`SIG`) per principal component.
+- **`imClassify`:** Assigns each spatial pixel to the nearest reference class mean/signature across the $K$-frame stack (Euclidean distance), writing a 2D integer-valued classification map (1-based class index per pixel, `0` = unclassified).

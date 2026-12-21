@@ -174,7 +174,7 @@ Each ticket below is a self-contained work package designed for parallel executi
 
 * **Verification Gate:** Automated tests validate SVG/PDF geometry, tick labels, and contour parity with active viewport state.
 
-## Phase 3 — Quantitative Fitting & Specialized `nmrWish` Viewers
+## Phase 3 — Quantitative Fitting & Specialized `nmrWish` Viewers (Done on `feat/phase-3`)
 
 ### `P3-01`: Shared XY Plot Engine & GDB Table Inspector (`plotTab.tcl`)
 

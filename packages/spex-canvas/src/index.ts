@@ -147,6 +147,15 @@ export {
 } from "./plane-shaders";
 export { PlaneViewer } from "./plane-viewer";
 export {
+  canvasToData,
+  dataToCanvas,
+  DEFAULT_ROI_STYLE,
+  drawRoiOverlay,
+  type RoiShapeSpec,
+  type RoiStyle,
+  type RoiViewport,
+} from "./roi-layer";
+export {
   computeStripWindow,
   STRIP_MARGINS,
   StripGridPane,

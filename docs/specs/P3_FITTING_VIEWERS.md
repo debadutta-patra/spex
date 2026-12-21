@@ -171,3 +171,5 @@ All `P3-*` gates pass on `main` with CI green. In both apps a user can:
 - scrub an image stack with ROIs and PCA.
 
 None of it uses `nmrDraw`, `nmrWish` or any 32-bit binary.
+
+> **Status (2026-12-21, `feat/phase-3`):** Wave E (`P3-01`) and Wave F (`P3-02`, `P3-03`, `P3-04`) are implemented with zero 32-bit/`nmrWish` dependencies, format spec §6 documented, golden fixtures committed under `fixtures/golden/{relaxation.tab,series_fit,ipap,imagestack}`, and unit/WASM/E2E gates passing.
