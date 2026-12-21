@@ -32,15 +32,15 @@ spex/
 │   ├── MANUAL_TEST_PROCESSING.md       # Hand walkthrough on the real Bruker data in test-data/
 │   └── specs/                          # ROADMAP_PHASES_1_TO_3.md + per-phase specs (P0_*, P1_*, P2_*, P3_*)
 ├── fixtures/
-│   ├── golden/                         # Verified .fid, .ft2, %03d.ft3, .tab outputs + generate_fixtures.py
+│   ├── golden/                         # Verified .fid, .ft2, %03d.ft3, .tab + P3 series_fit/ipap/imagestack fixtures
 │   └── nmrdraw-probes-2026-12-19/      # Text outputs of nmrDraw probes (P1-32), read as data
 ├── e2e/                                # Playwright suite (`pnpm test:e2e`); NMRPipe runs need SPEX_NMRPIPE=1
 ├── scripts/prune-target.mjs            # `pnpm prune:target` (§4.5)
 ├── test-data/                          # Real spectrometer data, git-ignored (manual tests only)
 ├── crates/
-│   ├── spex-core/                      # FDATA, mmap 1D–4D, axis math, GDB, DSP/Hilbert (WASM-ready)
+│   ├── spex-core/                      # FDATA, mmap 1D–4D, axis math, GDB, DSP/Hilbert, P3 models/fits/coupling/roi (WASM-ready)
 │   ├── spex-conv/                      # Bruker/Varian/Delta parsers, fid.com generator, NUS expansion; `spex-nus` stand-in binary
-│   ├── spex-runner/                    # 64-bit nmrPipe subprocess runner & .com patcher
+│   ├── spex-runner/                    # 64-bit nmrPipe subprocess runner, .com patcher, P3 quant tool builders
 │   ├── spex-service/                   # Transport-neutral backend logic + API types (shared by server & desktop)
 │   └── spex-server/                    # Axum HTTP/WS server + utoipa-axum OpenAPI
 ├── apps/
@@ -48,9 +48,9 @@ spex/
 │   └── web/                            # Standalone web app + embeddable <SpexViewer /> entrypoint
 └── packages/
     ├── spex-protocol/                  # @spex/protocol: Generated TS types + SpectrumDataProvider
-    ├── spex-dsp-wasm/                  # @spex/dsp-wasm: spex-core DSP (phasing, HT, noise) as WASM; pkg/ built by `pnpm build:wasm`
-    ├── spex-canvas/                    # @spex/canvas: Pure TS + WebGL2 R32F engine, 1D traces, SVG/PDF
-    └── spex-ui/                        # @spex/ui: Shared React + Zustand workspaces (Phases 1–3)
+    ├── spex-dsp-wasm/                  # @spex/dsp-wasm: spex-core DSP + P3 fitters/coupling/PCA as WASM; pkg/ built by `pnpm build:wasm`
+    ├── spex-canvas/                    # @spex/canvas: Pure TS + WebGL2 R32F engine, 1D traces, XYPlot, RoiLayer, SVG/PDF/EPS
+    └── spex-ui/                        # @spex/ui: Shared React + Zustand workspaces (Phases 1–3: Spectrum/Overlay/Strips/Table/Series/Coupling/Stack)
 ```
 
 ---
@@ -83,10 +83,10 @@ Backend logic that both transports need (registries, jobs, metadata, the API typ
 2. **Never Guess Binary Offsets:** Always reference `docs/reference/NMRPIPE_FORMAT_SPEC.md` for `FDATA` float indices and GDB `.tab` formats.
 3. **Scope Discipline:** Only modify files within your assigned ticket's target packages unless updating shared contracts in `packages/spex-protocol`.
 4. **Mandatory Local Verification Before Completing Any Ticket:**
-   - **Rust:** `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace`
+   - **Rust:** `cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` (on Linux hosts without Tauri's `libwebkit2gtk-4.1-dev` / `libgtk-3-dev` installed, target the 5 backend crates `-p spex-core -p spex-conv -p spex-runner -p spex-service -p spex-server` and keep `apps/desktop/src-tauri` + OpenAPI/Tauri bindings untouched so GitHub CI stays green)
    - **WASM check (when touching `spex-core`):** `cargo check -p spex-core --no-default-features --target wasm32-unknown-unknown`
    - **TypeScript:** `pnpm build:wasm && pnpm typecheck && pnpm lint && pnpm test` (`build:wasm` needs the `wasm-bindgen-cli` version locked in `Cargo.lock`)
-   - **Visual/E2E (when touching `spex-canvas` or `spex-ui`):** `pnpm test:e2e` (Playwright WebGL2 snapshot & interaction suite).
+   - **Visual/E2E (when touching `spex-canvas` or `spex-ui`):** `pnpm test:e2e` (Playwright WebGL2 snapshot & interaction suite, tested on both `SPEX_WEBGL=gpu` and `SPEX_WEBGL=swiftshader`).
 5. **Disk Hygiene:** Cargo never deletes old build output, and one `target/` is 10–30 GB. `pnpm prune:target` deletes build folders untouched for 7 days and runs `cargo clean` above 20 GB; `pnpm verify:rust` runs it first, and a Claude Code `SessionStart` hook prunes old folders. Each worktree has its own `target/`: once its branch is merged, remove the worktree (`git worktree remove`) and delete the branch. Do not re-add `staticlib`/`cdylib` to `spex-desktop` or full debug info to `[profile.dev]` without a reason; each costs gigabytes per build.
 
 ---
@@ -95,5 +95,6 @@ Backend logic that both transports need (registries, jobs, metadata, the API typ
 
 - **Phase 0 and Phase 1: done** (2026-12-19, `P0-01`, `P1-00`–`P1-35` merged on `main`). Exit record: `docs/specs/P1_COMPLETION.md` §7 and `P1_CLOSEOUT.md`. GitHub remote (`origin`) and `.github/workflows/ci.yml` are active alongside the local §4 gates.
 - **Phase 2: done** (2026-12-21, `P2-01`–`P2-04` merged on `main` in PR #1 / `3fff211` per `docs/specs/P2_PEAKS_OVERLAYS_STRIPS.md`): multi-workspace shell (`Spectrum` / `Overlay` / `Strips` inline in `MenuBar`), 1D–4D peak picking + parabolic centering + `.tab` editing + instanced WebGL2 `PeakLayer` + atomic `FDORIG` calibration (`P2-01`), multi-spectrum ppm-aligned `MultiOverlayCompositor` + `OverlayWorkspace` (`P2-02`), single-pass batched `read_strips` (`256×128×128` release benchmark: `XZ=3.23 ms/plane`, `YZ=3.76 ms/plane`, 40-strip batch=`3.92 ms`) + virtualized `StripGridPane` + `StripWorkspace` (`P2-03`), cached 1D/2D binary projections + toggleable edge projections + marching-squares SVG/PDF 1.4/EPS Level 2 `VectorExporter` + `ExportDialog` (`P2-04`). Adds zero NMRPipe subprocesses.
-- **Phase 3: done on `feat/phase-3`** (`docs/specs/P3_FITTING_VIEWERS.md`, `P3-01`–`P3-04`): Wave E (`P3-01`: WebGL2 `XYPlot`, `GdbGrid`, `PlotTabWorkspace`, `VectorExporter` XY scenes, `spex-core` `models.rs` + WASM `fitXy`, `D3-1` 64-bit allowlist `seriesTab`/`pcaNMR`/`imClassify`) and Wave F (`P3-02`: `spex-core::fits`, `spex-runner::quant_tools`, `spex-service::series_fit`, `SeriesFitWorkspace` relaxation cards/1D lineshapes/2D DOSY; `P3-03`: `spex-core::coupling`, `spex-service::coupling`, `CouplingWorkspace` IP/AP + RDC + COSY ACME; `P3-04`: `spex-core::roi` + Jacobi-SVD PCA, `spex-service::roi`, `@spex/canvas` `RoiLayer`, `ImageStackWorkspace` zero-commit frame scrubbing/ROI/PCA; `NMRPIPE_FORMAT_SPEC.md` §6; golden fixtures & Playwright E2E specs).
-- **Open from Phase 1:** E3 (phasing row values kept across spectra, to check against nmrDraw), the `-sum -scale` projection factor (`P1_PROC_PARITY.md` §5.8), the `P1-33` "Not done" list, and the NUS items deferred until after Phase 2 (`P1_CLOSEOUT.md` §3). The desktop window checks by hand are the user's.
+- **Phase 3: done on `feat/phase-3`** (`993a663`, `docs/specs/P3_FITTING_VIEWERS.md`, `P3-01`–`P3-04`): Wave E (`P3-01`: WebGL2 `XYPlot`, `GdbGrid`, `PlotTabWorkspace`, `VectorExporter` XY scenes, `spex-core` `models.rs` + WASM `fitXy`, `D3-1` 64-bit allowlist `seriesTab`/`pcaNMR`/`imClassify`) and Wave F (`P3-02`: `spex-core::fits`, `spex-runner::quant_tools`, `spex-service::series_fit`, `SeriesFitWorkspace` relaxation cards/1D lineshapes/2D DOSY; `P3-03`: `spex-core::coupling`, `spex-service::coupling`, `CouplingWorkspace` IP/AP + RDC + COSY ACME; `P3-04`: `spex-core::roi` + Jacobi-SVD PCA, `spex-service::roi`, `@spex/canvas` `RoiLayer`, `ImageStackWorkspace` zero-commit frame scrubbing/ROI/PCA; `NMRPIPE_FORMAT_SPEC.md` §6; golden fixtures & Playwright E2E specs passing on `gpu` and `swiftshader`).
+- **Remaining to close Phase 3:** run live `SPEX_NMRPIPE=1 SPEX_NMRBASE=/softwares/nmrpipe cargo test -p spex-service --test series_fit_gate` locally (confirming the `%%` macro fix), hand-test Phase 3 workspaces (`docs/MANUAL_TEST_PROCESSING.md` §8–§12) in web + desktop (after installing Linux Tauri GTK/WebKit2GTK dev packages), and open PR / merge `feat/phase-3` → `main` with GitHub CI green.
+- **Deferred / Open from Phase 1:** E3 (phasing row values kept across spectra, to check against nmrDraw), the `-sum -scale` projection factor (`P1_PROC_PARITY.md` §5.8), the `P1-33` "Not done" list (Read Parameters entering NUS mode without a mask, desktop `pickPath` start folder, single-plane series template conversion), and the NUS items deferred until after Phase 2 (`P1_CLOSEOUT.md` §3: Varian NUS expansion, `nusCompress.tcl` compress mode, Bruker duplicate-increment integer rounding, 4D NUS, and optional hmsIST/NESTA/MaxEnt when installed). The desktop window checks by hand are the user's.
