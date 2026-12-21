@@ -11,10 +11,11 @@ import { activeSpectrum, createSpexStore, type SpexStore } from "../state/store"
 import { ConversionWorkspace } from "../workspaces/conversion/ConversionWorkspace";
 import { NmrDrawWorkspace } from "../workspaces/nmrdraw/NmrDrawWorkspace";
 import { OverlayWorkspace } from "../workspaces/overlay/OverlayWorkspace";
+import { PlotTabWorkspace } from "../workspaces/plottab/PlotTabWorkspace";
 import { type StripJumpTarget, StripWorkspace } from "../workspaces/strips/StripWorkspace";
 import { color, font, radius, size, space } from "./tokens";
 
-export type SpexView = "spectrum" | "overlay" | "strips" | "conversion";
+export type SpexView = "spectrum" | "overlay" | "strips" | "plotTab" | "conversion";
 
 export interface SpexAppProps {
   provider: SpectrumDataProvider;
@@ -25,6 +26,8 @@ export interface SpexAppProps {
   initialView?: SpexView;
   /** Scanned when the conversion view first opens. */
   initialConversionDir?: string | undefined;
+  /** Opened when the Table/XY Plot view first opens. */
+  initialTabPath?: string | undefined;
   /** Dev/test only (see NmrDrawWorkspace). */
   debugHandle?: boolean;
   /** Application name in the window title. */
@@ -35,6 +38,7 @@ const WORKSPACE_TABS: readonly { id: SpexView; label: string }[] = [
   { id: "spectrum", label: "Spectrum" },
   { id: "overlay", label: "Overlay" },
   { id: "strips", label: "Strips" },
+  { id: "plotTab", label: "Table" },
 ];
 
 /** The window title: the open file, then the application. */
@@ -47,6 +51,9 @@ export function windowTitle(view: SpexView, path: string | null, appName = "spex
   }
   if (view === "strips") {
     return `Strips — ${appName}`;
+  }
+  if (view === "plotTab") {
+    return `Table & XY Plot — ${appName}`;
   }
   return path ? `${path} — ${appName}` : appName;
 }
@@ -79,6 +86,7 @@ export function SpexApp({
   initialPath,
   initialView = "spectrum",
   initialConversionDir,
+  initialTabPath,
   debugHandle = false,
   appName = "spex",
 }: SpexAppProps) {
@@ -177,6 +185,19 @@ export function SpexApp({
               initialPaths={overlayPaths}
               debugHandle={debugHandle}
             />
+          </div>
+        </div>
+      ) : view === "plotTab" ? (
+        <div style={styles.conversion} data-testid="spex-plottab-view">
+          <header style={styles.header}>
+            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+              ← Back to spectrum
+            </button>
+            <h1 style={styles.title}>Table &amp; XY Plot</h1>
+            <div style={styles.headerRight}>{nav}</div>
+          </header>
+          <div style={styles.fullBody}>
+            <PlotTabWorkspace provider={provider} initialTabPath={initialTabPath} debugHandle={debugHandle} />
           </div>
         </div>
       ) : (

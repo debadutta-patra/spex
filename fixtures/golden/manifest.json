@@ -1,5 +1,5 @@
 {
-  "generator_version": "0.2.0",
+  "generator_version": "0.3.0",
   "fixtures": {
     "1d_real": {
       "file": "1d_real.ft1",
@@ -316,6 +316,11 @@
       "td_x": 256,
       "td_y": 32,
       "fn_mode": 6
+    },
+    "relaxation_tab": {
+      "file": "relaxation.tab",
+      "sha256": "952cd7ec593fc487175b7ce3501eb8e3f666d2d9ff76b427067313fc2509ae68",
+      "rows": 10
     }
   }
 }

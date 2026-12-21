@@ -46,5 +46,6 @@ export {
 export { lutByName, PLOT_MARGINS, PlaneController, type PlaneControllerOptions } from "./workspaces/nmrdraw/plane-controller";
 export * from "./workspaces/conversion";
 export * from "./workspaces/overlay";
+export * from "./workspaces/plottab";
 export * from "./workspaces/strips";
 export * from "./shell";

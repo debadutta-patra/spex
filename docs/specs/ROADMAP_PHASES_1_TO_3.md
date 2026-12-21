@@ -122,6 +122,8 @@ Each ticket below is a self-contained work package designed for parallel executi
 
 ## Phase 2 — Peaks, Overlays (`view2D`), 3D/4D Strips (`scroll.tcl`) & Vector Export
 
+> **Status: done (2026-12-21).** `P2-01`–`P2-04` are merged on `main` (PR #1, `3fff211`).
+
 ### `P2-01`: Peak Picking, `.tab` Editing & Chemical Shift Calibration
 
 * **Targets:** `crates/spex-core`, `packages/spex-canvas`, `packages/spex-ui`

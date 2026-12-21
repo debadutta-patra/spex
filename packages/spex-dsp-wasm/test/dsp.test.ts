@@ -174,6 +174,30 @@ describe("noiseMad", () => {
   });
 });
 
+describe("fitXy", () => {
+  it("fits linear and exponential overlays through spex-core models", () => {
+    const xs = new Float32Array([0, 1, 2, 3, 4]);
+    const ys = new Float32Array([2, 4.5, 7, 9.5, 12]);
+    const sample = new Float32Array([0.5, 2.5]);
+    const lin = dsp.fitXy(xs, ys, sample, "linear");
+    expect(lin.kind).toBe("linear");
+    expect(lin.params["intercept"]).toBeCloseTo(2, 5);
+    expect(lin.params["slope"]).toBeCloseTo(2.5, 5);
+    expect(lin.rSquared).toBeCloseTo(1, 5);
+    expect(lin.curveY[0]).toBeCloseTo(3.25, 4);
+    expect(lin.curveY[1]).toBeCloseTo(8.25, 4);
+
+    const exX = new Float32Array([10, 40, 80, 150, 250, 400, 600, 850, 1150, 1500]);
+    const exY = Float32Array.from(exX, (x) => 1000 * Math.exp(-0.00145 * x));
+    const expFit = dsp.fitXy(exX, exY, new Float32Array([0, 500]), "exponential");
+    expect(expFit.kind).toBe("exponential");
+    expect(expFit.params["amp"]).toBeCloseTo(1000, 1);
+    expect(expFit.params["rate"]).toBeCloseTo(0.00145, 5);
+    expect(expFit.curveY[0]).toBeCloseTo(1000, 1);
+    expect(expFit.curveY[1]).toBeCloseTo(1000 * Math.exp(-0.725), 1);
+  });
+});
+
 describe("performance", () => {
   // Logged, not asserted: CI runners are too noisy for a timing gate.
   it("phases a 32,768-point slice (median of 50 runs)", () => {

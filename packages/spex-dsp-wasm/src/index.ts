@@ -56,6 +56,19 @@ export interface AutoPhaseResult {
   baseline: AutoPhaseBaseline;
 }
 
+/** Simple XY overlay fit kind (`spex-core::models::XyFitKind`, P3-01). */
+export type XyFitKind = "linear" | "exponential";
+
+/** Fitted parameters and smooth evaluated curve from `fitXy`. */
+export interface XyFitOverlay {
+  kind: XyFitKind;
+  params: Record<string, number>;
+  equation: string;
+  rSquared: number;
+  rmse: number;
+  curveY: number[];
+}
+
 /** The DSP functions. Each call copies its inputs into WASM memory once and
  *  returns new arrays owned by JavaScript. Bad input (non-finite phases,
  *  `re`/`im` of different lengths) throws an `Error`. */
@@ -103,6 +116,9 @@ export interface Dsp {
   /** Robust noise level: 1.4826 × the median absolute deviation, ignoring
    *  non-finite values (0 when none remain). */
   noiseMad(values: Float32Array): number;
+  /** Fits a linear or 2-parameter exponential decay model to `(xs, ys)` and
+   *  evaluates the curve at `sampleXs`. */
+  fitXy(xs: Float32Array, ys: Float32Array, sampleXs: Float32Array, kind: XyFitKind): XyFitOverlay;
 }
 
 /** Where to load the `.wasm` from. Browsers and bundlers need nothing (the
@@ -127,6 +143,7 @@ async function instantiate(wasm: WasmSource | undefined): Promise<Dsp> {
     psFlags: mod.psFlags,
     autophase: mod.autophase,
     noiseMad: mod.noiseMad,
+    fitXy: mod.fitXy,
   };
 }
 

@@ -95,6 +95,26 @@ pub fn autophase_rows(
     autophase(&rows, opts)
 }
 
+/// Fits a quick XY overlay (`"linear"` or `"exponential"`) using
+/// [`crate::models::fit_xy_overlay`] and evaluates the curve at `sample_xs`.
+pub fn fit_xy(
+    xs: &[f32],
+    ys: &[f32],
+    sample_xs: &[f32],
+    kind: &str,
+) -> Result<crate::models::XyFitOverlay, CoreError> {
+    let kind = match kind {
+        "linear" => crate::models::XyFitKind::Linear,
+        "exponential" => crate::models::XyFitKind::Exponential,
+        other => {
+            return Err(CoreError::OutOfBounds(format!(
+                "unsupported fit kind {other:?} (expected \"linear\" or \"exponential\")"
+            )));
+        }
+    };
+    crate::models::fit_xy_overlay(kind, xs, ys, sample_xs)
+}
+
 #[cfg(feature = "wasm")]
 mod js {
     use wasm_bindgen::prelude::*;
@@ -157,6 +177,17 @@ export interface AutoPhaseResult {
     | { kind: "auto"; ord: number; window: number }
     | { kind: "region"; bx1: number; bxn: number };
 }
+/** Simple XY overlay fit kind (`@spex/dsp-wasm` `fitXy`, P3-01). */
+export type XyFitKind = "linear" | "exponential";
+/** Fitted parameters and smooth curve returned by `fitXy`. */
+export interface XyFitOverlay {
+  kind: XyFitKind;
+  params: Record<string, number>;
+  equation: string;
+  rSquared: number;
+  rmse: number;
+  curveY: number[];
+}
 "#;
 
     /// `autophase(re, im, nRows, opts)`: phaseNMR's P0 search.
@@ -185,6 +216,19 @@ export interface AutoPhaseResult {
     #[wasm_bindgen(js_name = noiseMad)]
     pub fn noise_mad(values: &[f32]) -> f32 {
         crate::dsp::noise_mad(values)
+    }
+
+    /// `fitXy(xs, ys, sampleXs, kind)`: quick linear/exponential overlay fit.
+    #[wasm_bindgen(js_name = fitXy, unchecked_return_type = "XyFitOverlay")]
+    pub fn fit_xy(
+        xs: &[f32],
+        ys: &[f32],
+        #[wasm_bindgen(js_name = sampleXs)] sample_xs: &[f32],
+        #[wasm_bindgen(unchecked_param_type = "XyFitKind")] kind: &str,
+    ) -> Result<JsValue, JsError> {
+        let result = super::fit_xy(xs, ys, sample_xs, kind).map_err(err)?;
+        let json = serde_json::to_string(&result).map_err(|e| JsError::new(&e.to_string()))?;
+        js_sys::JSON::parse(&json).map_err(|_| JsError::new("fitXy result"))
     }
 }
 
@@ -272,5 +316,17 @@ mod tests {
         for (o, i) in out.iter().zip(&im) {
             assert!((o + i).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn fit_xy_linear_and_exponential() {
+        let xs = [0.0_f32, 1.0, 2.0, 3.0];
+        let ys = [1.0_f32, 3.0, 5.0, 7.0];
+        let res = fit_xy(&xs, &ys, &[0.5, 2.5], "linear").unwrap();
+        assert!((res.params["intercept"] - 1.0).abs() < 1e-6);
+        assert!((res.params["slope"] - 2.0).abs() < 1e-6);
+        assert_eq!(res.curve_y.len(), 2);
+        assert!((res.curve_y[0] - 2.0).abs() < 1e-5);
+        assert!(fit_xy(&xs, &ys, &[0.5], "bogus").is_err());
     }
 }

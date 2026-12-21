@@ -1,5 +1,7 @@
 # Phase 2 Spec: Peaks, Overlays, 3D/4D Strips and Vector Export (`P2-01` – `P2-04`)
 
+> **Status: done (2026-12-21).** `P2-01`–`P2-04` are merged on `main` (PR #1, `3fff211`).
+
 This spec refines the Phase 2 tickets in `ROADMAP_PHASES_1_TO_3.md`. It assumes Phase 1 is complete as defined in `P1_COMPLETION.md` §7. That means the full `SpectrumDataProvider`, file-change events, `@spex/dsp-wasm`, `NmrDrawWorkspace` and the Zustand store are all on `main`.
 
 The rules and gates in `P1_COMPLETION.md` §2 apply unchanged: backend logic goes in `spex-service`, generated files are drift-checked, spectral arrays travel as binary only, and Playwright runs against both WebGL backends.
@@ -193,6 +195,8 @@ Consequences:
 | D2-4 | Transposed strip cache | Only if the `P2-03` benchmark misses 5 ms/plane. It would live in the platform cache directory, never next to user data. |
 
 ## 6. Phase 2 Exit Criteria
+
+> **Phase 2 done (2026-12-21),** merged to `main` in PR #1 (`3fff211`). All `P2-01`–`P2-04` gates pass with GitHub CI active.
 
 All `P2-*` gates pass on `main` with CI green. In both apps a user can:
 - pick, edit and save peaks, and calibrate a spectrum;

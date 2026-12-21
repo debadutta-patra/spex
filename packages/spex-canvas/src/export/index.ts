@@ -5,14 +5,21 @@ export {
   type Polyline,
 } from "./marching-squares";
 export {
+  type AnyVectorExportScene,
   exportEps,
   exportPdf,
   exportSvg,
   exportVector,
+  exportXyEps,
+  exportXyPdf,
+  exportXySvg,
   prepareVectorScene,
+  prepareXyVectorScene,
   type VectorExportFormat,
   type VectorExportLayer,
   type VectorExportMargins,
   type VectorExportProjections,
   type VectorExportScene,
+  type XyVectorExportScene,
+  type XyVectorExportSeries,
 } from "./vector-exporter";
