@@ -58,8 +58,9 @@ const styles = {
   },
   status: { opacity: 0.85, overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 },
   message: { color: color.warning, overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 },
-  job: { color: color.textMuted },
-  hint: { marginLeft: "auto", opacity: 0.7 },
-  readout: { fontFamily: font.mono, minWidth: "16rem", textAlign: "right" },
-  keys: { display: "flex", alignItems: "center", gap: space.sm, color: color.textMuted },
+  job: { color: color.textMuted, overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 },
+  // In a narrow window the hint gives way first (its tooltip has all of it); the readout and Keys stay whole.
+  hint: { marginLeft: "auto", opacity: 0.7, overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, flexShrink: 20 },
+  readout: { fontFamily: font.mono, minWidth: "16rem", textAlign: "right", flexShrink: 0 },
+  keys: { display: "flex", alignItems: "center", flexShrink: 0, gap: space.sm, color: color.textMuted },
 } satisfies Record<string, CSSProperties>;
