@@ -1,7 +1,9 @@
 // JobLog: streams job events into a <pre> without React (a busy nmrPipe run
 // can print thousands of lines; each one is a DOM append, not a render). The
 // job's status line is written to every attached status element: the status
-// bar and the Job log dock tab show the same text.
+// bar and the Job log dock tab show the same text. The log keeps its lines
+// and status, so elements attached later (the workspace was left and shown
+// again) start with them.
 
 import type { JobEvent } from "@spex/protocol";
 import type { CSSProperties, Ref } from "react";
@@ -33,44 +35,67 @@ export function describeJobEvent(ev: JobEvent): string {
 /** Status colours by job state (others keep the element's own colour). */
 const STATE_COLOR: Record<string, string> = { running: color.accent, finished: color.success, failed: color.danger };
 
+interface LogLine {
+  text: string;
+  stream: "stdout" | "stderr" | "info";
+}
+
+function lineElement({ text, stream }: LogLine): HTMLElement {
+  const line = document.createElement("span");
+  line.dataset.stream = stream;
+  line.textContent = `${text}\n`;
+  if (stream === "stderr") {
+    line.style.color = "#f0883e";
+  } else if (stream === "info") {
+    line.style.opacity = "0.7";
+  }
+  return line;
+}
+
 export class JobLog {
   private pre: HTMLElement | null = null;
   private statuses: HTMLElement[] = [];
-  private lines = 0;
+  private lines: LogLine[] = [];
+  /** Null until a job has run. */
+  private status: { text: string; state: string } | null = null;
 
-  /** Attaches the log and the status elements (null detaches; empty statuses are skipped). */
+  /** Attaches the log and the status elements and fills them (null detaches; empty statuses are skipped). */
   attach(pre: HTMLElement | null, ...statuses: (HTMLElement | null)[]): void {
     this.pre = pre;
     this.statuses = statuses.filter((s): s is HTMLElement => s !== null);
+    if (pre) {
+      pre.replaceChildren(...this.lines.map(lineElement));
+      pre.scrollTop = pre.scrollHeight;
+    }
+    this.showStatus();
+  }
+
+  /** The lines kept, attached or not. */
+  text(): string {
+    return this.lines.map((l) => `${l.text}\n`).join("");
   }
 
   start(title: string): void {
-    if (this.pre) {
-      this.pre.textContent = "";
-    }
-    this.lines = 0;
+    this.pre?.replaceChildren();
+    this.lines = [];
     this.setStatus(`${title}: running`, "running");
   }
 
-  append(text: string, stream: "stdout" | "stderr" | "info" = "info"): void {
+  append(text: string, stream: LogLine["stream"] = "info"): void {
+    const line: LogLine = { text, stream };
+    this.lines.push(line);
+    const full = this.lines.length > JOB_LOG_LINES;
+    if (full) {
+      this.lines.shift();
+    }
     const pre = this.pre;
-    if (!pre) {
-      return;
+    if (pre) {
+      if (full) {
+        pre.firstChild?.remove();
+      }
+      pre.appendChild(lineElement(line));
+      pre.scrollTop = pre.scrollHeight;
     }
-    const line = document.createElement("span");
-    line.dataset.stream = stream;
-    line.textContent = `${text}\n`;
-    if (stream === "stderr") {
-      line.style.color = "#f0883e";
-    } else if (stream === "info") {
-      line.style.opacity = "0.7";
-    }
-    pre.appendChild(line);
-    if (++this.lines > JOB_LOG_LINES) {
-      pre.firstChild?.remove();
-      this.lines--;
-    }
-    pre.scrollTop = pre.scrollHeight;
   }
 
   event(title: string, ev: JobEvent): void {
@@ -94,6 +119,15 @@ export class JobLog {
   }
 
   private setStatus(text: string, state: string): void {
+    this.status = { text, state };
+    this.showStatus();
+  }
+
+  private showStatus(): void {
+    if (!this.status) {
+      return;
+    }
+    const { text, state } = this.status;
     for (const el of this.statuses) {
       el.textContent = text;
       el.dataset.state = state;

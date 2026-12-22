@@ -1,0 +1,86 @@
+import type { JobEvent, SpectrumDataProvider } from "@spex/protocol";
+import { describe, expect, it, vi } from "vitest";
+
+import { createSpexStore } from "../../state/store";
+import { JOB_LOG_LINES } from "./job-log";
+import { ScriptJobs } from "./script-jobs";
+
+/** Jobs that print and end by hand. */
+function manual() {
+  const started: { emit(ev: JobEvent): void; cancel: ReturnType<typeof vi.fn> }[] = [];
+  const runJob = vi.fn(async (_req: unknown, onEvent: (ev: JobEvent) => void) => {
+    let end!: (ev: JobEvent) => void;
+    const done = new Promise<JobEvent>((resolve) => (end = resolve));
+    const emit = (ev: JobEvent) => {
+      onEvent(ev);
+      if (ev.kind !== "log" && ev.kind !== "started") {
+        end(ev);
+      }
+    };
+    const cancel = vi.fn(async () => emit({ kind: "cancelled" }));
+    started.push({ emit, cancel });
+    emit({ kind: "started" });
+    return { job: {}, cancel, done };
+  });
+  return { p: { runJob } as unknown as SpectrumDataProvider, started };
+}
+const line = (text: string): JobEvent => ({ kind: "log", stream: "stdout", line: text });
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("ScriptJobs", () => {
+  it("is one per store, and keeps the output with nothing attached", async () => {
+    const store = createSpexStore();
+    const jobs = ScriptJobs.of(store);
+    expect(ScriptJobs.of(store)).toBe(jobs);
+    expect(ScriptJobs.of(createSpexStore())).not.toBe(jobs);
+
+    const { p, started } = manual();
+    const last = jobs.run(p, "a.com", { scriptPath: "d/a.com" });
+    expect(jobs.active && jobs.running("d/a.com")).toBe(true);
+    expect(jobs.running("d/b.com")).toBe(false);
+    await settled();
+    started[0]!.emit(line("one"));
+    started[0]!.emit({ kind: "finished", exitCode: 0 });
+    expect(await last).toEqual({ kind: "finished", exitCode: 0 });
+    expect(jobs.active).toBe(false);
+    expect(jobs.log.text()).toBe("[started]\none\n[finished]\n");
+  });
+
+  it("cancels the job started last, then the one before", async () => {
+    const jobs = new ScriptJobs();
+    const { p, started } = manual();
+    const script = jobs.run(p, "a.com", { scriptPath: "a.com" });
+    const trial = jobs.run(p, "Trial", { text: "x", cwd: "." });
+    await settled();
+    jobs.cancel();
+    expect(await trial).toEqual({ kind: "cancelled" });
+    expect(started[0]!.cancel).not.toHaveBeenCalled();
+    expect(jobs.running("a.com")).toBe(true);
+    jobs.cancel();
+    expect(await script).toEqual({ kind: "cancelled" });
+    jobs.cancel();
+    expect(started.map((s) => s.cancel.mock.calls.length)).toEqual([1, 1]);
+  });
+
+  it("cancels a job the backend is still starting", async () => {
+    const jobs = new ScriptJobs();
+    const { p, started } = manual();
+    const last = jobs.run(p, "a.com", { scriptPath: "a.com" });
+    jobs.cancel();
+    expect(await last).toEqual({ kind: "cancelled" });
+    expect(started[0]!.cancel).toHaveBeenCalledOnce();
+  });
+
+  it("logs why a job did not start, and drops the oldest lines", async () => {
+    const jobs = new ScriptJobs();
+    const p = { runJob: vi.fn(async () => Promise.reject(new Error("no NMRPipe"))) } as unknown as SpectrumDataProvider;
+    expect(await jobs.run(p, "a.com", { scriptPath: "a.com" })).toBeNull();
+    expect(jobs.active).toBe(false);
+    expect(jobs.log.text()).toBe("no NMRPipe\n");
+    for (let i = 0; i < JOB_LOG_LINES; i++) {
+      jobs.log.append(String(i));
+    }
+    const kept = jobs.log.text().trimEnd().split("\n");
+    expect([kept.length, kept[0], kept.at(-1)]).toEqual([JOB_LOG_LINES, "0", String(JOB_LOG_LINES - 1)]);
+  });
+});

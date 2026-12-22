@@ -15,7 +15,7 @@
 
 import type { ContourLevels, ContourStyle, VectorExportProjections, VectorExportScene } from "@spex/canvas";
 import { type Dsp, loadDsp } from "@spex/dsp-wasm";
-import type { JobHandle, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
+import type { SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isEditableTarget, KeymapEngine } from "../../keymap/engine";
@@ -36,7 +36,7 @@ import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreA
 import { activeSpectrum, initialPlane, type PlaneSelection, type SpexStore } from "../../state/store";
 import { buildTrialScript, dirname, joinPath } from "./com-script";
 import { ContourPanel } from "./ContourPanel";
-import { JobLog, JobLogPanel } from "./job-log";
+import { JobLogPanel } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
 import { type ExtractKind, extractAxes, hiddenAxes, parametersText, parseNmrPipeCommand, pointCoords } from "./menu-commands";
 import { ComparePane } from "./ComparePane";
@@ -44,6 +44,7 @@ import type { CompareView } from "./compare-view";
 import { InfoWindow, NmrPipeCommandWindow, WriteDialog } from "./MenuWindows";
 import { rowPhaseForAxis } from "./phase-sync";
 import { PhasingRow } from "./PhasingRow";
+import { ScriptJobs } from "./script-jobs";
 import { Colors2DWindow, Limits2DWindow, Settings1DWindow, Settings2DWindow } from "./SettingsWindows";
 import { ProcPanel } from "./ProcPanel";
 import { PLANE_AXES, type PlaneChoice, planeChoiceOf, planeChoices } from "./proc-form";
@@ -230,14 +231,13 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
   /** Where the last slices were taken (plane points). */
   const slicePointRef = useRef<{ x: number; y: number } | null>(null);
   const dspRef = useRef<Promise<Dsp | null> | null>(null);
-  /** The running job, for Proc ▸ Cancel job. */
-  const jobRef = useRef<JobHandle | null>(null);
   /** The plane point under the pointer (keys act there, as in nmrDraw). */
   const cursorRef = useRef<{ x: number; y: number } | null>(null);
   /** The file shown before the current one (File ▸ Previous Data, `B`). */
   const previousRef = useRef<string | null>(null);
   const keymap = useMemo(() => new KeymapEngine(store.getState().keymapMode), [store]);
-  const jobLog = useMemo(() => new JobLog(), []);
+  /** Jobs outlive this component: another workspace may be shown while one runs. */
+  const jobs = useMemo(() => ScriptJobs.of(store), [store]);
 
   const [status, setStatus] = useState<Status>(initialPath ? { kind: "loading" } : { kind: "idle" });
   /** The phasing row ($): mounted on first open, kept while collapsed. */
@@ -448,32 +448,21 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
         if (options?.showLog !== false) {
           openTool("log");
         }
-        jobLog.start(title);
-        let handle: JobHandle | null = null;
-        try {
-          handle = await provider.runJob(req, (ev) => {
-            jobLog.event(title, ev);
-            options?.onEvent?.(ev);
-          });
-          jobRef.current = handle;
-          return await handle.done;
-        } catch (e) {
-          jobLog.error(title, errorText(e));
+        // The buttons that started it do not know about it after a return to this workspace.
+        if ("scriptPath" in req && jobs.running(req.scriptPath)) {
+          flash(`${req.scriptPath} is still running: Proc ▸ Cancel job stops it`);
           return null;
-        } finally {
-          if (handle && jobRef.current === handle) {
-            jobRef.current = null;
-          }
         }
+        return jobs.run(provider, title, req, options?.onEvent);
       },
-      log: jobLog,
+      log: jobs.log,
       editor: new Slot(),
       procForm: new Slot(),
       pivotListener: new Slot(),
       flash,
       openDockTab: openTool,
     }),
-    [provider, store, ensureSlice, jobLog, flash, openTool],
+    [provider, store, ensureSlice, jobs, flash, openTool],
   );
 
   // ---- the engine: created once per mounted canvas ----
@@ -1389,7 +1378,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
         store.getState().actions.setLayout({ leftPanel: { open: !leftPanel.open } });
       },
       executeScript,
-      cancelJob: () => void jobRef.current?.cancel(),
+      cancelJob: () => jobs.cancel(),
       planeXY: () => store.getState().actions.selectPlane(PLANE_AXES.xy),
       planeXZ: () => store.getState().actions.selectPlane(PLANE_AXES.xz),
       planeYZ: () => store.getState().actions.selectPlane(PLANE_AXES.yz),
@@ -1404,6 +1393,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
   }, [
     store,
     provider,
+    jobs,
     setPeakSession,
     reload,
     open,
@@ -1461,9 +1451,9 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
 
   // The job log's elements live in the dock and the status bar.
   useEffect(() => {
-    jobLog.attach(logRef.current, jobStatusRef.current, logStatusRef.current);
-    return () => jobLog.attach(null);
-  }, [jobLog]);
+    jobs.log.attach(logRef.current, jobStatusRef.current, logStatusRef.current);
+    return () => jobs.log.attach(null);
+  }, [jobs]);
 
   /** Menu state, read when a menu opens (not per frame). */
   const available = (command: MenuCommand): boolean => {
@@ -1471,7 +1461,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
       case "executeScript":
         return !!store.getState().nmrdraw.comPath;
       case "cancelJob":
-        return jobRef.current !== null;
+        return jobs.active;
       case "planeXY":
       case "planeXZ":
       case "planeYZ":
