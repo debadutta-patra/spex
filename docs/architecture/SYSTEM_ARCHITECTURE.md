@@ -135,6 +135,7 @@ Transport-neutral layer under both backends, so `spex-server` and `apps/desktop/
 - **`state`**:
   - `SpectrumService` (from `spex-service`), shared across handlers.
   - `PathSandbox`: Restricts filesystem access to configured workspace roots; relative paths resolve against the first root.
+- **`origin`**: refuses requests from other sites' pages, on every route and the WebSocket. `Host` must be `localhost`, an IP address or the host of an allowed origin (against DNS rebinding); `Origin`, when sent, must match `Host` or be in `SPEX_ALLOWED_ORIGINS`. Only allowed origins get CORS headers.
 - **Blocking Isolation**: All `mmap` reads, peak picking, and projections run inside `tokio::task::spawn_blocking`.
 - **Binary Endpoints** (`application/octet-stream` with metadata headers `X-Dim-X`, `X-Dim-Y`, `X-Noise-Mad`, `X-Frame-Flags`, `X-Dtype: float32-le`):
   - `GET /api/v1/spectra/{id}/plane`

@@ -45,6 +45,7 @@ impl Fixture {
         let app = build_router(ServerConfig {
             data_roots: vec![root.clone()],
             nmrpipe: None,
+            allowed_origins: Default::default(),
         })
         .unwrap();
         Self { root, app }
