@@ -1,4 +1,5 @@
-// CouplingWorkspace: IP/AP Doublet & RDC Pairing (`ipap.tcl`) and COSY ACME
+// CouplingWorkspace: IP/AP Doublet & RDC Pairing (`ipap.tcl`), HSQC/TROSY
+// couplings and RDCs (HsqcTrosyView) and COSY ACME
 // Constrained Multiplet Fitting (`acme2D`) — P3-03.
 
 import {
@@ -13,7 +14,9 @@ import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState }
 
 import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
-import { besideFile, cellNumber, useQuantRunner } from "../quant/quant-job";
+import { besideFile, useQuantRunner } from "../quant/quant-job";
+import { HsqcTrosyView } from "./HsqcTrosyView";
+import { byAssignment, gdbToPeaks, isAssigned, messageOf, parseJRange, parsePercent, shortList, withoutWeak } from "./peaks";
 
 export interface CouplingWorkspaceProps {
   provider: SpectrumDataProvider;
@@ -35,7 +38,7 @@ declare global {
   }
 }
 
-export type CouplingMode = "ipap" | "acme";
+export type CouplingMode = "ipap" | "hsqcTrosy" | "acme";
 
 /** The files and limits of an IP/AP pairing. Empty peak tables are picked. */
 interface IpapInputs {
@@ -49,6 +52,10 @@ interface IpapInputs {
   /** Range of |J| in Hz. */
   jMin: string;
   jMax: string;
+  /** Largest |RDC| in Hz: widens the range for the aligned sample. */
+  maxRdc: string;
+  /** Picked peaks below this percentage of the tenth strongest are left out. */
+  weakest: string;
 }
 
 const DEFAULT_IPAP: IpapInputs = {
@@ -60,10 +67,10 @@ const DEFAULT_IPAP: IpapInputs = {
   alnDifTab: "ipap/dif_aln.tab",
   jMin: "60",
   jMax: "130",
+  maxRdc: "40",
+  weakest: "5",
 };
 
-/** Room added to the top of the J range for the aligned sample's couplings. */
-const RDC_MARGIN_HZ = 10;
 const X_TOL_PPM = 0.08;
 
 interface AcmeInputs {
@@ -91,43 +98,6 @@ const MAX_ACME_POINTS = 128 * 128;
 /** Height the data is scaled to for the fit, and the amplitude it starts from. */
 const ACME_SCALE = 80;
 const ACME_START_AMP = 95;
-
-const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
-
-function gdbToPeaks(table: GdbTable, yAxis?: AxisMetadata): PeakCoord[] {
-  for (const name of ["X_PPM", "Y_PPM"]) {
-    if (!table.vars.includes(name)) {
-      throw new Error(`The peak table has no ${name} column`);
-    }
-  }
-  const assCol = table.vars.indexOf("ASS");
-  const ppmPerPoint = yAxis && yAxis.obsMhz > 0 ? yAxis.swHz / yAxis.size / yAxis.obsMhz : 0;
-  return table.rows.map((row, i) => ({
-    index: cellNumber(table, i, "INDEX", i + 1),
-    // "None" is NMRPipe's word for no assignment.
-    assignment: String(row[assCol] ?? "None"),
-    xPpm: cellNumber(table, i, "X_PPM"),
-    yPpm: cellNumber(table, i, "Y_PPM"),
-    height: cellNumber(table, i, "HEIGHT", 1e5),
-    yErrPpm: cellNumber(table, i, "DY") * ppmPerPoint,
-  }));
-}
-
-/** The assignments that name exactly one pair, with that pair. */
-function byAssignment(pairs: IpapPair[], peaks: PeakCoord[]): Map<string, IpapPair> {
-  const real = new Set(peaks.map((p) => p.assignment).filter((a) => a && a !== "None"));
-  const out = new Map<string, IpapPair>();
-  const seen = new Set<string>();
-  for (const p of pairs) {
-    if (seen.has(p.assignment) || !real.has(p.assignment)) {
-      out.delete(p.assignment);
-    } else {
-      out.set(p.assignment, p);
-    }
-    seen.add(p.assignment);
-  }
-  return out;
-}
 
 /** Half-open point range of a `high low` ppm range on an axis. */
 export function pointRange(text: string, axis: AxisMetadata): [number, number] {
@@ -192,11 +162,8 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
     let active = true;
     void (async () => {
       setStatus("Loading IP/AP planes & peak tables…");
-      const jMin = Number(inputs.jMin);
-      const jMax = Number(inputs.jMax);
-      if (!(jMin >= 0 && jMax > jMin)) {
-        throw new Error("Give the J range as two numbers, low then high");
-      }
+      const { jMinHz, jMaxHz, maxRdcHz } = parseJRange(inputs.jMin, inputs.jMax, inputs.maxRdc);
+      const weakest = parsePercent(inputs.weakest);
       const [sumMeta, difMeta, dsp] = await Promise.all([
         provider.openSpectrum(inputs.sum),
         provider.openSpectrum(inputs.dif),
@@ -225,13 +192,21 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
         throw new Error("The sum and difference spectra differ in size");
       }
       const obs = axY.obsMhz;
-      const sp = gdbToPeaks(sumTab, axY);
-      const dp = gdbToPeaks(difTab, axY);
-      const isoPaired = dsp.pairIpapDoublets(sp, dp, obs, X_TOL_PPM, jMin, jMax, order);
+      const list = (table: GdbTable, file: string) => {
+        const all = gdbToPeaks(table, axY);
+        return file ? all : withoutWeak(all, weakest);
+      };
+      const sp = list(sumTab, inputs.sumTab);
+      const dp = list(difTab, inputs.difTab);
+      const range = { xTolPpm: X_TOL_PPM, jMinHz, jMaxHz, order };
+      const isoPaired = dsp.pairIpapDoublets(sp, dp, obs, range);
+      let rdcs = "";
       if (sumAln && difAln) {
         const alnSum = gdbToPeaks(sumAln, axY);
         const alnDif = gdbToPeaks(difAln, axY);
-        const alnPaired = dsp.pairIpapDoublets(alnSum, alnDif, obs, X_TOL_PPM, jMin, jMax + RDC_MARGIN_HZ, order);
+        // An RDC of either sign must stay in range.
+        const alnRange = { ...range, jMinHz: Math.max(0, jMinHz - maxRdcHz), jMaxHz: jMaxHz + maxRdcHz };
+        const alnPaired = dsp.pairIpapDoublets(alnSum, alnDif, obs, alnRange);
         // Only a shared assignment says two pairs are the same residue.
         const alnMap = byAssignment(alnPaired, [...alnSum, ...alnDif]);
         for (const [assignment, p] of byAssignment(isoPaired, [...sp, ...dp])) {
@@ -241,6 +216,9 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
             p.drdcHz = p.djHz > 0 && aln.djHz > 0 ? Math.hypot(aln.djHz, p.djHz) : null;
           }
         }
+        const got = new Set(isoPaired.filter((p) => typeof p.rdcHz === "number").map((p) => p.assignment));
+        const without = [...new Set(alnSum.map((p) => p.assignment))].filter((a) => isAssigned(a) && !got.has(a));
+        rdcs = `, ${got.size} RDCs${without.length > 0 ? `; none for ${shortList(without)}` : ""}`;
       }
       planesRef.current = {
         nx: sumPlane.width,
@@ -256,7 +234,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
       setSumPeaks(sp);
       setDifPeaks(dp);
       setPairs(isoPaired);
-      setStatus(`Paired ${isoPaired.length} IP/AP doublets (${order})`);
+      setStatus(`Paired ${isoPaired.length} IP/AP doublets (${order})${rdcs}`);
     })().catch((err: unknown) => {
       if (active) {
         planesRef.current = null;
@@ -581,6 +559,14 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
           </button>
           <button
             type="button"
+            data-testid="coupling-tab-hsqctrosy"
+            style={{ ...styles.tabBtn, ...(mode === "hsqcTrosy" ? styles.tabBtnActive : {}) }}
+            onClick={() => setMode("hsqcTrosy")}
+          >
+            HSQC/TROSY &amp; RDC
+          </button>
+          <button
+            type="button"
             data-testid="coupling-tab-acme"
             style={{ ...styles.tabBtn, ...(mode === "acme" ? styles.tabBtnActive : {}) }}
             onClick={() => setMode("acme")}
@@ -647,6 +633,8 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
           <PathField label="Aligned difference peaks" value={draft.alnDifTab} onCommit={(alnDifTab) => edit({ alnDifTab })} provider={provider} placeholder="none: no RDCs" testId="coupling-aln-dif-tab" title="Matched to the isotropic pairs by assignment (ASS)" />
           <PathField label="|J| from" value={draft.jMin} onCommit={(jMin) => edit({ jMin })} width={45} testId="coupling-j-min" />
           <PathField label="to" value={draft.jMax} onCommit={(jMax) => edit({ jMax })} width={45} testId="coupling-j-max" title="Hz" />
+          <PathField label="RDC up to ±" value={draft.maxRdc} onCommit={(maxRdc) => edit({ maxRdc })} width={45} testId="coupling-max-rdc" title="Hz: widens the J range of the aligned peaks" />
+          <PathField label="Weakest peak %" value={draft.weakest} onCommit={(weakest) => edit({ weakest })} width={45} testId="coupling-weakest" title="Picked peaks below this share of the tenth strongest are left out" />
           <button type="button" disabled={quant.busy} data-testid="coupling-load" onClick={() => setInputs({ ...draft })}>
             Load and pair
           </button>
@@ -664,6 +652,8 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
           )}
         </div>
       )}
+
+      <HsqcTrosyView provider={provider} active={mode === "hsqcTrosy"} setStatus={setStatus} />
 
       {/* Keys: without them both views would share one canvas and its picture. */}
       {mode === "ipap" ? (
@@ -687,7 +677,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
             </table>
           </div>
         </div>
-      ) : (
+      ) : mode === "acme" ? (
         <div key="acme" style={styles.split} data-testid="coupling-acme-view">
           <div style={styles.canvasWrap}>
             <canvas
@@ -734,7 +724,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
             )}
           </div>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

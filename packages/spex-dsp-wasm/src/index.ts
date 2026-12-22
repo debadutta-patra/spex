@@ -173,6 +173,69 @@ export interface IpapPair {
   manual: boolean;
 }
 
+export interface IpapPairOptions {
+  xTolPpm: number;
+  jMinHz: number;
+  jMaxHz: number;
+  order: IpapOrder;
+  /** Largest ratio between the heights of the two lines (default 2.5). */
+  maxHeightRatio?: number;
+}
+
+export interface HsqcTrosySample {
+  hsqc: PeakCoord[];
+  trosy: PeakCoord[];
+}
+
+export interface HsqcTrosyInput {
+  /** The assigned peaks to follow; empty follows the isotropic HSQC's own. */
+  reference: PeakCoord[];
+  isotropic: HsqcTrosySample;
+  aligned?: HsqcTrosySample | null;
+}
+
+export interface HsqcTrosyOptions {
+  xObsMhz: number;
+  yObsMhz: number;
+  /** Range of the isotropic J. */
+  jMinHz: number;
+  jMaxHz: number;
+  /** Largest |RDC|: widens the range of J for the aligned sample. */
+  maxRdcHz: number;
+}
+
+export interface HsqcTrosySplitting {
+  hsqcIndex: number;
+  trosyIndex: number;
+  hsqcXPpm: number;
+  hsqcYPpm: number;
+  trosyXPpm: number;
+  trosyYPpm: number;
+  jHz: number;
+  djHz: number;
+  /** The peaks lie far from where they should, or others fit nearly as well. */
+  uncertain: boolean;
+}
+
+export interface HsqcTrosyRow {
+  id: number;
+  assignment: string;
+  isotropic?: HsqcTrosySplitting | null;
+  aligned?: HsqcTrosySplitting | null;
+  rdcHz?: number | null;
+  drdcHz?: number | null;
+}
+
+export interface HsqcTrosyResult {
+  rows: HsqcTrosyRow[];
+  /** Shift found from the reference to each HSQC, `[x, y]` in ppm. */
+  isotropicShift: [number, number];
+  alignedShift?: [number, number] | null;
+  /** Side of the TROSY peak from the HSQC peak: +1 for higher ppm. */
+  xWay: number;
+  yWay: number;
+}
+
 export interface IpApCombined {
   sum: number[];
   dif: number[];
@@ -341,11 +404,9 @@ export interface Dsp {
     sumPeaks: PeakCoord[],
     difPeaks: PeakCoord[],
     yObsMhz: number,
-    xTolPpm: number,
-    jMinHz: number,
-    jMaxHz: number,
-    order: IpapOrder,
+    options: IpapPairOptions,
   ): IpapPair[];
+  matchHsqcTrosy(input: HsqcTrosyInput, options: HsqcTrosyOptions): HsqcTrosyResult;
   fitAcmeRegion(
     region: Float32Array,
     xHz: Float64Array,
@@ -396,6 +457,7 @@ async function instantiate(wasm: WasmSource | undefined): Promise<Dsp> {
     fitDosyPlane: mod.fitDosyPlane,
     combineIpAp: mod.combineIpAp,
     pairIpapDoublets: mod.pairIpapDoublets,
+    matchHsqcTrosy: mod.matchHsqcTrosy,
     fitAcmeRegion: mod.fitAcmeRegion,
     fitAcmeMultiplet: mod.fitAcmeMultiplet,
     analyzeImageStack: mod.analyzeImageStack,

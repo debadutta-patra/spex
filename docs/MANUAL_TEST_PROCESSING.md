@@ -277,8 +277,12 @@ relative to `~/spex-try`.
    - Toggle **Order** between `Sum − Dif` and `Dif − Sum` and confirm $J$ signs flip cleanly.
    - On row `V31`, change the **DIF Partner** dropdown to `#6 V31_alt` (decoy peak): confirm `V31 *` updates to `J ≈ 108 Hz` and the bracket moves on the canvas.
    - Click **Export `.tab`** and verify `ipap/rdc_export.tab` is written with `INDEX ASS X_PPM Y_SUM_PPM Y_DIF_PPM Y_PPM J DJ RDC DRDC`.
-   - **On your own spectra:** open **Spectra and peaks**. Either choose sum and difference spectra (leave a peak table empty to pick peaks) and click **Load and pair**, or choose the **In-phase** and **Anti-phase** spectra and click **Combine and pair** (`addNMR`). RDCs need assignments (`ASS`) in all four tables.
-3. **COSY ACME (`acme2D`):**
+   - **On your own spectra:** open **Spectra and peaks**. Either choose sum and difference spectra (leave a peak table empty to pick peaks) and click **Load and pair**, or choose the **In-phase** and **Anti-phase** spectra and click **Combine and pair** (`addNMR`). RDCs need assignments (`ASS`) in all four tables; the line at the top names residues left without one.
+3. **HSQC/TROSY & RDC:**
+   - Click **HSQC/TROSY & RDC** and choose `ipap/hsqc_iso.ft2`, `ipap/trosy_iso.ft2`, `ipap/hsqc_aln.ft2`, `ipap/trosy_aln.ft2`, and `ipap/hsqc_assigned.tab` as **Assigned peaks** (it is referenced 1 ppm off on purpose). Click **Load and match**: 5 RDCs, `V31 ?` in orange because a second TROSY peak fits it nearly as well.
+   - Show the **Aligned sample**, click `V31` to look at it closely, and choose the other TROSY peak: J+D and RDC change, `?` becomes `*`.
+   - Without the aligned spectra it gives J only. **Export .tab** writes `J`, `J_ALN`, `RDC` and `UNCERTAIN`.
+4. **COSY ACME (`acme2D`):**
    - On your own COSY, set **X ppm** and **Y ppm** to the range of one cross peak (e.g. `4.35 4.15`).
    - Click **COSY ACME**: loads `ipap/cosy_acme.ft2`, fits the constrained anti-phase multiplet, renders the 2D model, and reports `J_active ≈ 8.40 Hz`.
    - On real data (`acme` demo, `P3_REAL_DATA_TESTS.md` §3): fit an isolated peak of `diag.ft2` with **Diagonal peak** ticked, press **Hold it for cross peaks**, then fit cross peaks of `test.ft2`.

@@ -10,6 +10,7 @@ pub mod extract;
 pub mod fdata;
 pub mod fits;
 pub mod gdb;
+pub mod hsqc_trosy;
 pub mod models;
 pub mod peaks;
 pub mod project;

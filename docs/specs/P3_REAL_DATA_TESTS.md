@@ -66,7 +66,8 @@ A single run of `acme2D.com` can also stop in a wrong minimum (3.991/2.309 ppm: 
 
 ### Known limits
 
-- Automatic pairing finds 441 pairs where nmrDraw's threshold gives 73 peaks: spex's default picks down to the noise, and truncation ripples are split by J too. 435 are within 1 Hz of 93 Hz. One real peak (P44) was paired the wrong way round. Peak tables from nmrDraw avoid both.
+- Automatic IP/AP pairing also finds truncation ripples and side chains, which are split by J too. Since 2026-12-22 all pairs run one way, have like heights, and picks under 5 % of the tenth strongest are left out (before: 441 pairs where nmrDraw's threshold gives 73 peaks, one real peak the wrong way round).
+- HSQC/TROSY: crowded aligned peaks can swap partners; most such matches are marked uncertain, not all can be. Assigned tables of the aligned spectra avoid it.
 - COSY: one cross peak at a time, one passive coupling per axis (ACME allows several of each); windows `SP`, `EM`, `GM`, `GMB` or none.
 
 ## 4. Automation
@@ -82,4 +83,6 @@ A single run of `acme2D.com` can also stop in a wrong minimum (3.991/2.309 ppm: 
 SPEX_NMRPIPE=1 SPEX_NMRBASE=/softwares/nmrpipe npx playwright test e2e/real-data.spec.ts
 ```
 
-Next: add `t1/` and `jmod/`, a measured IPAP pair when one is available, and the desktop run through `tauri-driver`.
+**Measured RDC data** (2026-12-22, a user's, not in the repository): HSQC and TROSY of an isotropic and an aligned sample of a small protein, assigned in another program with another ¹⁵N referencing. From the isotropic HSQC's table alone the view gives 95 % of the RDCs, typically within 0.4 Hz; about one in eight is marked uncertain. An isotropic IPAP agrees with the HSQC/TROSY J within 0.5 Hz.
+
+Next: add `t1/` and `jmod/`, an aligned IPAP when one is available, and the desktop run through `tauri-driver`.

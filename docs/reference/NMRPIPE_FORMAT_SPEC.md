@@ -212,6 +212,7 @@ A 2D DOSY spectrum is a pseudo-2D NMRPipe `.ft2` (`FDSIZE` = chemical shift poin
 - **IP/AP (`ipap.tcl`):** Combines in-phase (`ip.ft2`) and anti-phase (`ap.ft2`) planes via `addNMR -add` (`sum.ft2`, component at $\delta_0 - J/2$) and `addNMR -sub` (`dif.ft2`, component at $\delta_0 + J/2$). For `SumDif` ordering (the `ipap.tcl` default),
   $$J = (\delta_{\text{dif}} - \delta_{\text{sum}}) \cdot \text{FDOBS}$$
   and for `DifSum` ordering the sign is negated. Residual dipolar couplings are $\text{RDC} = J_{\text{aligned}} - J_{\text{isotropic}}$ (in Hz). Exported `.tab` tables preserve peak columns and add `J`, `DJ`, `RDC`, `DRDC`, and `ASS`.
+- **HSQC/TROSY RDCs (spex's own):** `.tab` with `INDEX ASS X_PPM Y_PPM J DJ J_ALN DJ_ALN RDC DRDC UNCERTAIN`; positions are the isotropic HSQC's, `RDC = J_ALN - J`, `UNCERTAIN` is 1 for matches to check.
 - **COSY `ACME` (`acme2D.M`):** Writes `acme.tab` with `VARS SIGNAL VARNAME ADJUSTABLE VALUE` (`FORMAT %d %s %d %f`). Each fitted signal (`SIGNAL >= 1`) emits 12 rows (`jActive`, `xPos`, `xWidth`, `xPassive1`, `xPassive2`, `xPassive3`, `jHi`, `yPos`, `yWidth`, `yPassive1`, `yPassive2`, `yPassive3`), followed by 6 summary rows with `SIGNAL = 0` (`rms`, `N`, `sum`, `sumAbs`, `avgAmp`, `fitFlag`).
 
 ### 6.5 Image Stack PCA & Classification (`pcaNMR` / `imClassify`)

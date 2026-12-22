@@ -25,6 +25,8 @@ test("pairs IP/AP doublets, manually re-pairs V31, exports .tab, and fits COSY A
       timeout: 30_000,
     });
 
+    await expect(page.getByTestId("coupling-status")).toContainText("5 RDCs");
+
     // V31 starts paired to its true isotropic partner (J ≈ 93.6 Hz).
     const beforeJ = await page.evaluate(
       () => (window as unknown as W).spexCoupling!.pairs().find((p) => p.assignment === "V31")!.jHz,
