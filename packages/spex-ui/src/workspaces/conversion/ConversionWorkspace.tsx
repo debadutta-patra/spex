@@ -3,18 +3,31 @@
 // diff against the script on disk), write and run it, then open the result.
 //
 // Cold state (the `conversion` store slice): directory, scanned and edited
-// spec, script name, recent directories. Transient state (preview text,
-// script on disk, run status) is local; job log lines go straight to the DOM.
+// spec, script name, recent directories. The run, its log and its result
+// outlive the view (ConversionRun). Transient state (preview text, script on
+// disk) is local; job log lines go straight to the DOM.
 
-import type { ConversionSpec, JobHandle, SpectrumDataProvider } from "@spex/protocol";
-import { type CSSProperties, type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ConversionSpec, SpectrumDataProvider } from "@spex/protocol";
+import {
+  type CSSProperties,
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { FileBrowser } from "../../shell/FileChooser";
-import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore } from "../../state/react";
+import { useKeptState } from "../../state/drafts";
+import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
 import type { SpexStore } from "../../state/store";
 import { NmrDrawWorkspace } from "../nmrdraw/NmrDrawWorkspace";
+import { ConversionRun } from "./conversion-run";
 import { diffLines, hasChanges } from "./line-diff";
-import { conversionRunPaths, readScriptOnDisk, writeAndRun } from "./run";
+import { conversionRunPaths, readScriptOnDisk } from "./run";
 import {
   AQ2D_MODES,
   AXIS_MODES,
@@ -60,13 +73,6 @@ export function ConversionWorkspace(props: ConversionWorkspaceProps) {
 
 type ScanStatus = { kind: "idle" } | { kind: "scanning" } | { kind: "error"; message: string };
 
-type RunStatus =
-  | { kind: "idle" }
-  | { kind: "running" }
-  | { kind: "finished"; outputPath: string; maskPath?: string }
-  | { kind: "failed"; message: string }
-  | { kind: "cancelled" };
-
 /** The preview of one spec: `text` or `error` once `emitFidCom` answered. */
 interface Preview {
   spec: ConversionSpec;
@@ -75,13 +81,13 @@ interface Preview {
 }
 
 const PREVIEW_DEBOUNCE_MS = 120;
-const MAX_LOG_LINES = 2000;
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
 function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps) {
+  const store = useSpexStoreApi();
   const dir = useSpexStore((s) => s.conversion.dir);
   const inspected = useSpexStore((s) => s.conversion.inspected);
   const spec = useSpexStore((s) => s.conversion.spec);
@@ -92,38 +98,21 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
 
   const [scan, setScan] = useState<ScanStatus>({ kind: "idle" });
   /** The directory the current spec came from (the input may since have changed). */
-  const [scannedDir, setScannedDir] = useState(dir);
+  const [scannedDir, setScannedDir] = useKeptState(store, "conversion:scanned-dir", dir);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [disk, setDisk] = useState<{ path: string; version: number; text: string | null } | null>(null);
   const [showDiff, setShowDiff] = useState(false);
-  const [run, setRun] = useState<RunStatus>({ kind: "idle" });
+  const conversion = useMemo(() => ConversionRun.of(store), [store]);
+  const { status: run, ended: diskVersion } = useSyncExternalStore(conversion.subscribe, conversion.get, conversion.get);
   const [browsing, setBrowsing] = useState(false);
   const [embeddedResult, setEmbeddedResult] = useState<string | null>(null);
-  const handleRef = useRef<JobHandle | null>(null);
-  const logRef = useRef<HTMLPreElement>(null);
+  /** The log starts with what the run has printed so far. */
+  const attachLog = useCallback((pre: HTMLPreElement | null) => conversion.log.attach(pre), [conversion]);
   const previewSeq = useRef(0);
 
   const scriptPath = spec ? conversionRunPaths(scannedDir, scriptName, spec).scriptPath : null;
   const messages = useMemo(() => (spec ? conversionMessages(spec) : []), [spec]);
   const changed = useMemo(() => new Set(changedFields(inspected, spec)), [inspected, spec]);
-
-  const appendLog = useCallback((line: string) => {
-    const pre = logRef.current;
-    if (!pre) {
-      return;
-    }
-    pre.append(`${line}\n`);
-    while (pre.childNodes.length > MAX_LOG_LINES) {
-      pre.firstChild?.remove();
-    }
-    pre.scrollTop = pre.scrollHeight;
-  }, []);
-
-  const clearLog = useCallback(() => {
-    if (logRef.current) {
-      logRef.current.textContent = "";
-    }
-  }, []);
 
   const scanDir = useCallback(
     async (target: string) => {
@@ -136,24 +125,24 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
         const next = await provider.inspectConversionDir(trimmed);
         actions.inspected(trimmed, next);
         setScannedDir(trimmed);
-        setRun({ kind: "idle" });
+        conversion.clear();
         setScan({ kind: "idle" });
       } catch (err) {
         setScan({ kind: "error", message: errorText(err) });
       }
     },
-    [provider, actions],
+    [provider, actions, conversion, setScannedDir],
   );
 
-  // Scan the initial directory once.
+  // Scan the initial directory once, not on every return to this view: that would drop the edits.
   const initialScanned = useRef(false);
   useEffect(() => {
-    if (initialDir && !initialScanned.current) {
+    if (initialDir && !initialScanned.current && conversion.takeInitialDir(initialDir)) {
       initialScanned.current = true;
       actions.setDir(initialDir);
       void scanDir(initialDir);
     }
-  }, [initialDir, scanDir, actions]);
+  }, [initialDir, conversion, scanDir, actions]);
 
   // Live preview: the backend's emitter is the only fid.com renderer.
   useEffect(() => {
@@ -172,7 +161,6 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
 
   // The script on disk, read only while the diff is shown (a missing
   // script is a 404, which browsers log). `diskVersion` re-reads after a run.
-  const [diskVersion, setDiskVersion] = useState(0);
   const diskSeq = useRef(0);
   useEffect(() => {
     if (!scriptPath || !showDiff) {
@@ -210,48 +198,10 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
     void scanDir(dir);
   };
 
-  const writeRun = async () => {
-    if (!spec || !canRun(messages)) {
-      return;
+  const writeRun = () => {
+    if (spec && canRun(messages)) {
+      void conversion.start(provider, { dir: scannedDir, scriptName, spec });
     }
-    clearLog();
-    setRun({ kind: "running" });
-    const result = await writeAndRun(provider, {
-      dir: scannedDir,
-      scriptName,
-      spec,
-      onStarted: (handle) => {
-        handleRef.current = handle;
-      },
-      onEvent: (ev) => {
-        if (ev.kind === "log") {
-          appendLog(ev.stream === "stderr" ? `! ${ev.line}` : ev.line);
-        } else if (ev.kind === "finished") {
-          appendLog(`[exit ${ev.exitCode}]`);
-        } else if (ev.kind === "failed") {
-          appendLog(`[failed] ${ev.message}`);
-        } else if (ev.kind === "cancelled") {
-          appendLog("[cancelled]");
-        }
-      },
-    });
-    handleRef.current = null;
-    if (result.kind === "finished") {
-      setRun({
-        kind: "finished",
-        outputPath: result.outputPath,
-        ...(result.maskPath ? { maskPath: result.maskPath } : {}),
-      });
-    } else if (result.kind === "cancelled") {
-      setRun({ kind: "cancelled" });
-    } else {
-      setRun({ kind: "failed", message: result.message });
-    }
-    setDiskVersion((v) => v + 1);
-  };
-
-  const cancel = () => {
-    void handleRef.current?.cancel().catch((err: unknown) => appendLog(`[cancel failed] ${errorText(err)}`));
   };
 
   const openResult = (nus = false) => {
@@ -374,13 +324,13 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
             <div style={styles.row}>
               <button
                 type="button"
-                onClick={() => void writeRun()}
+                onClick={writeRun}
                 disabled={running || !canRun(messages) || !scriptName.trim()}
                 title={`Write ${scriptName} (staged) and run it in ${scannedDir || "."}`}
               >
                 Write and run
               </button>
-              <button type="button" onClick={cancel} disabled={!running}>
+              <button type="button" onClick={conversion.cancel} disabled={!running}>
                 Cancel
               </button>
               <button type="button" onClick={() => openResult()} disabled={run.kind !== "finished"}>
@@ -403,7 +353,7 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
                 {run.kind === "cancelled" && "Cancelled"}
               </span>
             </div>
-            <pre ref={logRef} style={styles.log} data-testid="spex-conv-log" aria-label="Job log" />
+            <pre ref={attachLog} style={styles.log} data-testid="spex-conv-log" aria-label="Job log" />
           </div>
 
           <div style={styles.previewPane}>

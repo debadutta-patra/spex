@@ -1,7 +1,7 @@
 // The `conversion` slice of the cold-state store: which spectrometer
 // directory is open, the spec as scanned and as edited, and the script
-// name. Transient things (preview text, job log, run status) stay in the
-// workspace component.
+// name. The run and its log are kept by ConversionRun; transient things
+// (preview text) stay in the workspace component.
 //
 // Reducers are pure (ConversionState, ...args) -> Partial<ConversionState>;
 // `bindConversionActions` turns them into store actions without this file
