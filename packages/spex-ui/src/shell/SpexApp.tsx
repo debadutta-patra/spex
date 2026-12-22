@@ -9,12 +9,24 @@ import { type CSSProperties, useEffect, useState } from "react";
 import { SpexStoreProvider } from "../state/react";
 import { activeSpectrum, createSpexStore, type SpexStore } from "../state/store";
 import { ConversionWorkspace } from "../workspaces/conversion/ConversionWorkspace";
+import { CouplingWorkspace } from "../workspaces/coupling/CouplingWorkspace";
+import { ImageStackWorkspace } from "../workspaces/imagestack/ImageStackWorkspace";
 import { NmrDrawWorkspace } from "../workspaces/nmrdraw/NmrDrawWorkspace";
 import { OverlayWorkspace } from "../workspaces/overlay/OverlayWorkspace";
+import { PlotTabWorkspace } from "../workspaces/plottab/PlotTabWorkspace";
+import { SeriesFitWorkspace } from "../workspaces/seriesfit/SeriesFitWorkspace";
 import { type StripJumpTarget, StripWorkspace } from "../workspaces/strips/StripWorkspace";
 import { color, font, radius, size, space } from "./tokens";
 
-export type SpexView = "spectrum" | "overlay" | "strips" | "conversion";
+export type SpexView =
+  | "spectrum"
+  | "overlay"
+  | "strips"
+  | "plotTab"
+  | "seriesFit"
+  | "coupling"
+  | "imageStack"
+  | "conversion";
 
 export interface SpexAppProps {
   provider: SpectrumDataProvider;
@@ -25,6 +37,8 @@ export interface SpexAppProps {
   initialView?: SpexView;
   /** Scanned when the conversion view first opens. */
   initialConversionDir?: string | undefined;
+  /** Opened when the Table/XY Plot view first opens. */
+  initialTabPath?: string | undefined;
   /** Dev/test only (see NmrDrawWorkspace). */
   debugHandle?: boolean;
   /** Application name in the window title. */
@@ -35,6 +49,10 @@ const WORKSPACE_TABS: readonly { id: SpexView; label: string }[] = [
   { id: "spectrum", label: "Spectrum" },
   { id: "overlay", label: "Overlay" },
   { id: "strips", label: "Strips" },
+  { id: "plotTab", label: "Table" },
+  { id: "seriesFit", label: "Series" },
+  { id: "coupling", label: "Coupling" },
+  { id: "imageStack", label: "Stack" },
 ];
 
 /** The window title: the open file, then the application. */
@@ -47,6 +65,18 @@ export function windowTitle(view: SpexView, path: string | null, appName = "spex
   }
   if (view === "strips") {
     return `Strips — ${appName}`;
+  }
+  if (view === "plotTab") {
+    return `Table & XY Plot — ${appName}`;
+  }
+  if (view === "seriesFit") {
+    return `Series Fit & DOSY — ${appName}`;
+  }
+  if (view === "coupling") {
+    return `Coupling & RDC — ${appName}`;
+  }
+  if (view === "imageStack") {
+    return `Image Stack & PCA — ${appName}`;
   }
   return path ? `${path} — ${appName}` : appName;
 }
@@ -79,6 +109,7 @@ export function SpexApp({
   initialPath,
   initialView = "spectrum",
   initialConversionDir,
+  initialTabPath,
   debugHandle = false,
   appName = "spex",
 }: SpexAppProps) {
@@ -179,6 +210,58 @@ export function SpexApp({
             />
           </div>
         </div>
+      ) : view === "plotTab" ? (
+        <div style={styles.conversion} data-testid="spex-plottab-view">
+          <header style={styles.header}>
+            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+              ← Back to spectrum
+            </button>
+            <h1 style={styles.title}>Table &amp; XY Plot</h1>
+            <div style={styles.headerRight}>{nav}</div>
+          </header>
+          <div style={styles.fullBody}>
+            <PlotTabWorkspace provider={provider} initialTabPath={initialTabPath} debugHandle={debugHandle} />
+          </div>
+        </div>
+      ) : view === "seriesFit" ? (
+        <div style={styles.conversion} data-testid="spex-seriesfit-view">
+          <header style={styles.header}>
+            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+              ← Back to spectrum
+            </button>
+            <h1 style={styles.title}>Series Fit &amp; DOSY</h1>
+            <div style={styles.headerRight}>{nav}</div>
+          </header>
+          <div style={styles.fullBody}>
+            <SeriesFitWorkspace provider={provider} initialTablePath={initialTabPath} debugHandle={debugHandle} />
+          </div>
+        </div>
+      ) : view === "coupling" ? (
+        <div style={styles.conversion} data-testid="spex-coupling-view">
+          <header style={styles.header}>
+            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+              ← Back to spectrum
+            </button>
+            <h1 style={styles.title}>Coupling &amp; RDC</h1>
+            <div style={styles.headerRight}>{nav}</div>
+          </header>
+          <div style={styles.fullBody}>
+            <CouplingWorkspace provider={provider} debugHandle={debugHandle} />
+          </div>
+        </div>
+      ) : view === "imageStack" ? (
+        <div style={styles.conversion} data-testid="spex-imagestack-view">
+          <header style={styles.header}>
+            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+              ← Back to spectrum
+            </button>
+            <h1 style={styles.title}>Image Stack &amp; PCA</h1>
+            <div style={styles.headerRight}>{nav}</div>
+          </header>
+          <div style={styles.fullBody}>
+            <ImageStackWorkspace provider={provider} debugHandle={debugHandle} />
+          </div>
+        </div>
       ) : (
         <div style={styles.conversion} data-testid="spex-strips-view">
           <header style={styles.header}>
@@ -225,8 +308,8 @@ const styles = {
     color: color.textMuted,
     border: `1px solid transparent`,
     borderRadius: radius.sm,
-    padding: `1px ${space.md}px`,
-    fontSize: font.size.md,
+    padding: `1px 5px`,
+    fontSize: font.size.sm,
     fontFamily: font.ui,
     cursor: "pointer",
     lineHeight: "18px",

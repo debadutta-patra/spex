@@ -1,20 +1,23 @@
-# Manual test: conversion, processing, NUS, peaks, overlays, strips, and export
+# Manual test: Phases 1–3 (processing, NUS, peaks, overlays, strips, export, fitting & viewers)
 
-This walkthrough verifies Phase 1 and Phase 2 workflows end to end on the real
-Bruker datasets in `test-data/` (`drb2d1` N-HSQC, HNCO, HNcaCO, HNCACB,
-HNcoCACB, and `NUS/HNcocaCB`). Each step states what you should see.
+This walkthrough verifies Phase 1, Phase 2, and Phase 3 workflows end to end on
+the real Bruker datasets in `test-data/` (`drb2d1` N-HSQC, HNCO, HNcaCO, HNCACB,
+HNcoCACB, `NUS/HNcocaCB`, `titr`, `t1`, `dosy`, `acme`) and the committed Phase 3
+golden fixtures in `fixtures/golden/`. Each step states what you should see.
 
 spex drives verified 64-bit NMRPipe CLI tools (`bruk2pipe`, `nmrPipe`,
-`xyz2pipe`, `pipe2xyz`, `phaseNMR`) and replaces `nmrWish` helpers in NUS and
-extraction scripts with its own 64-bit `spex-nus` stand-in binary. Phase 2
-(peaks, chemical-shift calibration, multi-spectrum overlays, 3D/4D strip plots,
-1D/2D projections, and SVG/PDF/EPS vector export) runs natively in Rust +
-WebGL2/TypeScript with zero NMRPipe subprocesses.
+`xyz2pipe`, `pipe2xyz`, `phaseNMR`, `addNMR`, `seriesTab`, `nlinLS`, `modelXY`,
+`pcaNMR`, `imClassify`) and replaces `nmrWish` helpers in NUS and extraction
+scripts with its own 64-bit `spex-nus` stand-in binary. Phase 2 (peaks,
+chemical-shift calibration, multi-spectrum overlays, 3D/4D strip plots, 1D/2D
+projections, and SVG/PDF/EPS vector export) and interactive Phase 3 viewers
+(XY plotting, curve previews, DOSY, IP/AP/RDC, COSY ACME, ROI/PCA) run natively
+in Rust + WASM + WebGL2/TypeScript with zero 32-bit or `nmrWish` dependencies.
 
 ## The screen
 
 - **Menu bar:** `File`, `Draw`, `1D`, `Mouse`, `Peak`, `Proc` (each item shows
-  its nmrDraw key), plus the inline **`Spectrum` | `Overlay` | `Strips`**
+  its nmrDraw key), plus the inline **`Spectrum` | `Overlay` | `Strips` | `Table` | `Series` | `Coupling` | `Stack`**
   workspace switcher on the right.
 - **Command row:** X/Y/Z/A positions with a unit menu (`pts`, `Hz`, `ppm`),
   then `Plus`, `Minus`, `First`, `Factor`.
@@ -234,7 +237,79 @@ relative to `~/spex-try`.
 
 ---
 
-## 8. Desktop app and Linux bundle (`P1-34` + Phase 2)
+## 8. Table & XY Plot inspector (`P3-01`, `plotTab.tcl`)
+
+*(To test Phase 3 workspaces on the committed golden datasets, you can either copy `fixtures/golden/{relaxation.tab,series_fit,ipap,imagestack}` into `~/spex-try/` or point `SPEX_DATA_ROOT=$PWD/fixtures/golden`.)*
+
+1. Click **`Table`** in the top-right workspace switcher (or open `/?workspace=plotTab&tab=relaxation.tab`).
+2. Confirm `DELAY_MS` (X), `INTENSITY_G12` (Y), and `DINT_G12` (error bars) render in the WebGL2 XY plot alongside the virtualized GDB grid and per-column summary statistics (`min`, `max`, `mean`, `std`, `median`).
+3. Toggle **Fit overlay** to `Exponential`: confirm the fitted curve (`amp ≈ 1000`, `rate ≈ 0.00145`, `R²`) overlays cleanly on the scatter points.
+4. Drag a brush rectangle over the first 4 points on the plot:
+   - Dragging stays smooth at 60 FPS with zero React commits; releasing highlights the matching 4 rows in the grid.
+   - Clicking a row in the grid highlights the corresponding point on the plot.
+5. Edit a numeric cell in the grid, test **Save `.tab`**, and export the plot as **SVG / PDF / EPS** via the vector export buttons.
+
+---
+
+## 9. Relaxation cards, 1D lineshapes, & 2D DOSY (`P3-02`)
+
+1. Click **`Series`** in the workspace switcher (or open `/?workspace=seriesFit`).
+2. **Relaxation Cards (`showEvolve`):**
+   - Loads `series_fit/nlin.tab` (12 peaks × 8 delays) and renders 6 cards per page (`Page 1 / 2`) with measured points, error bars, fitted curves, and residuals strips.
+   - Click **Next ▶** (or press `ArrowRight` / `PageDown`) to step to `Page 2 / 2` (cards `#7`–`#12`).
+   - Switch **Sort** to `Rate R (desc)` and confirm the fastest-decaying peak (`#12 R53`, `R ≈ 1.85 s⁻¹`) moves to the top-left of Page 1.
+   - Switch **Model** between `Exp Decay (2p)`, `Exp Decay (3p)`, `Exp Recovery (3p)`, and `Bi-Exp (4p)` and verify curves re-fit live via WASM.
+   - Change **Delays** to three numbers and press Enter: the status says the table has 8 series columns.
+   - **On your own series:** open **Fit with NMRPipe**, give the **Planes** (`ft/test%03d.ft2`, or file names separated by spaces), a **Peaks** table, and one delay per plane; click **Measure and fit** with each **Intensities** choice. Every card should say `modelXY` and show an error bar; `nlin.tab` and `decay.tab` land in `spex_fit/` beside the peak table. **Fit this table** runs only `modelXY` on the table shown.
+3. **1D Lineshapes (`sim1D`):**
+   - Click **1D Lineshapes**, adjust a peak's `Center` or `FWHM`, and verify the dashed component curves and solid total spectrum update live.
+4. **2D DOSY (`dosyView`):**
+   - **Spectrum**, **Gradients** (one b value per row) and **D max** take your own data.
+   - Click **2D DOSY**: loads `series_fit/dosy_2comp.ft2` + `series_fit/dosy_b.txt`, renders the pseudo-2D `(ppm, D)` heatmap, and lists the two recovered diffusion components (`~6.4 ppm, D ≈ 1.85` and `~2.6 ppm, D ≈ 0.42`).
+
+---
+
+## 10. IP/AP coupling, RDCs, & COSY ACME (`P3-03`)
+
+1. Click **`Coupling`** in the workspace switcher (or open `/?workspace=coupling`).
+2. **IP/AP & RDC (`ipap.tcl`):**
+   - Loads `ipap/sum_iso.ft2` (blue) and `ipap/dif_iso.ft2` (red) with 5 auto-paired amide doublets and yellow pairing brackets (`G12`, `A18`, `L24`, `V31`, `K40`), plus computed RDCs from `sum_aln.tab`/`dif_aln.tab`.
+   - Toggle **Order** between `Sum − Dif` and `Dif − Sum` and confirm $J$ signs flip cleanly.
+   - On row `V31`, change the **DIF Partner** dropdown to `#6 V31_alt` (decoy peak): confirm `V31 *` updates to `J ≈ 108 Hz` and the bracket moves on the canvas.
+   - Click **Export `.tab`** and verify `ipap/rdc_export.tab` is written with `INDEX ASS X_PPM Y_SUM_PPM Y_DIF_PPM Y_PPM J DJ RDC DRDC`.
+   - **On your own spectra:** open **Spectra and peaks**. Either choose sum and difference spectra (leave a peak table empty to pick peaks) and click **Load and pair**, or choose the **In-phase** and **Anti-phase** spectra and click **Combine and pair** (`addNMR`). RDCs need assignments (`ASS`) in all four tables.
+3. **COSY ACME (`acme2D`):**
+   - On your own COSY, set **X ppm** and **Y ppm** to the range of one cross peak (e.g. `4.35 4.15`).
+   - Click **COSY ACME**: loads `ipap/cosy_acme.ft2`, fits the constrained anti-phase multiplet, renders the 2D model, and reports `J_active ≈ 8.40 Hz`.
+   - On real data (`acme` demo, `P3_REAL_DATA_TESTS.md` §3): fit an isolated peak of `diag.ft2` with **Diagonal peak** ticked, press **Hold it for cross peaks**, then fit cross peaks of `test.ft2`.
+
+---
+
+## 11. Image stack scrubber, ROIs, & PCA (`P3-04`)
+
+1. Click **`Stack`** in the workspace switcher (or open `/?workspace=imageStack`).
+2. Loads `imagestack/frame%03d.ft3` (6 × `32×32` rank-2 frames).
+3. **Hot-path frame scrubbing:** drag the frame slider across `Frame 1 / 6` … `Frame 6 / 6` and verify smooth 60 FPS canvas updates with zero UI jank.
+4. **Box & Polygon ROIs:**
+   - Click on the canvas in **Box ROI** mode to reposition the ROI box and watch the **ROI Intensity Trace** update immediately.
+   - Switch to **Polygon ROI**, click 3+ vertices on the canvas, and click **Close Polygon** to verify concave/arbitrary polygon ROI extraction.
+5. **PCA:**
+   - Confirm **PCA Explained Variance** shows `PC1 + PC2 > 99.9%`.
+   - Switch **Layer** to `PCA Score PC1` and `PCA Score PC2` to inspect the 2D spatial component score maps.
+   - Click **Run pcaNMR**, with and without **Centre**/**Scale**: the label changes from `built in` to `pcaNMR` and PC1 changes by a few percent at most (the two define it differently).
+6. **Classes:** place the ROI on each region and click **Add ROI as class**, then **Run imClassify**: the **Class map** layer colours every pixel by its nearest class. Files land in `spex_stack/` beside the stack.
+7. **Stack** takes a cube or a `%03d` series of 2D files.
+
+---
+
+## 12. Desktop app and Linux bundle (`P1-34` + Phases 2–3)
+
+> **Linux build prerequisite:** compiling `spex-desktop` locally requires Tauri v2's GTK/WebKit2GTK dev headers:
+> ```bash
+> sudo apt-get update && sudo apt-get install -y \
+>   libwebkit2gtk-4.1-dev build-essential curl wget file \
+>   libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev tcsh
+> ```
 
 1. **Dev mode** (from source tree):
 
@@ -270,7 +345,7 @@ relative to `~/spex-try`.
    - Terminal startup prints `spex-nus stand-in: /tmp/.mount_…/usr/bin/spex-nus` (from AppImage) or `/usr/bin/spex-nus` (from `.deb`).
    - Native OS file chooser dialogs open from `File ▸ Open…`, `Settings ▸ …`, Peaks `.tab` load/save, and Overlay/Strips path pickers.
    - Run one quick NUS IST job (§1b or §3) from the AppImage window to confirm the bundled `spex-nus` sidecar executes end to end.
-   - Spot-check `Spectrum` (peaks + calibration + vector export), `Overlay`, and `Strips` over Tauri binary IPC.
+   - Spot-check `Spectrum` (peaks + calibration + vector export), `Overlay`, `Strips`, `Table`, `Series`, `Coupling`, and `Stack` over Tauri binary IPC.
 
 ## What to report
 

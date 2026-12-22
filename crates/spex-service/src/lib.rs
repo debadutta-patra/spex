@@ -19,6 +19,7 @@ pub mod nus;
 pub mod peaks;
 pub mod processing;
 pub mod projections;
+pub mod quant;
 pub mod spectra;
 pub mod strips;
 
@@ -54,6 +55,7 @@ pub use projections::{
     ProjectionFile, ProjectionKind, ProjectionsRequest, ProjectionsWritten, SpectrumProjectionKind,
     SpectrumProjectionMode, SpectrumProjectionRequest,
 };
+pub use quant::{FramePoint, QuantPlan, QuantRequest, SeriesMethod};
 pub use spectra::{
     AxisDomain, AxisMetadata, DataRange, HeaderPhase, HeaderText, PlaneComponent, PlaneData,
     PlaneRegion, PlaneRequest, Slice1DRequest, SpectrumMetadata, SpectrumService, StripRequest,

@@ -2,7 +2,7 @@ import { HttpDataProvider } from "@spex/protocol/http";
 import { createSpexStore, DevProfiler, persistSpexStore, SpexApp } from "@spex/ui";
 import { Fragment, useEffect, useState } from "react";
 
-import { initialConversionDir, initialSpectrumPath, initialWorkspace } from "./boot";
+import { initialConversionDir, initialSpectrumPath, initialTabPath, initialWorkspace } from "./boot";
 
 // Same origin by default: the Vite dev server proxies /api to spex-server.
 const provider = new HttpDataProvider({ baseUrl: import.meta.env.VITE_SPEX_SERVER_URL ?? "" });
@@ -26,6 +26,7 @@ export function App() {
           initialPath={initialSpectrumPath(search)}
           initialView={initialView}
           initialConversionDir={initialConversionDir(search)}
+          initialTabPath={initialTabPath(search)}
           debugHandle={import.meta.env.DEV}
         />
       </Root>

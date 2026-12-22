@@ -27,6 +27,10 @@ pub const ALLOWED_TOOLS: &[&str] = &[
     "modelXY",
     // `basicAutoPhase.com`'s phase search (P1-20).
     "phaseNMR",
+    // Phase 3 quantitative fitting & image-stack tools (P3_FITTING_VIEWERS.md D3-1).
+    "seriesTab",
+    "pcaNMR",
+    "imClassify",
 ];
 
 /// NMRPipe csh scripts a processing script may call, resolved only under
@@ -544,6 +548,34 @@ mod tests {
         // A 32-bit helper is refused.
         std::fs::write(bin.join("nmrPrintf"), elf(1)).unwrap();
         assert!(tc.script_tool("basicAutoPhase.com").is_err());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn phase3_allowed_tools_require_64bit() {
+        if !CSH_CANDIDATES.iter().any(|p| Path::new(p).is_file()) {
+            return;
+        }
+        let base = std::env::temp_dir().join(format!("spex-env-p3-{}", std::process::id()));
+        let bin = base.join(format!("nmrbin.{DEFAULT_BINTYPE}"));
+        let com = base.join("com");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&com).unwrap();
+        std::fs::write(com.join(format!("nmrInit.{DEFAULT_BINTYPE}.com")), "#\n").unwrap();
+        std::fs::write(bin.join("nmrPipe"), elf(2)).unwrap();
+        for tool in ["seriesTab", "pcaNMR", "imClassify"] {
+            std::fs::write(bin.join(tool), elf(2)).unwrap();
+        }
+        let tc = Toolchain::discover(&base, DEFAULT_BINTYPE).unwrap();
+        for tool in ["seriesTab", "pcaNMR", "imClassify"] {
+            assert_eq!(tc.tool(tool).unwrap(), bin.join(tool));
+        }
+        // Replacing any Phase 3 tool with a 32-bit binary is refused.
+        for tool in ["seriesTab", "pcaNMR", "imClassify"] {
+            std::fs::write(bin.join(tool), elf(1)).unwrap();
+            assert!(tc.tool(tool).is_err(), "{tool} must reject 32-bit ELF");
+            std::fs::write(bin.join(tool), elf(2)).unwrap();
+        }
         std::fs::remove_dir_all(&base).unwrap();
     }
 

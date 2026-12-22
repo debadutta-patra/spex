@@ -70,6 +70,30 @@ pub struct AxisMetadata {
     #[cfg_attr(feature = "specta", specta(optional))]
     #[cfg_attr(feature = "openapi", schema(nullable = false))]
     pub ext_x1: Option<u32>,
+    /// How the axis was sampled and windowed before its transform, when the
+    /// header records it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    #[cfg_attr(feature = "openapi", schema(nullable = false))]
+    pub time_domain: Option<AxisTimeDomain>,
+}
+
+/// Time-domain sampling and window of a transformed axis.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct AxisTimeDomain {
+    /// `NDAPOD`: valid time-domain points.
+    pub points: u32,
+    /// Sweep width of the whole transform (Hz), before any `EXT`.
+    pub sw_hz: f64,
+    /// `NDAPODCODE`: 0 none, 1 SP, 2 EM, 3 GM, 7 GMB.
+    pub window: u32,
+    /// `NDAPODQ1`–`NDAPODQ3`.
+    pub q1: f64,
+    pub q2: f64,
+    pub q3: f64,
 }
 
 /// `NDP0`/`NDP1` of one axis (degrees).
@@ -706,6 +730,20 @@ fn describe(id: String, path: &Path, handle: &Handle) -> Result<SpectrumMetadata
             };
             let ft_size = count(idx.as_ref().map(|i| i.ft_size));
             let ext_x1 = count(idx.as_ref().map(|i| i.x1));
+            let time_domain = idx
+                .as_ref()
+                .zip(ft_size)
+                .zip(count(idx.as_ref().map(|i| i.apod)))
+                .filter(|_| a.frequency_domain && a.size > 0)
+                .map(|((i, ft), points)| AxisTimeDomain {
+                    points,
+                    sw_hz: a.sw_hz / a.size as f64 * f64::from(ft),
+                    window: h.get(i.apod_code).max(0.0).round() as u32,
+                    q1: f64::from(h.get(i.apod_q[0])),
+                    q2: f64::from(h.get(i.apod_q[1])),
+                    q3: f64::from(h.get(i.apod_q[2])),
+                })
+                .filter(|t| [t.sw_hz, t.q1, t.q2, t.q3].iter().all(|v| v.is_finite()));
             let phase = idx
                 .map(|idx| (h.get(idx.p0), h.get(idx.p1)))
                 .filter(|(p0, p1)| p0.is_finite() && p1.is_finite())
@@ -728,6 +766,7 @@ fn describe(id: String, path: &Path, handle: &Handle) -> Result<SpectrumMetadata
                 phase,
                 ft_size,
                 ext_x1,
+                time_domain,
             })
         })
         .collect::<Result<Vec<_>, CoreError>>()?;

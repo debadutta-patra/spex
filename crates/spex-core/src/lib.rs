@@ -1,15 +1,20 @@
 //! Core 64-bit NMRPipe binary I/O, FDATA header parsing, axis calibration,
 //! GDB `.tab` support, 1D DSP (FFT/Hilbert/phasing), peak picking, and Phase 3 models.
 
+pub mod acme;
 pub mod axis;
+pub mod coupling;
 pub mod dsp;
 pub mod error;
 pub mod extract;
 pub mod fdata;
+pub mod fits;
 pub mod gdb;
+pub mod models;
 pub mod peaks;
 pub mod project;
 pub mod reader;
+pub mod roi;
 pub mod showhdr;
 #[cfg(feature = "native-io")]
 pub mod storage;
@@ -24,6 +29,7 @@ pub use fdata::{
     ByteOrder, FDATA_BYTES, FDATA_FLOATS, FDFLTORDER_MAGIC, FdataHeader, PhysicalAxis, SizeReading,
 };
 pub use gdb::{GdbTable, GdbValue};
+pub use models::{ExpDecayFit, LinearFit, XyFitKind, XyFitOverlay, fit_xy_overlay};
 pub use peaks::{
     DEFAULT_PICK_NOISE_MULT, Peak, PickOptions, PpmExclusion, calibrate_header, center_peak,
     peaks_to_gdb, pick,

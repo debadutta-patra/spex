@@ -18,6 +18,7 @@ pub mod nus_script;
 pub mod proc1d;
 pub mod proc_parm;
 pub mod proc_script;
+pub mod quant_tools;
 pub mod runner;
 pub mod script_ast;
 

@@ -216,6 +216,13 @@ impl PlaneSource for Spectrum {
         &self.layout
     }
 
+    fn stored_planes(&self) -> usize {
+        match &self.source {
+            Source::Single { planes, .. } => (*planes).min(self.layout.plane_count()),
+            Source::Multi(_) => self.layout.plane_count(),
+        }
+    }
+
     fn visit_plane(&self, index: usize, f: &mut dyn FnMut(&[u8])) -> Result<(), CoreError> {
         if index >= self.layout.plane_count() {
             return Err(CoreError::OutOfBounds(format!(

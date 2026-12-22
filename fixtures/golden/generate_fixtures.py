@@ -576,6 +576,37 @@ def generate_overlay_variants() -> dict:
     }
 
 
+def generate_relaxation_tab() -> dict:
+    """Synthetic T1 relaxation decay `.tab` for P3-01 XY plot, error bars,
+    fit overlays, and GDB grid tests (`docs/specs/P3_FITTING_VIEWERS.md`)."""
+    rng = np.random.default_rng(301)
+    delays_ms = [10.0, 40.0, 80.0, 150.0, 250.0, 400.0, 600.0, 850.0, 1150.0, 1500.0]
+    lines = [
+        "REMARK spex Phase 3 synthetic T1 relaxation decay table",
+        "DATA EXPERIMENT T1_15N_800MHz",
+        "",
+        "VARS   INDEX DELAY_MS INTENSITY_G12 DINT_G12 INTENSITY_A24 DINT_A24 NOTE",
+        "FORMAT %5d %9.2f %12.4f %10.4f %12.4f %10.4f %s",
+        "",
+    ]
+    for i, t in enumerate(delays_ms, start=1):
+        y1 = 1000.0 * float(np.exp(-0.00145 * t)) + float(rng.normal(0.0, 8.0))
+        e1 = 26.0 + float(rng.uniform(0.0, 8.0))
+        y2 = 780.0 * float(np.exp(-0.00210 * t)) + float(rng.normal(0.0, 6.0))
+        e2 = 20.0 + float(rng.uniform(0.0, 7.0))
+        note = "None" if i in (4, 8) else "ok"
+        lines.append(f"{i:5d} {t:9.2f} {y1:12.4f} {e1:10.4f} {y2:12.4f} {e2:10.4f} {note}")
+    tab_path = OUT_DIR / "relaxation.tab"
+    tab_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {
+        "relaxation_tab": {
+            "file": "relaxation.tab",
+            "sha256": sha256_file(tab_path),
+            "rows": len(delays_ms),
+        }
+    }
+
+
 def main() -> None:
     d1 = generate_1d_real()
     d2_le, d2_be, peaks = generate_2d_real_pair()
@@ -583,9 +614,10 @@ def main() -> None:
     d3 = generate_3d_multifile_cube()
     support = generate_supporting_fixtures(peaks, d2_le)
     overlays = generate_overlay_variants()
+    relax = generate_relaxation_tab()
 
     manifest = {
-        "generator_version": "0.2.0",
+        "generator_version": "0.3.0",
         "fixtures": {
             "1d_real": d1,
             "2d_real": d2_le,
@@ -594,6 +626,7 @@ def main() -> None:
             "cube3d": d3,
             **overlays,
             **support,
+            **relax,
         },
     }
     manifest_path = OUT_DIR / "manifest.json"

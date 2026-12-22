@@ -662,6 +662,11 @@ fn pick_nd<S: PlaneSource + ?Sized>(
     let [x0, x1] = bounds[0];
     let [y0, y1] = bounds[1];
 
+    // One plane file of a set, opened alone, has no other planes to look at.
+    let stored = src.stored_planes();
+    let is_stored = |z: usize, a: usize| a * nz + z < stored;
+    let all_stored = stored >= layout.plane_count();
+
     // Plane indices to inspect.
     let targets: Vec<[usize; 2]> = if let Some(list) = &opts.plane_indices {
         for &[z, a] in list {
@@ -676,7 +681,9 @@ fn pick_nd<S: PlaneSource + ?Sized>(
         let mut v = Vec::new();
         for a in bounds[3][0]..bounds[3][1] {
             for z in bounds[2][0]..bounds[2][1] {
-                v.push([z, a]);
+                if is_stored(z, a) {
+                    v.push([z, a]);
+                }
             }
         }
         v
@@ -726,7 +733,7 @@ fn pick_nd<S: PlaneSource + ?Sized>(
                 if nz_i < 0 || nz_i >= nz as isize {
                     continue;
                 }
-                if dz == 0 && da == 0 {
+                if (dz == 0 && da == 0) || !is_stored(nz_i as usize, na_i as usize) {
                     continue;
                 }
                 neighbors.push((dz, da, load(nz_i as usize, na_i as usize)?));
@@ -885,9 +892,14 @@ fn pick_nd<S: PlaneSource + ?Sized>(
                 let h_abs = v_abs + (hx - v_abs) + (hy - v_abs) + (hz - v_abs) + (ha - v_abs);
                 let xw = fwhm_1d(nx, x, sign, v_abs, |i| at(&curr, i, y));
                 let yw = fwhm_1d(ny, y, sign, v_abs, |j| at(&curr, x, j));
-                let z_slice = read_slice(src, 2, [x, y, z, a], false)?.real;
-                let zw = fwhm_1d(nz, z, sign, v_abs, |k| z_slice[k]);
-                let aw = if dims == 4 {
+                // Widths across planes need every plane; 0 means not measured.
+                let zw = if all_stored {
+                    let z_slice = read_slice(src, 2, [x, y, z, a], false)?.real;
+                    fwhm_1d(nz, z, sign, v_abs, |k| z_slice[k])
+                } else {
+                    0.0
+                };
+                let aw = if dims == 4 && all_stored {
                     let a_slice = read_slice(src, 3, [x, y, z, a], false)?.real;
                     fwhm_1d(na, a, sign, v_abs, |k| a_slice[k])
                 } else {
@@ -1285,6 +1297,25 @@ mod tests {
         let gdb = peaks_to_gdb(&peaks, spec.header(), spec.layout()).unwrap();
         assert!(gdb.column("Z_AXIS").is_some());
         assert!(gdb.column("Z_PPM").is_some());
+    }
+
+    /// One plane file of a series keeps its 3D header (so does any 2D result
+    /// computed from it); picking it must not look for the other planes.
+    #[test]
+    fn picks_one_plane_file_of_a_set_opened_alone() {
+        let spec = Spectrum::open(golden("cube3d/test003.ft3")).unwrap();
+        assert!(spec.is_one_plane_of_set());
+        let opts = PickOptions {
+            hi: Some(25.0),
+            ..Default::default()
+        };
+        let peaks = pick(&spec, &opts).unwrap();
+        assert!(!peaks.is_empty());
+        let absent = PickOptions {
+            plane_indices: Some(vec![[1, 0]]),
+            ..opts
+        };
+        assert!(pick(&spec, &absent).is_err());
     }
 
     #[test]

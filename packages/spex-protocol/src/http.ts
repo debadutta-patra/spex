@@ -37,6 +37,8 @@ import {
   type ExtractWritten,
   type Proc1dRequest,
   type Proc1dScript,
+  type QuantPlan,
+  type QuantRequest,
   type ProjectionsRequest,
   type ProjectionsWritten,
   type ProcessingDefaults,
@@ -81,6 +83,7 @@ const P = {
   projections: "/api/v1/processing/projections",
   extract: "/api/v1/processing/extract",
   proc1d: "/api/v1/processing/proc1d",
+  quant: "/api/v1/processing/quant",
   jobs: "/api/v1/jobs",
   job: "/api/v1/jobs/{id}",
   ws: "/api/v1/ws",
@@ -456,6 +459,10 @@ export class HttpDataProvider implements SpectrumDataProvider {
 
   async proc1d(req: Proc1dRequest): Promise<Proc1dScript> {
     return this.json(P.proc1d, { json: req });
+  }
+
+  async quantPlan(req: QuantRequest): Promise<QuantPlan> {
+    return this.json(P.quant, { json: req });
   }
 
   async emitProcScript(params: ProcParams): Promise<string> {

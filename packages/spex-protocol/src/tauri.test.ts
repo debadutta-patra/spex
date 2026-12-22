@@ -16,6 +16,8 @@ import {
   type ExtractWritten,
   type Proc1dRequest,
   type Proc1dScript,
+  type QuantPlan,
+  type QuantRequest,
   type ProcessingDefaults,
   type SpectrumMetadata,
 } from "./index";
@@ -115,6 +117,7 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
     spexWriteProjections: () => ({ files: [{ pair: "XZ", path: "ftproj/projXZ.dat" }] }),
     spexGetHeader: () => ({ text: "FILE: a" }),
     spexExtract: () => ({ path: "ext.dat", dims: 2, width: 64, height: 8, complex: false }),
+    spexQuant: () => ({ text: "t", cwd: "fit", outputs: ["fit/nlin.tab"] }),
     spexProc1d: () => ({ text: "t", cwd: ".", macroPath: "/m", input: "proc1D.dat", output: "proc1D.ft1" }),
     spexRunJob: () => JOB,
     spexCancelJob: () => ({ ...JOB, state: "cancelled" }),
@@ -277,6 +280,8 @@ describe("TauriDataProvider", () => {
     await expect(p.proc1d({ input: "test.fid", axis: 0, coords: [0, 16], p0: [-98] })).resolves.toMatchObject({
       output: "proc1D.ft1",
     });
+    const quant = { kind: "ipap" as const, inPhase: "ip.ft2", antiPhase: "ap.ft2", outDir: "fit" };
+    await expect(p.quantPlan(quant)).resolves.toMatchObject({ cwd: "fit" });
     expect(calls).toEqual([
       ["spexProcessingDefaults", [{ fid: "test.fid", script: null }]],
       ["spexEmitProcScript", [{ input: "test.fid" }]],
@@ -292,6 +297,7 @@ describe("TauriDataProvider", () => {
       ["spexGetHeader", ["s1"]],
       ["spexExtract", [{ input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] }]],
       ["spexProc1d", [{ input: "test.fid", axis: 0, coords: [0, 16], p0: [-98] }]],
+      ["spexQuant", [quant]],
     ]);
   });
 
@@ -422,6 +428,8 @@ describe("generated types", () => {
     expectTypeOf<Awaited<ReturnType<typeof commands.spexExtract>>>().toExtend<ExtractWritten>();
     expectTypeOf<Proc1dRequest>().toExtend<Parameters<typeof commands.spexProc1d>[0]>();
     expectTypeOf<Awaited<ReturnType<typeof commands.spexProc1d>>>().toExtend<Proc1dScript>();
+    expectTypeOf<QuantRequest>().toExtend<Parameters<typeof commands.spexQuant>[0]>();
+    expectTypeOf<Awaited<ReturnType<typeof commands.spexQuant>>>().toExtend<QuantPlan>();
   });
 
   it("narrow job updates to the OpenAPI shape", () => {

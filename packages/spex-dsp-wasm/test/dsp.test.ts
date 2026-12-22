@@ -174,6 +174,92 @@ describe("noiseMad", () => {
   });
 });
 
+describe("fitXy", () => {
+  it("fits linear and exponential overlays through spex-core models", () => {
+    const xs = new Float32Array([0, 1, 2, 3, 4]);
+    const ys = new Float32Array([2, 4.5, 7, 9.5, 12]);
+    const sample = new Float32Array([0.5, 2.5]);
+    const lin = dsp.fitXy(xs, ys, sample, "linear");
+    expect(lin.kind).toBe("linear");
+    expect(lin.params["intercept"]).toBeCloseTo(2, 5);
+    expect(lin.params["slope"]).toBeCloseTo(2.5, 5);
+    expect(lin.rSquared).toBeCloseTo(1, 5);
+    expect(lin.curveY[0]).toBeCloseTo(3.25, 4);
+    expect(lin.curveY[1]).toBeCloseTo(8.25, 4);
+
+    const exX = new Float32Array([10, 40, 80, 150, 250, 400, 600, 850, 1150, 1500]);
+    const exY = Float32Array.from(exX, (x) => 1000 * Math.exp(-0.00145 * x));
+    const expFit = dsp.fitXy(exX, exY, new Float32Array([0, 500]), "exponential");
+    expect(expFit.kind).toBe("exponential");
+    expect(expFit.params["amp"]).toBeCloseTo(1000, 1);
+    expect(expFit.params["rate"]).toBeCloseTo(0.00145, 5);
+    expect(expFit.curveY[0]).toBeCloseTo(1000, 1);
+    expect(expFit.curveY[1]).toBeCloseTo(1000 * Math.exp(-0.725), 1);
+  });
+});
+
+describe("Phase 3 Wave F WASM exports", () => {
+  it("fits evolution tables, simulates 1D lineshapes, pairs IP/AP doublets, and analyzes image stacks", () => {
+    const tab = [
+      "VARS   INDEX ASS X_PPM Y_PPM HEIGHT Z_A0 Z_A1 Z_A2 Z_A3",
+      "FORMAT %5d %s %8.3f %8.3f %+e %7.4f %7.4f %7.4f %7.4f",
+      "",
+      "    1 G12 8.200 118.500 +1.000000e+05 1.0000 0.7408 0.5488 0.3012",
+    ].join("\n");
+    const cards = dsp.fitEvolutionTable(tab, new Float32Array([0, 0.1, 0.2, 0.4]), "expDecay2p", []);
+    expect(cards.length).toBe(1);
+    expect(cards[0]!.rate).toBeCloseTo(3.0, 1);
+
+    const sim = dsp.simulate1dLineshapes(
+      new Float32Array([4.0, 5.0, 6.0]),
+      [{ label: "P1", kind: "lorentzian", center: 5.0, fwhm: 2.0, height: 10.0 }],
+      undefined,
+    );
+    expect(sim.total[1]).toBeCloseTo(10.0, 3);
+    expect(sim.total[0]).toBeCloseTo(5.0, 3);
+
+    const comb = dsp.combineIpAp(new Float32Array([10, 20]), new Float32Array([4, -5]));
+    expect(comb.sum).toEqual([14, 15]);
+    expect(comb.dif).toEqual([6, 25]);
+
+    const pairs = dsp.pairIpapDoublets(
+      [{ index: 1, xPpm: 8.2, yPpm: 118.0 - 46 / 60.818, height: 1e5, assignment: "G12" }],
+      [{ index: 1, xPpm: 8.2, yPpm: 118.0 + 46 / 60.818, height: 1e5, assignment: "G12" }],
+      60.818,
+      0.05,
+      70,
+      120,
+      "sumDif",
+    );
+    expect(pairs.length).toBe(1);
+    expect(pairs[0]!.jHz).toBeCloseTo(92.0, 2);
+
+    const stack = new Float32Array(2 * 4 * 4).fill(1);
+    for (let i = 0; i < 16; i++) {
+      stack[i] = i < 8 ? 10 : 1;
+      stack[16 + i] = i < 8 ? 5 : 2;
+    }
+    const axis = new Float32Array([0, 1, 2, 3]);
+    const analysis = dsp.analyzeImageStack(
+      stack,
+      2,
+      4,
+      4,
+      axis,
+      axis,
+      { kind: "box", x0: 0, y0: 0, x1: 3, y1: 1 },
+      0,
+      2,
+      false,
+      false,
+    );
+    expect(analysis.roiStats.length).toBe(2);
+    expect(analysis.roiStats[0]!.pixelCount).toBe(8);
+    expect(analysis.roiStats[0]!.mean).toBeCloseTo(10, 4);
+    expect(analysis.pca.nComponents).toBe(2);
+  });
+});
+
 describe("performance", () => {
   // Logged, not asserted: CI runners are too noisy for a timing gate.
   it("phases a 32,768-point slice (median of 50 runs)", () => {

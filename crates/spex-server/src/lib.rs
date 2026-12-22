@@ -138,6 +138,7 @@ fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
                 .routes(routes!(processing::write_projections))
                 .routes(routes!(processing::extract))
                 .routes(routes!(processing::proc1d))
+                .routes(routes!(processing::quant))
                 .routes(routes!(jobs::start_job, jobs::list_jobs))
                 .routes(routes!(jobs::cancel_job))
                 .routes(routes!(jobs::ws)),

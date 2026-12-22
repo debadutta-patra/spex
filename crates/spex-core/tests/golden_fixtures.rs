@@ -383,3 +383,27 @@ fn peaks_tab_round_trips_byte_for_byte() {
         assert_eq!(plane.get(x_pt as usize - 1, y_pt as usize - 1), want as f32);
     }
 }
+
+#[test]
+fn relaxation_tab_round_trips_byte_for_byte() {
+    let m = manifest("relaxation_tab");
+    let text = std::fs::read_to_string(golden_dir().join(m["file"].as_str().unwrap())).unwrap();
+    let t = GdbTable::parse(&text).unwrap();
+    assert_eq!(t.to_string(), text);
+    assert_eq!(t.rows().len() as u64, m["rows"].as_u64().unwrap());
+    assert_eq!(
+        t.vars(),
+        [
+            "INDEX",
+            "DELAY_MS",
+            "INTENSITY_G12",
+            "DINT_G12",
+            "INTENSITY_A24",
+            "DINT_A24",
+            "NOTE"
+        ]
+    );
+    assert_eq!(t.value(0, "NOTE"), Some(&GdbValue::Str("ok".into())));
+    assert_eq!(t.value(3, "NOTE"), Some(&GdbValue::Null));
+    assert_eq!(t.value(7, "NOTE"), Some(&GdbValue::Null));
+}

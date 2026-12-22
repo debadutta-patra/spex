@@ -11,7 +11,7 @@ use spex_service::processing::{
 };
 use spex_service::{
     ExtractRequest, ExtractWritten, Proc1dRequest, Proc1dScript, ProjectionsRequest,
-    ProjectionsWritten,
+    ProjectionsWritten, QuantPlan, QuantRequest,
 };
 use spex_service::{ResampleNusRequest, ResampledNus, nus};
 
@@ -265,5 +265,38 @@ pub async fn proc1d(
     let service = state.service.clone();
     Ok(Json(
         blocking(move || service.proc1d_script(&input, &req)).await?,
+    ))
+}
+
+/// Phase 3 fitting and image jobs (`seriesTab`/`nlinLS`, `modelXY`,
+/// `addNMR`, `pcaNMR`, `imClassify`): write the job's input files into
+/// `outDir` and return its script. Run it with `POST /jobs`.
+#[utoipa::path(
+    post,
+    path = "/processing/quant",
+    tag = "processing",
+    request_body = QuantRequest,
+    responses(
+        (status = 200, description = "The job to run", body = QuantPlan),
+        (status = 400, description = "The request does not fit the data", body = ErrorResponse),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+        (status = 404, description = "An input file was not found", body = ErrorResponse),
+        (status = 422, description = "An input is not an NMRPipe file or `.tab` table", body = ErrorResponse),
+        (status = 503, description = "NMRPipe not configured", body = ErrorResponse),
+    )
+)]
+pub async fn quant(
+    State(state): State<AppState>,
+    Json(req): Json<QuantRequest>,
+) -> Result<Json<QuantPlan>, ApiError> {
+    let inputs = req
+        .inputs()
+        .into_iter()
+        .map(|p| state.resolve_spectrum(p))
+        .collect::<Result<Vec<_>, _>>()?;
+    let out_dir = state.sandbox.resolve_new(req.out_dir())?;
+    let service = state.service.clone();
+    Ok(Json(
+        blocking(move || service.quant_plan(&req, &inputs, &out_dir)).await?,
     ))
 }

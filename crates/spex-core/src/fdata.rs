@@ -74,6 +74,10 @@ pub struct DimIndices {
     pub x1: usize,
     /// `NDFTSIZE`: points the dimension had when it was Fourier transformed (0 when unset).
     pub ft_size: usize,
+    /// `NDAPODCODE`: the window applied before the transform.
+    pub apod_code: usize,
+    /// `NDAPODQ1`–`NDAPODQ3`: its parameters.
+    pub apod_q: [usize; 3],
 }
 
 /// Header indices of the per-dimension parameters of dimension `code`
@@ -94,6 +98,8 @@ pub const fn dim_indices(code: u8) -> Option<DimIndices> {
             label: 16,
             x1: 257,
             ft_size: 96,
+            apod_code: 413,
+            apod_q: [415, 416, 417],
         }),
         1 => Some(DimIndices {
             sw: 229,
@@ -109,6 +115,8 @@ pub const fn dim_indices(code: u8) -> Option<DimIndices> {
             label: 18,
             x1: 259,
             ft_size: 98,
+            apod_code: 414,
+            apod_q: [420, 421, 422],
         }),
         3 => Some(DimIndices {
             sw: 11,
@@ -124,6 +132,8 @@ pub const fn dim_indices(code: u8) -> Option<DimIndices> {
             label: 20,
             x1: 261,
             ft_size: 200,
+            apod_code: 400,
+            apod_q: [401, 402, 403],
         }),
         4 => Some(DimIndices {
             sw: 29,
@@ -139,6 +149,8 @@ pub const fn dim_indices(code: u8) -> Option<DimIndices> {
             label: 22,
             x1: 263,
             ft_size: 201,
+            apod_code: 405,
+            apod_q: [406, 407, 408],
         }),
         _ => None,
     }

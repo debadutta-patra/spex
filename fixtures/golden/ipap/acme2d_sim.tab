@@ -1,0 +1,21 @@
+VARS   SIGNAL VARNAME ADJUSTABLE VALUE
+FORMAT %d    %s     %d        %f
+
+1 jActive   1 13.431943
+1 xPos      1 21.076265
+1 xWidth    1 13.084801
+1 xPassive1 1 4.263970
+1 xPassive2 0 0.000000
+1 xPassive3 0 0.000000
+1 jHi       1 955.862305
+1 yPos      1 14.987252
+1 yWidth    1 69.548592
+1 yPassive1 1 12.126543
+1 yPassive2 0 0.000000
+1 yPassive3 0 0.000000
+0 rms       0 2.796975
+0 N         0 1230
+0 sum       0 -62.917816
+0 sumAbs    0 4.196647e+08
+0 avgAmp    0 9.558623e+02
+0 fitFlag   0 1

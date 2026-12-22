@@ -40,6 +40,34 @@ impl Stage {
         self.args.get(i + 1)
     }
 
+    /// Every argument that names a file this stage writes: `-out`, and for
+    /// the Phase 3 tools that write without it (checked against their
+    /// `-help`), `pcaNMR -score/-load/-pca/-res`, the redirect target of
+    /// `pcaNMR` and `modelXY` (which report on stdout and stderr), and `imClassify`'s
+    /// last argument.
+    pub fn output_tokens(&self) -> Vec<&Token> {
+        let mut out: Vec<&Token> = self.flag_value("-out").into_iter().collect();
+        let program = self.program_name();
+        if program == "pcaNMR" {
+            out.extend(
+                ["-score", "-load", "-pca", "-res"]
+                    .iter()
+                    .filter_map(|f| self.flag_value(f)),
+            );
+        }
+        if matches!(program, "pcaNMR" | "modelXY") {
+            out.extend(
+                [">", ">>", ">&", ">>&"]
+                    .iter()
+                    .filter_map(|f| self.flag_value(f)),
+            );
+        }
+        if program == "imClassify" {
+            out.extend(self.args.last());
+        }
+        out
+    }
+
     pub fn has_flag(&self, flag: &str) -> bool {
         self.args.iter().any(|a| a.value == flag)
     }
@@ -655,7 +683,7 @@ impl ComScript {
         let mut out = Vec::new();
         for (pi, p) in self.pipelines.iter().enumerate() {
             for (si, s) in p.stages.iter().enumerate() {
-                if let Some(t) = s.flag_value("-out") {
+                for t in s.output_tokens() {
                     out.push(OutputRef {
                         pipeline: pi,
                         stage: si,
@@ -677,15 +705,15 @@ impl ComScript {
         let mut splices = Vec::new();
         for p in &self.pipelines {
             for s in &p.stages {
-                if let Some(t) = s.flag_value("-out")
-                    && let Some(new) = map(&t.value)
-                {
-                    splices.push(Splice {
-                        start: t.start,
-                        end: t.end,
-                        text: csh_quote(&new),
-                    });
-                    pairs.push((t.value.clone(), new));
+                for t in s.output_tokens() {
+                    if let Some(new) = map(&t.value) {
+                        splices.push(Splice {
+                            start: t.start,
+                            end: t.end,
+                            text: csh_quote(&new),
+                        });
+                        pairs.push((t.value.clone(), new));
+                    }
                 }
             }
         }
@@ -941,6 +969,35 @@ nmrPipe -in test.fid \\\n\
         assert_eq!(s.text(), expected);
         assert!(s.set_ps(2, 0.0, 0.0).is_err());
         assert!(s.set_ps(0, f64::NAN, 0.0).is_err());
+    }
+
+    #[test]
+    fn quant_tools_outputs_without_out_flags_are_found_and_redirected() {
+        let mut s = ComScript::parse(
+            "pcaNMR -in f%03d.dat -load l.dat -score sc/s%03d.dat -nc 2 > sum.tab\n\
+             modelXY -macro m.M -x 1 2 -y 1 2 >& fit.tab\n\
+             modelXY -macro m.M -x 1 2 -y 1 2 >>& fit.tab\n\
+             imClassify d1.dat d2.dat class.dat\n",
+        );
+        let names: Vec<String> = s.outputs().into_iter().map(|o| o.path).collect();
+        assert_eq!(
+            names,
+            [
+                "sc/s%03d.dat",
+                "l.dat",
+                "sum.tab",
+                "fit.tab",
+                "fit.tab",
+                "class.dat"
+            ]
+        );
+        s.redirect_outputs(|p| Some(format!("STAGE_{}", p.replace('/', "_"))));
+        assert!(s.text().contains("> STAGE_sum.tab"));
+        assert!(s.text().contains(">>& STAGE_fit.tab"));
+        assert!(
+            s.text()
+                .contains("imClassify d1.dat d2.dat STAGE_class.dat")
+        );
     }
 
     #[test]

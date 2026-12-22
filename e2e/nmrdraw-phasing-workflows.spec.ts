@@ -8,7 +8,7 @@
 //   the panel's X P0; row 34, `p`: P0 and pivot are unchanged.
 //
 // The HSQC parts use the drb2d1 HSQC (`SPEX_HSQC_FID`, default
-// ~/spex-try/hsqc/test.fid, with test.ft2 and nmrproc.com beside it) and are
+// ~/spex-try/hsqc/test.fid, with test.ft2 beside it) and are
 // skipped when it is absent.
 //
 //   SPEX_NMRPIPE=1 SPEX_NMRBASE=/softwares/nmrpipe CI=1 pnpm test:e2e e2e/nmrdraw-phasing-workflows.spec.ts
@@ -45,7 +45,9 @@ const NMRPIPE = process.env.SPEX_NMRPIPE === "1";
 const HSQC_FID = process.env.SPEX_HSQC_FID ?? path.join(os.homedir(), "spex-try/hsqc/test.fid");
 const HSQC_DIR = path.dirname(HSQC_FID);
 const HSQC_FT = path.join(HSQC_DIR, "test.ft2");
-const HSQC_SCRIPT = path.join(HSQC_DIR, "nmrproc.com");
+// nmrDraw's own X P0 Auto script for it, so that whatever is saved in
+// HSQC_DIR's nmrproc.com does not decide the result.
+const HSQC_SCRIPT = path.join(__dirname, "../crates/spex-runner/tests/data/proc_script/hsqc_nmrdraw_auto.com");
 const golden = path.join(__dirname, "../fixtures/golden");
 const SCRATCH = "e2e-p122";
 const scratch = path.join(golden, SCRATCH);
@@ -194,9 +196,10 @@ test.describe("nmrDraw phasing workflows (P1-22)", () => {
   test("HSQC test.ft2: a column at P0 180 sets the panel's Y P0 and reads V-Axis: 15N; three appended columns follow", async ({
     page,
   }) => {
-    test.skip(![HSQC_FID, HSQC_FT, HSQC_SCRIPT].every(existsSync), `no drb2d1 HSQC in ${HSQC_DIR} (test.fid, test.ft2, nmrproc.com)`);
+    test.skip(![HSQC_FID, HSQC_FT].every(existsSync), `no drb2d1 HSQC in ${HSQC_DIR} (test.fid, test.ft2)`);
     test.setTimeout(120_000);
-    freshScratch(HSQC_FID, HSQC_FT, HSQC_SCRIPT);
+    freshScratch(HSQC_FID, HSQC_FT);
+    cpSync(HSQC_SCRIPT, path.join(scratch, "nmrproc.com"));
     const problems = await openWorkspace(page, `${SCRATCH}/test.fid`);
     const p = panel(page);
     await expect(p).toHaveAttribute("data-busy", "");

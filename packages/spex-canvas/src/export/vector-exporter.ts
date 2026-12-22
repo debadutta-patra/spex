@@ -10,6 +10,8 @@ import type { ContourLevels } from "../levels";
 import { mapPpmViewToLayer } from "../overlay-compositor";
 import type { ExportPeak } from "../peak-layer";
 import type { PlaneSource } from "../texture-pool";
+import { dataToNorm, type XyDomain, type XyScaleMode, xyTicks } from "../xy/scales";
+import type { XyPlotMode } from "../xy/xy-pane";
 import { type ContourLevelPolylines, extractContours, type Polyline } from "./marching-squares";
 
 export type VectorExportFormat = "svg" | "pdf" | "eps";
@@ -40,6 +42,7 @@ export interface VectorExportProjections {
 }
 
 export interface VectorExportScene {
+  kind?: "plane2d" | undefined;
   widthPt: number;
   heightPt: number;
   margins?: Partial<VectorExportMargins>;
@@ -58,6 +61,44 @@ export interface VectorExportScene {
   includePeaks?: boolean;
   includeLabels?: boolean;
   projections?: VectorExportProjections;
+}
+
+export interface XyVectorExportSeries {
+  id: string;
+  label: string;
+  x: Float32Array;
+  y: Float32Array;
+  yError?: Float32Array | undefined;
+  mode: XyPlotMode;
+  color: string;
+  pointRadiusPt?: number | undefined;
+  lineWidthPt?: number | undefined;
+  selectedMask?: Uint8Array | undefined;
+}
+
+export interface XyVectorExportScene {
+  kind: "xy";
+  widthPt: number;
+  heightPt: number;
+  margins?: Partial<VectorExportMargins> | undefined;
+  lineWidth?: number | undefined;
+  fontSize?: number | undefined;
+  fontFamily?: string | undefined;
+  background?: string | undefined;
+  foreground?: string | undefined;
+  domain: XyDomain;
+  xScale: XyScaleMode;
+  yScale: XyScaleMode;
+  axisLabels: [string, string];
+  title?: string | undefined;
+  showLegend?: boolean | undefined;
+  series: readonly XyVectorExportSeries[];
+}
+
+export type AnyVectorExportScene = VectorExportScene | XyVectorExportScene;
+
+function isXyScene(scene: AnyVectorExportScene): scene is XyVectorExportScene {
+  return scene.kind === "xy";
 }
 
 interface ResolvedPolyline {
@@ -282,8 +323,11 @@ export function prepareVectorScene(scene: VectorExportScene): PreparedScene {
   };
 }
 
-/** Exports the scene as clean, selectable-text publication SVG. */
-export function exportSvg(scene: VectorExportScene): string {
+/** Exports the scene (2D spectrum or XY plot) as clean, selectable-text publication SVG. */
+export function exportSvg(scene: AnyVectorExportScene): string {
+  if (isXyScene(scene)) {
+    return exportXySvg(scene);
+  }
   const s = prepareVectorScene(scene);
   const f = (n: number) => n.toFixed(2);
   const lines: string[] = [
@@ -359,10 +403,13 @@ export function exportSvg(scene: VectorExportScene): string {
 }
 
 /**
- * Exports the scene as a standalone PDF 1.4 document using vector paths and the
- * standard Type1 Helvetica font (decision D2-1, zero dependencies).
+ * Exports the scene (2D spectrum or XY plot) as a standalone PDF 1.4 document
+ * using vector paths and the standard Type1 Helvetica font (decision D2-1, zero dependencies).
  */
-export function exportPdf(scene: VectorExportScene): Uint8Array {
+export function exportPdf(scene: AnyVectorExportScene): Uint8Array {
+  if (isXyScene(scene)) {
+    return exportXyPdf(scene);
+  }
   const s = prepareVectorScene(scene);
   const f = (n: number) => n.toFixed(2);
   // PDF coordinate space has Y=0 at bottom.
@@ -485,8 +532,11 @@ export function exportPdf(scene: VectorExportScene): Uint8Array {
   return out;
 }
 
-/** Exports the scene as PostScript EPS Level 2 (`%%BoundingBox: 0 0 W H`). */
-export function exportEps(scene: VectorExportScene): string {
+/** Exports the scene (2D spectrum or XY plot) as PostScript EPS Level 2 (`%%BoundingBox: 0 0 W H`). */
+export function exportEps(scene: AnyVectorExportScene): string {
+  if (isXyScene(scene)) {
+    return exportXyEps(scene);
+  }
   const s = prepareVectorScene(scene);
   const f = (n: number) => n.toFixed(2);
   const py = (svgY: number) => s.height - svgY;
@@ -570,7 +620,7 @@ export function exportEps(scene: VectorExportScene): string {
   return lines.join("\n") + "\n";
 }
 
-export function exportVector(scene: VectorExportScene, format: VectorExportFormat): string | Uint8Array {
+export function exportVector(scene: AnyVectorExportScene, format: VectorExportFormat): string | Uint8Array {
   switch (format) {
     case "svg":
       return exportSvg(scene);
@@ -579,6 +629,410 @@ export function exportVector(scene: VectorExportScene, format: VectorExportForma
     case "eps":
       return exportEps(scene);
   }
+}
+
+// ---- XY Plot Scene Export (P3-01) -------------------------------------------
+
+interface PreparedXySeries {
+  id: string;
+  label: string;
+  mode: XyPlotMode;
+  color: string;
+  rgb: Rgb;
+  lineWidth: number;
+  pointRadius: number;
+  /** Contiguous polyline runs in page coordinates. */
+  polylines: Array<Array<[number, number]>>;
+  points: Array<{ x: number; y: number; selected: boolean }>;
+  errorBars: Array<{ x: number; yLo: number; yHi: number }>;
+}
+
+interface PreparedXyScene {
+  width: number;
+  height: number;
+  plot: { x: number; y: number; width: number; height: number };
+  fontSize: number;
+  fontFamily: string;
+  bg: string;
+  fg: string;
+  xTicks: ResolvedTick[];
+  yTicks: ResolvedTick[];
+  xTitle: string;
+  yTitle: string;
+  title: string;
+  showLegend: boolean;
+  series: PreparedXySeries[];
+  totalErrorBars: number;
+  totalPoints: number;
+  totalPolylines: number;
+}
+
+export function prepareXyVectorScene(scene: XyVectorExportScene): PreparedXyScene {
+  const width = Math.max(120, scene.widthPt);
+  const height = Math.max(120, scene.heightPt);
+  const margins: VectorExportMargins = {
+    left: scene.margins?.left ?? 56,
+    right: scene.margins?.right ?? 20,
+    top: scene.margins?.top ?? (scene.title ? 30 : 18),
+    bottom: scene.margins?.bottom ?? 42,
+  };
+  const plot = {
+    x: margins.left,
+    y: margins.top,
+    width: Math.max(20, width - margins.left - margins.right),
+    height: Math.max(20, height - margins.top - margins.bottom),
+  };
+
+  const rawXTicks = xyTicks(scene.domain.xMin, scene.domain.xMax, scene.xScale, 6);
+  const rawYTicks = xyTicks(scene.domain.yMin, scene.domain.yMax, scene.yScale, 5);
+  const xTicks: ResolvedTick[] = rawXTicks.map((t) => ({ pos: plot.x + t.norm * plot.width, label: t.label }));
+  const yTicks: ResolvedTick[] = rawYTicks.map((t) => ({ pos: plot.y + (1 - t.norm) * plot.height, label: t.label }));
+
+  const defaultLineW = scene.lineWidth ?? 1.2;
+  const series: PreparedXySeries[] = [];
+  let totalErrorBars = 0;
+  let totalPoints = 0;
+  let totalPolylines = 0;
+
+  for (const s of scene.series) {
+    const n = Math.min(s.x.length, s.y.length);
+    const polylines: Array<Array<[number, number]>> = [];
+    const points: Array<{ x: number; y: number; selected: boolean }> = [];
+    const errorBars: Array<{ x: number; yLo: number; yHi: number }> = [];
+    let currentRun: Array<[number, number]> = [];
+
+    for (let i = 0; i < n; i++) {
+      const xv = s.x[i]!;
+      const yv = s.y[i]!;
+      const nx = dataToNorm(xv, scene.domain.xMin, scene.domain.xMax, scene.xScale);
+      const ny = dataToNorm(yv, scene.domain.yMin, scene.domain.yMax, scene.yScale);
+      if (!Number.isFinite(nx) || !Number.isFinite(ny)) {
+        if (currentRun.length >= 2) {
+          polylines.push(currentRun);
+        }
+        currentRun = [];
+        continue;
+      }
+      const px = plot.x + nx * plot.width;
+      const py = plot.y + (1 - ny) * plot.height;
+      if (s.mode === "line" || s.mode === "scatter+line") {
+        currentRun.push([px, py]);
+      }
+      if (s.mode === "scatter" || s.mode === "scatter+line") {
+        const selected = !!(s.selectedMask && i < s.selectedMask.length && s.selectedMask[i]! !== 0);
+        points.push({ x: px, y: py, selected });
+      }
+      const err = s.yError && i < s.yError.length ? s.yError[i]! : 0;
+      if (Number.isFinite(err) && err > 0) {
+        const nyLo = dataToNorm(
+          scene.yScale === "log" ? Math.max(scene.domain.yMin * 0.5, yv - err) : yv - err,
+          scene.domain.yMin,
+          scene.domain.yMax,
+          scene.yScale,
+        );
+        const nyHi = dataToNorm(yv + err, scene.domain.yMin, scene.domain.yMax, scene.yScale);
+        if (Number.isFinite(nyLo) && Number.isFinite(nyHi)) {
+          errorBars.push({
+            x: px,
+            yLo: plot.y + (1 - nyLo) * plot.height,
+            yHi: plot.y + (1 - nyHi) * plot.height,
+          });
+        }
+      }
+    }
+    if (currentRun.length >= 2) {
+      polylines.push(currentRun);
+    }
+
+    totalPolylines += polylines.length;
+    totalPoints += points.length;
+    totalErrorBars += errorBars.length;
+    series.push({
+      id: s.id,
+      label: s.label,
+      mode: s.mode,
+      color: s.color,
+      rgb: hexToRgb(s.color),
+      lineWidth: s.lineWidthPt ?? defaultLineW,
+      pointRadius: s.pointRadiusPt ?? 3.2,
+      polylines,
+      points,
+      errorBars,
+    });
+  }
+
+  return {
+    width,
+    height,
+    plot,
+    fontSize: scene.fontSize ?? 10,
+    fontFamily: scene.fontFamily ?? "Helvetica",
+    bg: scene.background ?? "#ffffff",
+    fg: scene.foreground ?? "#111827",
+    xTicks,
+    yTicks,
+    xTitle: scene.xScale === "log" ? `${scene.axisLabels[0]} (log)` : scene.axisLabels[0],
+    yTitle: scene.yScale === "log" ? `${scene.axisLabels[1]} (log)` : scene.axisLabels[1],
+    title: scene.title ?? "",
+    showLegend: scene.showLegend !== false,
+    series,
+    totalErrorBars,
+    totalPoints,
+    totalPolylines,
+  };
+}
+
+export function exportXySvg(scene: XyVectorExportScene): string {
+  const s = prepareXyVectorScene(scene);
+  const f = (n: number) => n.toFixed(2);
+  const lines: string[] = [
+    `<?xml version="1.0" encoding="UTF-8"?>`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${f(s.width)}" height="${f(s.height)}" viewBox="0 0 ${f(s.width)} ${f(s.height)}">`,
+    `  <defs>`,
+    `    <clipPath id="spex-xy-clip"><rect x="${f(s.plot.x)}" y="${f(s.plot.y)}" width="${f(s.plot.width)}" height="${f(s.plot.height)}" /></clipPath>`,
+    `  </defs>`,
+    `  <rect x="0" y="0" width="${f(s.width)}" height="${f(s.height)}" fill="${s.bg}" />`,
+    `  <g id="xy-series" clip-path="url(#spex-xy-clip)">`,
+  ];
+
+  for (const ser of s.series) {
+    lines.push(`    <g data-series="${escapeXml(ser.id)}">`);
+    for (const eb of ser.errorBars) {
+      lines.push(
+        `      <path data-errorbar="1" d="M ${f(eb.x)} ${f(eb.yLo)} L ${f(eb.x)} ${f(eb.yHi)} M ${f(eb.x - 3)} ${f(eb.yLo)} L ${f(eb.x + 3)} ${f(eb.yLo)} M ${f(eb.x - 3)} ${f(eb.yHi)} L ${f(eb.x + 3)} ${f(eb.yHi)}" stroke="${ser.color}" stroke-width="0.9" fill="none" />`,
+      );
+    }
+    for (const pl of ser.polylines) {
+      const pts = pl.map(([x, y]) => `${f(x)},${f(y)}`).join(" ");
+      lines.push(`      <polyline fill="none" stroke="${ser.color}" stroke-width="${f(ser.lineWidth)}" stroke-linejoin="round" points="${pts}" />`);
+    }
+    for (const pt of ser.points) {
+      const selAttr = pt.selected ? ` stroke="#16a34a" stroke-width="1.5"` : "";
+      lines.push(`      <circle cx="${f(pt.x)}" cy="${f(pt.y)}" r="${f(ser.pointRadius)}" fill="${ser.color}"${selAttr} />`);
+    }
+    lines.push(`    </g>`);
+  }
+  lines.push(`  </g>`);
+
+  // Axes & Ticks
+  lines.push(`  <g id="axes" stroke="${s.fg}" fill="${s.fg}" font-family="${escapeXml(s.fontFamily)}" font-size="${s.fontSize}">`);
+  lines.push(`    <rect x="${f(s.plot.x)}" y="${f(s.plot.y)}" width="${f(s.plot.width)}" height="${f(s.plot.height)}" fill="none" stroke-width="1" />`);
+  const bottomY = s.plot.y + s.plot.height;
+  for (const t of s.xTicks) {
+    lines.push(`    <line x1="${f(t.pos)}" y1="${f(bottomY)}" x2="${f(t.pos)}" y2="${f(bottomY + 5)}" stroke-width="0.8" />`);
+    lines.push(`    <text data-axis="x" x="${f(t.pos)}" y="${f(bottomY + 6 + s.fontSize)}" text-anchor="middle" stroke="none">${escapeXml(t.label)}</text>`);
+  }
+  for (const t of s.yTicks) {
+    lines.push(`    <line x1="${f(s.plot.x)}" y1="${f(t.pos)}" x2="${f(s.plot.x - 5)}" y2="${f(t.pos)}" stroke-width="0.8" />`);
+    lines.push(`    <text data-axis="y" x="${f(s.plot.x - 8)}" y="${f(t.pos + s.fontSize * 0.35)}" text-anchor="end" stroke="none">${escapeXml(t.label)}</text>`);
+  }
+  lines.push(`    <text x="${f(s.plot.x + s.plot.width / 2)}" y="${f(s.height - 6)}" text-anchor="middle" stroke="none">${escapeXml(s.xTitle)}</text>`);
+  lines.push(
+    `    <text x="14" y="${f(s.plot.y + s.plot.height / 2)}" text-anchor="middle" stroke="none" transform="rotate(-90 14 ${f(s.plot.y + s.plot.height / 2)})">${escapeXml(s.yTitle)}</text>`,
+  );
+  if (s.title) {
+    lines.push(`    <text x="${f(s.plot.x)}" y="${f(s.plot.y - 6)}" text-anchor="start" font-weight="bold" stroke="none">${escapeXml(s.title)}</text>`);
+  }
+  lines.push(`  </g>`);
+
+  if (s.showLegend && s.series.length > 0) {
+    lines.push(`  <g id="legend" font-family="${escapeXml(s.fontFamily)}" font-size="${s.fontSize}">`);
+    const lx = s.plot.x + s.plot.width - 110;
+    const ly = s.plot.y + 14;
+    for (let i = 0; i < s.series.length; i++) {
+      const ser = s.series[i]!;
+      const cy = ly + i * (s.fontSize + 5);
+      lines.push(`    <circle cx="${f(lx)}" cy="${f(cy - 3)}" r="3" fill="${ser.color}" />`);
+      lines.push(`    <text x="${f(lx + 8)}" y="${f(cy)}" fill="${s.fg}">${escapeXml(ser.label)}</text>`);
+    }
+    lines.push(`  </g>`);
+  }
+
+  lines.push(`</svg>`);
+  return lines.join("\n") + "\n";
+}
+
+export function exportXyPdf(scene: XyVectorExportScene): Uint8Array {
+  const s = prepareXyVectorScene(scene);
+  const f = (n: number) => n.toFixed(2);
+  const py = (svgY: number) => s.height - svgY;
+  const [bgr, bgg, bgb] = hexToRgb(s.bg);
+  const [fgr, fgg, fgb] = hexToRgb(s.fg);
+
+  const stream: string[] = [
+    `${f(bgr)} ${f(bgg)} ${f(bgb)} rg 0 0 ${f(s.width)} ${f(s.height)} re f`,
+    "1 J 1 j",
+    "q",
+    `${f(s.plot.x)} ${f(py(s.plot.y + s.plot.height))} ${f(s.plot.width)} ${f(s.plot.height)} re W n`,
+  ];
+
+  for (const ser of s.series) {
+    const [r, g, b] = ser.rgb;
+    for (const eb of ser.errorBars) {
+      const yLo = py(eb.yLo);
+      const yHi = py(eb.yHi);
+      stream.push(
+        `0.90 w ${f(r)} ${f(g)} ${f(b)} RG ${f(eb.x)} ${f(yLo)} m ${f(eb.x)} ${f(yHi)} l ${f(eb.x - 3)} ${f(yLo)} m ${f(eb.x + 3)} ${f(yLo)} l ${f(eb.x - 3)} ${f(yHi)} m ${f(eb.x + 3)} ${f(yHi)} l S`,
+      );
+    }
+    for (const pl of ser.polylines) {
+      stream.push(`${f(ser.lineWidth)} w ${f(r)} ${f(g)} ${f(b)} RG`);
+      const [x0, y0] = pl[0]!;
+      const parts = [`${f(x0)} ${f(py(y0))} m`];
+      for (let i = 1; i < pl.length; i++) {
+        parts.push(`${f(pl[i]![0])} ${f(py(pl[i]![1]))} l`);
+      }
+      parts.push("S");
+      stream.push(parts.join(" "));
+    }
+    for (const pt of ser.points) {
+      const cx = pt.x;
+      const cy = py(pt.y);
+      const rad = ser.pointRadius;
+      const k = rad * 0.55228475;
+      stream.push(
+        `${f(r)} ${f(g)} ${f(b)} rg ` +
+          `${f(cx + rad)} ${f(cy)} m ` +
+          `${f(cx + rad)} ${f(cy + k)} ${f(cx + k)} ${f(cy + rad)} ${f(cx)} ${f(cy + rad)} c ` +
+          `${f(cx - k)} ${f(cy + rad)} ${f(cx - rad)} ${f(cy + k)} ${f(cx - rad)} ${f(cy)} c ` +
+          `${f(cx - rad)} ${f(cy - k)} ${f(cx - k)} ${f(cy - rad)} ${f(cx)} ${f(cy - rad)} c ` +
+          `${f(cx + k)} ${f(cy - rad)} ${f(cx + rad)} ${f(cy - k)} ${f(cx + rad)} ${f(cy)} c f`,
+      );
+    }
+  }
+  stream.push("Q");
+
+  // Axes & ticks
+  const bottomPdf = py(s.plot.y + s.plot.height);
+  stream.push(`1.00 w ${f(fgr)} ${f(fgg)} ${f(fgb)} RG ${f(fgr)} ${f(fgg)} ${f(fgb)} rg`);
+  stream.push(`${f(s.plot.x)} ${f(bottomPdf)} ${f(s.plot.width)} ${f(s.plot.height)} re S`);
+  for (const t of s.xTicks) {
+    stream.push(`0.80 w ${f(t.pos)} ${f(bottomPdf)} m ${f(t.pos)} ${f(bottomPdf - 5)} l S`);
+    stream.push(`BT /F1 ${f(s.fontSize)} Tf ${f(t.pos - t.label.length * s.fontSize * 0.27)} ${f(bottomPdf - 6 - s.fontSize)} Td (${escapePsPdf(t.label)}) Tj ET`);
+  }
+  for (const t of s.yTicks) {
+    const ty = py(t.pos);
+    stream.push(`0.80 w ${f(s.plot.x)} ${f(ty)} m ${f(s.plot.x - 5)} ${f(ty)} l S`);
+    stream.push(`BT /F1 ${f(s.fontSize)} Tf ${f(s.plot.x - 8 - t.label.length * s.fontSize * 0.55)} ${f(ty - s.fontSize * 0.35)} Td (${escapePsPdf(t.label)}) Tj ET`);
+  }
+  stream.push(
+    `BT /F1 ${f(s.fontSize)} Tf ${f(s.plot.x + s.plot.width / 2 - s.xTitle.length * s.fontSize * 0.27)} 6.00 Td (${escapePsPdf(s.xTitle)}) Tj ET`,
+  );
+  stream.push(
+    `BT /F1 ${f(s.fontSize)} Tf 0 1 -1 0 14.00 ${f(py(s.plot.y + s.plot.height / 2) - s.yTitle.length * s.fontSize * 0.27)} Tm (${escapePsPdf(s.yTitle)}) Tj ET`,
+  );
+  if (s.showLegend && s.series.length > 0) {
+    const lx = s.plot.x + s.plot.width - 100;
+    for (let i = 0; i < s.series.length; i++) {
+      const ser = s.series[i]!;
+      const cy = py(s.plot.y + 14 + i * (s.fontSize + 5));
+      stream.push(`BT /F1 ${f(s.fontSize)} Tf ${f(fgr)} ${f(fgg)} ${f(fgb)} rg ${f(lx)} ${f(cy)} Td (${escapePsPdf(ser.label)}) Tj ET`);
+    }
+  }
+
+  const content = stream.join("\n") + "\n";
+  const enc = new TextEncoder();
+  const contentBytes = enc.encode(content);
+  const objects: string[] = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${f(s.width)} ${f(s.height)}] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n`,
+    "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    `5 0 obj\n<< /Length ${contentBytes.length} >>\nstream\n${content}endstream\nendobj\n`,
+  ];
+
+  const chunks: Uint8Array[] = [];
+  const header = enc.encode("%PDF-1.4\n%\xff\xff\xff\xff\n");
+  chunks.push(header);
+  let offset = header.length;
+  const offsets: number[] = [0];
+  for (const obj of objects) {
+    offsets.push(offset);
+    const bytes = enc.encode(obj);
+    chunks.push(bytes);
+    offset += bytes.length;
+  }
+  const xrefOffset = offset;
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) {
+    xref += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  xref += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  chunks.push(enc.encode(xref));
+
+  const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.length;
+  }
+  return out;
+}
+
+export function exportXyEps(scene: XyVectorExportScene): string {
+  const s = prepareXyVectorScene(scene);
+  const f = (n: number) => n.toFixed(2);
+  const py = (svgY: number) => s.height - svgY;
+  const [bgr, bgg, bgb] = hexToRgb(s.bg);
+  const [fgr, fgg, fgb] = hexToRgb(s.fg);
+
+  const lines: string[] = [
+    "%!PS-Adobe-3.0 EPSF-3.0",
+    `%%BoundingBox: 0 0 ${Math.round(s.width)} ${Math.round(s.height)}`,
+    "%%Creator: spex VectorExporter",
+    "%%Pages: 1",
+    "%%EndComments",
+    "1 setlinecap 1 setlinejoin",
+    `${f(bgr)} ${f(bgg)} ${f(bgb)} setrgbcolor 0 0 ${f(s.width)} ${f(s.height)} rectfill`,
+    "gsave",
+    `${f(s.plot.x)} ${f(py(s.plot.y + s.plot.height))} ${f(s.plot.width)} ${f(s.plot.height)} rectclip`,
+  ];
+
+  for (const ser of s.series) {
+    const [r, g, b] = ser.rgb;
+    lines.push(`${f(r)} ${f(g)} ${f(b)} setrgbcolor`);
+    for (const eb of ser.errorBars) {
+      const yLo = py(eb.yLo);
+      const yHi = py(eb.yHi);
+      lines.push(
+        `0.90 setlinewidth newpath ${f(eb.x)} ${f(yLo)} moveto ${f(eb.x)} ${f(yHi)} lineto ${f(eb.x - 3)} ${f(yLo)} moveto ${f(eb.x + 3)} ${f(yLo)} lineto ${f(eb.x - 3)} ${f(yHi)} moveto ${f(eb.x + 3)} ${f(yHi)} lineto stroke`,
+      );
+    }
+    for (const pl of ser.polylines) {
+      lines.push(`${f(ser.lineWidth)} setlinewidth`);
+      const [x0, y0] = pl[0]!;
+      const parts = [`newpath ${f(x0)} ${f(py(y0))} moveto`];
+      for (let i = 1; i < pl.length; i++) {
+        parts.push(`${f(pl[i]![0])} ${f(py(pl[i]![1]))} lineto`);
+      }
+      parts.push("stroke");
+      lines.push(parts.join(" "));
+    }
+    for (const pt of ser.points) {
+      lines.push(`newpath ${f(pt.x)} ${f(py(pt.y))} ${f(ser.pointRadius)} 0 360 arc fill`);
+    }
+  }
+  lines.push("grestore");
+
+  const bottomPs = py(s.plot.y + s.plot.height);
+  lines.push(`/Helvetica findfont ${f(s.fontSize)} scalefont setfont`);
+  lines.push(`${f(fgr)} ${f(fgg)} ${f(fgb)} setrgbcolor 1 setlinewidth`);
+  lines.push(`${f(s.plot.x)} ${f(bottomPs)} ${f(s.plot.width)} ${f(s.plot.height)} rectstroke`);
+  for (const t of s.xTicks) {
+    lines.push(`newpath ${f(t.pos)} ${f(bottomPs)} moveto ${f(t.pos)} ${f(bottomPs - 5)} lineto stroke`);
+    lines.push(`${f(t.pos - t.label.length * s.fontSize * 0.27)} ${f(bottomPs - 6 - s.fontSize)} moveto (${escapePsPdf(t.label)}) show`);
+  }
+  for (const t of s.yTicks) {
+    const ty = py(t.pos);
+    lines.push(`newpath ${f(s.plot.x)} ${f(ty)} moveto ${f(s.plot.x - 5)} ${f(ty)} lineto stroke`);
+    lines.push(`${f(s.plot.x - 8 - t.label.length * s.fontSize * 0.55)} ${f(ty - s.fontSize * 0.35)} moveto (${escapePsPdf(t.label)}) show`);
+  }
+  lines.push(`${f(s.plot.x + s.plot.width / 2 - s.xTitle.length * s.fontSize * 0.27)} 6 moveto (${escapePsPdf(s.xTitle)}) show`);
+  lines.push(`gsave 14 ${f(py(s.plot.y + s.plot.height / 2) - s.yTitle.length * s.fontSize * 0.27)} translate 90 rotate 0 0 moveto (${escapePsPdf(s.yTitle)}) show grestore`);
+  lines.push("showpage");
+  lines.push("%%EOF");
+  return lines.join("\n") + "\n";
 }
 
 export type { Polyline };

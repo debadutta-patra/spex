@@ -116,4 +116,47 @@ describe("P2-04 VectorExporter (marching-squares, SVG, PDF, EPS)", () => {
     const epsContourCount = (epsClipBlock.match(/ lineto stroke/g) ?? []).length;
     expect(epsContourCount).toBe(svgContourPolylines);
   });
+
+  it("exports P3-01 XY plot scenes with error bars in SVG, PDF 1.4, and EPS Level 2", () => {
+    const xyScene = {
+      kind: "xy" as const,
+      widthPt: 600,
+      heightPt: 400,
+      domain: { xMin: 0, xMax: 1600, yMin: 0, yMax: 1100 },
+      xScale: "linear" as const,
+      yScale: "linear" as const,
+      axisLabels: ["DELAY_MS", "INTENSITY_G12"] as [string, string],
+      title: "T1 Decay",
+      series: [
+        {
+          id: "g12",
+          label: "INTENSITY_G12",
+          x: new Float32Array([10, 150, 400, 850, 1500]),
+          y: new Float32Array([988, 776, 565, 300, 99]),
+          yError: new Float32Array([28, 31, 27, 32, 28]),
+          mode: "scatter+line" as const,
+          color: "#2563eb",
+        },
+      ],
+    };
+
+    const svg = exportSvg(xyScene);
+    expect(svg).toContain("<svg");
+    expect(svg).toContain("DELAY_MS");
+    expect(svg).toContain("INTENSITY_G12");
+    expect((svg.match(/data-errorbar="1"/g) ?? []).length).toBe(5);
+    expect((svg.match(/<circle /g) ?? []).length).toBeGreaterThanOrEqual(5);
+
+    const pdfBytes = exportPdf(xyScene);
+    const pdfText = new TextDecoder("latin1").decode(pdfBytes);
+    expect(pdfText.startsWith("%PDF-1.4\n")).toBe(true);
+    expect(pdfText).toContain("xref\n");
+    expect(pdfText.trimEnd().endsWith("%%EOF")).toBe(true);
+    expect(pdfText).toContain("(DELAY_MS) Tj");
+
+    const eps = exportEps(xyScene);
+    expect(eps).toContain("%!PS-Adobe-3.0 EPSF-3.0");
+    expect(eps).toContain("%%BoundingBox: 0 0 600 400");
+    expect(eps).toContain("(DELAY_MS) show");
+  });
 });

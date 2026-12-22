@@ -657,6 +657,7 @@ async fn openapi_lists_every_route() {
         ("/api/v1/processing/parm/read", "post"),
         ("/api/v1/processing/parm/write", "post"),
         ("/api/v1/processing/projections", "post"),
+        ("/api/v1/processing/quant", "post"),
         ("/api/v1/jobs", "post"),
         ("/api/v1/jobs", "get"),
         ("/api/v1/jobs/{id}", "delete"),
@@ -865,6 +866,25 @@ async fn projections_are_written_beside_the_cube() {
                 "/api/v1/processing/projections",
                 Some(body.clone()),
             )
+            .await;
+        assert_eq!(status, expected, "{body}: {err}");
+    }
+}
+
+/// Phase 3 job planning keeps every path inside the roots, and without
+/// NMRPipe it refuses before writing anything.
+#[tokio::test]
+async fn quant_jobs_are_sandboxed() {
+    let f = Fixture::new("quant");
+    let ipap = |ip: &str, out: &str| json!({"kind": "ipap", "inPhase": ip, "antiPhase": "2d_real.ft2", "outDir": out});
+    for (body, expected) in [
+        (ipap("2d_real.ft2", "../../fit"), StatusCode::FORBIDDEN),
+        (ipap("/etc/passwd", "fit"), StatusCode::FORBIDDEN),
+        (ipap("missing.ft2", "fit"), StatusCode::NOT_FOUND),
+        (ipap("2d_real.ft2", "fit"), StatusCode::SERVICE_UNAVAILABLE),
+    ] {
+        let (status, err) = f
+            .json(Method::POST, "/api/v1/processing/quant", Some(body.clone()))
             .await;
         assert_eq!(status, expected, "{body}: {err}");
     }

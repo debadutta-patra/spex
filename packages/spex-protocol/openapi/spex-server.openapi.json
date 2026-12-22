@@ -1382,6 +1382,87 @@
         }
       }
     },
+    "/api/v1/processing/quant": {
+      "post": {
+        "tags": [
+          "processing"
+        ],
+        "summary": "Phase 3 fitting and image jobs (`seriesTab`/`nlinLS`, `modelXY`,\n`addNMR`, `pcaNMR`, `imClassify`): write the job's input files into\n`outDir` and return its script. Run it with `POST /jobs`.",
+        "operationId": "quant",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The job to run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuantPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request does not fit the data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "An input file was not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "An input is not an NMRPipe file or `.tab` table",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "NMRPipe not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/spectra/open": {
       "post": {
         "tags": [
@@ -2391,6 +2472,10 @@
             "format": "int32",
             "description": "`NDX1`: the first point `EXT` kept, 1-based, when the header records it.",
             "minimum": 0
+          },
+          "timeDomain": {
+            "$ref": "#/components/schemas/AxisTimeDomain",
+            "description": "How the axis was sampled and windowed before its transform, when the\nheader records it."
           }
         }
       },
@@ -2412,6 +2497,50 @@
             "type": "number",
             "format": "double",
             "description": "Chemical-shift offset `ppm_true - ppm_current`."
+          }
+        }
+      },
+      "AxisTimeDomain": {
+        "type": "object",
+        "description": "Time-domain sampling and window of a transformed axis.",
+        "required": [
+          "points",
+          "swHz",
+          "window",
+          "q1",
+          "q2",
+          "q3"
+        ],
+        "properties": {
+          "points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`NDAPOD`: valid time-domain points.",
+            "minimum": 0
+          },
+          "swHz": {
+            "type": "number",
+            "format": "double",
+            "description": "Sweep width of the whole transform (Hz), before any `EXT`."
+          },
+          "window": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`NDAPODCODE`: 0 none, 1 SP, 2 EM, 3 GM, 7 GMB.",
+            "minimum": 0
+          },
+          "q1": {
+            "type": "number",
+            "format": "double",
+            "description": "`NDAPODQ1`–`NDAPODQ3`."
+          },
+          "q2": {
+            "type": "number",
+            "format": "double"
+          },
+          "q3": {
+            "type": "number",
+            "format": "double"
           }
         }
       },
@@ -3087,6 +3216,24 @@
               "type": "string"
             },
             "description": "Open spectra that now read the new data."
+          }
+        }
+      },
+      "FramePoint": {
+        "type": "object",
+        "description": "A point of a frame: 0-based, may lie between pixels.",
+        "required": [
+          "x",
+          "y"
+        ],
+        "properties": {
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
           }
         }
       },
@@ -5244,6 +5391,214 @@
           }
         }
       },
+      "QuantPlan": {
+        "type": "object",
+        "description": "A job to run: `text` in `cwd`.",
+        "required": [
+          "text",
+          "cwd",
+          "outputs"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string",
+            "description": "`outDir`, as the client names it."
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The files the job writes, as the client names them, in the order the\nrequest's description lists them."
+          }
+        }
+      },
+      "QuantRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Peak intensities along a series of 2D planes. Writes `nlin.tab`.",
+            "required": [
+              "planes",
+              "table",
+              "method",
+              "outDir",
+              "kind"
+            ],
+            "properties": {
+              "planes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The planes in order: one `%03d` template, or the files."
+              },
+              "table": {
+                "type": "string",
+                "description": "Peak `.tab`; needs `X_AXIS`/`Y_AXIS` or `X_PPM`/`Y_PPM`."
+              },
+              "method": {
+                "$ref": "#/components/schemas/SeriesMethod"
+              },
+              "outDir": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "series"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Two-parameter exponential decay of every row of a series table, with\nMonte Carlo errors. Writes `decay.tab`.",
+            "required": [
+              "table",
+              "delays",
+              "outDir",
+              "kind"
+            ],
+            "properties": {
+              "table": {
+                "type": "string",
+                "description": "`nlin.tab` of a `series` job (or `autoFit`'s)."
+              },
+              "delays": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "description": "One per series column."
+              },
+              "trials": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Monte Carlo trials (default 50).",
+                "minimum": 0
+              },
+              "outDir": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "decay"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "In-phase plus and minus anti-phase. Writes `sum.ft2` and `dif.ft2`.",
+            "required": [
+              "inPhase",
+              "antiPhase",
+              "outDir",
+              "kind"
+            ],
+            "properties": {
+              "inPhase": {
+                "type": "string"
+              },
+              "antiPhase": {
+                "type": "string"
+              },
+              "outDir": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "ipap"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "PCA of a series of frames. Writes `pca_summary.tab`, `pca_load.dat`\n(frames × components) and `pca_score/score%03d.dat`.",
+            "required": [
+              "stack",
+              "components",
+              "center",
+              "scale",
+              "outDir",
+              "kind"
+            ],
+            "properties": {
+              "stack": {
+                "type": "string",
+                "description": "A `%03d` template of frames."
+              },
+              "components": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              },
+              "center": {
+                "type": "boolean"
+              },
+              "scale": {
+                "type": "boolean"
+              },
+              "outDir": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "pca"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Nearest reference class of every pixel. Writes `class.dat` (1-based).",
+            "required": [
+              "stack",
+              "classes",
+              "outDir",
+              "kind"
+            ],
+            "properties": {
+              "stack": {
+                "type": "string",
+                "description": "A `%03d` template of frames."
+              },
+              "classes": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FramePoint"
+                  }
+                },
+                "description": "One polygon per class: the class's reference is the mean of its\npixels in each frame."
+              },
+              "outDir": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "classify"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Body of `POST /processing/quant`. `outDir` is created when missing (its\nparent must exist); every output goes there."
+      },
       "ResampleNusRequest": {
         "type": "object",
         "description": "What to resample, as `resampleNMR.com`'s options. Paths are relative to\nthe request's directory.",
@@ -5345,6 +5700,14 @@
             "description": "The sampling profile (`profY.dat`, `profYZ.dat`), when written."
           }
         }
+      },
+      "SeriesMethod": {
+        "type": "string",
+        "description": "How series intensities are measured.",
+        "enum": [
+          "heights",
+          "lineshapes"
+        ]
       },
       "ServiceEvent": {
         "oneOf": [
