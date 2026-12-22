@@ -84,6 +84,40 @@ fn signal_group(pgid: u32, sig: libc::c_int) {
     }
 }
 
+/// Resolves when this process is asked to end: `SIGTERM`, `SIGINT` (Ctrl-C)
+/// or `SIGHUP` (its terminal closed). Children are in process groups of their
+/// own, which none of these reach, so a host cancels its jobs before it
+/// exits. A signal the process was started to ignore (`nohup`) stays ignored.
+pub async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut wanted = Vec::new();
+    for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+        if !is_ignored(sig)
+            && let Ok(s) = signal(SignalKind::from_raw(sig))
+        {
+            wanted.push(s);
+        }
+    }
+    std::future::poll_fn(|cx| {
+        if wanted.iter_mut().any(|s| s.poll_recv(cx).is_ready()) {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+}
+
+fn is_ignored(sig: libc::c_int) -> bool {
+    // SAFETY: with a null new action, sigaction(2) only writes the current
+    // one into `current`, which is a valid, zeroed `sigaction`.
+    unsafe {
+        let mut current: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(sig, std::ptr::null(), &mut current) == 0
+            && current.sa_sigaction == libc::SIG_IGN
+    }
+}
+
 fn pump<R: AsyncRead + Unpin + Send + 'static>(
     reader: R,
     tx: broadcast::Sender<LogLine>,
@@ -91,8 +125,15 @@ fn pump<R: AsyncRead + Unpin + Send + 'static>(
     tail: Option<Arc<Mutex<VecDeque<String>>>>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        let mut lines = BufReader::new(reader).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
+        let mut reader = BufReader::new(reader);
+        let mut bytes = Vec::new();
+        // Read to the end whatever the bytes are: a pipe closed early kills
+        // the child with SIGPIPE, and tools may print Latin-1.
+        while let Ok(1..) = reader.read_until(b'\n', &mut bytes).await {
+            let line = String::from_utf8_lossy(&bytes);
+            let line = line.strip_suffix('\n').unwrap_or(&line);
+            let line = line.strip_suffix('\r').unwrap_or(line).to_string();
+            bytes.clear();
             if let Some(t) = &tail {
                 let mut t = t.lock().unwrap();
                 if t.len() == STDERR_TAIL_LINES {
@@ -275,6 +316,28 @@ mod tests {
         assert!(lines.contains(&LogLine::Stdout("out1".into())));
         assert!(lines.contains(&LogLine::Stdout("out2".into())));
         assert!(lines.contains(&LogLine::Stderr("err1".into())));
+    }
+
+    #[tokio::test]
+    async fn output_that_is_not_utf8_does_not_stop_the_process() {
+        let (tx, mut rx) = broadcast::channel(64);
+        // 0xE9 is é in Latin-1. The second line is only written if the pipe
+        // is still open; the last one has no newline.
+        let p = RunningProcess::spawn_with_logs(
+            sh(r"printf 'caf\351\r\n'; sleep 0.2; echo after || exit 9; printf 'err\351' >&2; printf end"),
+            tx,
+        )
+        .unwrap();
+        let outcome = p.wait().await.unwrap();
+        assert!(outcome.success(), "{:?}", outcome.status);
+        assert_eq!(outcome.stderr_tail, ["err\u{fffd}"]);
+        let mut out = Vec::new();
+        while let Ok(l) = rx.try_recv() {
+            if let LogLine::Stdout(l) = l {
+                out.push(l);
+            }
+        }
+        assert_eq!(out, ["caf\u{fffd}", "after", "end"]);
     }
 
     #[tokio::test]

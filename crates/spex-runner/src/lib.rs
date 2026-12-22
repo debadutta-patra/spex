@@ -3,6 +3,7 @@
 //! - [`env`]: toolchain discovery under `$NMRBASE`, ELF/Mach-O 64-bit checks.
 //! - [`script_ast`]: line-preserving `.com` parser, `PS` patching, 1D trial chains.
 //! - [`executor`]: `tokio::process` runner with log streaming and group cancel.
+//! - `guard`: ends a script when spex dies without ending it.
 //! - [`atomic_io`]: staging, exit check, atomic rename, [`FileUpdatedEvent`].
 //! - [`runner`]: runs a `.com` script end to end through those pieces.
 //! - [`proc_script`]: `basicFT1/2/3/4.com`-form processing scripts: model,
@@ -14,6 +15,7 @@
 pub mod atomic_io;
 pub mod env;
 pub mod executor;
+mod guard;
 pub mod nus_script;
 pub mod proc1d;
 pub mod proc_parm;
@@ -24,7 +26,7 @@ pub mod script_ast;
 
 pub use atomic_io::FileUpdatedEvent;
 pub use env::{BinaryClass, Toolchain};
-pub use executor::{CancelHandle, LogLine};
+pub use executor::{CancelHandle, LogLine, shutdown_signal};
 pub use proc_script::{FidInfo, ProcParams};
 pub use runner::{ComRunner, ScriptJob};
 pub use script_ast::{ComScript, ProcStep, TrialChain};

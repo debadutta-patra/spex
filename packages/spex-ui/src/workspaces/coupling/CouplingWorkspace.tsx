@@ -14,7 +14,10 @@ import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState }
 
 import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
+import { useKeptState } from "../../state/drafts";
+import { useOptionalSpexStoreApi } from "../../state/react";
 import { besideFile, useQuantRunner } from "../quant/quant-job";
+import { QuantNote } from "../quant/QuantNote";
 import { HsqcTrosyView } from "./HsqcTrosyView";
 import { byAssignment, gdbToPeaks, isAssigned, messageOf, parseJRange, parsePercent, shortList, withoutWeak } from "./peaks";
 
@@ -120,7 +123,9 @@ export function pointRange(text: string, axis: AxisMetadata): [number, number] {
 
 export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWorkspaceProps) {
   const [mode, setMode] = useState<CouplingMode>("ipap");
-  const [order, setOrder] = useState<IpapOrder>("sumDif");
+  // Kept while another workspace is shown: a running addNMR job puts its result here.
+  const store = useOptionalSpexStoreApi();
+  const [order, setOrder] = useKeptState<IpapOrder>(store, "coupling:order", "sumDif");
   const [yObsMhz, setYObsMhz] = useState(60.818);
   const [sumPeaks, setSumPeaks] = useState<PeakCoord[]>([]);
   const [difPeaks, setDifPeaks] = useState<PeakCoord[]>([]);
@@ -128,16 +133,13 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
   const [status, setStatus] = useState("Loading IP/AP spectra…");
   const [exportPath, setExportPath] = useState("ipap/rdc_export.tab");
   // What is loaded, and the same fields as edited.
-  const [inputs, setInputs] = useState(DEFAULT_IPAP);
-  const [draft, setDraft] = useState(DEFAULT_IPAP);
-  const [showInputs, setShowInputs] = useState(false);
-  const [inPhase, setInPhase] = useState("");
-  const [antiPhase, setAntiPhase] = useState("");
-  const [outDir, setOutDir] = useState("");
-  const quant = useQuantRunner(
-    provider,
-    useCallback((message: string) => setStatus(`Error: ${message}`), []),
-  );
+  const [inputs, setInputs] = useKeptState(store, "coupling:inputs", DEFAULT_IPAP);
+  const [draft, setDraft] = useKeptState(store, "coupling:draft", DEFAULT_IPAP);
+  const [showInputs, setShowInputs] = useKeptState(store, "coupling:showInputs", false);
+  const [inPhase, setInPhase] = useKeptState(store, "coupling:inPhase", "");
+  const [antiPhase, setAntiPhase] = useKeptState(store, "coupling:antiPhase", "");
+  const [outDir, setOutDir] = useKeptState(store, "coupling:outDir", "");
+  const quant = useQuantRunner(provider, "coupling");
   const edit = (change: Partial<IpapInputs>) => setDraft((prev) => ({ ...prev, ...change }));
 
   // 2D plane data for IP/AP overlay visualization
@@ -255,8 +257,8 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
       setStatus("Error: choose the in-phase and anti-phase spectra");
       return;
     }
-    quant.start(async (run) => {
-      setStatus("Combining IP and AP (addNMR)…");
+    quant.start(async (run, note) => {
+      note("Combining IP and AP (addNMR)…");
       const plan = await run({ kind: "ipap", inPhase, antiPhase, outDir: outDir || besideFile(inPhase, "spex_ipap") });
       const next = { ...draft, sum: plan.outputs[0]!, dif: plan.outputs[1]!, sumTab: "", difTab: "", alnSumTab: "", alnDifTab: "" };
       setDraft(next);
@@ -620,6 +622,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
         <span style={styles.status} data-testid="coupling-status">
           {status}
         </span>
+        <QuantNote quant={quant} />
       </div>
 
       {mode === "ipap" && showInputs && (
@@ -645,11 +648,6 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
           <button type="button" disabled={quant.busy} data-testid="coupling-combine" title="addNMR: sum and difference" onClick={combine}>
             Combine and pair
           </button>
-          {quant.busy && (
-            <button type="button" onClick={quant.cancel}>
-              Cancel
-            </button>
-          )}
         </div>
       )}
 

@@ -890,3 +890,22 @@ async fn quant_jobs_are_sandboxed() {
         assert_eq!(status, expected, "{body}: {err}");
     }
 }
+
+#[tokio::test]
+async fn a_script_larger_than_two_megabytes_can_be_saved() {
+    let f = Fixture::new("large");
+    let text = "# a long comment line in a generated script\n".repeat(80_000);
+    assert!(text.len() > 3 * 1024 * 1024);
+    let (status, doc) = f
+        .json(
+            Method::PUT,
+            "/api/v1/files/com?path=big.com",
+            Some(json!({ "text": text })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{doc}");
+    assert_eq!(
+        std::fs::read_to_string(f.root.join("big.com")).unwrap(),
+        text
+    );
+}

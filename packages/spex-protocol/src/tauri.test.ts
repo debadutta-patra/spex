@@ -219,6 +219,38 @@ describe("TauriDataProvider", () => {
     expect(window.close).toHaveBeenCalledOnce();
   });
 
+  it("closes the window only when it may", async () => {
+    const { commands } = fakeCommands();
+    let request!: (ev: { preventDefault(): void }) => Promise<void>;
+    const unlisten = vi.fn();
+    const window = {
+      setTitle: vi.fn(async () => undefined),
+      close: vi.fn(async () => undefined),
+      onCloseRequested: vi.fn(async (fn: typeof request) => {
+        request = fn;
+        return unlisten;
+      }),
+    };
+    const p = new TauriDataProvider({ commands, window });
+    const mayClose = vi.fn(async () => false);
+    const stop = p.onCloseRequested(mayClose);
+    await vi.waitFor(() => expect(window.onCloseRequested).toHaveBeenCalledOnce());
+    const kept = async () => {
+      const preventDefault = vi.fn();
+      await request({ preventDefault });
+      return preventDefault.mock.calls.length > 0;
+    };
+    expect(await kept()).toBe(true);
+    mayClose.mockResolvedValueOnce(true);
+    expect(await kept()).toBe(false);
+    // A question that fails must not leave a window that never closes.
+    mayClose.mockRejectedValueOnce(new Error("no dialog"));
+    expect(await kept()).toBe(false);
+    stop();
+    expect(await kept()).toBe(false);
+    await vi.waitFor(() => expect(unlisten).toHaveBeenCalledOnce());
+  });
+
   it("maps files, conversion, jobs and the dialog onto commands", async () => {
     const { commands, calls } = fakeCommands();
     const p = new TauriDataProvider({ commands });

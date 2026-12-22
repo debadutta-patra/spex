@@ -129,6 +129,18 @@ pub enum ServiceError {
     Io(String),
 }
 
+/// An id no other backend process hands out: a client that outlives a server
+/// restart must get "unknown id" for its old ids, not somebody else's
+/// spectrum or job.
+pub(crate) fn process_unique_id(kind: char, n: u64) -> String {
+    static STARTED: std::sync::LazyLock<u128> = std::sync::LazyLock::new(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis())
+    });
+    format!("{kind}{:x}-{n}", *STARTED)
+}
+
 /// Everything one backend process serves: spectra, jobs and file updates.
 pub struct SpexService {
     spectra: Arc<SpectrumService>,

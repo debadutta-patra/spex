@@ -643,10 +643,25 @@ pub fn run() {
             });
             app.manage(service);
             app.manage(watcher);
+            // Log-out and Ctrl-C end the app the way closing its window does.
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                spex_runner::shutdown_signal().await;
+                handle.exit(0);
+            });
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running spex desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building spex desktop application")
+        .run(|app, event| {
+            // Scripts run in process groups of their own: stop them, or they
+            // go on after the window is gone.
+            if let tauri::RunEvent::Exit = event
+                && let Some(service) = app.try_state::<Arc<SpexService>>()
+            {
+                tauri::async_runtime::block_on(service.jobs().shutdown());
+            }
+        });
 }
 
 #[cfg(test)]

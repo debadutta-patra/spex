@@ -261,7 +261,13 @@ export interface SpectrumDataProvider {
   listDirectory?(path: string): Promise<DirectoryListing>;
   /** Sets the native window's title (desktop only; a web page sets `document.title`). */
   setWindowTitle?(title: string): Promise<void>;
-  /** Closes the app window: File ▸ Quit (desktop only). */
+  /**
+   * Calls `mayClose` when the user closes the app window, and closes it only
+   * once that resolves to true (desktop only; a web page has `beforeunload`).
+   * Returns an unsubscribe function.
+   */
+  onCloseRequested?(mayClose: () => Promise<boolean>): () => void;
+  /** Closes the app window: File ▸ Quit (desktop only). Asks `onCloseRequested` first. */
   quit?(): Promise<void>;
 }
 
@@ -312,6 +318,18 @@ export class JobEventRouter {
     this.pending = Math.max(0, this.pending - 1);
     if (this.pending === 0) {
       this.early.length = 0;
+    }
+  }
+
+  /** Ids of the jobs whose last event has not arrived. */
+  get running(): string[] {
+    return [...this.routes.keys()];
+  }
+
+  /** Adds a line to every running job's log. */
+  note(line: string): void {
+    for (const route of [...this.routes.values()]) {
+      route.onEvent({ kind: "log", stream: "stderr", line });
     }
   }
 

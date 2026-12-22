@@ -15,7 +15,10 @@ import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState }
 
 import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
+import { useKeptState } from "../../state/drafts";
+import { useOptionalSpexStoreApi } from "../../state/react";
 import { besideFile, cellNumber, parseNumbers, seriesColumnCount, useQuantRunner } from "../quant/quant-job";
+import { QuantNote } from "../quant/QuantNote";
 
 export interface SeriesFitWorkspaceProps {
   provider: SpectrumDataProvider;
@@ -162,27 +165,26 @@ export function SeriesFitWorkspace({
   debugHandle = false,
 }: SeriesFitWorkspaceProps) {
   const [mode, setMode] = useState<SeriesTabMode>("relaxation");
-  const [tablePath, setTablePath] = useState(initialTablePath);
-  const [delaysText, setDelaysText] = useState("0.01, 0.05, 0.12, 0.25, 0.45, 0.70, 1.05, 1.50");
-  const [model, setModel] = useState<DecayModelKind>("expDecay2p");
+  // Kept while another workspace is shown: a running fit puts its result here.
+  const store = useOptionalSpexStoreApi();
+  const [tablePath, setTablePath] = useKeptState(store, "series:table", initialTablePath);
+  const [delaysText, setDelaysText] = useKeptState(store, "series:delays", "0.01, 0.05, 0.12, 0.25, 0.45, 0.70, 1.05, 1.50");
+  const [model, setModel] = useKeptState<DecayModelKind>(store, "series:model", "expDecay2p");
   const [sortBy, setSortBy] = useState<SortField>("index");
   const [page, setPage] = useState(0);
   const [cards, setCards] = useState<EvolutionCard[]>([]);
   const [status, setStatus] = useState("Loading relaxation series…");
-  const [decayFit, setDecayFit] = useState<DecayFit | null>(null);
+  const [decayFit, setDecayFit] = useKeptState<DecayFit | null>(store, "series:fit", null);
   // Bumped when a job rewrites the table at the same path.
   const [reload, setReload] = useState(0);
 
   // Inputs of the NMRPipe series fit.
-  const [showRun, setShowRun] = useState(false);
-  const [planes, setPlanes] = useState("");
-  const [peakTable, setPeakTable] = useState("");
-  const [method, setMethod] = useState<SeriesMethod>("heights");
-  const [outDir, setOutDir] = useState("");
-  const quant = useQuantRunner(
-    provider,
-    useCallback((message: string) => setStatus(`Error: ${message}`), []),
-  );
+  const [showRun, setShowRun] = useKeptState(store, "series:showRun", false);
+  const [planes, setPlanes] = useKeptState(store, "series:planes", "");
+  const [peakTable, setPeakTable] = useKeptState(store, "series:peaks", "");
+  const [method, setMethod] = useKeptState<SeriesMethod>(store, "series:method", "heights");
+  const [outDir, setOutDir] = useKeptState(store, "series:outDir", "");
+  const quant = useQuantRunner(provider, "series");
 
   // 1D Lineshape simulation state
   const [simPeaks, setSimPeaks] = useState<SimPeakSpec[]>(DEFAULT_SIM_PEAKS);
@@ -249,13 +251,13 @@ export function SeriesFitWorkspace({
       return;
     }
     const dir = outDir || besideFile(measure ? peakTable : tablePath, "spex_fit");
-    quant.start(async (run) => {
+    quant.start(async (run, note) => {
       let series = tablePath;
       if (measure) {
-        setStatus(method === "heights" ? "Measuring peak heights (seriesTab)…" : "Fitting lineshapes (nlinLS)…");
+        note(method === "heights" ? "Measuring peak heights (seriesTab)…" : "Fitting lineshapes (nlinLS)…");
         series = (await run({ kind: "series", planes: files, table: peakTable, method, outDir: dir })).outputs[0]!;
       }
-      setStatus("Fitting decays (modelXY)…");
+      note("Fitting decays (modelXY)…");
       const plan = await run({ kind: "decay", table: series, delays, trials: null, outDir: dir });
       const fits = readDecayFits(await provider.readGdbTable(plan.outputs[0]!));
       setModel("expDecay2p");
@@ -516,6 +518,7 @@ export function SeriesFitWorkspace({
         <span style={styles.status} data-testid="seriesfit-status">
           {mode === "dosy" ? dosyStatus : status}
         </span>
+        <QuantNote quant={quant} />
       </div>
 
       {mode === "relaxation" && showRun && (
@@ -536,11 +539,6 @@ export function SeriesFitWorkspace({
           <button type="button" disabled={quant.busy} data-testid="seriesfit-run-decay" title="modelXY on the table shown" onClick={() => runFit(false)}>
             Fit this table
           </button>
-          {quant.busy && (
-            <button type="button" onClick={quant.cancel}>
-              Cancel
-            </button>
-          )}
         </div>
       )}
 

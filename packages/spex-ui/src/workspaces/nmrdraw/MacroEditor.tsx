@@ -11,6 +11,9 @@
 //   sliders -> store -> patchComPs({ text: buffer }) -> buffer
 //   buffer edit -> psForDim(buffer) -> store -> sliders
 // Each direction stops when the other side already shows the same PS values.
+//
+// Unsaved text is kept per script (state/drafts): it comes back when the
+// editor is shown again after its tab, the workspace or the script changed.
 
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -19,6 +22,7 @@ import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { type CSSProperties, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { color, font, space } from "../../shell/tokens";
+import { dropDraft, keepDraft, keptDraft, type ScriptDraft, scriptDraftKey } from "../../state/drafts";
 import { useSpexStore } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
 import { comLanguage } from "./com-language";
@@ -90,7 +94,18 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
     let settle: ReturnType<typeof setTimeout> | null = null;
     let patching = 0;
 
-    const markDirty = (text: string) => setDirty(text !== savedText.current);
+    const markDirty = (text: string) => {
+      const edited = text !== savedText.current;
+      setDirty(edited);
+      if (loadedPath.current) {
+        const key = scriptDraftKey(loadedPath.current);
+        if (edited) {
+          keepDraft(store, key, { text, savedText: savedText.current } satisfies ScriptDraft, `unsaved script ${loadedPath.current}`);
+        } else {
+          dropDraft(store, key);
+        }
+      }
+    };
 
     /** Buffer -> sliders. */
     const fromText = () => {
@@ -201,13 +216,28 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
   /** Reads `path` into the editor; a missing file shows the create prompt. */
   const load = useCallback(
     (path: string, stale: () => boolean = () => false) => {
+      /** Shows the file's text, then the unsaved edits of it, if any. */
+      const show = (disk: string): ScriptDraft | undefined => {
+        const draft = keptDraft<ScriptDraft>(store, scriptDraftKey(path));
+        loadedPath.current = path;
+        tools.editor.get()?.setText(disk, true);
+        if (draft && draft.text !== disk) {
+          tools.editor.get()?.setText(draft.text, false);
+          setNotes(
+            draft.savedText === disk
+              ? []
+              : [`${path} changed on disk after these edits began: Save replaces it, Load shows the file.`],
+          );
+          return draft;
+        }
+        setNotes([]);
+        return undefined;
+      };
       provider.readComScript(path).then(
         (doc) => {
           if (!stale()) {
-            loadedPath.current = path;
-            tools.editor.get()?.setText(doc.text, true);
+            show(doc.text);
             setMissing(null);
-            setNotes([]);
             setError(null);
           }
         },
@@ -216,10 +246,7 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
             return;
           }
           if (isNotFound(e)) {
-            loadedPath.current = path;
-            tools.editor.get()?.setText("", true);
-            setMissing(path);
-            setNotes([]);
+            setMissing(show("") ? null : path);
             setError(null);
           } else {
             setError(errorText(e));
@@ -227,7 +254,7 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
         },
       );
     },
-    [provider, tools],
+    [provider, store, tools],
   );
 
   /** Loads a new script's text, unsaved. */
@@ -299,7 +326,8 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
     event.preventDefault();
     store.getState().actions.setComPath(pathField);
     if (pathField === comPath && comPath) {
-      // Same path: reload it.
+      // Same path: reload it, without the unsaved edits.
+      dropDraft(store, scriptDraftKey(comPath));
       load(comPath);
     }
   };

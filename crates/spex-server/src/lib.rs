@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::{Json, Router, middleware, routing::get};
+use axum::{Json, Router, extract::DefaultBodyLimit, middleware, routing::get};
 use spex_service::{HealthResponse, NmrPipeConfig, ServiceEvent, SpexService};
 use utoipa::OpenApi;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -27,6 +27,10 @@ use sandbox::PathSandbox;
 
 /// Prefix shared by every spex API route.
 pub const API_PREFIX: &str = "/api/v1";
+
+/// Largest request body. Peak tables and scripts travel as JSON, and a large
+/// one exceeds axum's own 2 MB default.
+pub const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
 
 /// Where the running server serves its own OpenAPI document.
 pub const OPENAPI_ROUTE: &str = "/api/v1/openapi.json";
@@ -168,18 +172,28 @@ pub fn openapi_json() -> String {
 ///
 /// Fails if a data root cannot be canonicalized (for example, it does not exist).
 pub fn build_router(config: ServerConfig) -> std::io::Result<Router> {
+    Ok(build(config)?.0)
+}
+
+/// [`build_router`], and the service behind it: call its
+/// `jobs().shutdown()` before the process exits, or running scripts go on
+/// without it.
+pub fn build(config: ServerConfig) -> std::io::Result<(Router, Arc<SpexService>)> {
+    let service = Arc::new(SpexService::new(config.nmrpipe));
     let state = AppState {
-        service: Arc::new(SpexService::new(config.nmrpipe)),
+        service: Arc::clone(&service),
         sandbox: Arc::new(PathSandbox::new(config.data_roots)?),
     };
     let (router, spec) = api();
-    Ok(router
+    let router = router
         .route(OPENAPI_ROUTE, get(move || async move { Json(spec) }))
         .with_state(state)
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(config.allowed_origins.cors_layer())
         // Outermost, so refused pages never reach a route or get CORS headers.
         .layer(middleware::from_fn_with_state(
             Arc::new(config.allowed_origins),
             origin::guard,
-        )))
+        ));
+    Ok((router, service))
 }

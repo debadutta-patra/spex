@@ -12,7 +12,10 @@ import { type CSSProperties, type MouseEvent as ReactMouseEvent, useCallback, us
 
 import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
+import { useKeptState } from "../../state/drafts";
+import { useOptionalSpexStoreApi } from "../../state/react";
 import { besideFile, cellNumber, useQuantRunner } from "../quant/quant-job";
+import { QuantNote } from "../quant/QuantNote";
 import { frameFile, readFrames } from "../quant/stack-frames";
 
 export interface ImageStackWorkspaceProps {
@@ -91,24 +94,23 @@ export function ImageStackWorkspace({
   initialStackPath = DEFAULT_STACK_PATH,
   debugHandle = false,
 }: ImageStackWorkspaceProps) {
-  const [stackPath, setStackPath] = useState(initialStackPath);
+  // Kept while another workspace is shown: a running job puts its result here.
+  const store = useOptionalSpexStoreApi();
+  const [stackPath, setStackPath] = useKeptState(store, "stack:path", initialStackPath);
   const [frameCount, setFrameCount] = useState(0);
-  const [viewLayer, setViewLayer] = useState<ViewLayer>("frame");
+  const [viewLayer, setViewLayer] = useKeptState<ViewLayer>(store, "stack:layer", "frame");
   const [roiTool, setRoiTool] = useState<"box" | "polygon">("box");
   const [roi, setRoi] = useState<RoiShapeSpec>(DEFAULT_ROI);
   const [draftPoly, setDraftPoly] = useState<[number, number][]>([]);
   const [analysis, setAnalysis] = useState<ImageStackAnalysis | null>(null);
   const [status, setStatus] = useState("Loading image stack…");
-  const [center, setCenter] = useState(false);
-  const [scale, setScale] = useState(false);
-  const [outDir, setOutDir] = useState("");
-  const [nmrPca, setNmrPca] = useState<NmrPipePca | null>(null);
-  const [classes, setClasses] = useState<RoiShapeSpec[]>([]);
-  const [classMap, setClassMap] = useState<ClassMap | null>(null);
-  const quant = useQuantRunner(
-    provider,
-    useCallback((message: string) => setStatus(`Error: ${message}`), []),
-  );
+  const [center, setCenter] = useKeptState(store, "stack:center", false);
+  const [scale, setScale] = useKeptState(store, "stack:scale", false);
+  const [outDir, setOutDir] = useKeptState(store, "stack:outDir", "");
+  const [nmrPca, setNmrPca] = useKeptState<NmrPipePca | null>(store, "stack:pca", null);
+  const [classes, setClasses] = useKeptState<RoiShapeSpec[]>(store, "stack:classes", []);
+  const [classMap, setClassMap] = useKeptState<ClassMap | null>(store, "stack:classMap", null);
+  const quant = useQuantRunner(provider, "stack");
   const pcaKey = JSON.stringify([stackPath, center, scale]);
   // Results of another stack or other options are not shown.
   const shownPca = nmrPca?.key === pcaKey ? nmrPca : (analysis?.pca ?? null);
@@ -351,8 +353,8 @@ export function ImageStackWorkspace({
     if (!sd) return;
     const nComponents = Math.min(N_COMPONENTS, sd.nFrames);
     const planeLen = sd.nx * sd.ny;
-    quant.start(async (run) => {
-      setStatus("Running pcaNMR…");
+    quant.start(async (run, note) => {
+      note("Running pcaNMR…");
       const plan = await run({ kind: "pca", stack: stackPath, components: nComponents, center, scale, outDir: jobDir() });
       const [summaryTab, , scoreTemplate] = plan.outputs;
       const summary = await provider.readGdbTable(summaryTab!);
@@ -379,8 +381,8 @@ export function ImageStackWorkspace({
 
   const runClassify = () => {
     const count = classes.length;
-    quant.start(async (run) => {
-      setStatus("Running imClassify…");
+    quant.start(async (run, note) => {
+      note("Running imClassify…");
       const plan = await run({ kind: "classify", stack: stackPath, classes: classes.map(roiPolygon), outDir: jobDir() });
       const meta = await provider.openSpectrum(plan.outputs[0]!);
       const { data } = await provider.fetchPlane(meta.id, { xAxis: 0, yAxis: 1, fixedIndices: [0, 0, 0, 0], component: "real" });
@@ -515,6 +517,7 @@ export function ImageStackWorkspace({
         <span style={styles.status} data-testid="imagestack-status">
           {status}
         </span>
+        <QuantNote quant={quant} />
       </div>
 
       <div style={styles.split}>
@@ -619,11 +622,6 @@ export function ImageStackWorkspace({
           ))}
           <div style={styles.row}>
             <PathField label="Output folder" value={outDir} onCommit={setOutDir} provider={provider} directory placeholder="spex_stack" testId="imagestack-outdir" title="Created if missing; by default spex_stack beside the stack" />
-            {quant.busy && (
-              <button type="button" onClick={quant.cancel}>
-                Cancel
-              </button>
-            )}
           </div>
         </div>
       </div>

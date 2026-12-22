@@ -409,7 +409,7 @@ impl SpectrumService {
                 id.clone()
             } else {
                 reg.next_id += 1;
-                let id = format!("s{}", reg.next_id);
+                let id = crate::process_unique_id('s', reg.next_id);
                 reg.by_path.insert(path.clone(), id.clone());
                 reg.by_id.insert(
                     id.clone(),

@@ -5,7 +5,7 @@
 //!
 //! 1. Golden `nmrproc.com` runs through the staged/atomic runner.
 //! 2. `PS -p0/-p1` is patched in place and the script reruns.
-//! 3. A reader thread keeps reading its mmap of the old output during the
+//! 3. A reader thread keeps reading its handle of the old output during the
 //!    rerun's rename; it must never fault (SIGBUS would kill this test
 //!    process) and must keep seeing the old bytes.
 //! 4. A single-vector 1D trial chain built from the script runs.

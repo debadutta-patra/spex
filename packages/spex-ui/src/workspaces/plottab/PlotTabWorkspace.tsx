@@ -21,7 +21,10 @@ import type { GdbCell, GdbTable, SpectrumDataProvider } from "@spex/protocol";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { FileChooserButton } from "../../shell/FileChooser";
+import { loadOver, useConfirm } from "../../shell/ConfirmDialog";
 import { color, font, radius, space } from "../../shell/tokens";
+import { dropDraft, keepDraft, keptDraft } from "../../state/drafts";
+import { useOptionalSpexStoreApi } from "../../state/react";
 import { GdbGrid } from "./GdbGrid";
 import {
   type ColumnSummaryStats,
@@ -55,6 +58,14 @@ declare global {
 }
 
 const DEFAULT_TAB_PATH = "relaxation.tab";
+
+/** The table being edited (state/drafts). */
+const TABLE_DRAFT = "plotTab";
+
+interface KeptTable {
+  path: string;
+  table: GdbTable;
+}
 
 const SERIES_PALETTE: readonly Rgba[] = [
   [0.35, 0.65, 1.0, 0.96],
@@ -102,16 +113,27 @@ function downloadBlob(data: string | Uint8Array, filename: string, mime: string)
 }
 
 export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false }: PlotTabWorkspaceProps) {
-  const [pathInput, setPathInput] = useState(initialTabPath ?? DEFAULT_TAB_PATH);
-  const [loadedPath, setLoadedPath] = useState<string | null>(null);
-  const [table, setTable] = useState<GdbTable | null>(null);
-  const [dirty, setDirty] = useState(false);
-  const [status, setStatus] = useState("Ready");
+  const store = useOptionalSpexStoreApi();
+  /** Edits not saved when another workspace was shown. */
+  const [kept] = useState(() => keptDraft<KeptTable>(store, TABLE_DRAFT));
+  const [pathInput, setPathInput] = useState(kept?.path ?? initialTabPath ?? DEFAULT_TAB_PATH);
+  const [loadedPath, setLoadedPath] = useState<string | null>(kept?.path ?? null);
+  const [table, setTable] = useState<GdbTable | null>(kept?.table ?? null);
+  const [dirty, setDirty] = useState(!!kept);
+  useEffect(() => {
+    if (dirty && table && loadedPath) {
+      keepDraft(store, TABLE_DRAFT, { path: loadedPath, table } satisfies KeptTable, `unsaved table ${loadedPath}`);
+    } else {
+      dropDraft(store, TABLE_DRAFT);
+    }
+  }, [store, dirty, table, loadedPath]);
+  const [status, setStatus] = useState(kept ? `${kept.path}: unsaved edits` : "Ready");
   const [error, setError] = useState<string | null>(null);
 
-  const [xCol, setXCol] = useState("");
-  const [yCols, setYCols] = useState<string[]>([]);
-  const [errCol, setErrCol] = useState("");
+  const [keptColumns] = useState(() => (kept ? pickDefaultColumns(kept.table) : null));
+  const [xCol, setXCol] = useState(keptColumns?.xCol ?? "");
+  const [yCols, setYCols] = useState<string[]>(keptColumns?.yCols ?? []);
+  const [errCol, setErrCol] = useState(keptColumns?.errCol ?? "");
   const [plotMode, setPlotMode] = useState<XyPlotMode>("scatter+line");
   const [xScale, setXScale] = useState<XyScaleMode>("linear");
   const [yScale, setYScale] = useState<XyScaleMode>("linear");
@@ -138,18 +160,26 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
   const tableRef = useRef(table);
   const selectedRef = useRef(selectedRows);
   const pathInputRef = useRef(pathInput);
+  /** The table whose edits no file holds, or null. */
+  const unsavedRef = useRef<string | null>(null);
+  const { ask, dialog } = useConfirm();
 
   useEffect(() => {
     dragModeRef.current = dragMode;
     tableRef.current = table;
     selectedRef.current = selectedRows;
     pathInputRef.current = pathInput;
-  }, [dragMode, table, selectedRows, pathInput]);
+    unsavedRef.current = dirty && loadedPath ? `unsaved table ${loadedPath}` : null;
+  }, [dragMode, table, selectedRows, pathInput, dirty, loadedPath]);
 
   const openTab = useCallback(
     async (targetPath: string) => {
       const clean = targetPath.trim();
       if (!clean) {
+        return;
+      }
+      const unsaved = unsavedRef.current;
+      if (unsaved && !(await ask(loadOver(clean, unsaved)))) {
         return;
       }
       setError(null);
@@ -172,7 +202,7 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
         setStatus(`Failed to load ${clean}`);
       }
     },
-    [provider],
+    [provider, ask],
   );
 
   const saveTab = useCallback(
@@ -200,8 +230,11 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
     [provider],
   );
 
-  // Open initial `.tab` on mount.
+  // Open initial `.tab` on mount, unless unsaved edits came back.
   useEffect(() => {
+    if (kept) {
+      return;
+    }
     let cancelled = false;
     const clean = (initialTabPath ?? DEFAULT_TAB_PATH).trim();
     if (!clean) {
@@ -232,7 +265,7 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
     return () => {
       cancelled = true;
     };
-  }, [initialTabPath, provider]);
+  }, [kept, initialTabPath, provider]);
 
   // Mount WebGL2 ContextManager + XYPlotPane + 2D HUD canvas once.
   useEffect(() => {
@@ -628,6 +661,7 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
 
   return (
     <div style={styles.root} data-testid="spex-plottab-workspace">
+      {dialog}
       {/* Top file & export bar */}
       <div style={styles.topBar}>
         <label style={styles.fieldLabel}>

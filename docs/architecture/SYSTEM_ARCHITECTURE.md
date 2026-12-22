@@ -31,7 +31,7 @@ This document defines the exact internal architecture, interfaces, wire protocol
 │                        Shared Rust Core Crates                          │
 │  ┌──────────────────┐   ┌──────────────────┐   ┌─────────────────────┐  │
 │  │ crates/spex-core │   │ crates/spex-conv │   │ crates/spex-runner  │  │
-│  │ FDATA, mmap,     │   │ Bruker, Varian,  │   │ 64-bit nmrPipe CLI, │  │
+│  │ FDATA, file IO,  │   │ Bruker, Varian,  │   │ 64-bit nmrPipe CLI, │  │
 │  │ GDB, DSP, Quant  │   │ Delta -> fid.com │   │ .com AST, Atomic IO │  │
 │  └──────────────────┘   └──────────────────┘   └─────────────────────┘  │
 └─────────────────────────────────────────────────────────────────────────┘
@@ -43,13 +43,13 @@ This document defines the exact internal architecture, interfaces, wire protocol
 
 ### 2.1 `crates/spex-core`
 
-Pure 64-bit library with feature flag `native-io` (enabled by default for `std::fs` and `memmap2`). With `--no-default-features`, it compiles to `wasm32-unknown-unknown` for client-side phasing and parsing in the browser.
+Pure 64-bit library with feature flag `native-io` (enabled by default for `std::fs`). With `--no-default-features`, it compiles to `wasm32-unknown-unknown` for client-side phasing and parsing in the browser.
 
 #### Submodules
 - **`fdata`**: Parses/writes the 512-float (2,048-byte) `FDATA` header, detects byte order via `FDFLTORDER` (`2.345`), and maps logical axes (`FDDIMORDER`) to physical storage axes.
 - **`axis`**: Exact conversions between `pts`, `Hz`, `ppm`, and `sec`; header origin mutation for interactive chemical-shift calibration.
 - **`storage`** (`#[cfg(feature = "native-io")]`):
-  - Single-file `mmap` reader (`memmap2::Mmap`) for 1D, 2D, and single-file 3D/4D streams.
+  - Single-file reader for 1D, 2D, and single-file 3D/4D streams. It uses positioned reads, not `mmap`: `nmrPipe -ov -out` in a terminal truncates a file in place, which gives an I/O error here and would be a `SIGBUS` through a map.
   - Multi-file template reader supporting `%03d` (3D) and `%02d%03d` (4D) filemasks with bounded LRU file-handle caching.
   - Hypercomplex unpacking (separated real/imag along X; interleaved real/imag along Y/Z/A).
   - Arbitrary axis permutation (`XY`, `XZ`, `YZ`, etc.) and cropped sub-region extraction.
@@ -117,8 +117,8 @@ Safe 64-bit external process execution and `.com` script manipulation:
   - `.com` scripts run as `csh -f` after sourcing `$NMRBASE/com/nmrInit.<NMRBINTYPE>.com`, which sets `NMRBIN`, `NMRTXT`, `TCLPATH`, `LD_LIBRARY_PATH` and the `NMR_*` flags.
   - Integration tests that need NMRPipe run only when `SPEX_NMRPIPE=1`; hosted CI uses the committed golden fixtures.
 - **`script_ast`**: Line-preserving `.com` pipeline parser. Reads and patches `PS -p0 <val> -p1 <val>` flags and constructs single-vector 1D trial `Proc` chains (`SOL`, `SP`, `EM`, `GM`, `ZF`, `LP`, `FT`, `PS`, `POLY`, `CBF`) without altering user comments.
-- **`executor`**: Async `tokio::process::Command` runner with process-group cancellation (`SIGTERM` $\to$ `SIGKILL`) and streaming `stdout`/`stderr` broadcast channels.
-- **`atomic_io`**: Redirects `-out` targets to sibling staging files/directories, verifies exit status `0`, atomically renames, and emits `FileUpdatedEvent { path, mtime_ms, byte_len }`.
+- **`executor`**: Async `tokio::process::Command` runner with process-group cancellation (`SIGTERM` $\to$ `SIGKILL`) and streaming `stdout`/`stderr` broadcast channels (bytes that are not UTF-8 are replaced, not refused). `shutdown_signal()` resolves on `SIGTERM`, `SIGINT` or `SIGHUP`; both hosts then await `JobService::shutdown()`, because scripts run in process groups of their own. For a host that dies without doing so (`SIGKILL`, a crash), each script has a `guard`: a `/bin/sh` that waits on a pipe from the host and, when it closes unasked, stops the script's process group and removes its staging and temporary files. It is dismissed before outputs are moved into place.
+- **`atomic_io`**: Redirects `-out` targets to sibling staging files/directories, verifies exit status `0`, atomically renames, and emits `FileUpdatedEvent { path, mtime_ms, byte_len }`. For a `%03d` series the folder is swapped, and everything in the old one that is not a plane of that series moves into the new one.
 
 ---
 
@@ -136,7 +136,7 @@ Transport-neutral layer under both backends, so `spex-server` and `apps/desktop/
   - `SpectrumService` (from `spex-service`), shared across handlers.
   - `PathSandbox`: Restricts filesystem access to configured workspace roots; relative paths resolve against the first root.
 - **`origin`**: refuses requests from other sites' pages, on every route and the WebSocket. `Host` must be `localhost`, an IP address or the host of an allowed origin (against DNS rebinding); `Origin`, when sent, must match `Host` or be in `SPEX_ALLOWED_ORIGINS`. Only allowed origins get CORS headers.
-- **Blocking Isolation**: All `mmap` reads, peak picking, and projections run inside `tokio::task::spawn_blocking`.
+- **Blocking Isolation**: All file reads, peak picking, and projections run inside `tokio::task::spawn_blocking`.
 - **Binary Endpoints** (`application/octet-stream` with metadata headers `X-Dim-X`, `X-Dim-Y`, `X-Noise-Mad`, `X-Frame-Flags`, `X-Dtype: float32-le`):
   - `GET /api/v1/spectra/{id}/plane`
   - `GET /api/v1/spectra/{id}/slice1d`
@@ -190,13 +190,14 @@ export interface SpectrumDataProvider {
   emitFidCom(spec: ConversionSpec): Promise<string>;
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void;
   pickPath?(options: { directory: boolean }): Promise<string | null>; // desktop only
+  onCloseRequested?(mayClose: () => Promise<boolean>): () => void; // desktop only: asks before the window closes
 }
 ```
 
 - Types come from the generated OpenAPI schemas (`spex-service` is the single source for both transports). `SpectrumMetadata` lists every physical axis (`label`, `size`, `swHz`, `origHz`, `obsMhz`, `complex`, `domain: "freq" | "time"`) plus `dims`, `fileTemplate` (for `%03d` series), `dataRange` and `noiseMad` (both computed lazily, so `null` until a plane was read).
 - **Events.** `JobEvent` is `started | log{stream,line} | finished{exitCode} | failed{message} | cancelled`; `FileUpdatedEvent` is `{path, mtimeMs, byteLen, spectrumIds}` and is sent after the open spectra in `spectrumIds` were swapped to the new data (same id, new `Arc<DatasetHandle>`). A job's `fileUpdated` events precede its terminal event. Over HTTP they arrive on `/api/v1/ws` as `{"type":"job", jobId, event}` and `{"type":"fileUpdated", ...}`; over IPC as the tauri-specta events `spexJobEvent` and `spexFileUpdated`. Events may arrive before `runJob`'s start request returns; both adapters buffer them by job id (`JobEventRouter`).
 - **`TauriDataProvider`**: Wraps the `tauri-specta` generated commands and events and decodes `ArrayBuffer` responses with the §3.1/§3.2 codec. specta types Rust `f64` as `number | null`; the adapter narrows metadata and conversion specs back to the OpenAPI types and rejects nulls.
-- **`HttpDataProvider`**: `fetch` for JSON and binary routes plus one shared `WebSocket`, open while anything listens, reconnecting with exponential backoff (500 ms doubling to 10 s by default). Nothing is re-sent after a reconnect: listeners refetch what they show. Configurable `baseUrl` and auth headers for standalone/embedded web use.
+- **`HttpDataProvider`**: `fetch` for JSON and binary routes plus one shared `WebSocket`, open while anything listens, reconnecting with exponential backoff (500 ms doubling to 10 s by default). The server re-sends nothing after a reconnect, so the provider catches up: jobs that ended meanwhile get their last event from `GET /jobs` (a job the server no longer knows ends as `failed`), and open spectra are announced as updated. A spectrum the server forgot in a restart is opened again under the id the client already has. Configurable `baseUrl` and auth headers for standalone/embedded web use.
 
 ### 3.4 Package Entry Points & Codegen
 

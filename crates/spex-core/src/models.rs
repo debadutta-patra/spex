@@ -1,7 +1,7 @@
 //! Native quantitative NMR curve models and quick XY overlay fitters
 //! (`docs/specs/P3_FITTING_VIEWERS.md` §2 & `P3-01`).
 //!
-//! Pure Rust (no `std::fs` or `memmap2`) so the exact same evaluators and
+//! Pure Rust (no `std::fs`) so the exact same evaluators and
 //! fitters run both natively in `spex-service` and in the browser via
 //! `@spex/dsp-wasm`.
 

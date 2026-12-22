@@ -88,6 +88,7 @@ import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, use
 
 import { FileChooserButton, type FileChooserProvider } from "../../shell/FileChooser";
 import { color, font, radius, space } from "../../shell/tokens";
+import { dropDraft, hasScriptEdits, keepDraft, keptDraft } from "../../state/drafts";
 import { useSpexStore } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
 import { type DiffLine, diffLines } from "../conversion/line-diff";
@@ -228,6 +229,22 @@ interface PendingWrite {
 /** Per NUS method: null when it can run here, else why not (the menu's tooltip). */
 type MethodStates = Partial<Record<ProcNusMethod, string | null>>;
 
+/** The panel's form, kept while another workspace is shown. */
+interface KeptForm {
+  doc: ScriptDoc;
+  params: ProcParams;
+  owner: string;
+  notes: string[];
+  parmPath: string | null;
+  autoFound: string | null;
+  nusDoc: NusDoc | null;
+  nusForm: NusForm | null;
+  resample: ResampleForm | null;
+  methods: MethodStates;
+}
+
+const FORM_DRAFT = "procForm";
+
 type Message = { kind: "info" | "error"; text: string } | null;
 
 /** Phase typed in the form settles into the phasing row after this many ms. */
@@ -245,26 +262,28 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
   const { store, provider } = tools;
   const meta = useSpexStore(activeSpectrum);
   const comPath = useSpexStore((s) => s.nmrdraw.comPath);
-  const [docState, setDoc] = useState<ScriptDoc | null>(null);
-  const [paramsState, setParams] = useState<ProcParams | null>(null);
+  /** The form as it was when another workspace was shown, if it was not written to its script. */
+  const [kept] = useState(() => keptDraft<KeptForm>(store, FORM_DRAFT));
+  const [docState, setDoc] = useState<ScriptDoc | null>(kept?.doc ?? null);
+  const [paramsState, setParams] = useState<ProcParams | null>(kept?.params ?? null);
   /** The spectrum the form was loaded for. */
-  const [owner, setOwner] = useState<string | null>(null);
-  const [notes, setNotes] = useState<string[]>([]);
+  const [owner, setOwner] = useState<string | null>(kept?.owner ?? null);
+  const [notes, setNotes] = useState<string[]>(kept?.notes ?? []);
   const [message, setMessage] = useState<Message>(null);
   const [busy, setBusy] = useState<"load" | "update" | "execute" | "parm" | "resample" | null>(null);
   const [pending, setPending] = useState<PendingWrite | null>(null);
   /** The parameter file Update Script also writes, once one was read or saved. */
-  const [parmPath, setParmPath] = useState<string | null>(null);
+  const [parmPath, setParmPath] = useState<string | null>(kept?.parmPath ?? null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** X P0 as the last run of an `-xP0 Auto` script found it (the field shows it; the script keeps Auto). */
-  const [autoFound, setAutoFound] = useState<string | null>(null);
+  const [autoFound, setAutoFound] = useState<string | null>(kept?.autoFound ?? null);
   /** NUS mode (nmrDraw's `-nus`): the NUS script and its form; null in the normal panel. */
-  const [nusDocState, setNusDoc] = useState<NusDoc | null>(null);
-  const [nusFormState, setNusForm] = useState<NusForm | null>(null);
+  const [nusDocState, setNusDoc] = useState<NusDoc | null>(kept?.nusDoc ?? null);
+  const [nusFormState, setNusForm] = useState<NusForm | null>(kept?.nusForm ?? null);
   /** NUS Resampling mode (nmrDraw's `-resample`): its section; null otherwise. */
-  const [resampleState, setResample] = useState<ResampleForm | null>(null);
+  const [resampleState, setResample] = useState<ResampleForm | null>(kept?.resample ?? null);
   /** Which reconstruction methods can run here (the menus' disabled entries). */
-  const [methods, setMethods] = useState<MethodStates>({});
+  const [methods, setMethods] = useState<MethodStates>(kept?.methods ?? {});
   /** Settings ▸ Strip Options (for Strips, P2-03). */
   const [stripArgs, setStripArgs] = useState(STRIP_ARGS);
   /** Execute NUS asks first, as nmrDraw does. */
@@ -708,8 +727,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
     if (!target || !nusTarget || !nf) {
       return;
     }
-    const editor = tools.editor.get();
-    if (editor?.path() === nusTarget.path && editor.dirty()) {
+    if (hasScriptEdits(store, nusTarget.path)) {
       setMessage({ kind: "error", text: `${nusTarget.path} has unsaved edits in the Script tab: save or run it there.` });
       onEditScript();
       return;
@@ -1136,8 +1154,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
     if (!target) {
       return;
     }
-    const editor = tools.editor.get();
-    if (editor?.path() === target.path && editor.dirty()) {
+    if (hasScriptEdits(store, target.path)) {
       setMessage({ kind: "error", text: `${target.path} has unsaved edits in the Script tab: save or run it there.` });
       onEditScript();
       return;
@@ -1261,6 +1278,27 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
       !!params &&
       (doc.disk === null || doc.handEdited || formChanged(withResampleCall(params, resample), doc.saved, autoFound))) ||
     nusDirty;
+  // A form its script already holds is read from the script again instead.
+  useEffect(() => {
+    if (dirty && docState && paramsState && owner) {
+      const form: KeptForm = {
+        doc: docState,
+        params: paramsState,
+        owner,
+        notes,
+        parmPath,
+        autoFound,
+        nusDoc: nusDocState,
+        nusForm: nusFormState,
+        resample: resampleState,
+        methods,
+      };
+      // Defaults nobody wrote to a script yet are no loss by themselves.
+      keepDraft(store, FORM_DRAFT, form, docState.saved !== null ? `processing settings not written to ${docState.path}` : null);
+    } else {
+      dropDraft(store, FORM_DRAFT);
+    }
+  }, [store, dirty, docState, paramsState, owner, notes, parmPath, autoFound, nusDocState, nusFormState, resampleState, methods]);
   const problems = params
     ? [...validate(params), ...extrapProblems(params), ...(nusForm ? nusProblems(nusForm) : []), ...(resample ? resampleProblems(resample) : [])]
     : [];

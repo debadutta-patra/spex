@@ -46,7 +46,9 @@ test("picks golden peaks, labels/saves/reloads/undoes, and drags without React c
     await panel.getByRole("button", { name: "Undo", exact: true }).click();
     await expect.poll(async () => page.evaluate(() => (window as unknown as W).spexNmrDraw!.peaks().labels[0])).toBe("");
 
+    // The undone table is not what the file holds, so Load asks before it replaces it.
     await panel.getByRole("button", { name: "Load", exact: true }).click();
+    await page.getByTestId("spex-confirm").getByRole("button", { name: "Load and lose edits" }).click();
     await expect.poll(async () => page.evaluate(() => (window as unknown as W).spexNmrDraw!.peaks().labels[0])).toBe("G12_test");
 
     // Enter Edit Mode, close panel to clear view, and drag peak 0 (at ~x=32, y=16).

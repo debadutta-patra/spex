@@ -1,21 +1,26 @@
 //! Staged output and atomic replacement (AGENTS.md invariant 4).
 //!
-//! NMRPipe never writes to a file spex may have mapped. Each `-out` target is
+//! NMRPipe never writes to a file spex may have open. Each `-out` target is
 //! redirected to a sibling staging path; after the process exits with status
 //! 0 the staging file is renamed over the target. `rename(2)` swaps the
-//! directory entry only, so a reader that mapped the old file keeps a valid
-//! mapping of the old inode (no `SIGBUS`), and new opens see the new file.
+//! directory entry only, so a reader that opened the old file keeps reading
+//! the old inode, and new opens see the new file.
 //!
-//! `%03d`-style templates write many files into a directory; for those the
-//! whole directory is staged and swapped (old directory renamed aside, new
-//! one renamed in, old one removed). Mapped files in the old directory stay
-//! valid because unlinking does not free a mapped inode.
+//! `%03d`-style templates write many files into a directory; for those a new
+//! directory is staged and swapped in (old directory renamed aside, new one
+//! renamed in). It replaces the series, not the folder: everything in the
+//! old directory that is not a plane of that series (another series, a peak
+//! table, notes) moves into the new one, and only then is the old one, now
+//! holding just the replaced planes, removed. Open files in the old
+//! directory stay readable because unlinking does not free an open inode.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
+use spex_core::storage::FileTemplate;
 
 use crate::RunnerError;
 use crate::executor::ExitOutcome;
@@ -46,6 +51,8 @@ pub struct StagedTarget {
     pub kind: StageKind,
     /// The `-out` argument to put in the script.
     pub script_arg: String,
+    /// The file name template of a [`StageKind::Directory`] series.
+    series: Option<String>,
 }
 
 static NONCE: AtomicU64 = AtomicU64::new(0);
@@ -87,14 +94,23 @@ pub fn stage_target(cwd: &Path, out: &str) -> Result<StagedTarget, RunnerError> 
             .ok_or_else(|| RunnerError::Staging(format!("bad template directory in {out:?}")))?
             .to_string_lossy()
             .into_owned();
-        let staging_rel = dir_rel.with_file_name(format!(".{dir_name}.{tag}"));
+        // A link to a folder elsewhere is followed: swapping the link itself
+        // would leave the data on the wrong disk.
+        let linked = std::fs::canonicalize(cwd.join(dir_rel))
+            .ok()
+            .filter(|_| cwd.join(dir_rel).is_symlink());
+        let staging_rel = match &linked {
+            Some(real) => real.with_file_name(format!(".{dir_name}.{tag}")),
+            None => dir_rel.with_file_name(format!(".{dir_name}.{tag}")),
+        };
         let staging = cwd.join(&staging_rel);
         std::fs::create_dir(&staging).map_err(|e| RunnerError::io(&staging, e))?;
         return Ok(StagedTarget {
-            target: cwd.join(dir_rel),
+            target: linked.unwrap_or_else(|| cwd.join(dir_rel)),
             staging,
             kind: StageKind::Directory,
             script_arg: staging_rel.join(&name).to_string_lossy().into_owned(),
+            series: Some(name),
         });
     }
 
@@ -104,6 +120,7 @@ pub fn stage_target(cwd: &Path, out: &str) -> Result<StagedTarget, RunnerError> 
         staging: cwd.join(&staging_rel),
         kind: StageKind::File,
         script_arg: staging_rel.to_string_lossy().into_owned(),
+        series: None,
     })
 }
 
@@ -133,6 +150,29 @@ pub fn discard(staged: &StagedTarget) {
         StageKind::File => std::fs::remove_file(&staged.staging),
         StageKind::Directory => std::fs::remove_dir_all(&staged.staging),
     };
+}
+
+/// Two jobs may finish into the same folder at once; their swaps take turns.
+static SWAP: Mutex<()> = Mutex::new(());
+
+/// Moves everything in `old` that `series` does not replace into `new`:
+/// what is left in `old` are planes of the series, and files `new` has too.
+fn keep_other_files(old: &Path, new: &Path, series: Option<&str>) -> std::io::Result<()> {
+    // An unreadable template keeps every file the job did not write.
+    let series = series.and_then(|s| FileTemplate::parse(Path::new(s)).ok());
+    for entry in std::fs::read_dir(old)?.collect::<Result<Vec<_>, _>>()? {
+        let name = entry.file_name();
+        let is_plane = !entry.file_type()?.is_dir()
+            && series
+                .as_ref()
+                .zip(name.to_str())
+                .is_some_and(|(s, n)| s.matches(n));
+        let dest = new.join(&name);
+        if !is_plane && dest.symlink_metadata().is_err() {
+            std::fs::rename(entry.path(), dest)?;
+        }
+    }
+    Ok(())
 }
 
 /// Atomically moves a finished staging output into place.
@@ -192,6 +232,7 @@ pub fn commit(staged: &StagedTarget) -> Result<FileUpdatedEvent, RunnerError> {
                 )));
             }
             let parent = parent_of(&staged.target);
+            let _turn = SWAP.lock().unwrap_or_else(|e| e.into_inner());
             let old = if staged.target.exists() {
                 let name = staged
                     .target
@@ -210,10 +251,19 @@ pub fn commit(staged: &StagedTarget) -> Result<FileUpdatedEvent, RunnerError> {
                 }
                 return Err(RunnerError::io(&staged.target, e));
             }
-            sync_dir(&parent);
             if let Some(old) = old {
+                // Never delete what could not be moved: say where it is.
+                keep_other_files(&old, &staged.target, staged.series.as_deref()).map_err(|e| {
+                    RunnerError::Staging(format!(
+                        "wrote {}, but could not move the other files of that folder back \
+                         into it ({e}); they are in {}",
+                        staged.target.display(),
+                        old.display()
+                    ))
+                })?;
                 let _ = std::fs::remove_dir_all(old);
             }
+            sync_dir(&parent);
             Ok(FileUpdatedEvent {
                 path: staged.target.clone(),
                 mtime_ms: newest,
@@ -288,25 +338,129 @@ mod tests {
         std::fs::remove_dir_all(cwd).unwrap();
     }
 
+    /// The names in `dir`, sorted.
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        v.sort();
+        v
+    }
+
+    fn write_planes(s: &StagedTarget, prefix: &str, n: usize) {
+        for i in 1..=n {
+            std::fs::write(s.staging.join(format!("{prefix}{i:03}.ft3")), b"new").unwrap();
+        }
+    }
+
     #[test]
     fn directory_template_swap() {
         let cwd = tmp("dir");
         std::fs::create_dir(cwd.join("ft")).unwrap();
-        std::fs::write(cwd.join("ft/test001.ft3"), b"old").unwrap();
-        std::fs::write(cwd.join("ft/stale.ft3"), b"old").unwrap();
+        for i in 1..=3 {
+            std::fs::write(cwd.join(format!("ft/test{i:03}.ft3")), b"old").unwrap();
+        }
         let s = stage_target(&cwd, "ft/test%03d.ft3").unwrap();
         assert_eq!(s.kind, StageKind::Directory);
         assert!(s.staging.is_dir());
         assert!(s.script_arg.ends_with("/test%03d.ft3"));
-        std::fs::write(s.staging.join("test001.ft3"), b"new1").unwrap();
-        std::fs::write(s.staging.join("test002.ft3"), b"new2").unwrap();
+        write_planes(&s, "test", 2);
         let ev = commit(&s).unwrap();
-        assert_eq!(ev.byte_len, 8);
-        assert_eq!(std::fs::read(cwd.join("ft/test002.ft3")).unwrap(), b"new2");
-        assert!(!cwd.join("ft/stale.ft3").exists());
-        let leftovers: Vec<_> = std::fs::read_dir(&cwd).unwrap().collect();
-        assert_eq!(leftovers.len(), 1, "old and staging dirs are gone");
+        assert_eq!(ev.byte_len, 6);
+        assert_eq!(std::fs::read(cwd.join("ft/test002.ft3")).unwrap(), b"new");
+        // The longer old series leaves no stale third plane behind.
+        assert_eq!(names(&cwd.join("ft")), ["test001.ft3", "test002.ft3"]);
+        assert_eq!(names(&cwd), ["ft"], "old and staging dirs are gone");
         assert!(stage_target(&cwd, "test%03d.ft3").is_err());
+        std::fs::remove_dir_all(cwd).unwrap();
+    }
+
+    #[test]
+    fn a_series_keeps_every_other_file_of_its_folder() {
+        let cwd = tmp("keep");
+        let ft = cwd.join("ft");
+        std::fs::create_dir_all(ft.join("sub")).unwrap();
+        for f in [
+            "test001.ft3",
+            "notes.txt",
+            "peaks.tab",
+            "sub/a.ft2",
+            ".hidden",
+        ] {
+            std::fs::write(ft.join(f), f).unwrap();
+        }
+        // One script, two series and a single file, all in the same folder.
+        let a = stage_target(&cwd, "ft/scaled%03d.ft3").unwrap();
+        let b = stage_target(&cwd, "ft/abs%03d.ft3").unwrap();
+        let c = stage_target(&cwd, "ft/proj.ft2").unwrap();
+        write_planes(&a, "scaled", 2);
+        write_planes(&b, "abs", 1);
+        std::fs::write(&c.staging, b"proj").unwrap();
+        for s in [&a, &b, &c] {
+            commit(s).unwrap();
+        }
+        assert_eq!(
+            names(&ft),
+            [
+                ".hidden",
+                "abs001.ft3",
+                "notes.txt",
+                "peaks.tab",
+                "proj.ft2",
+                "scaled001.ft3",
+                "scaled002.ft3",
+                "sub",
+                "test001.ft3",
+            ]
+        );
+        for f in [
+            "test001.ft3",
+            "notes.txt",
+            "peaks.tab",
+            "sub/a.ft2",
+            ".hidden",
+        ] {
+            assert_eq!(std::fs::read_to_string(ft.join(f)).unwrap(), f);
+        }
+        assert_eq!(names(&cwd), ["ft"]);
+        std::fs::remove_dir_all(cwd).unwrap();
+    }
+
+    #[test]
+    fn a_linked_output_folder_stays_a_link() {
+        let cwd = tmp("link");
+        let disk = tmp("disk");
+        std::fs::create_dir(disk.join("ft")).unwrap();
+        std::fs::write(disk.join("ft/notes.txt"), b"mine").unwrap();
+        std::os::unix::fs::symlink(disk.join("ft"), cwd.join("ft")).unwrap();
+        let s = stage_target(&cwd, "ft/test%03d.ft3").unwrap();
+        write_planes(&s, "test", 1);
+        commit(&s).unwrap();
+        assert!(cwd.join("ft").is_symlink());
+        assert_eq!(names(&disk.join("ft")), ["notes.txt", "test001.ft3"]);
+        assert_eq!(names(&disk), ["ft"]);
+        std::fs::remove_dir_all(cwd).unwrap();
+        std::fs::remove_dir_all(disk).unwrap();
+    }
+
+    #[test]
+    fn series_committed_at_once_into_one_folder_all_survive() {
+        let cwd = tmp("race");
+        std::fs::create_dir(cwd.join("ft")).unwrap();
+        std::fs::write(cwd.join("ft/notes.txt"), b"mine").unwrap();
+        std::thread::scope(|scope| {
+            for k in 0..8 {
+                let cwd = &cwd;
+                scope.spawn(move || {
+                    let s = stage_target(cwd, &format!("ft/s{k}_%03d.ft3")).unwrap();
+                    write_planes(&s, &format!("s{k}_"), 3);
+                    commit(&s).unwrap();
+                });
+            }
+        });
+        assert_eq!(names(&cwd.join("ft")).len(), 8 * 3 + 1);
+        assert_eq!(names(&cwd), ["ft"]);
         std::fs::remove_dir_all(cwd).unwrap();
     }
 }

@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 
 use std::path::PathBuf;
 
-use spex_server::{ServerConfig, build_router, origin::AllowedOrigins};
+use spex_server::{ServerConfig, build, origin::AllowedOrigins};
 use spex_service::NmrPipeConfig;
 use tracing_subscriber::EnvFilter;
 
@@ -44,12 +44,17 @@ async fn main() {
     let allowed_origins =
         AllowedOrigins::parse(&std::env::var("SPEX_ALLOWED_ORIGINS").unwrap_or_default())
             .unwrap_or_else(|e| panic!("invalid SPEX_ALLOWED_ORIGINS: {e}"));
-    let router = build_router(ServerConfig {
+    let (router, service) = build(ServerConfig {
         data_roots: roots.clone(),
         nmrpipe,
         allowed_origins,
     })
     .unwrap_or_else(|e| panic!("invalid SPEX_DATA_ROOT {roots:?}: {e}"));
     tracing::info!("spex-server listening on http://{addr}, serving files under {roots:?}");
-    axum::serve(listener, router).await.expect("server error");
+    tokio::select! {
+        r = async { axum::serve(listener, router).await } => r.expect("server error"),
+        () = spex_runner::shutdown_signal() => {}
+    }
+    tracing::info!("stopping: cancelling running jobs");
+    service.jobs().shutdown().await;
 }

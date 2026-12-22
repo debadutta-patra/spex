@@ -1,31 +1,38 @@
-//! Memory-mapped NMRPipe file access (`native-io` only).
+//! NMRPipe file access (`native-io` only).
 //!
-//! Files are opened read-only and mapped once. spex never writes into a
-//! mapped file: NMRPipe output is staged and renamed into place
-//! (AGENTS.md invariant 4), so a mapping keeps seeing the old inode until the
-//! registry swaps in a new handle.
+//! Files are opened read-only and kept open. spex never writes into an open
+//! file: NMRPipe output is staged and renamed into place (AGENTS.md
+//! invariant 4), so a handle keeps seeing the old inode until the registry
+//! swaps in a new one.
+//!
+//! Other programs do write into them: `nmrPipe -ov -out x.ft2`, run in a
+//! terminal, empties `x.ft2` and refills it. Data is therefore read with
+//! positioned reads, never through a memory map, where touching bytes that
+//! are gone kills the whole process (`SIGBUS`). Here it is an I/O error.
 
 use std::collections::HashMap;
 use std::fs::File;
+use std::io;
+use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
-use memmap2::Mmap;
-
 use crate::CoreError;
 use crate::axis::AxisCalibration;
 use crate::fdata::{FDATA_BYTES, FdataHeader, PhysicalAxis};
-use crate::reader::{DataLayout, PlaneRequest, PlaneSource, check_plane_file, read_plane};
+use crate::reader::{
+    DataLayout, PlaneBytes, PlaneRequest, PlaneSource, PlaneVisitor, check_plane_file, read_plane,
+};
 
 /// One 2D plane of real values, row-major (Y-outer, X-inner), native `f32`.
 pub type Plane2D = crate::reader::PlaneBuffer;
 
-/// Open plane files kept mapped per multi-file spectrum.
-const PLANE_CACHE_CAPACITY: usize = 64;
+/// Plane files kept open per multi-file spectrum. Each is a file
+/// descriptor, and a process often may have only 1024.
+const PLANE_CACHE_CAPACITY: usize = 16;
 
-/// An open NMRPipe dataset: one memory-mapped file (1D, 2D, or a 3D/4D
-/// stream), or a multi-file 3D/4D set opened through its `%03d` /
+/// An open NMRPipe dataset: one file (1D, 2D, or a 3D/4D stream), or a multi-file 3D/4D set opened through its `%03d` /
 /// `%02d%03d` template. Implements [`crate::reader::SpectrumReader`].
 pub struct Spectrum {
     path: PathBuf,
@@ -35,10 +42,63 @@ pub struct Spectrum {
 }
 
 enum Source {
-    /// The whole file is mapped; it holds `planes` stored planes.
-    Single { mmap: Mmap, planes: usize },
-    /// One file per stored plane, mapped on demand.
+    /// One file holding `planes` stored planes.
+    Single { file: DataFile, planes: usize },
+    /// One file per stored plane, opened on demand.
     Multi(MultiFile),
+}
+
+/// An open NMRPipe file.
+struct DataFile {
+    path: PathBuf,
+    file: File,
+    /// Its size when it was opened.
+    len: usize,
+}
+
+impl DataFile {
+    /// Opens `path` and reads its header bytes (fewer if the file is shorter).
+    fn open(path: &Path) -> Result<(Self, Vec<u8>), CoreError> {
+        let file = File::open(path)?;
+        let len = usize::try_from(file.metadata()?.len())
+            .map_err(|_| CoreError::Unsupported(format!("{} is too large", path.display())))?;
+        let opened = Self {
+            path: path.to_path_buf(),
+            file,
+            len,
+        };
+        let mut head = vec![0; len.min(FDATA_BYTES)];
+        opened.read_at(0, &mut head)?;
+        Ok((opened, head))
+    }
+
+    fn read_at(&self, at: usize, buf: &mut [u8]) -> Result<(), CoreError> {
+        self.file.read_exact_at(buf, at as u64).map_err(|e| {
+            CoreError::Io(match e.kind() {
+                io::ErrorKind::UnexpectedEof => io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    format!(
+                        "{} is shorter than when it was opened: another program is rewriting it",
+                        self.path.display()
+                    ),
+                ),
+                kind => io::Error::new(kind, format!("{}: {e}", self.path.display())),
+            })
+        })
+    }
+}
+
+/// One stored plane of an open file.
+struct FilePlane<'a> {
+    file: &'a DataFile,
+    /// Where the plane starts in the file.
+    base: usize,
+}
+
+impl PlaneBytes for FilePlane<'_> {
+    fn read_at(&self, at: usize, buf: &mut [u8]) -> Result<(), CoreError> {
+        self.file.read_at(self.base + at, buf)
+    }
 }
 
 impl std::fmt::Debug for Spectrum {
@@ -54,7 +114,7 @@ impl std::fmt::Debug for Spectrum {
 impl Spectrum {
     /// Opens a dataset. A path whose file name contains a printf mask
     /// (`%03d`, `%02d%03d`) opens a multi-file 3D/4D set; any other path is
-    /// mapped as one file. The header (and, for a set, the first file) is
+    /// opened as one file. The header (and, for a set, the first file) is
     /// parsed and the data size checked against it.
     ///
     /// A single file of a 3D/4D set (e.g. `test001.ft3`) opens as that one
@@ -64,26 +124,22 @@ impl Spectrum {
         if is_template(&path) {
             return Self::open_template(path);
         }
-        let file = File::open(&path)?;
-        // SAFETY: the mapping is read-only, and spex never modifies a file in
-        // place (invariant 4). Another process truncating the file while it
-        // is mapped could still fault; NMRPipe itself writes new files.
-        let mmap = unsafe { Mmap::map(&file)? };
-        let header = FdataHeader::parse(&mmap)?;
-        let (layout, planes) = DataLayout::fit_single_file(&header, mmap.len(), true)?;
+        let (file, head) = DataFile::open(&path)?;
+        let header = FdataHeader::parse(&head)?;
+        let (layout, planes) = DataLayout::fit_single_file(&header, file.len, true)?;
         Ok(Self {
             path,
             header,
             layout,
-            source: Source::Single { mmap, planes },
+            source: Source::Single { file, planes },
         })
     }
 
     fn open_template(path: PathBuf) -> Result<Self, CoreError> {
         let template = FileTemplate::parse(&path)?;
         let first_path = template.first_file();
-        let first = map_file(&first_path)?;
-        let header = FdataHeader::parse(&first)?;
+        let (first, head) = DataFile::open(&first_path)?;
+        let header = FdataHeader::parse(&head)?;
         let layout = DataLayout::from_header(&header)?;
         if layout.dims < 3 {
             return Err(CoreError::Unsupported(format!(
@@ -98,7 +154,7 @@ impl Spectrum {
                 layout.dims, template.fields
             )));
         }
-        check_plane_file(&header, &layout, &first, 0)?;
+        check_plane_file(&header, &layout, &head, first.len, 0)?;
         let multi = MultiFile {
             template,
             z_stored: layout.axes[2].stored(),
@@ -223,15 +279,14 @@ impl PlaneSource for Spectrum {
         }
     }
 
-    fn visit_plane(&self, index: usize, f: &mut dyn FnMut(&[u8])) -> Result<(), CoreError> {
+    fn visit_plane(&self, index: usize, f: &mut PlaneVisitor<'_>) -> Result<(), CoreError> {
         if index >= self.layout.plane_count() {
             return Err(CoreError::OutOfBounds(format!(
                 "plane {index} does not exist"
             )));
         }
-        let pb = self.layout.plane_bytes();
         match &self.source {
-            Source::Single { mmap, planes } => {
+            Source::Single { file, planes } => {
                 if index >= *planes {
                     return Err(CoreError::OutOfBounds(format!(
                         "{} holds one plane of a multi-file set; open its %03d template \
@@ -239,24 +294,26 @@ impl PlaneSource for Spectrum {
                         self.path.display()
                     )));
                 }
-                let at = FDATA_BYTES + index * pb;
-                f(&mmap[at..at + pb]);
+                let base = FDATA_BYTES + index * self.layout.plane_bytes();
+                f(&FilePlane { file, base })
             }
             Source::Multi(m) => {
-                let map = m.plane(index, &self.header, &self.layout)?;
-                f(&map[FDATA_BYTES..FDATA_BYTES + pb]);
+                let file = m.plane(index, &self.header, &self.layout)?;
+                f(&FilePlane {
+                    file: &file,
+                    base: FDATA_BYTES,
+                })
             }
         }
-        Ok(())
     }
 }
 
-/// The files of a multi-file set, mapped on demand with a small LRU cache.
+/// The files of a multi-file set, opened on demand with a small LRU cache.
 struct MultiFile {
     template: FileTemplate,
     z_stored: usize,
     /// Most recently used first.
-    cache: Mutex<Vec<(usize, Arc<Mmap>)>>,
+    cache: Mutex<Vec<(usize, Arc<DataFile>)>>,
 }
 
 impl MultiFile {
@@ -265,37 +322,31 @@ impl MultiFile {
         index: usize,
         header: &FdataHeader,
         layout: &DataLayout,
-    ) -> Result<Arc<Mmap>, CoreError> {
+    ) -> Result<Arc<DataFile>, CoreError> {
         {
             let mut cache = lock(&self.cache);
             if let Some(pos) = cache.iter().position(|(i, _)| *i == index) {
                 let entry = cache.remove(pos);
-                let map = Arc::clone(&entry.1);
+                let file = Arc::clone(&entry.1);
                 cache.insert(0, entry);
-                return Ok(map);
+                return Ok(file);
             }
         }
         let path = self.template.file_for(index, self.z_stored);
-        let map = map_file(&path).map_err(|e| match e {
+        let (file, head) = DataFile::open(&path).map_err(|e| match e {
             CoreError::Io(io) => CoreError::Io(std::io::Error::new(
                 io.kind(),
                 format!("{}: {io}", path.display()),
             )),
             other => other,
         })?;
-        check_plane_file(header, layout, &map, index)?;
-        let map = Arc::new(map);
+        check_plane_file(header, layout, &head, file.len, index)?;
+        let file = Arc::new(file);
         let mut cache = lock(&self.cache);
-        cache.insert(0, (index, Arc::clone(&map)));
+        cache.insert(0, (index, Arc::clone(&file)));
         cache.truncate(PLANE_CACHE_CAPACITY);
-        Ok(map)
+        Ok(file)
     }
-}
-
-fn map_file(path: &Path) -> Result<Mmap, CoreError> {
-    let file = File::open(path)?;
-    // SAFETY: as in `Spectrum::open`.
-    Ok(unsafe { Mmap::map(&file)? })
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -312,7 +363,7 @@ fn is_template(path: &Path) -> bool {
 /// (cube) number and the second the Z (plane) number, as `pipe2xyz` writes
 /// them; with one field the planes are numbered consecutively.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct FileTemplate {
+pub struct FileTemplate {
     dir: PathBuf,
     pieces: Vec<Piece>,
     fields: usize,
@@ -325,7 +376,7 @@ enum Piece {
 }
 
 impl FileTemplate {
-    fn parse(path: &Path) -> Result<Self, CoreError> {
+    pub fn parse(path: &Path) -> Result<Self, CoreError> {
         let bad =
             |why: &str| CoreError::Unsupported(format!("file template {}: {why}", path.display()));
         let name = path
@@ -395,6 +446,33 @@ impl FileTemplate {
             }
         }
         self.dir.join(name)
+    }
+
+    /// Whether `name` is the file name of some plane of this series.
+    pub fn matches(&self, name: &str) -> bool {
+        fn rest(pieces: &[Piece], s: &str) -> bool {
+            match pieces.split_first() {
+                None => s.is_empty(),
+                Some((Piece::Text(t), more)) => s.strip_prefix(t).is_some_and(|s| rest(more, s)),
+                Some((Piece::Int { width, zero }, more)) => {
+                    let pad = if *zero {
+                        0
+                    } else {
+                        s.len() - s.trim_start_matches(' ').len()
+                    };
+                    let digits = s[pad..].bytes().take_while(u8::is_ascii_digit).count();
+                    // Printed numbers are at least `width` wide, and longer
+                    // ones have no padding.
+                    (1..=digits).any(|n| {
+                        let long = pad + n;
+                        let padded = pad > 0 || (n > 1 && s.starts_with('0'));
+                        let printed = long == *width || (long > *width && !padded);
+                        printed && rest(more, &s[long..])
+                    })
+                }
+            }
+        }
+        rest(&self.pieces, name)
     }
 
     fn first_file(&self) -> PathBuf {
@@ -543,5 +621,85 @@ mod tests {
         assert_eq!(Spectrum::series_template(&cube.join("other005.ft3")), None);
         let golden = cube.join("../2d_real.ft2");
         assert!(!Spectrum::open(&golden).unwrap().is_one_plane_of_set());
+    }
+
+    #[test]
+    fn a_template_knows_the_names_of_its_own_planes() {
+        let t = |mask: &str| FileTemplate::parse(Path::new(mask)).unwrap();
+        let one = t("ft/test%03d.ft3");
+        for yes in ["test001.ft3", "test128.ft3", "test1000.ft3"] {
+            assert!(one.matches(yes), "{yes}");
+        }
+        for no in [
+            "test1.ft3",
+            "test0001.ft3",
+            "test001.ft2",
+            "xtest001.ft3",
+            "test001.ft3.bak",
+            "test.ft3",
+            "scaled001.ft3",
+            "notes.txt",
+            "",
+        ] {
+            assert!(!one.matches(no), "{no}");
+        }
+        let cube = t("test%02d%03d.ft4");
+        assert!(cube.matches("test01001.ft4") && cube.matches("test100001.ft4"));
+        assert!(!cube.matches("test001.ft4"));
+        assert!(t("p%d.ft3").matches("p12.ft3") && !t("p%d.ft3").matches("p012.ft3"));
+        assert!(t("p%3d.ft3").matches("p  7.ft3") && !t("p%3d.ft3").matches("p7.ft3"));
+        // Every name the template itself prints is one of its planes.
+        for i in [0, 8, 98, 998, 9998] {
+            let name = one.file_for(i, 1);
+            assert!(one.matches(name.file_name().unwrap().to_str().unwrap()));
+        }
+    }
+
+    /// `nmrPipe -ov -out x.ft2` in a terminal: the file is emptied and
+    /// refilled while spex has it open.
+    #[test]
+    fn a_file_rewritten_in_place_gives_an_error_not_a_crash() {
+        use crate::reader::SpectrumReader;
+
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/golden");
+        let dir = std::env::temp_dir().join(format!("spex-inplace-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let path = dir.join("a.ft2");
+        let bytes = std::fs::read(golden.join("2d_real.ft2")).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let s = Spectrum::open(&path).unwrap();
+        let before = s.read_plane_le(&PlaneRequest::new(0, 1)).unwrap();
+        for len in [0, FDATA_BYTES, bytes.len() / 2] {
+            // `fs::write` truncates the same inode, as creat(2) does.
+            std::fs::write(&path, &bytes[..len]).unwrap();
+            for r in [
+                s.read_plane_le(&PlaneRequest::new(0, 1)).map(|_| ()),
+                s.read_slice_1d(1, [0; 4], false).map(|_| ()),
+            ] {
+                match r {
+                    Err(CoreError::Io(e)) => {
+                        assert_eq!(e.kind(), io::ErrorKind::UnexpectedEof);
+                        assert!(e.to_string().contains("a.ft2"), "{e}");
+                    }
+                    other => panic!("{len} bytes: {other:?}"),
+                }
+            }
+        }
+        std::fs::write(&path, &bytes).unwrap();
+        let after = s.read_plane_le(&PlaneRequest::new(0, 1)).unwrap();
+        assert_eq!(before.data, after.data);
+
+        for i in 1..=8 {
+            let name = format!("test{i:03}.ft3");
+            std::fs::copy(golden.join("cube3d").join(&name), dir.join(&name)).unwrap();
+        }
+        let set = Spectrum::open(dir.join("test%03d.ft3")).unwrap();
+        std::fs::write(dir.join("test001.ft3"), b"").unwrap();
+        assert!(matches!(
+            set.read_plane_le(&PlaneRequest::new(0, 2)),
+            Err(CoreError::Io(_))
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

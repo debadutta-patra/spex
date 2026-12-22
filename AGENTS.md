@@ -14,7 +14,7 @@ Every agent must enforce these five rules on all PRs and tickets. Rule 1's lists
    For 0-based point index $i \in [0, N-1]$:
    $$\text{Hz}(i) = \text{FDORIG} + \frac{\text{FDSW}}{N} \cdot (N - 1 - i), \qquad \text{ppm}(i) = \frac{\text{Hz}(i)}{\text{FDOBS}}$$
    High ppm MUST map to the left (X) and bottom (Y) of the viewport.
-4. **Atomic File Replacement (`mmap` Safety):** Never overwrite an active memory-mapped file in place. `spex-runner` must direct `-out` targets to a sibling staging file/directory, verify exit status `0`, atomically rename, and emit a `FileUpdatedEvent` so `SpectrumRegistry` swaps the `Arc<DatasetHandle>`.
+4. **Atomic File Replacement:** Never overwrite an open spectrum file in place. `spex-runner` must direct `-out` targets to a sibling staging file/directory, verify exit status `0`, atomically rename, and emit a `FileUpdatedEvent` so `SpectrumRegistry` swaps the `Arc<DatasetHandle>`. A `%03d` series replaces only its own planes: every other file of the output folder stays. Other programs do rewrite files in place (`nmrPipe -ov -out` in a terminal), so spectra are read with positioned reads, never through a memory map: a shortened file must be an error, not a `SIGBUS`.
 5. **Hot vs. Cold UI State:** Continuous 60 FPS interactions (pan, zoom, cursor readout, P0/P1/pivot phasing sliders, contour scrolling, frame scrubbing) MUST mutate imperative refs/WebGL uniforms directly and NEVER trigger React tree re-renders per frame.
 
 ---
@@ -38,7 +38,7 @@ spex/
 ├── scripts/prune-target.mjs            # `pnpm prune:target` (§4.5)
 ├── test-data/                          # Real spectrometer data, git-ignored (manual tests only)
 ├── crates/
-│   ├── spex-core/                      # FDATA, mmap 1D–4D, axis math, GDB, DSP/Hilbert, P3 models/fits/coupling/roi (WASM-ready)
+│   ├── spex-core/                      # FDATA, 1D–4D file access, axis math, GDB, DSP/Hilbert, P3 models/fits/coupling/roi (WASM-ready)
 │   ├── spex-conv/                      # Bruker/Varian/Delta parsers, fid.com generator, NUS expansion; `spex-nus` stand-in binary
 │   ├── spex-runner/                    # 64-bit nmrPipe subprocess runner, .com patcher, P3 quant tool builders
 │   ├── spex-service/                   # Transport-neutral backend logic + API types (shared by server & desktop)
@@ -61,7 +61,7 @@ Do NOT violate these unidirectional dependency rules:
 
 | Module | Allowed Direct Dependencies | Forbidden Dependencies |
 | :--- | :--- | :--- |
-| `crates/spex-core` | Pure Rust math/IO (`memmap2` behind `native-io`, `rustfft`, `serde`) | `axum`, `tauri`, `tokio::process` |
+| `crates/spex-core` | Pure Rust math/IO (`std::fs` behind `native-io`, `rustfft`, `serde`) | `axum`, `tauri`, `tokio::process` |
 | `crates/spex-conv` | `spex-core` | `axum`, `tauri`, `spex-runner` |
 | `crates/spex-runner` | `spex-core`, `tokio` | `axum`, `tauri` |
 | `crates/spex-service` | `spex-core`, `spex-conv`, `spex-runner`, `serde`, `tokio` (no `process`); `utoipa`/`specta` only as optional schema derives (`openapi`/`specta` features) | `axum`, `tauri`, `spex-server` |
@@ -104,8 +104,10 @@ Backend logic that both transports need (registries, jobs, metadata, the API typ
 - **Real-data comparison** (2026-12-22, `docs/specs/P3_REAL_DATA_TESTS.md`): relaxation, IPAP and COSY against nmrDraw/NMRPipe on the public demo data, `e2e/real-data.spec.ts` (needs `SPEX_NMRPIPE=1` and the data). COSY uses ACME's signal model (`spex-core::acme`) with the amplitude held from the diagonal and matches `acme2D.com` within 0.02 Hz.
 - **HSQC/TROSY RDCs** (2026-12-22): `spex-core::hsqc_trosy` and the Coupling view's third tab; stricter IP/AP pairing rules (`P3_FITTING_VIEWERS.md` `P3-03`).
 - **Open from Phase 3:** the hand walkthrough of its workspaces in web and desktop (`docs/MANUAL_TEST_PROCESSING.md` §8–§12, the user's). Known limits: `P3_REAL_DATA_TESTS.md` §3 (crowded aligned HSQC/TROSY peaks can swap partners; COSY fits one cross peak at a time with one passive coupling per axis).
+- **Data-loss and robustness fixes** (2026-12-22): a `%03d` job keeps the other files of its output folder; files rewritten in place no longer crash the process; scripts without a final newline and non-UTF-8 tool output run correctly; server and desktop cancel their jobs on exit; the web client recovers jobs and open spectra after a reconnect or server restart (ids are unique per server process); request bodies up to 64 MB; unsaved peaks, scripts, processing forms and tables survive switching workspaces (`packages/spex-ui/src/state/drafts.ts`, `e2e/unsaved-work.spec.ts`); a Series, Coupling or Stack job goes on while another workspace is shown (`QuantTask`); closing the desktop window asks about unsaved work and running jobs, and loading a table asks before it replaces unsaved edits; a killed spex leaves no script or temporary files behind (`spex-runner/src/guard.rs`); a workspace that fails to render shows an error screen instead of blanking the page.
 - **Known gaps** (checked 2026-12-22; remove each when fixed):
   - `spex-server` has no authentication, while `POST /api/v1/jobs` runs script text. `origin.rs` refuses other sites' pages (`Host` and `Origin` checks, `SPEX_ALLOWED_ORIGINS`), but any program that can reach the port can use it: keep it on `127.0.0.1`. Never loosen those checks or go back to `CorsLayer::permissive()`.
+  - A script started in the Spectrum workspace goes on when another workspace is shown, but on return its log is empty and it cannot be cancelled from there. A power cut or a killed container still leaves `.spex-*` files beside the data (nothing sweeps them: their owner may be a live job in another container).
   - `<SpexViewer />` and multi-window detachment are described in `SYSTEM_ARCHITECTURE.md` §5.3 but not implemented.
   - `SYSTEM_ARCHITECTURE.md` lags the code: it lists a `spex-core` `quant` module (really `models`, `fits`, `coupling`, `hsqc_trosy`, `acme`, `roi`) and calls `spex-service`'s jobs "planned".
 - **Deferred / Open from Phase 1:** E3 (phasing row values kept across spectra, to check against nmrDraw), the `-sum -scale` projection factor (`P1_PROC_PARITY.md` §5.8), the `P1-33` "Not done" list (Read Parameters entering NUS mode without a mask, desktop `pickPath` start folder, single-plane series template conversion), and the NUS items deferred until after Phase 2 (`P1_CLOSEOUT.md` §3: Varian NUS expansion, `nusCompress.tcl` compress mode, Bruker duplicate-increment integer rounding, 4D NUS, and optional hmsIST/NESTA/MaxEnt when installed). The desktop window checks by hand are the user's.
