@@ -17,7 +17,7 @@ type W = Window & {
     exportPlot(format: "svg" | "pdf" | "eps"): string | Uint8Array;
     table(): { vars: string[]; rows: Array<Array<number | string | null>> } | null;
   };
-  __spexDevStats?: { commits: number };
+  __SPEX_DEV__: { commits: number };
 };
 
 test("renders relaxation XY plot with error bars, brushes rows without React commits, fits exponential, and round-trips edits", async ({
@@ -64,10 +64,10 @@ test("renders relaxation XY plot with error bars, brushes rows without React com
 
     await page.mouse.move(startX, startY);
     await page.mouse.down();
-    const commitsBefore = await page.evaluate(() => (window as unknown as W).__spexDevStats?.commits ?? 0);
+    const commitsBefore = await page.evaluate(() => (window as unknown as W).__SPEX_DEV__.commits);
     await page.mouse.move((startX + endX) / 2, (startY + endY) / 2, { steps: 5 });
     await page.mouse.move(endX, endY, { steps: 5 });
-    const commitsDuring = await page.evaluate(() => (window as unknown as W).__spexDevStats?.commits ?? 0);
+    const commitsDuring = await page.evaluate(() => (window as unknown as W).__SPEX_DEV__.commits);
     await page.mouse.up();
 
     expect(commitsDuring).toBe(commitsBefore);

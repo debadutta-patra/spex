@@ -542,16 +542,16 @@ mod tests {
     struct FakeNmrPipe(PathBuf);
 
     impl FakeNmrPipe {
-        fn new(tag: &str) -> Option<Self> {
+        fn new(tag: &str) -> Self {
             let root = std::env::temp_dir().join(format!("spex-jobs-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             let bin = root.join("nmr/nmrbin.linux239_64");
-            std::fs::create_dir_all(&bin).ok()?;
-            std::fs::create_dir_all(root.join("nmr/com")).ok()?;
-            std::fs::copy("/bin/sh", bin.join("nmrPipe")).ok()?;
-            std::fs::write(root.join("nmr/com/nmrInit.linux239_64.com"), "").ok()?;
-            std::fs::create_dir_all(root.join("data")).ok()?;
-            Some(Self(root))
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::create_dir_all(root.join("nmr/com")).unwrap();
+            std::fs::copy("/bin/sh", bin.join("nmrPipe")).unwrap();
+            std::fs::write(root.join("nmr/com/nmrInit.linux239_64.com"), "").unwrap();
+            std::fs::create_dir_all(root.join("data")).unwrap();
+            Self(root)
         }
 
         fn service(&self) -> SpexService {
@@ -612,9 +612,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_job_streams_logs_swaps_its_output_and_reloads_spectra() {
-        let Some(fake) = FakeNmrPipe::new("run") else {
-            return;
-        };
+        let fake = FakeNmrPipe::new("run");
         let service = fake.service();
         let data = fake.data();
         std::fs::copy(golden("2d_real.ft2"), data.join("out.ft2")).unwrap();
@@ -697,9 +695,7 @@ mod tests {
 
     #[tokio::test]
     async fn failures_and_cancellation_end_the_job() {
-        let Some(fake) = FakeNmrPipe::new("fail") else {
-            return;
-        };
+        let fake = FakeNmrPipe::new("fail");
         let service = fake.service();
         let data = fake.data();
         let mut rx = service.subscribe();
@@ -780,9 +776,7 @@ mod tests {
 
     #[tokio::test]
     async fn shutdown_stops_running_jobs_and_leaves_no_files() {
-        let Some(fake) = FakeNmrPipe::new("shutdown") else {
-            return;
-        };
+        let fake = FakeNmrPipe::new("shutdown");
         let service = fake.service();
         let data = fake.data();
         std::fs::create_dir(data.join("ft")).unwrap();
@@ -832,9 +826,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_script_without_a_final_newline_runs_its_last_line() {
-        let Some(fake) = FakeNmrPipe::new("newline") else {
-            return;
-        };
+        let fake = FakeNmrPipe::new("newline");
         let service = fake.service();
         let data = fake.data();
         let mut rx = service.subscribe();

@@ -10,7 +10,7 @@ type W = Window & {
     peaks(): { count: number; dirty: boolean; labels: string[]; xyPpm: number[] };
     clientOfPoint(x: number, y: number): { x: number; y: number };
   };
-  __spexDevStats?: { commits: number };
+  __SPEX_DEV__: { commits: number };
 };
 
 test("picks golden peaks, labels/saves/reloads/undoes, and drags without React commits", async ({ page }) => {
@@ -58,9 +58,9 @@ test("picks golden peaks, labels/saves/reloads/undoes, and drags without React c
     const p0 = await page.evaluate(() => (window as unknown as W).spexNmrDraw!.clientOfPoint(32, 16));
     await page.mouse.move(p0.x, p0.y);
     await page.mouse.down();
-    const commitsBefore = await page.evaluate(() => (window as unknown as W).__spexDevStats?.commits ?? 0);
+    const commitsBefore = await page.evaluate(() => (window as unknown as W).__SPEX_DEV__.commits);
     await page.mouse.move(p0.x + 15, p0.y - 10, { steps: 6 });
-    const commitsDuring = await page.evaluate(() => (window as unknown as W).__spexDevStats?.commits ?? 0);
+    const commitsDuring = await page.evaluate(() => (window as unknown as W).__SPEX_DEV__.commits);
     await page.mouse.up();
 
     // Hot-path peak drag MUST NOT commit React during pointermove!

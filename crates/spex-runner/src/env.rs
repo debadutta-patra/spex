@@ -554,6 +554,7 @@ mod tests {
     #[test]
     fn phase3_allowed_tools_require_64bit() {
         if !CSH_CANDIDATES.iter().any(|p| Path::new(p).is_file()) {
+            eprintln!("skipped: no C shell");
             return;
         }
         let base = std::env::temp_dir().join(format!("spex-env-p3-{}", std::process::id()));

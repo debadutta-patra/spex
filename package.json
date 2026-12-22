@@ -12,8 +12,10 @@
     "dev:web": "pnpm --filter @spex/web dev",
     "dev:desktop": "SPEX_DATA_ROOT=\"$PWD/fixtures/golden\" pnpm --filter @spex/desktop tauri dev",
     "bundle:desktop": "pnpm --filter @spex/desktop run bundle",
-    "verify:rust": "node scripts/prune-target.mjs && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && cargo check -p spex-core --target wasm32-unknown-unknown --no-default-features",
-    "verify:all": "pnpm run verify:rust && pnpm run build:wasm && pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run test:e2e",
+    "test:rust": "node scripts/test-rust.mjs",
+    "audit:deps": "node scripts/audit-npm.mjs && cargo audit",
+    "verify:rust": "node scripts/prune-target.mjs && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && pnpm run test:rust && cargo check -p spex-core --target wasm32-unknown-unknown --no-default-features",
+    "verify:all": "pnpm run verify:rust && pnpm run build:wasm && pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run test:e2e && pnpm run test:e2e:build",
     "prune:target": "node scripts/prune-target.mjs",
     "lint": "eslint .",
     "verify:fixtures": "bash fixtures/golden/verify_with_nmrpipe.sh",
@@ -21,7 +23,8 @@
     "bindings:export": "cargo run -p spex-desktop --features export-bindings --bin export-bindings",
     "codegen": "pnpm run openapi:export && pnpm run bindings:export",
     "dev:server": "SPEX_DATA_ROOT=\"$PWD/fixtures/golden\" cargo run -p spex-server",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:build": "SPEX_WEB=build playwright test"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -33,7 +36,7 @@
     "typescript": "^5.8.0",
     "typescript-eslint": "^8.75.0",
     "vite": "^6.2.0",
-    "vitest": "^3.0.0"
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=22.13"

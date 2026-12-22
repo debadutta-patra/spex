@@ -10,6 +10,7 @@ use spex_service::{
 /// The service on the local NMRPipe, or `None` without `SPEX_NMRPIPE=1`.
 pub fn live_service() -> Option<SpexService> {
     if std::env::var("SPEX_NMRPIPE").as_deref() != Ok("1") {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
         return None;
     }
     let nmrbase = std::env::var("SPEX_NMRBASE").unwrap_or_else(|_| "/softwares/nmrpipe".into());
