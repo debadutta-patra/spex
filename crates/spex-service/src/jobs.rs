@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use spex_runner::{
     CancelHandle, ComRunner, ComScript, LogLine, RunnerError, Toolchain, proc_script,
 };
-use tokio::sync::broadcast;
+use tokio::sync::{Notify, broadcast};
 
 use crate::events::{FileUpdated, JobEvent, JobUpdate, LogStream, ServiceEvent};
 use crate::spectra::SpectrumService;
@@ -24,6 +24,9 @@ const KEEP_FINISHED: usize = 100;
 
 /// Grace period between `SIGTERM` and `SIGKILL` on cancel.
 const CANCEL_GRACE: Duration = Duration::from_secs(2);
+
+/// Longest [`JobService::shutdown`] waits for cancelled jobs to clean up.
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What to run: a script file (its directory is the working directory), or
 /// script text run in `cwd`.
@@ -107,11 +110,15 @@ struct JobTable {
     order: Vec<String>,
     jobs: HashMap<String, JobRecord>,
     next_id: u64,
+    /// The process is ending: no job may start.
+    closing: bool,
 }
 
 struct Shared {
     toolchain: Result<Toolchain, String>,
     table: Mutex<JobTable>,
+    /// Told after every job that ends.
+    ended: Notify,
     spectra: Arc<SpectrumService>,
     events: broadcast::Sender<ServiceEvent>,
 }
@@ -184,6 +191,7 @@ impl JobService {
             shared: Arc::new(Shared {
                 toolchain,
                 table: Mutex::new(JobTable::default()),
+                ended: Notify::new(),
                 spectra,
                 events,
             }),
@@ -269,6 +277,10 @@ impl JobService {
     /// a Tokio runtime.
     pub fn start(&self, job: PreparedJob) -> Result<JobInfo, ServiceError> {
         let toolchain = self.toolchain()?.clone();
+        let closing = || ServiceError::Io("spex is shutting down".into());
+        if self.table().closing {
+            return Err(closing());
+        }
         let runner = ComRunner::new(toolchain);
         let mut logs = runner.subscribe_logs();
         let script = ComScript::parse(&job.text);
@@ -280,7 +292,7 @@ impl JobService {
             let mut table = self.table();
             table.next_id += 1;
             let info = JobInfo {
-                id: format!("j{}", table.next_id),
+                id: crate::process_unique_id('j', table.next_id),
                 state: JobState::Running,
                 script_path: job.script_path.as_ref().map(|p| p.display().to_string()),
                 cwd: job.cwd.display().to_string(),
@@ -294,6 +306,11 @@ impl JobService {
                 exit_code: None,
                 message: None,
             };
+            // Shut down since the check above: `shutdown` waits for this job
+            // too, so stop it at once.
+            if table.closing {
+                script_job.cancel_handle().cancel(CANCEL_GRACE);
+            }
             table.order.push(info.id.clone());
             table.jobs.insert(
                 info.id.clone(),
@@ -430,6 +447,47 @@ impl JobService {
             order.retain(|j| jobs.contains_key(j));
         }
         self.emit(id, event);
+        self.shared.ended.notify_waiters();
+    }
+
+    /// Cancels every running job, refuses new ones, and waits until the
+    /// cancelled ones have removed their staging and temporary files. A host
+    /// calls this before it exits: scripts run in process groups of their
+    /// own and would otherwise go on without it.
+    pub async fn shutdown(&self) {
+        let running = |table: &JobTable| {
+            table
+                .jobs
+                .values()
+                .filter(|r| r.info.state == JobState::Running)
+                .count()
+        };
+        {
+            let mut table = self.table();
+            table.closing = true;
+            for rec in table.jobs.values() {
+                if let Some(cancel) = &rec.cancel {
+                    cancel.cancel(CANCEL_GRACE);
+                }
+            }
+        }
+        let all_ended = async {
+            loop {
+                let mut ended = std::pin::pin!(self.shared.ended.notified());
+                // Listen before looking, so no job ends unnoticed in between.
+                ended.as_mut().enable();
+                if running(&self.table()) == 0 {
+                    break;
+                }
+                ended.await;
+            }
+        };
+        if tokio::time::timeout(SHUTDOWN_TIMEOUT, all_ended)
+            .await
+            .is_err()
+        {
+            tracing::warn!("{} jobs did not stop in time", running(&self.table()));
+        }
     }
 
     fn emit(&self, id: &str, event: JobEvent) {
@@ -718,6 +776,82 @@ mod tests {
             cwd: data,
         });
         assert!(matches!(auto_and_more, Err(ServiceError::BadRequest(_))));
+    }
+
+    #[tokio::test]
+    async fn shutdown_stops_running_jobs_and_leaves_no_files() {
+        let Some(fake) = FakeNmrPipe::new("shutdown") else {
+            return;
+        };
+        let service = fake.service();
+        let data = fake.data();
+        std::fs::create_dir(data.join("ft")).unwrap();
+        std::fs::write(data.join("ft/notes.txt"), "mine").unwrap();
+        let mut rx = service.subscribe();
+        let prepare = |text: &str| {
+            service.jobs().prepare(ResolvedJob::Text {
+                text: text.into(),
+                cwd: data.clone(),
+            })
+        };
+        // A grandchild that would leave a mark if it outlived the shutdown.
+        let mark = data.join("mark");
+        let slow = format!(
+            "/bin/sh -c '(sleep 2; touch {}) & sleep 30' sh -out y.ft2\n",
+            mark.display()
+        );
+        let mut ids = Vec::new();
+        for text in [&*slow, "/bin/sh -c 'sleep 30' sh -out ft/t%03d.ft3\n"] {
+            let job = prepare(text).unwrap();
+            ids.push(service.jobs().start(job).unwrap().id);
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(std::fs::read_dir(&data).unwrap().count() > 1);
+
+        let t0 = std::time::Instant::now();
+        service.jobs().shutdown().await;
+        assert!(t0.elapsed() < Duration::from_secs(5));
+        for id in &ids {
+            assert_eq!(service.jobs().get(id).unwrap().state, JobState::Cancelled);
+        }
+        until_terminal(&mut rx, &ids[0]).await;
+        let left: Vec<_> = std::fs::read_dir(&data)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["ft"], "no staging, job or script files");
+        assert!(data.join("ft/notes.txt").exists());
+
+        let late = prepare("/bin/sh -c 'true' sh -out z.ft2\n").unwrap();
+        assert!(service.jobs().start(late).is_err());
+        // Nothing to stop: returns at once.
+        service.jobs().shutdown().await;
+        tokio::time::sleep(Duration::from_millis(2300)).await;
+        assert!(!mark.exists(), "a grandchild survived the shutdown");
+    }
+
+    #[tokio::test]
+    async fn a_script_without_a_final_newline_runs_its_last_line() {
+        let Some(fake) = FakeNmrPipe::new("newline") else {
+            return;
+        };
+        let service = fake.service();
+        let data = fake.data();
+        let mut rx = service.subscribe();
+        let job = service
+            .jobs()
+            .prepare(ResolvedJob::Text {
+                text: "#!/bin/csh\n/bin/sh -c 'echo data > \"$2\"' sh -out a.ft2\n\
+                       touch last.txt"
+                    .into(),
+                cwd: data.clone(),
+            })
+            .unwrap();
+        let info = service.jobs().start(job).unwrap();
+        until_terminal(&mut rx, &info.id).await;
+        let done = service.jobs().get(&info.id).unwrap();
+        assert_eq!(done.exit_code, Some(0), "{:?}", done.message);
+        assert!(data.join("last.txt").exists());
     }
 
     #[test]

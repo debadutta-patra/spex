@@ -7,14 +7,13 @@ license.workspace = true
 
 [features]
 default = ["native-io"]
-native-io = ["dep:memmap2"]
+native-io = []
 wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:serde_json"]
 
 [dependencies]
 serde = { workspace = true }
 thiserror = { workspace = true }
 rustfft = { workspace = true }
-memmap2 = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
 js-sys = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }

@@ -64,6 +64,7 @@ use crate::env::{
     find_nus_standin,
 };
 use crate::executor::{CancelHandle, CommandSpec, LOG_CHANNEL_CAPACITY, LogLine, RunningProcess};
+use crate::guard::Guard;
 use crate::proc_script::{SMILE_FT1_3D, SMILE_TMP_3D};
 use crate::script_ast::{ComScript, Stage};
 
@@ -439,6 +440,7 @@ pub struct ScriptJob {
     /// Working files only this script reads (3D SMILE extrapolation's
     /// `tmp/` and `ft1/`), removed when it ends.
     scratch: Option<JobDir>,
+    guard: Option<Guard>,
     events: broadcast::Sender<FileUpdatedEvent>,
 }
 
@@ -825,7 +827,12 @@ impl ComRunner {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default()
         ));
-        if let Err(e) = std::fs::write(&temp_script, patched.text()) {
+        // csh skips a last line that has no newline, and still exits 0.
+        let mut text = patched.text().to_string();
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        if let Err(e) = std::fs::write(&temp_script, text) {
             cleanup(&staged);
             return Err(RunnerError::io(&temp_script, e));
         }
@@ -842,6 +849,10 @@ impl ComRunner {
                 return Err(e);
             }
         };
+        let mut leftovers = vec![temp_script.clone()];
+        leftovers.extend(staged.iter().map(|s| s.staging.clone()));
+        leftovers.extend(job_dir.iter().chain(&scratch).map(|d| d.root.clone()));
+        let guard = Guard::watch(process.pid(), &leftovers);
         tracing::debug!(pid = process.pid(), script = %temp_script.display(), "started .com script");
         Ok(ScriptJob {
             process,
@@ -849,6 +860,7 @@ impl ComRunner {
             temp_script,
             job_dir,
             scratch,
+            guard,
             events: self.events.clone(),
         })
     }
@@ -895,6 +907,10 @@ impl ScriptJob {
     /// the staged outputs and publishes one event per committed target.
     pub async fn finish(self) -> Result<Vec<FileUpdatedEvent>, RunnerError> {
         let outcome = self.process.wait().await;
+        // Before anything is put in place: from here on no file is the guard's.
+        if let Some(guard) = self.guard {
+            guard.dismiss().await;
+        }
         let _ = std::fs::remove_file(&self.temp_script);
         let tripped = self.job_dir.as_ref().and_then(JobDir::tripped);
         let failed = self.job_dir.as_ref().and_then(JobDir::failed);

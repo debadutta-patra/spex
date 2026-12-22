@@ -341,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn picks_and_calibrates_2d_and_3d_atomically_preserving_old_mmap() {
+    fn picks_and_calibrates_2d_and_3d_atomically_preserving_old_handles() {
         let dir = std::env::temp_dir().join(format!("spex-peaks-svc-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("cube3d")).unwrap();
@@ -375,7 +375,7 @@ mod tests {
             .unwrap();
         assert_eq!(tab.rows.len(), 3);
 
-        // Keep an old mmap open while calibrating (invariant 4).
+        // Keep an old handle open while calibrating (invariant 4).
         let old_spec = Spectrum::open(&p2d).unwrap();
         let old_orig = old_spec.x_axis().unwrap().orig_hz;
         let obs = old_spec.x_axis().unwrap().obs_mhz;

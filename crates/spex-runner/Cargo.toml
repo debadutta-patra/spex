@@ -6,11 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+spex-core = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 libc = "0.2"
-
-[dev-dependencies]
-spex-core = { workspace = true }

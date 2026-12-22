@@ -233,6 +233,7 @@ pub fn project<S: PlaneSource + ?Sized>(
     let (z_complex, a_complex) = (lay.axes[2].complex, lay.axes[3].complex);
     let mode = opts.mode;
 
+    let mut bytes = vec![0u8; lay.plane_bytes()];
     for plane in 0..lay.plane_count() {
         let (zs, a_s) = (plane % z_stored, plane / z_stored);
         if (z_complex && zs % 2 == 1) || (a_complex && a_s % 2 == 1) {
@@ -240,7 +241,8 @@ pub fn project<S: PlaneSource + ?Sized>(
         }
         let zp = if z_complex { zs / 2 } else { zs };
         let ap = if a_complex { a_s / 2 } else { a_s };
-        src.visit_plane(plane, &mut |bytes| {
+        src.visit_plane(plane, &mut |data| {
+            data.read_at(0, &mut bytes)?;
             for row in 0..rows {
                 if y_complex && row % 2 == 1 {
                     continue;
@@ -279,6 +281,7 @@ pub fn project<S: PlaneSource + ?Sized>(
                     }
                 }
             }
+            Ok(())
         })?;
     }
 

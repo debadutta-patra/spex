@@ -214,15 +214,38 @@ impl DataLayout {
     }
 }
 
+/// The bytes of one stored XY plane, in the header's byte order.
+pub trait PlaneBytes {
+    /// Fills `buf` with the plane's bytes from `at` on. Fails, rather than
+    /// returning part of them, if they are no longer all there.
+    fn read_at(&self, at: usize, buf: &mut [u8]) -> Result<(), CoreError>;
+}
+
+impl PlaneBytes for &[u8] {
+    fn read_at(&self, at: usize, buf: &mut [u8]) -> Result<(), CoreError> {
+        let from = at
+            .checked_add(buf.len())
+            .and_then(|end| self.get(at..end))
+            .ok_or_else(|| {
+                CoreError::OutOfBounds(format!("byte {at} of a {}-byte plane", self.len()))
+            })?;
+        buf.copy_from_slice(from);
+        Ok(())
+    }
+}
+
+/// What [`PlaneSource::visit_plane`] calls with a plane.
+pub type PlaneVisitor<'a> = dyn FnMut(&dyn PlaneBytes) -> Result<(), CoreError> + 'a;
+
 /// Something that can hand out the raw bytes of stored XY planes.
 pub trait PlaneSource {
     /// The dataset's header (for a multi-file set, the first file's).
     fn plane_header(&self) -> &FdataHeader;
     /// The dataset's layout.
     fn layout(&self) -> &DataLayout;
-    /// Calls `f` with the bytes of stored plane `index` (Z inner, A outer),
-    /// exactly `layout().plane_bytes()` long, in the header's byte order.
-    fn visit_plane(&self, index: usize, f: &mut dyn FnMut(&[u8])) -> Result<(), CoreError>;
+    /// Calls `f` with stored plane `index` (Z inner, A outer), which is
+    /// `layout().plane_bytes()` long.
+    fn visit_plane(&self, index: usize, f: &mut PlaneVisitor<'_>) -> Result<(), CoreError>;
     /// How many planes can be read, from index 0. Fewer than
     /// `layout().plane_count()` when one plane file of a set was opened alone.
     fn stored_planes(&self) -> usize {
@@ -452,7 +475,6 @@ pub fn read_strips<S: PlaneSource + ?Sized>(
     let lay = src.layout();
     let order = src.plane_header().byte_order();
     let (x_stride, z_stored) = (lay.x_stride(), lay.axes[2].stored());
-    let plane_bytes = lay.plane_bytes();
 
     struct Plan {
         x_axis: usize,
@@ -541,45 +563,29 @@ pub fn read_strips<S: PlaneSource + ?Sized>(
         });
     }
 
-    let mut failure = None;
+    let mut buf = Vec::new();
     for (plane, tasks) in by_plane {
-        src.visit_plane(plane, &mut |bytes: &[u8]| {
-            if bytes.len() != plane_bytes {
-                failure = Some((plane, bytes.len()));
-                return;
-            }
+        src.visit_plane(plane, &mut |bytes| {
             for &(idx, fixed_u, fixed_v) in &tasks {
                 let p = &plans[idx];
-                let us = match fixed_u {
-                    Some(u) => [u, u + 1],
-                    None => p.x_range,
-                };
-                let vs = match fixed_v {
-                    Some(v) => [v, v + 1],
-                    None => p.y_range,
-                };
-                let mut s = p.base;
-                for v in vs[0]..vs[1] {
+                let us = fixed_u.map_or(p.x_range, |u| [u, u + 1]);
+                let vs = fixed_v.map_or(p.y_range, |v| [v, v + 1]);
+                let cell = |u: usize, v: usize| {
+                    let mut s = p.base;
+                    if fixed_u.is_none() {
+                        s[p.x_axis] = lay.stored_index(p.x_axis, u, false);
+                    }
                     if fixed_v.is_none() {
                         s[p.y_axis] = lay.stored_index(p.y_axis, v, false);
                     }
-                    let row_off = p.offset + (v - p.y_range[0]) * p.width;
-                    for u in us[0]..us[1] {
-                        if fixed_u.is_none() {
-                            s[p.x_axis] = lay.stored_index(p.x_axis, u, false);
-                        }
-                        let off = (s[1] * x_stride + s[0]) * 4;
-                        let w: [u8; 4] = bytes[off..off + 4].try_into().expect("4 bytes");
-                        out.data[row_off + (u - p.x_range[0])] = order.read_f32(w);
-                    }
-                }
+                    (s[1], s[0])
+                };
+                read_cells(bytes, x_stride, order, us, vs, cell, &mut buf, |u, v, x| {
+                    out.data[p.offset + (v - p.y_range[0]) * p.width + (u - p.x_range[0])] = x;
+                })?;
             }
+            Ok(())
         })?;
-        if let Some((pl, len)) = failure {
-            return Err(CoreError::InvalidHeader(format!(
-                "plane {pl} has {len} bytes, expected {plane_bytes}"
-            )));
-        }
     }
 
     Ok(out)
@@ -649,14 +655,13 @@ fn gather<S: PlaneSource + ?Sized>(
     let height = q_range[1] - q_range[0];
     let mut out = vec![0f32; width * height];
     let (x_stride, z_stored) = (lay.x_stride(), lay.axes[2].stored());
-    let plane_bytes = lay.plane_bytes();
 
     // Axes 2 and 3 select the stored plane; loop over them outside.
     let p_outer = p >= 2;
     let q_outer = q_axis != usize::MAX && q_axis >= 2;
     let outer_u = if p_outer { p_range } else { [0, 1] };
     let outer_v = if q_outer { q_range } else { [0, 1] };
-    let mut failure = None;
+    let mut buf = Vec::new();
     for vo in outer_v[0]..outer_v[1] {
         for uo in outer_u[0]..outer_u[1] {
             let mut s = base;
@@ -669,34 +674,84 @@ fn gather<S: PlaneSource + ?Sized>(
             let plane = s[2] + s[3] * z_stored;
             let us = if p_outer { [uo, uo + 1] } else { p_range };
             let vs = if q_outer { [vo, vo + 1] } else { q_range };
-            src.visit_plane(plane, &mut |bytes: &[u8]| {
-                if bytes.len() != plane_bytes {
-                    failure = Some(bytes.len());
-                    return;
-                }
+            let cell = |u: usize, v: usize| {
                 let mut s = s;
-                for v in vs[0]..vs[1] {
-                    if q_axis != usize::MAX && !q_outer {
-                        s[q_axis] = lay.stored_index(q_axis, v, false);
-                    }
-                    for u in us[0]..us[1] {
-                        if !p_outer {
-                            s[p] = lay.stored_index(p, u, imag);
-                        }
-                        let off = (s[1] * x_stride + s[0]) * 4;
-                        let w: [u8; 4] = bytes[off..off + 4].try_into().expect("4 bytes");
-                        out[(v - q_range[0]) * width + (u - p_range[0])] = order.read_f32(w);
-                    }
+                if q_axis != usize::MAX && !q_outer {
+                    s[q_axis] = lay.stored_index(q_axis, v, false);
                 }
+                if !p_outer {
+                    s[p] = lay.stored_index(p, u, imag);
+                }
+                (s[1], s[0])
+            };
+            src.visit_plane(plane, &mut |bytes| {
+                read_cells(bytes, x_stride, order, us, vs, cell, &mut buf, |u, v, x| {
+                    out[(v - q_range[0]) * width + (u - p_range[0])] = x;
+                })
             })?;
-            if let Some(len) = failure {
-                return Err(CoreError::InvalidHeader(format!(
-                    "plane {plane} has {len} bytes, expected {plane_bytes}"
-                )));
-            }
         }
     }
     Ok(out)
+}
+
+/// Unwanted bytes between two wanted rows up to which reading both rows in
+/// one go is cheaper than one read each.
+const MAX_ROW_GAP: usize = 16 * 1024;
+/// About how much one read of several rows takes in.
+const READ_BLOCK: usize = 1024 * 1024;
+
+/// Reads points `us` x `vs` of one stored plane and hands each to
+/// `put(u, v, value)`. `cell(u, v)` is a point's stored (row, column): rows
+/// depend on at most one of `u` and `v`, columns on at most the other, and
+/// both rise with them.
+#[allow(clippy::too_many_arguments)]
+fn read_cells(
+    plane: &dyn PlaneBytes,
+    x_stride: usize,
+    order: ByteOrder,
+    us: [usize; 2],
+    vs: [usize; 2],
+    cell: impl Fn(usize, usize) -> (usize, usize),
+    buf: &mut Vec<u8>,
+    mut put: impl FnMut(usize, usize, f32),
+) -> Result<(), CoreError> {
+    let at = |(row, col): (usize, usize)| (row * x_stride + col) * 4;
+    let mut read = |us: [usize; 2], vs: [usize; 2]| -> Result<(), CoreError> {
+        let start = at(cell(us[0], vs[0]));
+        let end = at(cell(us[1] - 1, vs[1] - 1)) + 4;
+        buf.resize(end - start, 0);
+        plane.read_at(start, buf)?;
+        for v in vs[0]..vs[1] {
+            for u in us[0]..us[1] {
+                let k = at(cell(u, v)) - start;
+                let word: [u8; 4] = buf[k..k + 4].try_into().expect("4 bytes");
+                put(u, v, order.read_f32(word));
+            }
+        }
+        Ok(())
+    };
+
+    let (first, last) = (cell(us[0], vs[0]), cell(us[1] - 1, vs[1] - 1));
+    if first.0 == last.0 {
+        return read(us, vs);
+    }
+    let gap = (x_stride - (last.1 - first.1 + 1)) * 4;
+    let rows = if gap > MAX_ROW_GAP {
+        1
+    } else {
+        (READ_BLOCK / (x_stride * 4)).max(1)
+    };
+    let rows_follow_u = cell(us[1] - 1, vs[0]).0 != first.0;
+    let [lo, hi] = if rows_follow_u { us } else { vs };
+    for from in (lo..hi).step_by(rows) {
+        let part = [from, (from + rows).min(hi)];
+        if rows_follow_u {
+            read(part, vs)?;
+        } else {
+            read(us, part)?;
+        }
+    }
+    Ok(())
 }
 
 /// Encodes a complete single-file dataset: the header followed by `data`
@@ -764,7 +819,7 @@ impl MemorySpectrum {
             )));
         }
         for (i, f) in files.iter().enumerate() {
-            check_plane_file(&header, &layout, f, i)?;
+            check_plane_file(&header, &layout, f, f.len(), i)?;
         }
         Ok(Self {
             header,
@@ -778,19 +833,20 @@ impl MemorySpectrum {
     }
 }
 
-/// Checks that `bytes` is one plane file of the set described by `first`.
+/// Checks that a file of `len` bytes starting with `head` (at least its
+/// header) is one plane file of the set described by `first`.
 pub(crate) fn check_plane_file(
     first: &FdataHeader,
     layout: &DataLayout,
-    bytes: &[u8],
+    head: &[u8],
+    len: usize,
     index: usize,
 ) -> Result<(), CoreError> {
-    let h = FdataHeader::parse(bytes)?;
+    let h = FdataHeader::parse(head)?;
     let want = FDATA_BYTES + layout.plane_bytes();
-    if bytes.len() != want {
+    if len != want {
         return Err(CoreError::InvalidHeader(format!(
-            "plane file {index} has {} bytes, expected {want}",
-            bytes.len()
+            "plane file {index} has {len} bytes, expected {want}"
         )));
     }
     if h.byte_order() != first.byte_order()
@@ -814,20 +870,19 @@ impl PlaneSource for MemorySpectrum {
         &self.layout
     }
 
-    fn visit_plane(&self, index: usize, f: &mut dyn FnMut(&[u8])) -> Result<(), CoreError> {
+    fn visit_plane(&self, index: usize, f: &mut PlaneVisitor<'_>) -> Result<(), CoreError> {
         if index >= self.layout.plane_count() {
             return Err(CoreError::OutOfBounds(format!(
                 "plane {index} does not exist"
             )));
         }
         let pb = self.layout.plane_bytes();
-        if self.files.len() == 1 {
-            let at = FDATA_BYTES + index * pb;
-            f(&self.files[0][at..at + pb]);
+        let (file, at) = if self.files.len() == 1 {
+            (0, FDATA_BYTES + index * pb)
         } else {
-            f(&self.files[index][FDATA_BYTES..]);
-        }
-        Ok(())
+            (index, FDATA_BYTES)
+        };
+        f(&&self.files[file][at..at + pb])
     }
 }
 
@@ -835,6 +890,53 @@ impl PlaneSource for MemorySpectrum {
 mod tests {
     use super::*;
     use crate::fdata::FDDIMORDER1;
+
+    /// Counts the bytes asked for.
+    struct Counting<'a>(&'a [u8], std::cell::Cell<usize>);
+
+    impl PlaneBytes for Counting<'_> {
+        fn read_at(&self, at: usize, buf: &mut [u8]) -> Result<(), CoreError> {
+            self.1.set(self.1.get() + buf.len());
+            (&self.0).read_at(at, buf)
+        }
+    }
+
+    #[test]
+    fn a_column_of_a_wide_plane_does_not_read_the_whole_plane() {
+        // 8192 floats per row: the gap between two wanted points is 32 KB.
+        for (nx, ny) in [(8192usize, 40usize), (64, 40)] {
+            let floats: Vec<f32> = (0..nx * ny).map(|i| i as f32).collect();
+            let bytes: Vec<u8> = floats.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let plane = Counting(&bytes, Default::default());
+            let mut buf = Vec::new();
+            // Along Y as `u`, then as `v`: both give the column.
+            for along_u in [true, false] {
+                let mut got = vec![-1.0f32; ny];
+                let (us, vs) = if along_u {
+                    ([0, ny], [0, 1])
+                } else {
+                    ([0, 1], [0, ny])
+                };
+                let cell = |u: usize, v: usize| (if along_u { u } else { v }, 7);
+                read_cells(
+                    &plane,
+                    nx,
+                    ByteOrder::Little,
+                    us,
+                    vs,
+                    cell,
+                    &mut buf,
+                    |u, v, x| got[if along_u { u } else { v }] = x,
+                )
+                .unwrap();
+                let want: Vec<f32> = (0..ny).map(|r| (r * nx + 7) as f32).collect();
+                assert_eq!(got, want);
+            }
+            if nx == 8192 {
+                assert_eq!(plane.1.get(), 2 * ny * 4);
+            }
+        }
+    }
 
     /// A 4D dataset whose every stored float encodes its own position:
     /// `x + 10 y + 100 z + 1000 a` in stored coordinates.
