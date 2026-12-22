@@ -226,13 +226,23 @@ describe("Phase 3 Wave F WASM exports", () => {
       [{ index: 1, xPpm: 8.2, yPpm: 118.0 - 46 / 60.818, height: 1e5, assignment: "G12" }],
       [{ index: 1, xPpm: 8.2, yPpm: 118.0 + 46 / 60.818, height: 1e5, assignment: "G12" }],
       60.818,
-      0.05,
-      70,
-      120,
-      "sumDif",
+      { xTolPpm: 0.05, jMinHz: 70, jMaxHz: 120, order: "sumDif" },
     );
     expect(pairs.length).toBe(1);
     expect(pairs[0]!.jHz).toBeCloseTo(92.0, 2);
+
+    const at = (index: number, xPpm: number, yPpm: number) => ({ index, xPpm, yPpm, height: 1e5, assignment: "None" });
+    const matched = dsp.matchHsqcTrosy(
+      {
+        reference: [{ ...at(1, 8.2, 119), height: 0, assignment: "G12" }],
+        isotropic: { hsqc: [at(3, 8.2, 118)], trosy: [at(5, 8.2 - 46 / 600, 118 + 46 / 60)] },
+        aligned: { hsqc: [at(4, 8.2, 118)], trosy: [at(6, 8.2 - 40 / 600, 118 + 40 / 60)] },
+      },
+      { xObsMhz: 600, yObsMhz: 60, jMinHz: 60, jMaxHz: 130, maxRdcHz: 40 },
+    );
+    expect(matched.isotropicShift[1]).toBeCloseTo(-1, 6);
+    expect(matched.rows[0]).toMatchObject({ assignment: "G12", isotropic: { hsqcIndex: 3, trosyIndex: 5 } });
+    expect(matched.rows[0]!.rdcHz).toBeCloseTo(-12, 6);
 
     const stack = new Float32Array(2 * 4 * 4).fill(1);
     for (let i = 0; i < 16; i++) {

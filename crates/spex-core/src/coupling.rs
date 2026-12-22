@@ -83,39 +83,107 @@ pub struct IpapPair {
     pub manual: bool,
 }
 
-/// Pairs `sum_peaks` and `dif_peaks` into IP/AP doublets by matching `x_ppm`
-/// within `x_tol_ppm` and `|J|` within `[j_min_hz, j_max_hz]`, greedily
-/// selecting the closest `x_ppm` and expected-`J` midpoint match (1-to-1).
+/// What makes two lines a doublet.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IpapPairOptions {
+    /// Largest difference in `x_ppm`.
+    pub x_tol_ppm: f64,
+    /// Range of `|J|`.
+    pub j_min_hz: f64,
+    pub j_max_hz: f64,
+    pub order: IpapOrder,
+    /// Largest ratio between the heights of the two lines. Peaks without a
+    /// height (0) match any.
+    #[serde(default = "default_height_ratio")]
+    pub max_height_ratio: f64,
+}
+
+/// The lines of a doublet are equally strong but for relaxation and overlap.
+pub const DEFAULT_HEIGHT_RATIO: f64 = 2.5;
+
+fn default_height_ratio() -> f64 {
+    DEFAULT_HEIGHT_RATIO
+}
+
+/// Whether a peak table's `ASS` names something ("None" is NMRPipe's word for
+/// no assignment).
+pub fn is_assigned(assignment: &str) -> bool {
+    !assignment.is_empty() && assignment != "None"
+}
+
+/// `|ln|` of the ratio of two heights, or 0 when either is unknown.
+fn height_mismatch(a: f64, b: f64) -> f64 {
+    if a == 0.0 || b == 0.0 {
+        0.0
+    } else {
+        (a.abs() / b.abs()).ln().abs()
+    }
+}
+
+/// Pairs `sum_peaks` and `dif_peaks` into IP/AP doublets, one to one.
+///
+/// Two peaks can pair when `x_ppm`, `|J|` and the heights agree within
+/// `options`. Peaks sharing an assignment pair first, then the closest in
+/// `x_ppm`, height and distance of `|J|` from mid-range.
+///
+/// A spectrum holds one line of every doublet, always on the same side, so all
+/// pairs run one way: the way that explains more peak height. If it is not the
+/// way of `order`, every `J` is negative.
 pub fn pair_ipap_doublets(
     sum_peaks: &[PeakCoord],
     dif_peaks: &[PeakCoord],
     y_obs_mhz: f64,
-    x_tol_ppm: f64,
-    j_min_hz: f64,
-    j_max_hz: f64,
-    order: IpapOrder,
+    options: &IpapPairOptions,
 ) -> Vec<IpapPair> {
+    let up = pair_one_way(sum_peaks, dif_peaks, y_obs_mhz, options, 1.0);
+    let down = pair_one_way(sum_peaks, dif_peaks, y_obs_mhz, options, -1.0);
+    let ahead = options.order.sign() > 0.0;
+    // A tie goes to the way of `order`.
+    if up.1 > down.1 || (up.1 == down.1 && ahead) {
+        up.0
+    } else {
+        down.0
+    }
+}
+
+/// The pairs whose `dif` line lies on side `way` of the `sum` line, and the
+/// peak height they explain.
+fn pair_one_way(
+    sum_peaks: &[PeakCoord],
+    dif_peaks: &[PeakCoord],
+    y_obs_mhz: f64,
+    options: &IpapPairOptions,
+    way: f64,
+) -> (Vec<IpapPair>, f64) {
     let obs = y_obs_mhz.abs().max(1e-6);
+    let (j_min_hz, j_max_hz) = (options.j_min_hz, options.j_max_hz);
     let j_mid = 0.5 * (j_min_hz + j_max_hz);
     let j_span = (j_max_hz - j_min_hz).abs().max(1.0);
-    let sign = order.sign();
+    let sign = options.order.sign();
+    let max_mismatch = options.max_height_ratio.max(1.0).ln();
 
     // Build all valid candidate edges (sum_i, dif_j, score).
     let mut candidates: Vec<(usize, usize, f64)> = Vec::new();
     for (si, sp) in sum_peaks.iter().enumerate() {
         for (di, dp) in dif_peaks.iter().enumerate() {
             let dx = (sp.x_ppm - dp.x_ppm).abs();
-            if dx > x_tol_ppm {
+            if dx > options.x_tol_ppm {
                 continue;
             }
-            let j_hz = sign * (dp.y_ppm - sp.y_ppm) * obs;
-            let abs_j = j_hz.abs();
-            if abs_j < j_min_hz || abs_j > j_max_hz {
+            let split = way * (dp.y_ppm - sp.y_ppm) * obs;
+            if split < j_min_hz || split > j_max_hz {
                 continue;
             }
-            let x_score = dx / x_tol_ppm.max(1e-6);
-            let j_score = (abs_j - j_mid).abs() / j_span;
-            candidates.push((si, di, x_score * 2.0 + j_score));
+            let same = is_assigned(&sp.assignment) && sp.assignment == dp.assignment;
+            let mismatch = height_mismatch(sp.height, dp.height);
+            if !same && mismatch > max_mismatch {
+                continue;
+            }
+            let x_score = dx / options.x_tol_ppm.max(1e-6);
+            let j_score = (split - j_mid).abs() / j_span;
+            let first = if same { 0.0 } else { 10.0 };
+            candidates.push((si, di, first + x_score * 2.0 + j_score + mismatch));
         }
     }
     candidates.sort_by(|a, b| a.2.total_cmp(&b.2));
@@ -123,6 +191,7 @@ pub fn pair_ipap_doublets(
     let mut used_sum = vec![false; sum_peaks.len()];
     let mut used_dif = vec![false; dif_peaks.len()];
     let mut pairs = Vec::new();
+    let mut explained = 0.0;
 
     for (si, di, _) in candidates {
         if used_sum[si] || used_dif[di] {
@@ -132,11 +201,16 @@ pub fn pair_ipap_doublets(
         used_dif[di] = true;
         let sp = &sum_peaks[si];
         let dp = &dif_peaks[di];
+        // Without heights each pair counts the same.
+        explained += match sp.height.abs().min(dp.height.abs()) {
+            0.0 => 1.0,
+            h => h,
+        };
         let j_hz = sign * (dp.y_ppm - sp.y_ppm) * obs;
         let dj_hz = (sp.y_err_ppm.hypot(dp.y_err_ppm)) * obs;
-        let ass = if !sp.assignment.is_empty() && sp.assignment != "None" {
+        let ass = if is_assigned(&sp.assignment) {
             sp.assignment.clone()
-        } else if !dp.assignment.is_empty() && dp.assignment != "None" {
+        } else if is_assigned(&dp.assignment) {
             dp.assignment.clone()
         } else {
             format!("P{}", sp.index)
@@ -159,7 +233,7 @@ pub fn pair_ipap_doublets(
         });
     }
     pairs.sort_by_key(|p| p.id);
-    pairs
+    (pairs, explained)
 }
 
 /// Manually re-pairs one doublet `pair_id` to a different `dif` peak and
@@ -554,6 +628,69 @@ mod tests {
         }
     }
 
+    fn options(j_min_hz: f64, j_max_hz: f64, order: IpapOrder) -> IpapPairOptions {
+        IpapPairOptions {
+            x_tol_ppm: 0.05,
+            j_min_hz,
+            j_max_hz,
+            order,
+            max_height_ratio: DEFAULT_HEIGHT_RATIO,
+        }
+    }
+
+    /// A neighbour 93 Hz on the wrong side was once as good as the partner.
+    #[test]
+    fn ipap_pairs_all_run_one_way() {
+        let obs = 60.818;
+        let line = |i, x, y_hz: f64, height| PeakCoord {
+            height,
+            ..make_peak(i, "None", x, y_hz / obs)
+        };
+        let sum = [
+            line(1, 8.0, 7000.0, 1e5),
+            line(2, 8.5, 7100.0, 1e5),
+            line(3, 9.0, 7200.0, 1e5),
+        ];
+        // Peak 2's partner is off in x; a neighbour below it is not.
+        let dif = [
+            line(1, 8.0, 7095.0, 1e5),
+            line(2, 8.51, 7190.0, 1e5),
+            line(3, 9.0, 7293.0, 1e5),
+            line(4, 8.5, 7005.0, 1e5),
+        ];
+        for (order, sign) in [(IpapOrder::SumDif, 1.0), (IpapOrder::DifSum, -1.0)] {
+            let pairs = pair_ipap_doublets(&sum, &dif, obs, &options(60.0, 130.0, order));
+            let got: Vec<_> = pairs.iter().map(|p| (p.sum_index, p.dif_index)).collect();
+            assert_eq!(got, [(1, 1), (2, 2), (3, 3)]);
+            assert!(pairs.iter().all(|p| p.j_hz * sign > 0.0));
+        }
+    }
+
+    #[test]
+    fn ipap_lines_have_like_heights_unless_assigned_together() {
+        let obs = 60.818;
+        let sum = [make_peak(1, "None", 8.0, 115.0)];
+        let mut dif = [
+            PeakCoord {
+                height: 5e3,
+                ..make_peak(1, "None", 8.0, 115.0 + 95.0 / obs)
+            },
+            make_peak(2, "None", 8.02, 115.0 + 92.0 / obs),
+        ];
+        let opts = options(60.0, 130.0, IpapOrder::SumDif);
+        // The noise peak fits best in x and J.
+        assert_eq!(pair_ipap_doublets(&sum, &dif, obs, &opts)[0].dif_index, 2);
+        // Unknown heights exclude nothing.
+        dif[0].height = 0.0;
+        assert_eq!(pair_ipap_doublets(&sum, &dif, obs, &opts)[0].dif_index, 1);
+        // The user's assignment decides over both.
+        let sum = [make_peak(1, "A5", 8.0, 115.0)];
+        dif[0].height = 1e5;
+        dif[1].assignment = "A5".into();
+        dif[1].height = 1e4;
+        assert_eq!(pair_ipap_doublets(&sum, &dif, obs, &opts)[0].dif_index, 2);
+    }
+
     #[test]
     fn ipap_recovers_j_within_0_01_hz_noise_free_and_both_sign_orders() {
         let obs = 60.818_f64; // 15N at 600 MHz
@@ -582,10 +719,7 @@ mod tests {
             &sum_peaks,
             &dif_peaks,
             obs,
-            0.05,
-            70.0,
-            120.0,
-            IpapOrder::SumDif,
+            &options(70.0, 120.0, IpapOrder::SumDif),
         );
         assert_eq!(pairs_sd.len(), true_js.len());
         for (p, &j) in pairs_sd.iter().zip(&true_js) {
@@ -596,10 +730,7 @@ mod tests {
             &sum_peaks,
             &dif_peaks,
             obs,
-            0.05,
-            70.0,
-            120.0,
-            IpapOrder::DifSum,
+            &options(70.0, 120.0, IpapOrder::DifSum),
         );
         for (p, &j) in pairs_ds.iter().zip(&true_js) {
             assert!((p.j_hz + j).abs() < 0.01, "DifSum J={} vs -{j}", p.j_hz);
@@ -615,10 +746,7 @@ mod tests {
             &iso_sum,
             &iso_dif,
             obs,
-            0.05,
-            70.0,
-            120.0,
-            IpapOrder::SumDif,
+            &options(70.0, 120.0, IpapOrder::SumDif),
         );
         assert!((iso[0].j_hz - 92.0).abs() < 0.5);
 
@@ -628,10 +756,7 @@ mod tests {
             &aln_sum,
             &aln_dif,
             obs,
-            0.05,
-            70.0,
-            130.0,
-            IpapOrder::SumDif,
+            &options(70.0, 130.0, IpapOrder::SumDif),
         );
         compute_rdcs(&mut aln, &iso);
         let rdc = aln[0].rdc_hz.unwrap();

@@ -4,6 +4,8 @@
 Produces:
 - `sum_iso.ft2`, `dif_iso.ft2` (5 synthetic 1H-15N amide doublets + 1 decoy near V31)
 - `sum_iso.tab`, `dif_iso.tab`, `sum_aln.tab`, `dif_aln.tab`
+- `hsqc_iso.ft2`, `trosy_iso.ft2`, `hsqc_aln.ft2`, `trosy_aln.ft2` (the same amides, J/2 apart in both
+  dimensions, + 1 decoy beside V31's aligned TROSY peak) and `hsqc_assigned.tab` (referenced 1 ppm off in 15N)
 - `cosy_acme.ft2` + `acme_ref.tab` (synthetic COSY anti-phase cross-peak)
 """
 
@@ -122,6 +124,34 @@ def main() -> None:
     write_peak_tab(OUT / "dif_iso.tab", dif_iso_rows)
     write_peak_tab(OUT / "sum_aln.tab", sum_aln_rows)
     write_peak_tab(OUT / "dif_aln.tab", dif_aln_rows)
+
+    # HSQC and TROSY of both samples: the TROSY peak is J/2 higher in 15N, J/2 lower in 1H.
+    hnx, hny, h_sw = 128, 256, 900.0
+    hx_orig, hy_orig = 4400.0, 6830.0  # 8.83 -> 7.33 ppm, 127.1 -> 112.3 ppm
+    hx = np.array([(hx_orig + h_sw / hnx * (hnx - 1 - i)) / x_obs for i in range(hnx)])
+    hy = np.array([(hy_orig + h_sw / hny * (hny - 1 - j)) / y_obs for j in range(hny)])
+
+    def line(xp: float, yp: float, h: float) -> np.ndarray:
+        sx, sy = 0.013, 0.09
+        return h * np.outer(np.exp(-0.5 * ((hy - yp) / sy) ** 2), np.exp(-0.5 * ((hx - xp) / sx) ** 2))
+
+    rng = np.random.default_rng(7)
+    for sample, use_rdc in [("iso", 0.0), ("aln", 1.0)]:
+        hsqc = np.zeros((hny, hnx), dtype="<f4")
+        trosy = np.zeros((hny, hnx), dtype="<f4")
+        for _, xp, ym, j_iso, rdc in amides:
+            half = 0.5 * (j_iso + use_rdc * rdc)
+            hsqc += line(xp, ym, 1.0e5)
+            trosy += line(xp - half / x_obs, ym + half / y_obs, 0.9e5)
+            if use_rdc and xp == 8.62:
+                trosy += line(xp - half / x_obs + 0.045, ym + half / y_obs - 0.25, 0.8e5)
+        for name, plane in [("hsqc", hsqc), ("trosy", trosy)]:
+            # The picker measures the noise, so there must be some.
+            plane += rng.normal(0.0, 500.0, plane.shape)
+            write_ft2(OUT / f"{name}_{sample}.ft2", plane, x_obs, h_sw, hx_orig, "1H", y_obs, h_sw, hy_orig, "15N")
+    write_peak_tab(
+        OUT / "hsqc_assigned.tab", [(i, a, xp, ym + 1.0, 1.0e5) for i, (a, xp, ym, _, _) in enumerate(amides, start=1)]
+    )
 
     # Synthetic COSY anti-phase cross-peak for ACME (32x32, J_active = 8.4 Hz)
     cnx, cny = 32, 32

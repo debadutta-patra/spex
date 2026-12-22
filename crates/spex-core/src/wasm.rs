@@ -345,6 +345,62 @@ export interface IpapPair {
   dxPpm: number;
   manual: boolean;
 }
+export interface IpapPairOptions {
+  xTolPpm: number;
+  jMinHz: number;
+  jMaxHz: number;
+  order: IpapOrder;
+  /** Largest ratio between the heights of the two lines (default 2.5). */
+  maxHeightRatio?: number;
+}
+export interface HsqcTrosySample {
+  hsqc: PeakCoord[];
+  trosy: PeakCoord[];
+}
+export interface HsqcTrosyInput {
+  /** The assigned peaks to follow; empty follows the isotropic HSQC's own. */
+  reference: PeakCoord[];
+  isotropic: HsqcTrosySample;
+  aligned?: HsqcTrosySample | null;
+}
+export interface HsqcTrosyOptions {
+  xObsMhz: number;
+  yObsMhz: number;
+  /** Range of the isotropic J. */
+  jMinHz: number;
+  jMaxHz: number;
+  /** Largest |RDC|: widens the range of J for the aligned sample. */
+  maxRdcHz: number;
+}
+export interface HsqcTrosySplitting {
+  hsqcIndex: number;
+  trosyIndex: number;
+  hsqcXPpm: number;
+  hsqcYPpm: number;
+  trosyXPpm: number;
+  trosyYPpm: number;
+  jHz: number;
+  djHz: number;
+  /** The peaks lie far from where they should, or others fit nearly as well. */
+  uncertain: boolean;
+}
+export interface HsqcTrosyRow {
+  id: number;
+  assignment: string;
+  isotropic?: HsqcTrosySplitting | null;
+  aligned?: HsqcTrosySplitting | null;
+  rdcHz?: number | null;
+  drdcHz?: number | null;
+}
+export interface HsqcTrosyResult {
+  rows: HsqcTrosyRow[];
+  /** Shift found from the reference to each HSQC, `[x, y]` in ppm. */
+  isotropicShift: [number, number];
+  alignedShift?: [number, number] | null;
+  /** Side of the TROSY peak from the HSQC peak: +1 for higher ppm. */
+  xWay: number;
+  yWay: number;
+}
 export interface IpApCombined {
   sum: number[];
   dif: number[];
@@ -555,19 +611,24 @@ export interface ImageStackAnalysis {
         #[wasm_bindgen(js_name = difPeaks, unchecked_param_type = "PeakCoord[]")]
         dif_peaks: JsValue,
         #[wasm_bindgen(js_name = yObsMhz)] y_obs_mhz: f64,
-        #[wasm_bindgen(js_name = xTolPpm)] x_tol_ppm: f64,
-        #[wasm_bindgen(js_name = jMinHz)] j_min_hz: f64,
-        #[wasm_bindgen(js_name = jMaxHz)] j_max_hz: f64,
-        #[wasm_bindgen(unchecked_param_type = "IpapOrder")] order: &str,
+        #[wasm_bindgen(unchecked_param_type = "IpapPairOptions")] options: JsValue,
     ) -> Result<JsValue, JsError> {
         let sum_p: Vec<crate::coupling::PeakCoord> = parse_json(sum_peaks, "sumPeaks")?;
         let dif_p: Vec<crate::coupling::PeakCoord> = parse_json(dif_peaks, "difPeaks")?;
-        let ord: crate::coupling::IpapOrder = serde_json::from_str(&format!("\"{order}\""))
-            .map_err(|e| JsError::new(&format!("order: {e}")))?;
-        let pairs = crate::coupling::pair_ipap_doublets(
-            &sum_p, &dif_p, y_obs_mhz, x_tol_ppm, j_min_hz, j_max_hz, ord,
-        );
+        let options: crate::coupling::IpapPairOptions = parse_json(options, "options")?;
+        let pairs = crate::coupling::pair_ipap_doublets(&sum_p, &dif_p, y_obs_mhz, &options);
         to_js_json(&pairs, "pairIpapDoublets result")
+    }
+
+    #[wasm_bindgen(js_name = matchHsqcTrosy, unchecked_return_type = "HsqcTrosyResult")]
+    pub fn match_hsqc_trosy(
+        #[wasm_bindgen(unchecked_param_type = "HsqcTrosyInput")] input: JsValue,
+        #[wasm_bindgen(unchecked_param_type = "HsqcTrosyOptions")] options: JsValue,
+    ) -> Result<JsValue, JsError> {
+        let input: crate::hsqc_trosy::HsqcTrosyInput = parse_json(input, "input")?;
+        let options: crate::hsqc_trosy::HsqcTrosyOptions = parse_json(options, "options")?;
+        let res = crate::hsqc_trosy::match_hsqc_trosy(&input, &options);
+        to_js_json(&res, "matchHsqcTrosy result")
     }
 
     #[wasm_bindgen(js_name = fitAcmeRegion, unchecked_return_type = "AcmeFitResult")]

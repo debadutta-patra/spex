@@ -109,6 +109,12 @@ Consequences:
      - Manually re-pair outliers in the overlay view (`P2-02` compositor with two layers).
      - Export a `.tab` with `J`, `RDC`, `DJ` and `ASS` columns.
      - Read the option conventions and the doublet sign conventions from `ipap.tcl`.
+     - Pairing rules (2026-12-22): peaks sharing an assignment pair first; all pairs run one way, the way that explains more peak height; the heights of a doublet differ by at most 2.5 times; picked peaks below 5 % of the tenth strongest are left out (adjustable). The J range of the aligned peaks is wider by the largest |RDC| (default 40 Hz) on both sides.
+  1b. **HSQC/TROSY RDCs** (added 2026-12-22, `spex-core::hsqc_trosy`):
+     - A TROSY peak lies J/2 from its HSQC peak in both dimensions, so J = 2 × the ¹⁵N distance; an aligned pair of spectra gives J + D. RDC = (J + D) − J, both as sizes of the splitting, as for IP/AP with positive J.
+     - Input: HSQC and TROSY, the same of the aligned sample (optional), a table of assigned HSQC peaks (optional). Its referencing may be off: one shift per sample is found (up to 0.3 ppm ¹H, 3 ppm ¹⁵N) and taken out.
+     - Partners are matched by position, by agreement of ¹H and ¹⁵N shifts, by the usual TROSY/HSQC height ratio and, in the isotropic sample, by the usual J. The side the TROSY peak lies on is found from the data. Peaks with the assignment in their own table are followed by name.
+     - Matches with a near rival or a poor fit are marked uncertain, in the table and in the exported `UNCERTAIN` column. Each peak can be chosen by hand.
   2. **ACME-style multiplet fitting:**
      - Select a COSY cross-peak region, define the multiplet pattern (couplings with optional constraints), and fit amplitudes and couplings through `modelXY` with a macro spex generates, as `acme2D.com` does.
      - The overlay shows the fitted multiplet contours.
