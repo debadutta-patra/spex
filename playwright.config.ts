@@ -9,6 +9,10 @@
 //
 // The tests start their own spex-server and Vite on dedicated ports, so they
 // do not collide with `pnpm dev:server` / `pnpm dev:web`.
+//
+// SPEX_WEB=build (`pnpm test:e2e:build`) builds apps/web as it ships and runs
+// the specs below on it: minified code, hashed asset and WASM URLs. The other
+// specs need the debug handles and commit counter that only dev builds have.
 import { existsSync } from "node:fs";
 import path from "node:path";
 
@@ -35,6 +39,10 @@ if (process.env.SPEX_NMRPIPE === "1" && !(NMRBASE && path.isAbsolute(NMRBASE) &&
   );
 }
 
+const PRODUCTION = process.env.SPEX_WEB === "build";
+/** One spec each for WebGL2 drawing, the API with jobs, WASM, and the menus with dialogs. */
+const PRODUCTION_SPECS = ["hello-plane", "conversion-workspace", "coupling-hsqc-trosy", "nmrdraw-plane-extract"].map((s) => `${s}.spec.ts`);
+
 const SERVER_PORT = 8797;
 const WEB_PORT = 5197;
 const SERVER_URL = `http://127.0.0.1:${SERVER_PORT}`;
@@ -45,6 +53,7 @@ const root = __dirname;
 
 export default defineConfig({
   testDir: "e2e",
+  ...(PRODUCTION ? { testMatch: PRODUCTION_SPECS } : {}),
   snapshotPathTemplate: "{testDir}/__snapshots__/{testFilePath}/{arg}{ext}",
   forbidOnly: !!process.env.CI,
   retries: 0,
@@ -93,7 +102,10 @@ export default defineConfig({
       stderr: "pipe",
     },
     {
-      command: `npx vite --host 127.0.0.1 --port ${WEB_PORT} --strictPort`,
+      // `vite preview` proxies /api like the dev server.
+      command: PRODUCTION
+        ? `npx vite build && npx vite preview --host 127.0.0.1 --port ${WEB_PORT} --strictPort`
+        : `npx vite --host 127.0.0.1 --port ${WEB_PORT} --strictPort`,
       cwd: path.join(root, "apps/web"),
       url: WEB_URL,
       env: { SPEX_SERVER_URL: SERVER_URL },

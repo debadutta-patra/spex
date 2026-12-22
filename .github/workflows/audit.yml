@@ -1,0 +1,58 @@
+name: Dependency advisories
+
+# Known vulnerabilities in the Rust crates (RustSec) and npm packages. New
+# ones are published without any change here, so it also runs every week, and
+# only pull requests that change dependencies wait for it.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/audit.yml
+      - scripts/audit-npm.mjs
+      - Cargo.lock
+      - pnpm-lock.yaml
+  pull_request:
+    paths:
+      - .github/workflows/audit.yml
+      - scripts/audit-npm.mjs
+      - Cargo.lock
+      - pnpm-lock.yaml
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_AUDIT_VERSION: 0.23.0
+
+jobs:
+  rust:
+    name: Rust crates
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Cache cargo-audit
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-${{ runner.os }}-${{ env.CARGO_AUDIT_VERSION }}
+      - name: Install cargo-audit
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo install cargo-audit --version ${{ env.CARGO_AUDIT_VERSION }} --locked
+      - name: Scan Cargo.lock
+        # Fails on vulnerabilities; "unmaintained" notices are only shown.
+        run: cargo audit
+
+  npm:
+    name: npm packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Scan pnpm-lock.yaml
+        run: node scripts/audit-npm.mjs
