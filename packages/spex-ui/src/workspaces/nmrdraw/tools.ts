@@ -41,7 +41,8 @@ export interface NmrDrawTools {
   loadDsp(): Promise<Dsp | null>;
   /**
    * Runs a job, streaming it into the log; resolves with its last event, or
-   * null when it did not start. The dock switches to the Job log tab unless
+   * null when it did not start (a script that still runs is not started
+   * twice). It goes on when the workspace is left. The dock switches to the Job log tab unless
    * `options.showLog` is false (the 1D trial keeps its own tab in view).
    */
   runJob(title: string, req: JobRequest, options?: RunJobOptions): Promise<JobEvent | null>;

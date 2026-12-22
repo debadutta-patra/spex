@@ -1,12 +1,13 @@
 // The bottom dock (P1-18): the Script tab's prompt for a missing script,
 // the switch to the Job log tab when a job starts (status in the tab and in
-// the status bar), and the 1D trial's named stage fields.
+// the status bar), the log and a running script after another workspace was
+// shown, and the 1D trial's named stage fields.
 //
 // Works on a scratch copy of 2d_hypercomplex.fid (and nmrproc.com for the
 // job and trial tests) inside the server's data root, removed afterwards.
 // Without SPEX_NMRPIPE=1 the job fails to start; the switch and the status
 // are checked either way.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
@@ -35,6 +36,14 @@ async function openWorkspace(page: Page, file?: string): Promise<string[]> {
   await expect(canvas, (await page.getByRole("status").textContent()) ?? "").toHaveAttribute("data-state", "ready");
   await page.waitForFunction(() => !!(window as unknown as Partial<W>).spexNmrDraw);
   return problems;
+}
+
+/** A script line that writes `out` (spex refuses a script without an output). */
+const pipeTo = (out: string) => `nmrPipe -in 2d_hypercomplex.fid -fn MULT -c 2 -ov -out ${out}\n`;
+
+async function procMenu(page: Page, item: RegExp): Promise<void> {
+  await page.getByRole("menuitem", { name: "Proc" }).click();
+  await page.getByRole("menuitem", { name: item }).click();
 }
 
 const comText = (page: Page) => page.evaluate(() => (window as unknown as W).spexNmrDraw.comText());
@@ -120,6 +129,62 @@ test.describe("dock", () => {
     }
     // Missing NMRPipe reports through the job log, not the console.
     expect(problems.filter((p) => !/status of 503/.test(p))).toEqual([]);
+  });
+
+  test("the job log is there again after another workspace was shown", async ({ page }) => {
+    writeFileSync(path.join(scratch, "nmrproc.com"), `#!/bin/csh\necho one\n${pipeTo("one.fid")}`);
+    await openWorkspace(page, `${SCRATCH}/2d_hypercomplex.fid`);
+    const log = page.getByTestId("spex-job-log");
+    const bar = page.getByTestId("spex-job-status");
+    await procMenu(page, /Execute script/);
+    await expect(bar).toHaveAttribute("data-state", NMRPIPE ? "finished" : /finished|failed/, { timeout: 60_000 });
+    const before = { text: await log.textContent(), html: await log.innerHTML(), status: await bar.textContent() };
+    expect(before.text).not.toBe("");
+
+    await page.locator('[data-workspace="overlay"]').click();
+    await expect(log).toHaveCount(0);
+    await page.locator('[data-workspace="spectrum"]').click();
+    await expect(log).toHaveText(before.text!);
+    expect(await log.innerHTML()).toBe(before.html);
+    await expect(bar).toHaveText(before.status!);
+    await expect(page.getByTestId("spex-job-log-status")).toHaveText(before.status!);
+    await expect(bar).toHaveAttribute("data-state", /finished|failed/);
+  });
+
+  test("a script goes on in another workspace and can be cancelled on return", async ({ page }) => {
+    test.skip(!NMRPIPE, "needs NMRPipe (SPEX_NMRPIPE=1)");
+    // It prints a line when told to, so the test decides what happens while the workspace is away.
+    writeFileSync(
+      path.join(scratch, "nmrproc.com"),
+      `#!/bin/csh\necho begun\nwhile (! -e go)\n  sleep 0.1\nend\necho meanwhile\ntouch said\nsleep 60\n${pipeTo("late.fid")}`,
+    );
+    await openWorkspace(page, `${SCRATCH}/2d_hypercomplex.fid`);
+    const log = page.getByTestId("spex-job-log");
+    const bar = page.getByTestId("spex-job-status");
+    const show = (workspace: string) => page.locator(`[data-workspace="${workspace}"]`).click();
+    await procMenu(page, /Execute script/);
+    await expect(log).toContainText("begun", { timeout: 30_000 });
+
+    await show("overlay");
+    await expect(log).toHaveCount(0);
+    writeFileSync(path.join(scratch, "go"), "");
+    await expect.poll(() => existsSync(path.join(scratch, "said")), { timeout: 10_000 }).toBe(true);
+    await show("spectrum");
+    await expect(log).toHaveText("[started]\nbegun\nmeanwhile\n");
+    await expect(bar).toHaveAttribute("data-state", "running");
+    await expect(bar).toHaveText(`${SCRATCH}/nmrproc.com: running`);
+
+    // It is not started a second time beside itself.
+    await procMenu(page, /Execute script/);
+    await expect(page.getByTestId("spex-message")).toContainText("still running");
+    await expect(log).toHaveText("[started]\nbegun\nmeanwhile\n");
+
+    await procMenu(page, /Cancel job/);
+    await expect(bar).toHaveAttribute("data-state", "cancelled", { timeout: 10_000 });
+    await expect(log).toContainText("[cancelled]");
+    await page.getByRole("menuitem", { name: "Proc" }).click();
+    await expect(page.getByRole("menuitem", { name: /Cancel job/ })).toHaveAttribute("aria-disabled", "true");
+    expect(existsSync(path.join(scratch, "late.fid"))).toBe(false);
   });
 
   test("1D trial stages show named fields and keep the script's arguments", async ({ page }) => {

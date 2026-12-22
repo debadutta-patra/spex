@@ -123,6 +123,69 @@ test("scan, edit one field, preview equals the service emitter", async ({ page }
   expect(problems).toEqual([]);
 });
 
+const show = (page: Page, workspace: string) => page.locator(`[data-workspace="${workspace}"]`).click();
+/** The Convert view as the Proc menu opens it. */
+async function showConversion(page: Page): Promise<void> {
+  await show(page, "spectrum");
+  await page.getByRole("menuitem", { name: "File", exact: true }).click();
+  await page.getByRole("menuitem", { name: /Convert/ }).click();
+}
+
+test("edits, the scanned folder and a run's outcome are there on return", async ({ page }) => {
+  // The script goes to a folder of its own: a scratch copy of the data.
+  const copy = "e2e-conv-return";
+  const onDisk = path.join(DATA_DIR_ON_DISK, "..", copy);
+  await fs.rm(onDisk, { recursive: true, force: true });
+  await fs.cp(DATA_DIR_ON_DISK, onDisk, { recursive: true });
+  try {
+    await page.goto(`/?workspace=conversion&dir=${copy}`);
+    await expect(page.getByTestId("spex-conv-vendor")).toHaveText("bruker → bruk2pipe, 2D");
+    await page.getByLabel("Y CAR").fill("119.5");
+    const status = page.getByTestId("spex-conv-status");
+    const log = page.getByTestId("spex-conv-log");
+    // Held back until the view is gone, so the run starts and ends without it.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/v1/jobs", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.getByRole("button", { name: "Write and run" }).click();
+    await expect(status).toHaveText("Running…");
+    // A folder typed but not scanned is not where the script goes.
+    await page.getByLabel("Spectrometer directory").fill("bruker_2d");
+
+    await showConversion(page);
+    await expect(status).toHaveText("Running…");
+    await expect(page.getByRole("button", { name: "Write and run" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeEnabled();
+    await expect(page.getByLabel("Y CAR")).toHaveValue("119.5");
+    await expect(page.getByLabel("Spectrometer directory")).toHaveValue("bruker_2d");
+    await expect(page.getByRole("button", { name: "Write and run" })).toHaveAttribute("title", new RegExp(`in ${copy}$`));
+
+    await show(page, "overlay");
+    const answered = page.waitForResponse("**/api/v1/jobs");
+    release();
+    await answered;
+    if (process.env.SPEX_NMRPIPE === "1") {
+      await expect.poll(() => fs.access(path.join(onDisk, "test.fid")).then(() => true, () => false), { timeout: 30_000 }).toBe(true);
+      await showConversion(page);
+      await expect(status).toHaveText(`Converted: ${copy}/test.fid`);
+      await expect(log).toContainText("[exit 0]");
+      await page.getByRole("button", { name: "Open result" }).click();
+      await expect(page.getByTestId("spex-plane-canvas")).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
+      await expect(page.getByRole("status")).toContainText(`${copy}/test.fid`);
+    } else {
+      // Without NMRPipe the job does not start: why is still shown.
+      await showConversion(page);
+      await expect(status).toHaveAttribute("data-run-state", "failed");
+      await expect(status).not.toHaveText("");
+    }
+  } finally {
+    await fs.rm(onDisk, { recursive: true, force: true });
+  }
+});
+
 test.describe("with NMRPipe", () => {
   const SCRIPT = "e2e_fid.com";
   const OUTPUT = "e2e_conv.fid";
