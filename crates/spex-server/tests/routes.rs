@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 use spex_core::reader::{PlaneRequest, SpectrumReader};
 use spex_core::storage::Spectrum;
 use spex_core::wire::encode_f32_le;
-use spex_server::{ServerConfig, build_router};
+use spex_server::{ServerConfig, build, build_router};
+use spex_service::ServiceEvent;
 use tower::ServiceExt;
 
 fn golden() -> PathBuf {
@@ -908,4 +909,58 @@ async fn a_script_larger_than_two_megabytes_can_be_saved() {
         std::fs::read_to_string(f.root.join("big.com")).unwrap(),
         text
     );
+}
+
+/// What another program writes reaches the clients: a spectrum rewritten
+/// outside spex reloads under its id, and a closed one is left alone.
+#[tokio::test]
+async fn an_outside_rewrite_reloads_an_open_spectrum() {
+    let root = std::env::temp_dir().join(format!("spex-routes-watch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::copy(golden().join("2d_real.ft2"), root.join("a.ft2")).unwrap();
+    let (app, service) = build(ServerConfig {
+        data_roots: vec![root.clone()],
+        nmrpipe: None,
+        allowed_origins: Default::default(),
+    })
+    .unwrap();
+    let fx = Fixture {
+        root: root.clone(),
+        app,
+    };
+    let (status, meta) = fx
+        .json(
+            Method::POST,
+            "/api/v1/spectra/open",
+            Some(json!({"path": "a.ft2"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let id = meta["id"].as_str().unwrap().to_owned();
+    let mut events = service.subscribe();
+    let mut update = async |wait_ms: u64| {
+        let next = async {
+            loop {
+                if let ServiceEvent::FileUpdated(f) = events.recv().await.unwrap() {
+                    return f;
+                }
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_millis(wait_ms), next)
+            .await
+            .ok()
+    };
+
+    // In place, as `nmrPipe -ov -out` in a terminal does it.
+    std::fs::copy(golden().join("2d_real_be.ft2"), root.join("a.ft2")).unwrap();
+    let f = update(10_000).await.expect("no fileUpdated");
+    assert_eq!(f.spectrum_ids, std::slice::from_ref(&id));
+
+    let (status, _) = fx
+        .json(Method::DELETE, &format!("/api/v1/spectra/{id}"), None)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    std::fs::copy(golden().join("2d_real.ft2"), root.join("a.ft2")).unwrap();
+    assert!(update(1_000).await.is_none(), "a closed spectrum reloaded");
 }

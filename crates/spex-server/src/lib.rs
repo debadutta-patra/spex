@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::{Json, Router, extract::DefaultBodyLimit, middleware, routing::get};
+use spex_service::watch::SpectrumWatcher;
 use spex_service::{HealthResponse, NmrPipeConfig, ServiceEvent, SpexService};
 use utoipa::OpenApi;
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -92,9 +93,19 @@ pub struct ServerConfig {
 pub struct AppState {
     pub service: Arc<SpexService>,
     pub sandbox: Arc<PathSandbox>,
+    /// Reloads open spectra that another program changes; `None` when the
+    /// system has no watch to give.
+    watcher: Option<Arc<SpectrumWatcher>>,
 }
 
 impl AppState {
+    /// Watches the folders of the spectra that are open now. Blocking.
+    pub(crate) fn watch_open_spectra(&self) {
+        if let Some(w) = &self.watcher {
+            w.sync();
+        }
+    }
+
     /// Resolves a spectrum path: a file inside the roots, or a `%03d`
     /// template whose directory is inside them.
     pub fn resolve_spectrum(&self, requested: &str) -> Result<PathBuf, ApiError> {
@@ -180,9 +191,14 @@ pub fn build_router(config: ServerConfig) -> std::io::Result<Router> {
 /// without it.
 pub fn build(config: ServerConfig) -> std::io::Result<(Router, Arc<SpexService>)> {
     let service = Arc::new(SpexService::new(config.nmrpipe));
+    let watcher = SpectrumWatcher::new(Arc::clone(&service))
+        .map(Arc::new)
+        .inspect_err(|e| tracing::warn!("changes other programs make will not show: {e}"))
+        .ok();
     let state = AppState {
         service: Arc::clone(&service),
         sandbox: Arc::new(PathSandbox::new(config.data_roots)?),
+        watcher,
     };
     let (router, spec) = api();
     let router = router

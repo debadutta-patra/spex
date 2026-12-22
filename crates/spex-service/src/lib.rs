@@ -22,6 +22,7 @@ pub mod projections;
 pub mod quant;
 pub mod spectra;
 pub mod strips;
+pub mod watch;
 
 use std::collections::HashMap;
 use std::path::Path;

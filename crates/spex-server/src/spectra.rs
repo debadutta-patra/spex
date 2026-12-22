@@ -52,8 +52,13 @@ pub async fn open_spectrum(
     Json(req): Json<OpenSpectrumRequest>,
 ) -> Result<Json<SpectrumMetadata>, ApiError> {
     let path = state.resolve_spectrum(&req.path)?;
-    let service = state.service.clone();
-    let meta = blocking(move || service.spectra().open(&path)).await?;
+    let opening = state.clone();
+    let meta = blocking(move || {
+        let meta = opening.service.spectra().open(&path)?;
+        opening.watch_open_spectra();
+        Ok(meta)
+    })
+    .await?;
     Ok(Json(for_display(&state, meta)))
 }
 
@@ -113,7 +118,12 @@ pub async fn close_spectrum(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    state.service.spectra().close(&id)?;
+    blocking(move || {
+        state.service.spectra().close(&id)?;
+        state.watch_open_spectra();
+        Ok(())
+    })
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

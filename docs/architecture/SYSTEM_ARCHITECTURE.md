@@ -246,5 +246,6 @@ Pure TypeScript, zero React/Zustand/Tauri imports.
 8. **`ImageStackWorkspace`** (`imageView.tcl`): Multi-frame 2D stack scrubber, ROI selector, intensity histograms, and PCA/`imClassify` score & loading plots.
 
 ### 5.3 App Shells
-- **`apps/desktop` (Tauri v2 — `spex` binary):** Native OS file dialogs, `notify` filesystem watcher for external terminal edits, multi-window detachment (e.g., `scroll.tcl` on a second monitor), and `tauri-specta` build-time binding generation.
+- **`apps/desktop` (Tauri v2 — `spex` binary):** Native OS file dialogs, multi-window detachment (e.g., `scroll.tcl` on a second monitor), and `tauri-specta` build-time binding generation.
 - **`apps/web` (Vite + React):** Standalone web portal using `HttpDataProvider` plus an embeddable library export (`<SpexViewer initialWorkspace="nmrDraw" provider={...} />`) for external web projects.
+- **Both** show what another program writes to an open file (`nmrPipe` in a terminal): `spex-service::watch` watches its folder with `notify` and reloads it.
