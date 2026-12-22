@@ -1,7 +1,7 @@
 import type { GdbTable, JobEvent, SpectrumDataProvider } from "@spex/protocol";
 import { describe, expect, it, vi } from "vitest";
 
-import { besideFile, cellNumber, parseNumbers, runQuant, seriesColumnCount } from "./quant-job";
+import { besideFile, cellNumber, parseNumbers, QuantTask, runQuant, seriesColumnCount } from "./quant-job";
 
 const table = (vars: string[], rows: GdbTable["rows"] = []): GdbTable => ({ vars, formats: [], remarks: [], data: [], rows });
 
@@ -27,6 +27,75 @@ describe("runQuant", () => {
     await expect(runQuant(provider({ kind: "finished", exitCode: 1 }, ["No such file"]), req)).rejects.toThrow("No such file");
     await expect(runQuant(provider({ kind: "failed", message: "not allowed" }), req)).rejects.toThrow("not allowed");
     await expect(runQuant(provider({ kind: "cancelled" }), req)).rejects.toThrow("Cancelled");
+  });
+});
+
+describe("QuantTask", () => {
+  /** Jobs that run until they are ended by hand. */
+  function manual() {
+    const jobs: { end(ev: JobEvent): void; cancel: ReturnType<typeof vi.fn> }[] = [];
+    const runJob = vi.fn(async () => {
+      let end!: (ev: JobEvent) => void;
+      const done = new Promise<JobEvent>((resolve) => (end = resolve));
+      const cancel = vi.fn(async () => end({ kind: "cancelled" }));
+      jobs.push({ end, cancel });
+      return { job: {}, cancel, done };
+    });
+    const quantPlan = vi.fn(async () => ({ text: "script", cwd: "fit", outputs: ["fit/nlin.tab"] }));
+    return { p: { runJob, quantPlan } as unknown as SpectrumDataProvider, jobs };
+  }
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("runs its jobs in turn whether or not anything listens", async () => {
+    const { p, jobs } = manual();
+    const task = new QuantTask();
+    const results: string[] = [];
+    const seen = vi.fn();
+    const stop = task.subscribe(seen);
+    task.start(p, async (run, note) => {
+      note("one");
+      results.push((await run(req)).outputs[0]!);
+      note("two");
+      results.push((await run(req)).outputs[0]!);
+    });
+    expect(task.get()).toEqual({ busy: true, note: "one" });
+    stop();
+    seen.mockClear();
+    // A second task does not start beside the first.
+    task.start(p, async () => void results.push("no"));
+    await settled();
+    jobs[0]!.end({ kind: "finished", exitCode: 0 });
+    await settled();
+    expect(task.get()).toEqual({ busy: true, note: "two" });
+    jobs[1]!.end({ kind: "finished", exitCode: 0 });
+    await settled();
+    expect(task.get()).toEqual({ busy: false, note: null });
+    expect(results).toEqual(["fit/nlin.tab", "fit/nlin.tab"]);
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it("cancels the job that runs and starts no further one", async () => {
+    const { p, jobs } = manual();
+    const task = new QuantTask();
+    task.start(p, async (run) => {
+      await run(req).catch(() => undefined);
+      await run(req);
+    });
+    await settled();
+    task.cancel();
+    await settled();
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]!.cancel).toHaveBeenCalledOnce();
+    expect(task.get()).toEqual({ busy: false, note: "Cancelled" });
+    task.dismiss();
+    expect(task.get().note).toBeNull();
+  });
+
+  it("keeps why it failed until dismissed", async () => {
+    const task = new QuantTask();
+    task.start(provider({ kind: "failed", message: "not allowed" }), async (run) => void (await run(req)));
+    await settled();
+    expect(task.get()).toEqual({ busy: false, note: "not allowed" });
   });
 });
 

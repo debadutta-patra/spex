@@ -116,6 +116,50 @@ test.describe("NMRPipe jobs", () => {
     });
   }
 
+  test("a fit goes on while another workspace is shown, and its result is there on return", async ({ page }) => {
+    const delays = [0.01, 0.1, 0.25, 0.5, 0.9, 1.4];
+    delays.forEach((t, k) => derive(abs(`t00${k + 1}.ft2`), "ipap/sum_iso.ft2", (v) => v * Math.exp(-1.5 * t)));
+    copyFileSync(path.join(GOLDEN, "ipap/sum_iso.tab"), abs("peaks.tab"));
+    const show = (workspace: string) => page.locator(`[data-workspace="${workspace}"]`).click();
+    const note = page.getByTestId("quant-note");
+
+    await page.goto("/?workspace=seriesFit");
+    await expect(page.getByTestId("seriesfit-status")).toContainText("Fitted 12 peaks", { timeout: 30_000 });
+    await page.getByTestId("seriesfit-toggle-run").click();
+    await fill(page, "seriesfit-delays", delays.join(" "));
+    await fill(page, "seriesfit-planes", `${dir}/t%03d.ft2`);
+    await fill(page, "seriesfit-peaks", `${dir}/missing.tab`);
+    // A failure while away is still shown on return.
+    await page.getByTestId("seriesfit-run-series").click();
+    await show("coupling");
+    await page.waitForTimeout(1500);
+    await show("seriesFit");
+    await expect(note.getByRole("button", { name: "Dismiss" })).toBeVisible();
+    await note.getByRole("button", { name: "Dismiss" }).click();
+    await expect(note).toHaveCount(0);
+
+    // Both of the fit's jobs are planned late, so they run with the workspace away.
+    await page.route("**/api/v1/processing/quant*", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      await route.continue();
+    });
+    await fill(page, "seriesfit-peaks", `${dir}/peaks.tab`);
+    await page.getByTestId("seriesfit-run-series").click();
+    await expect(note).toContainText("Measuring peak heights");
+    await show("coupling");
+    await expect(page.getByTestId("coupling-status")).toContainText("Paired 5", { timeout: 30_000 });
+    expect(existsSync(abs("spex_fit/decay.tab"))).toBe(false);
+    await show("seriesFit");
+    // Back while it runs: the inputs are as left, and it can be cancelled from here.
+    await expect(note.getByRole("button", { name: "Cancel" })).toBeVisible();
+    await expect(page.getByTestId("seriesfit-peaks")).toHaveValue(`${dir}/peaks.tab`);
+    await show("coupling");
+    await expect.poll(() => existsSync(abs("spex_fit/decay.tab")), { timeout: 60_000 }).toBe(true);
+    await show("seriesFit");
+    await expect(page.getByTestId("seriesfit-status")).toHaveText("Fitted 5 peaks (expDecay2p) by modelXY", { timeout: 30_000 });
+    await expect(note).toHaveCount(0);
+  });
+
   test("addNMR makes the sum and difference that are paired", async ({ page }) => {
     const sum = readFileSync(path.join(GOLDEN, "ipap/sum_iso.ft2"));
     const dif = readFileSync(path.join(GOLDEN, "ipap/dif_iso.ft2"));

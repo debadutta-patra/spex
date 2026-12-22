@@ -3,9 +3,10 @@
 // `conversion`) with an inline switcher in the menu bar (zero vertical height
 // change on NmrDrawWorkspace) and a unified top header on secondary workspaces.
 
-import type { SpectrumDataProvider } from "@spex/protocol";
+import type { JobInfo, SpectrumDataProvider } from "@spex/protocol";
 import { type CSSProperties, useEffect, useState } from "react";
 
+import { hasUnsavedWork, unsavedWork } from "../state/drafts";
 import { SpexStoreProvider } from "../state/react";
 import { activeSpectrum, createSpexStore, type SpexStore } from "../state/store";
 import { ConversionWorkspace } from "../workspaces/conversion/ConversionWorkspace";
@@ -16,6 +17,8 @@ import { OverlayWorkspace } from "../workspaces/overlay/OverlayWorkspace";
 import { PlotTabWorkspace } from "../workspaces/plottab/PlotTabWorkspace";
 import { SeriesFitWorkspace } from "../workspaces/seriesfit/SeriesFitWorkspace";
 import { type StripJumpTarget, StripWorkspace } from "../workspaces/strips/StripWorkspace";
+import { useConfirm } from "./ConfirmDialog";
+import { ErrorScreen } from "./ErrorScreen";
 import { color, font, radius, size, space } from "./tokens";
 
 export type SpexView =
@@ -81,6 +84,15 @@ export function windowTitle(view: SpexView, path: string | null, appName = "spex
   return path ? `${path} — ${appName}` : appName;
 }
 
+/** The jobs closing the window would stop. A backend that does not answer must not keep it open. */
+async function runningJobs(provider: SpectrumDataProvider): Promise<string[]> {
+  const jobs = await Promise.race([
+    provider.listJobs().catch(() => []),
+    new Promise<JobInfo[]>((resolve) => setTimeout(resolve, 1000, [])),
+  ]);
+  return jobs.filter((j) => j.state === "running").map((j) => `running job ${j.scriptPath ?? `in ${j.cwd}`}`);
+}
+
 function WorkspaceNav({ active, onSelect }: { active: SpexView; onSelect(view: SpexView): void }) {
   return (
     <nav aria-label="Workspaces" data-testid="spex-workspace-nav" style={styles.nav}>
@@ -136,6 +148,31 @@ export function SpexApp({
     void provider.setWindowTitle?.(title).catch(() => undefined);
   }, [provider, view, path, appName]);
 
+  // The browser asks before it closes or reloads a page with unsaved peaks, scripts or tables.
+  useEffect(() => {
+    const ask = (ev: BeforeUnloadEvent) => {
+      if (hasUnsavedWork(store)) {
+        ev.preventDefault();
+      }
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [store]);
+
+  // The desktop window: closing it also stops running jobs.
+  const { ask, dialog } = useConfirm();
+  useEffect(
+    () =>
+      provider.onCloseRequested?.(async () => {
+        const lost = [...unsavedWork(store), ...(await runningJobs(provider))];
+        return (
+          lost.length === 0 ||
+          ask({ title: `Close ${appName} and lose this?`, items: lost, confirm: "Close anyway", cancel: "Keep it open" })
+        );
+      }),
+    [provider, store, ask, appName],
+  );
+
   const backToSpectrum = (open?: string) => {
     // The spectrum view mounts again and opens what was last shown.
     setSpectrumPath(open ?? activeSpectrum(store.getState())?.path ?? spectrumPath);
@@ -153,135 +190,138 @@ export function SpexApp({
 
   return (
     <SpexStoreProvider store={store}>
-      {view === "spectrum" ? (
-        <NmrDrawWorkspace
-          provider={provider}
-          store={store}
-          {...(spectrumPath ? { initialPath: spectrumPath } : {})}
-          debugHandle={debugHandle}
-          workspaceNav={nav}
-          onConvert={() => setView("conversion")}
-          onOpenOverlay={(paths) => {
-            if (paths && paths.length > 0) {
-              setOverlayPaths(paths);
-            }
-            setView("overlay");
-          }}
-          onOpenStrips={(opts) => {
-            if (opts) {
-              setStripOpts(opts);
-            }
-            setView("strips");
-          }}
-        />
-      ) : view === "conversion" ? (
-        <div style={styles.conversion} data-testid="spex-conversion-view">
-          <header style={styles.header}>
-            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
-              ← Back to spectrum
-            </button>
-            <h1 style={styles.title}>Convert spectrometer data</h1>
-            <div style={styles.headerRight}>{nav}</div>
-          </header>
-          <div style={styles.body}>
-            <ConversionWorkspace
-              provider={provider}
-              store={store}
-              initialDir={initialConversionDir}
-              onOpenResult={(p) => backToSpectrum(p)}
-            />
+      {dialog}
+      <ErrorScreen key={view} nav={nav}>
+        {view === "spectrum" ? (
+          <NmrDrawWorkspace
+            provider={provider}
+            store={store}
+            {...(spectrumPath ? { initialPath: spectrumPath } : {})}
+            debugHandle={debugHandle}
+            workspaceNav={nav}
+            onConvert={() => setView("conversion")}
+            onOpenOverlay={(paths) => {
+              if (paths && paths.length > 0) {
+                setOverlayPaths(paths);
+              }
+              setView("overlay");
+            }}
+            onOpenStrips={(opts) => {
+              if (opts) {
+                setStripOpts(opts);
+              }
+              setView("strips");
+            }}
+          />
+        ) : view === "conversion" ? (
+          <div style={styles.conversion} data-testid="spex-conversion-view">
+            <header style={styles.header}>
+              <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+                ← Back to spectrum
+              </button>
+              <h1 style={styles.title}>Convert spectrometer data</h1>
+              <div style={styles.headerRight}>{nav}</div>
+            </header>
+            <div style={styles.body}>
+              <ConversionWorkspace
+                provider={provider}
+                store={store}
+                initialDir={initialConversionDir}
+                onOpenResult={(p) => backToSpectrum(p)}
+              />
+            </div>
           </div>
-        </div>
-      ) : view === "overlay" ? (
-        <div style={styles.conversion} data-testid="spex-overlay-view">
-          <header style={styles.header}>
-            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
-              ← Back to spectrum
-            </button>
-            <h1 style={styles.title}>2D Overlay</h1>
-            <div style={styles.headerRight}>{nav}</div>
-          </header>
-          <div style={styles.fullBody}>
-            <OverlayWorkspace
-              provider={provider}
-              store={store}
-              initialPaths={overlayPaths}
-              debugHandle={debugHandle}
-            />
+        ) : view === "overlay" ? (
+          <div style={styles.conversion} data-testid="spex-overlay-view">
+            <header style={styles.header}>
+              <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+                ← Back to spectrum
+              </button>
+              <h1 style={styles.title}>2D Overlay</h1>
+              <div style={styles.headerRight}>{nav}</div>
+            </header>
+            <div style={styles.fullBody}>
+              <OverlayWorkspace
+                provider={provider}
+                store={store}
+                initialPaths={overlayPaths}
+                debugHandle={debugHandle}
+              />
+            </div>
           </div>
-        </div>
-      ) : view === "plotTab" ? (
-        <div style={styles.conversion} data-testid="spex-plottab-view">
-          <header style={styles.header}>
-            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
-              ← Back to spectrum
-            </button>
-            <h1 style={styles.title}>Table &amp; XY Plot</h1>
-            <div style={styles.headerRight}>{nav}</div>
-          </header>
-          <div style={styles.fullBody}>
-            <PlotTabWorkspace provider={provider} initialTabPath={initialTabPath} debugHandle={debugHandle} />
+        ) : view === "plotTab" ? (
+          <div style={styles.conversion} data-testid="spex-plottab-view">
+            <header style={styles.header}>
+              <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+                ← Back to spectrum
+              </button>
+              <h1 style={styles.title}>Table &amp; XY Plot</h1>
+              <div style={styles.headerRight}>{nav}</div>
+            </header>
+            <div style={styles.fullBody}>
+              <PlotTabWorkspace provider={provider} initialTabPath={initialTabPath} debugHandle={debugHandle} />
+            </div>
           </div>
-        </div>
-      ) : view === "seriesFit" ? (
-        <div style={styles.conversion} data-testid="spex-seriesfit-view">
-          <header style={styles.header}>
-            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
-              ← Back to spectrum
-            </button>
-            <h1 style={styles.title}>Series Fit &amp; DOSY</h1>
-            <div style={styles.headerRight}>{nav}</div>
-          </header>
-          <div style={styles.fullBody}>
-            <SeriesFitWorkspace provider={provider} initialTablePath={initialTabPath} debugHandle={debugHandle} />
+        ) : view === "seriesFit" ? (
+          <div style={styles.conversion} data-testid="spex-seriesfit-view">
+            <header style={styles.header}>
+              <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+                ← Back to spectrum
+              </button>
+              <h1 style={styles.title}>Series Fit &amp; DOSY</h1>
+              <div style={styles.headerRight}>{nav}</div>
+            </header>
+            <div style={styles.fullBody}>
+              <SeriesFitWorkspace provider={provider} initialTablePath={initialTabPath} debugHandle={debugHandle} />
+            </div>
           </div>
-        </div>
-      ) : view === "coupling" ? (
-        <div style={styles.conversion} data-testid="spex-coupling-view">
-          <header style={styles.header}>
-            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
-              ← Back to spectrum
-            </button>
-            <h1 style={styles.title}>Coupling &amp; RDC</h1>
-            <div style={styles.headerRight}>{nav}</div>
-          </header>
-          <div style={styles.fullBody}>
-            <CouplingWorkspace provider={provider} debugHandle={debugHandle} />
+        ) : view === "coupling" ? (
+          <div style={styles.conversion} data-testid="spex-coupling-view">
+            <header style={styles.header}>
+              <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+                ← Back to spectrum
+              </button>
+              <h1 style={styles.title}>Coupling &amp; RDC</h1>
+              <div style={styles.headerRight}>{nav}</div>
+            </header>
+            <div style={styles.fullBody}>
+              <CouplingWorkspace provider={provider} debugHandle={debugHandle} />
+            </div>
           </div>
-        </div>
-      ) : view === "imageStack" ? (
-        <div style={styles.conversion} data-testid="spex-imagestack-view">
-          <header style={styles.header}>
-            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
-              ← Back to spectrum
-            </button>
-            <h1 style={styles.title}>Image Stack &amp; PCA</h1>
-            <div style={styles.headerRight}>{nav}</div>
-          </header>
-          <div style={styles.fullBody}>
-            <ImageStackWorkspace provider={provider} debugHandle={debugHandle} />
+        ) : view === "imageStack" ? (
+          <div style={styles.conversion} data-testid="spex-imagestack-view">
+            <header style={styles.header}>
+              <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+                ← Back to spectrum
+              </button>
+              <h1 style={styles.title}>Image Stack &amp; PCA</h1>
+              <div style={styles.headerRight}>{nav}</div>
+            </header>
+            <div style={styles.fullBody}>
+              <ImageStackWorkspace provider={provider} debugHandle={debugHandle} />
+            </div>
           </div>
-        </div>
-      ) : (
-        <div style={styles.conversion} data-testid="spex-strips-view">
-          <header style={styles.header}>
-            <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
-              ← Back to spectrum
-            </button>
-            <h1 style={styles.title}>3D/4D Strips</h1>
-            <div style={styles.headerRight}>{nav}</div>
-          </header>
-          <div style={styles.fullBody}>
-            <StripWorkspace
-              provider={provider}
-              initialSpectrumPath={stripOpts.spectrumPath ?? activeSpectrum(store.getState())?.path}
-              initialStripArgs={stripOpts.stripArgs}
-              onJumpToPeak={jumpFromStrip}
-              debugHandle={debugHandle}
-            />
+        ) : (
+          <div style={styles.conversion} data-testid="spex-strips-view">
+            <header style={styles.header}>
+              <button type="button" onClick={() => backToSpectrum()} title="Back to the spectrum (keeps the open file)">
+                ← Back to spectrum
+              </button>
+              <h1 style={styles.title}>3D/4D Strips</h1>
+              <div style={styles.headerRight}>{nav}</div>
+            </header>
+            <div style={styles.fullBody}>
+              <StripWorkspace
+                provider={provider}
+                initialSpectrumPath={stripOpts.spectrumPath ?? activeSpectrum(store.getState())?.path}
+                initialStripArgs={stripOpts.stripArgs}
+                onJumpToPeak={jumpFromStrip}
+                debugHandle={debugHandle}
+              />
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </ErrorScreen>
     </SpexStoreProvider>
   );
 }

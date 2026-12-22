@@ -2,7 +2,10 @@
 // and Stack workspaces, and the small path and table helpers they share.
 
 import type { GdbTable, JobHandle, QuantPlan, QuantRequest, SpectrumDataProvider } from "@spex/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+
+import { keptObject } from "../../state/drafts";
+import { useOptionalSpexStoreApi } from "../../state/react";
 
 /** Lines of output kept for a failure message. */
 const LOG_TAIL = 6;
@@ -35,56 +38,110 @@ export async function runQuant(
   return plan;
 }
 
-export interface QuantRunner {
+/** Runs one planned job of a task. */
+export type RunQuant = (req: QuantRequest) => Promise<QuantPlan>;
+
+export interface QuantState {
   busy: boolean;
-  /** Runs one or more jobs as one task; errors go to `onError`. */
-  start(task: (run: (req: QuantRequest) => Promise<QuantPlan>) => Promise<void>): void;
-  cancel(): void;
+  /** The step that runs, or why the last task failed; null after a success. */
+  note: string | null;
 }
 
-/** One running task per workspace. Leaving the workspace cancels its job. */
-export function useQuantRunner(provider: SpectrumDataProvider, onError: (message: string) => void): QuantRunner {
-  const [busy, setBusy] = useState(false);
-  const job = useRef<JobHandle | null>(null);
-  const cancelled = useRef(false);
-  const running = useRef(false);
+/**
+ * A workspace's NMRPipe task: one or more jobs, one task at a time. It is
+ * kept per store and goes on while another workspace is shown, so a task
+ * puts its results into kept state (`useKeptState`).
+ */
+export class QuantTask {
+  private state: QuantState = { busy: false, note: null };
+  private readonly listeners = new Set<() => void>();
+  private job: JobHandle | null = null;
+  private cancelled = false;
 
-  const cancel = useCallback(() => {
-    cancelled.current = true;
-    void job.current?.cancel().catch(() => undefined);
-  }, []);
-  useEffect(() => cancel, [cancel]);
+  readonly get = (): QuantState => this.state;
 
-  const start = useCallback<QuantRunner["start"]>(
-    (task) => {
-      if (running.current) {
-        return;
-      }
-      running.current = true;
-      cancelled.current = false;
-      setBusy(true);
-      const run = async (req: QuantRequest) => {
-        if (cancelled.current) {
-          throw new Error("Cancelled");
+  readonly subscribe = (fn: () => void): (() => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+
+  /** Does nothing while a task runs. `note` shows the step that runs. */
+  start(provider: SpectrumDataProvider, task: (run: RunQuant, note: (text: string) => void) => Promise<void>): void {
+    if (this.state.busy) {
+      return;
+    }
+    this.cancelled = false;
+    this.update({ busy: true, note: "Starting…" });
+    const run: RunQuant = async (req) => {
+      this.stopIfCancelled();
+      const plan = await runQuant(provider, req, (handle) => {
+        this.job = handle;
+        if (this.cancelled) {
+          void handle.cancel().catch(() => undefined);
         }
-        return runQuant(provider, req, (handle) => {
-          job.current = handle;
-          if (cancelled.current) {
-            void handle.cancel().catch(() => undefined);
-          }
-        });
-      };
-      void task(run)
-        .catch((e: unknown) => onError(e instanceof Error ? e.message : String(e)))
-        .finally(() => {
-          job.current = null;
-          running.current = false;
-          setBusy(false);
-        });
-    },
-    [provider, onError],
+      });
+      this.job = null;
+      return plan;
+    };
+    void task(run, (note) => this.update({ busy: true, note }))
+      .then(
+        () => null,
+        (e: unknown) => (e instanceof Error ? e.message : String(e)),
+      )
+      .then((note) => {
+        this.job = null;
+        this.update({ busy: false, note });
+      });
+  }
+
+  readonly cancel = (): void => {
+    this.cancelled = true;
+    void this.job?.cancel().catch(() => undefined);
+  };
+
+  /** Hides why the last task failed. */
+  readonly dismiss = (): void => {
+    if (!this.state.busy) {
+      this.update({ busy: false, note: null });
+    }
+  };
+
+  private stopIfCancelled(): void {
+    if (this.cancelled) {
+      throw new Error("Cancelled");
+    }
+  }
+
+  private update(state: QuantState): void {
+    this.state = state;
+    this.listeners.forEach((fn) => fn());
+  }
+}
+
+export interface QuantRunner extends QuantState {
+  start(task: (run: RunQuant, note: (text: string) => void) => Promise<void>): void;
+  cancel(): void;
+  dismiss(): void;
+}
+
+/**
+ * The {@link QuantTask} of the workspace `name`. Leaving the workspace keeps
+ * it running; without a store nothing could show it again, so it is cancelled.
+ */
+export function useQuantRunner(provider: SpectrumDataProvider, name: string): QuantRunner {
+  const store = useOptionalSpexStoreApi();
+  const [task] = useState(() => keptObject(store, `quant:${name}`, () => new QuantTask()));
+  const state = useSyncExternalStore(task.subscribe, task.get, task.get);
+  useEffect(() => (store ? undefined : task.cancel), [store, task]);
+  return useMemo(
+    () => ({
+      ...state,
+      start: (run) => task.start(provider, run),
+      cancel: task.cancel,
+      dismiss: task.dismiss,
+    }),
+    [state, task, provider],
   );
-  return useMemo(() => ({ busy, start, cancel }), [busy, start, cancel]);
 }
 
 /** `name` in the folder of `path`. */

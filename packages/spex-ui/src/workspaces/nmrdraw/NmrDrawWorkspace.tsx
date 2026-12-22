@@ -24,10 +24,12 @@ import { Dock } from "../../shell/Dock";
 import { LeftPanel } from "../../shell/LeftPanel";
 import { MenuBar } from "../../shell/MenuBar";
 import { type MenuCommand, SHELL_TOOLTIP } from "../../shell/menu-table";
+import { loadOver, useConfirm } from "../../shell/ConfirmDialog";
 import { OpenDialog } from "../../shell/OpenDialog";
 import { SpectrumTitle } from "../../shell/SpectrumTitle";
 import { StatusBar } from "../../shell/StatusBar";
 import { color, font, SHELL_CSS } from "../../shell/tokens";
+import { hasScriptEdits, keptDraft, useKeptState } from "../../state/drafts";
 import type { DockTab } from "../../state/layout";
 import type { PhaseAxis } from "../../state/nmrdraw";
 import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
@@ -200,6 +202,10 @@ declare global {
 /** Dock panels mounted on demand (the job log always is). */
 type DockTool = Exclude<DockTab, "log">;
 
+/** The peak table being edited (state/drafts). */
+const PEAKS_DRAFT = "peaks";
+const peaksUnsaved = (s: PeakSession) => (s.dirty ? `unsaved peak table ${s.path ?? ""}`.trim() : null);
+
 function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, onOpenOverlay, onOpenStrips }: NmrDrawWorkspaceProps) {
   const store = useSpexStoreApi();
   const rootRef = useRef<HTMLElement>(null);
@@ -236,7 +242,10 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
   const [status, setStatus] = useState<Status>(initialPath ? { kind: "loading" } : { kind: "idle" });
   /** The phasing row ($): mounted on first open, kept while collapsed. */
   const [phaseOpen, setPhaseOpen] = useState(false);
-  const [mounted, setMounted] = useState<Record<DockTool, boolean>>({ script: false, trial: false });
+  const [mounted, setMounted] = useState<Record<DockTool, boolean>>(() => {
+    const { editPath, comPath } = store.getState().nmrdraw;
+    return { script: hasScriptEdits(store, editPath ?? comPath), trial: false };
+  });
   const [openDialog, setOpenDialog] = useState(false);
   const [colorsOpen, setColorsOpen] = useState(false);
   /** 2D Settings (t), 1D Settings (s) or 2D Limits (L), or null. */
@@ -266,7 +275,8 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
     openOverlayRef.current = onOpenOverlay;
   }, [onOpenOverlay]);
   // ---- P2-01 peaks & chemical-shift calibration ----
-  const [peaksOpen, setPeaksOpen] = useState(false);
+  const [peaksOpen, setPeaksOpen] = useState(() => keptDraft<PeakSession>(store, PEAKS_DRAFT)?.dirty ?? false);
+  const confirm = useConfirm();
   const [calibrateOpen, setCalibrateOpen] = useState(false);
   const [peakEditMode, setPeakEditMode] = useState(false);
   // ---- P2-04 edge projections & vector export ----
@@ -279,7 +289,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
     VectorExportScene,
     "widthPt" | "heightPt" | "lineWidth" | "fontSize" | "background" | "foreground" | "includePeaks" | "includeLabels" | "projections"
   > | null>(null);
-  const [peakSession, setPeakSession] = useState<PeakSession>(() => initialPeakSession());
+  const [peakSession, setPeakSession] = useKeptState<PeakSession>(store, PEAKS_DRAFT, initialPeakSession, peaksUnsaved);
   const peakSessionRef = useRef<PeakSession>(peakSession);
   peakSessionRef.current = peakSession;
   /** Maps PeakLayer index -> rowIndex in peakSession.table. */
@@ -941,6 +951,17 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
     },
   };
 
+  // A peak table that came back with the workspace may have been rewritten meanwhile.
+  useEffect(() => {
+    const { path, dirty } = peakSessionRef.current;
+    if (path && !dirty) {
+      void provider
+        .readGdbTable(path)
+        .then((table) => setPeakSession((prev) => (prev.path === path && !prev.dirty ? { ...prev, table } : prev)))
+        .catch(() => undefined);
+    }
+  }, [provider, setPeakSession]);
+
   // A replaced file (job output, external nmrPipe run) reloads the view and keeps the camera.
   useEffect(
     () =>
@@ -967,7 +988,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
           }
         }
       }),
-    [provider, store, reload, flash],
+    [provider, store, reload, flash, setPeakSession],
   );
 
   // ---- commands: one table for the keymap and the menu bar ----
@@ -987,8 +1008,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
       flash("No script chosen: open one in the Script tab");
       return;
     }
-    const editor = tools.editor.get();
-    if (editor && editor.path() === path && editor.dirty()) {
+    if (hasScriptEdits(store, path)) {
       flash(`${path} has unsaved edits: save or run it from the Script tab`);
       openTool("script");
       return;
@@ -1384,6 +1404,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
   }, [
     store,
     provider,
+    setPeakSession,
     reload,
     open,
     stepPlane,
@@ -1669,6 +1690,10 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
                 }));
               }}
               onLoad={async (path) => {
+                const unsaved = peaksUnsaved(peakSessionRef.current);
+                if (unsaved && !(await confirm.ask(loadOver(path, unsaved)))) {
+                  return;
+                }
                 const table = await provider.readGdbTable(path);
                 setPeakSession((prev) => ({
                   ...prev,
@@ -1728,6 +1753,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
               onOpenCalibrate={() => setCalibrateOpen(true)}
             />
           </div>
+          {confirm.dialog}
           <CalibrateDialog
             open={calibrateOpen}
             onClose={() => {

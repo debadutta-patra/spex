@@ -66,3 +66,4 @@ export {
   resolveAxisUnit,
 } from "./units";
 export { loadPersistedState, persistSpexStore, type PersistedState, SPEX_STORAGE_KEY } from "./persist";
+export { hasUnsavedWork, unsavedWork } from "./drafts";
