@@ -6,13 +6,16 @@ import {
   type DosyResult,
   type EvolutionCard,
   loadDsp,
+  type ModelXyOverride,
   type Sim1DResult,
   type SimPeakSpec,
 } from "@spex/dsp-wasm";
-import type { SpectrumDataProvider } from "@spex/protocol";
+import type { GdbTable, SeriesMethod, SpectrumDataProvider } from "@spex/protocol";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
+import { besideFile, cellNumber, parseNumbers, seriesColumnCount, useQuantRunner } from "../quant/quant-job";
 
 export interface SeriesFitWorkspaceProps {
   provider: SpectrumDataProvider;
@@ -41,7 +44,6 @@ type SortField = "index" | "rate" | "chi2";
 
 const CARDS_PER_PAGE = 6;
 const DEFAULT_SERIES_TAB = "series_fit/nlin.tab";
-const DEFAULT_DELAYS_PATH = "series_fit/delays.txt";
 const DEFAULT_DOSY_SPEC = "series_fit/dosy_2comp.ft2";
 const DEFAULT_DOSY_B = "series_fit/dosy_b.txt";
 
@@ -59,12 +61,25 @@ function serializeGdbTable(vars: string[], formats: string[], rows: (number | st
   return `${lines.join("\n")}\n`;
 }
 
-function parseNumberList(text: string): Float32Array {
-  const nums = text
-    .split(/[\s,;]+/)
-    .map((s) => Number(s.trim()))
-    .filter((v) => Number.isFinite(v));
-  return Float32Array.from(nums);
+/** The rows of a `modelXY` job's `decay.tab`. */
+function readDecayFits(table: GdbTable): ModelXyOverride[] {
+  return table.rows.map((_, i) => ({
+    index: cellNumber(table, i, "INDEX", i + 1),
+    amp: cellNumber(table, i, "AMP"),
+    ampErr: cellNumber(table, i, "DAMP"),
+    rate: cellNumber(table, i, "RATE"),
+    rateErr: cellNumber(table, i, "DRATE"),
+    offset: null,
+    offsetErr: null,
+    chi2: cellNumber(table, i, "CHI2"),
+  }));
+}
+
+/** `modelXY` results, valid for one table and one set of delays. */
+interface DecayFit {
+  tablePath: string;
+  delaysText: string;
+  fits: ModelXyOverride[];
 }
 
 function CardMiniPlot({ card }: { card: EvolutionCard }) {
@@ -154,6 +169,20 @@ export function SeriesFitWorkspace({
   const [page, setPage] = useState(0);
   const [cards, setCards] = useState<EvolutionCard[]>([]);
   const [status, setStatus] = useState("Loading relaxation series…");
+  const [decayFit, setDecayFit] = useState<DecayFit | null>(null);
+  // Bumped when a job rewrites the table at the same path.
+  const [reload, setReload] = useState(0);
+
+  // Inputs of the NMRPipe series fit.
+  const [showRun, setShowRun] = useState(false);
+  const [planes, setPlanes] = useState("");
+  const [peakTable, setPeakTable] = useState("");
+  const [method, setMethod] = useState<SeriesMethod>("heights");
+  const [outDir, setOutDir] = useState("");
+  const quant = useQuantRunner(
+    provider,
+    useCallback((message: string) => setStatus(`Error: ${message}`), []),
+  );
 
   // 1D Lineshape simulation state
   const [simPeaks, setSimPeaks] = useState<SimPeakSpec[]>(DEFAULT_SIM_PEAKS);
@@ -162,45 +191,79 @@ export function SeriesFitWorkspace({
   // 2D DOSY state
   const [dosyResult, setDosyResult] = useState<DosyResult | null>(null);
   const [dosyStatus, setDosyStatus] = useState("Idle");
+  const [dosySpec, setDosySpec] = useState(DEFAULT_DOSY_SPEC);
+  const [dosyB, setDosyB] = useState(DEFAULT_DOSY_B);
+  const [dosyMax, setDosyMax] = useState("3");
   const dosyCanvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  const loadSeries = useCallback(
-    async (path: string, delaysInput: string, decayModel: DecayModelKind) => {
-      try {
-        setStatus(`Loading ${path}…`);
-        const [tab, dsp] = await Promise.all([provider.readGdbTable(path), loadDsp()]);
-        let delays = parseNumberList(delaysInput);
-        if (delays.length < 2) {
-          try {
-            const raw = await provider.readComScript(DEFAULT_DELAYS_PATH);
-            delays = parseNumberList(raw.text);
-            setDelaysText(Array.from(delays).map((d) => d.toFixed(2)).join(", "));
-          } catch {
-            delays = Float32Array.from([0.01, 0.05, 0.12, 0.25, 0.45, 0.7, 1.05, 1.5]);
-          }
-        }
-        const text = serializeGdbTable(tab.vars, tab.formats, tab.rows);
-        const fitted = dsp.fitEvolutionTable(text, delays, decayModel, []);
-        setCards(fitted);
-        setPage(0);
-        setStatus(`Fitted ${fitted.length} peaks (${decayModel})`);
-      } catch (err) {
-        setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    },
-    [provider],
-  );
 
   useEffect(() => {
     let active = true;
     void (async () => {
-      if (!active) return;
-      await loadSeries(tablePath, delaysText, model);
+      try {
+        const [tab, dsp] = await Promise.all([provider.readGdbTable(tablePath), loadDsp()]);
+        if (!active) return;
+        const delays = parseNumbers(delaysText);
+        const columns = seriesColumnCount(tab);
+        if (!delays) {
+          throw new Error("Delays must be numbers");
+        }
+        if (columns !== delays.length) {
+          throw new Error(`${tablePath} has ${columns} series columns, but ${delays.length} delays are given`);
+        }
+        const text = serializeGdbTable(tab.vars, tab.formats, tab.rows);
+        // modelXY's macro is the 2-parameter decay; other models fit natively.
+        const fits =
+          model === "expDecay2p" && decayFit?.tablePath === tablePath && decayFit.delaysText === delaysText
+            ? decayFit.fits
+            : [];
+        const fitted = dsp.fitEvolutionTable(text, Float32Array.from(delays), model, fits);
+        setCards(fitted);
+        setPage(0);
+        const byNmrPipe = fitted.filter((c) => c.source === "modelXY").length;
+        setStatus(
+          `Fitted ${fitted.length} peaks (${model})` +
+            (byNmrPipe === 0 ? "" : byNmrPipe === fitted.length ? " by modelXY" : `, ${byNmrPipe} by modelXY, the rest natively`),
+        );
+      } catch (err) {
+        if (active) {
+          setCards([]);
+          setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
     })();
     return () => {
       active = false;
     };
-  }, [loadSeries, tablePath, delaysText, model]);
+  }, [provider, tablePath, delaysText, model, decayFit, reload]);
+
+  /** Measures the series when `measure`, then fits its decays with modelXY. */
+  const runFit = (measure: boolean) => {
+    const delays = parseNumbers(delaysText);
+    if (!delays || delays.length < 2) {
+      setStatus("Error: give one delay per plane, as numbers");
+      return;
+    }
+    const files = planes.split(/[\s,]+/).filter(Boolean);
+    if (measure && (files.length === 0 || !peakTable)) {
+      setStatus("Error: choose the series planes and a peak table");
+      return;
+    }
+    const dir = outDir || besideFile(measure ? peakTable : tablePath, "spex_fit");
+    quant.start(async (run) => {
+      let series = tablePath;
+      if (measure) {
+        setStatus(method === "heights" ? "Measuring peak heights (seriesTab)…" : "Fitting lineshapes (nlinLS)…");
+        series = (await run({ kind: "series", planes: files, table: peakTable, method, outDir: dir })).outputs[0]!;
+      }
+      setStatus("Fitting decays (modelXY)…");
+      const plan = await run({ kind: "decay", table: series, delays, trials: null, outDir: dir });
+      const fits = readDecayFits(await provider.readGdbTable(plan.outputs[0]!));
+      setModel("expDecay2p");
+      setDecayFit({ tablePath: series, delaysText, fits });
+      setTablePath(series);
+      setReload((n) => n + 1);
+    });
+  };
 
   // Simulate 1D lineshapes whenever simPeaks change.
   useEffect(() => {
@@ -222,39 +285,40 @@ export function SeriesFitWorkspace({
   const loadDosy = useCallback(async () => {
     try {
       setDosyStatus("Fitting 2D DOSY…");
-      const [meta, dsp] = await Promise.all([provider.openSpectrum(DEFAULT_DOSY_SPEC), loadDsp()]);
+      const [meta, dsp] = await Promise.all([provider.openSpectrum(dosySpec), loadDsp()]);
       const plane = await provider.fetchPlane(meta.id, {
         xAxis: 0,
         yAxis: 1,
         fixedIndices: [0, 0, 0, 0],
         component: "real",
       });
-      let bValues: Float32Array = Float32Array.from({ length: plane.height }, (_, i) => i * 0.25);
-      try {
-        const bDoc = await provider.readComScript(DEFAULT_DOSY_B);
-        const parsed = parseNumberList(bDoc.text);
-        if (parsed.length === plane.height) {
-          bValues = parsed;
-        }
-      } catch {
-        // fallback linear bValues
+      const bList = parseNumbers((await provider.readComScript(dosyB)).text);
+      if (!bList || bList.length !== plane.height) {
+        throw new Error(`${dosyB} must hold ${plane.height} numbers, one per gradient`);
       }
+      const dMax = Number(dosyMax);
+      if (!(dMax > 0)) {
+        throw new Error("D max must be a positive number");
+      }
+      const bValues = Float32Array.from(bList);
       const ax = meta.axes[0];
       const ppmAxis = new Float32Array(plane.width);
       for (let i = 0; i < plane.width; i++) {
         const hz = ax ? ax.origHz + (ax.swHz / plane.width) * (plane.width - 1 - i) : plane.width - 1 - i;
         ppmAxis[i] = ax && ax.obsMhz > 0 ? hz / ax.obsMhz : hz;
       }
-      const res = dsp.fitDosyPlane(plane.data, plane.width, plane.height, ppmAxis, bValues, 0.0, 3.0, 64, 5.0);
+      const res = dsp.fitDosyPlane(plane.data, plane.width, plane.height, ppmAxis, bValues, 0.0, dMax, 64, 5.0);
       setDosyResult(res);
       setDosyStatus(`Recovered ${res.peaks.length} diffusion components`);
     } catch (err) {
+      setDosyResult(null);
       setDosyStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [provider]);
+  }, [provider, dosySpec, dosyB, dosyMax]);
 
+  // Fits on opening the tab and whenever an input changes.
   useEffect(() => {
-    if (mode !== "dosy" || dosyResult) return;
+    if (mode !== "dosy") return;
     let active = true;
     void Promise.resolve().then(() => {
       if (active) void loadDosy();
@@ -262,7 +326,7 @@ export function SeriesFitWorkspace({
     return () => {
       active = false;
     };
-  }, [mode, dosyResult, loadDosy]);
+  }, [mode, loadDosy]);
 
   // Render DOSY pseudo-2D heatmap when ready.
   useEffect(() => {
@@ -369,15 +433,21 @@ export function SeriesFitWorkspace({
 
         {mode === "relaxation" && (
           <>
-            <label style={styles.label}>
-              Table:
-              <input
-                type="text"
-                value={tablePath}
-                onChange={(e) => setTablePath(e.target.value)}
-                style={styles.input}
-              />
-            </label>
+            <PathField
+              label="Table"
+              value={tablePath}
+              onCommit={setTablePath}
+              provider={provider}
+              testId="seriesfit-table"
+              title="A series table (nlin.tab from seriesTab or nlinLS)"
+            />
+            <PathField
+              label="Delays"
+              value={delaysText}
+              onCommit={setDelaysText}
+              testId="seriesfit-delays"
+              title="One per plane, in seconds"
+            />
             <label style={styles.label}>
               Model:
               <select
@@ -431,10 +501,48 @@ export function SeriesFitWorkspace({
             </div>
           </>
         )}
+        {mode === "relaxation" && (
+          <button type="button" data-testid="seriesfit-toggle-run" aria-expanded={showRun} onClick={() => setShowRun((v) => !v)}>
+            Fit with NMRPipe {showRun ? "▴" : "▾"}
+          </button>
+        )}
+        {mode === "dosy" && (
+          <>
+            <PathField label="Spectrum" value={dosySpec} onCommit={setDosySpec} provider={provider} testId="seriesfit-dosy-spec" />
+            <PathField label="Gradients" value={dosyB} onCommit={setDosyB} provider={provider} testId="seriesfit-dosy-b" title="A text file with one b value per row of the spectrum" />
+            <PathField label="D max" value={dosyMax} onCommit={setDosyMax} width={50} testId="seriesfit-dosy-dmax" />
+          </>
+        )}
         <span style={styles.status} data-testid="seriesfit-status">
           {mode === "dosy" ? dosyStatus : status}
         </span>
       </div>
+
+      {mode === "relaxation" && showRun && (
+        <div style={styles.toolbar} data-testid="seriesfit-run">
+          <PathField label="Planes" value={planes} onCommit={setPlanes} provider={provider} placeholder="ft/test%03d.ft2" testId="seriesfit-planes" title="2D planes in delay order: a %03d template, or file names separated by spaces" />
+          <PathField label="Peaks" value={peakTable} onCommit={setPeakTable} provider={provider} placeholder="peaks.tab" testId="seriesfit-peaks" />
+          <label style={styles.label}>
+            Intensities:
+            <select value={method} onChange={(e) => setMethod(e.target.value as SeriesMethod)} style={styles.select} data-testid="seriesfit-method">
+              <option value="heights">Peak heights (seriesTab)</option>
+              <option value="lineshapes">Lineshape fit (nlinLS)</option>
+            </select>
+          </label>
+          <PathField label="Output folder" value={outDir} onCommit={setOutDir} provider={provider} directory placeholder="spex_fit" testId="seriesfit-outdir" title="Created if missing; by default spex_fit beside the peak table" />
+          <button type="button" disabled={quant.busy} data-testid="seriesfit-run-series" onClick={() => runFit(true)}>
+            Measure and fit
+          </button>
+          <button type="button" disabled={quant.busy} data-testid="seriesfit-run-decay" title="modelXY on the table shown" onClick={() => runFit(false)}>
+            Fit this table
+          </button>
+          {quant.busy && (
+            <button type="button" onClick={quant.cancel}>
+              Cancel
+            </button>
+          )}
+        </div>
+      )}
 
       {mode === "relaxation" && (
         <div style={styles.cardGrid} data-testid="seriesfit-card-grid">

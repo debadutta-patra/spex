@@ -8,10 +8,12 @@ import {
   loadDsp,
   type PeakCoord,
 } from "@spex/dsp-wasm";
-import type { GdbTable, SpectrumDataProvider } from "@spex/protocol";
+import type { AxisMetadata, GdbTable, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
 import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 
+import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
+import { besideFile, cellNumber, useQuantRunner } from "../quant/quant-job";
 
 export interface CouplingWorkspaceProps {
   provider: SpectrumDataProvider;
@@ -35,27 +37,104 @@ declare global {
 
 export type CouplingMode = "ipap" | "acme";
 
-const SUM_ISO_SPEC = "ipap/sum_iso.ft2";
-const DIF_ISO_SPEC = "ipap/dif_iso.ft2";
-const SUM_ISO_TAB = "ipap/sum_iso.tab";
-const DIF_ISO_TAB = "ipap/dif_iso.tab";
-const SUM_ALN_TAB = "ipap/sum_aln.tab";
-const DIF_ALN_TAB = "ipap/dif_aln.tab";
-const COSY_ACME_SPEC = "ipap/cosy_acme.ft2";
+/** The files and limits of an IP/AP pairing. Empty peak tables are picked. */
+interface IpapInputs {
+  sum: string;
+  dif: string;
+  sumTab: string;
+  difTab: string;
+  /** Peaks of the aligned sample, for RDCs; empty for none. */
+  alnSumTab: string;
+  alnDifTab: string;
+  /** Range of |J| in Hz. */
+  jMin: string;
+  jMax: string;
+}
 
-function gdbToPeaks(table: GdbTable): PeakCoord[] {
-  const idxCol = table.vars.indexOf("INDEX");
+const DEFAULT_IPAP: IpapInputs = {
+  sum: "ipap/sum_iso.ft2",
+  dif: "ipap/dif_iso.ft2",
+  sumTab: "ipap/sum_iso.tab",
+  difTab: "ipap/dif_iso.tab",
+  alnSumTab: "ipap/sum_aln.tab",
+  alnDifTab: "ipap/dif_aln.tab",
+  jMin: "60",
+  jMax: "130",
+};
+
+/** Room added to the top of the J range for the aligned sample's couplings. */
+const RDC_MARGIN_HZ = 10;
+const X_TOL_PPM = 0.08;
+
+interface AcmeInputs {
+  spectrum: string;
+  /** `high low` in ppm; empty for the whole axis. */
+  xRange: string;
+  yRange: string;
+  j: string;
+}
+
+const DEFAULT_ACME: AcmeInputs = { spectrum: "ipap/cosy_acme.ft2", xRange: "", yRange: "", j: "7" };
+/** The fit runs in the page, so its region is limited. */
+const MAX_ACME_POINTS = 128 * 128;
+/** Height the data is scaled to for the fit, and the amplitude it starts from. */
+const ACME_SCALE = 80;
+const ACME_START_AMP = 95;
+
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+function gdbToPeaks(table: GdbTable, yAxis?: AxisMetadata): PeakCoord[] {
+  for (const name of ["X_PPM", "Y_PPM"]) {
+    if (!table.vars.includes(name)) {
+      throw new Error(`The peak table has no ${name} column`);
+    }
+  }
   const assCol = table.vars.indexOf("ASS");
-  const xCol = table.vars.indexOf("X_PPM");
-  const yCol = table.vars.indexOf("Y_PPM");
-  const hCol = table.vars.indexOf("HEIGHT");
+  const ppmPerPoint = yAxis && yAxis.obsMhz > 0 ? yAxis.swHz / yAxis.size / yAxis.obsMhz : 0;
   return table.rows.map((row, i) => ({
-    index: Number(row[idxCol] ?? i + 1),
-    assignment: String(row[assCol] ?? `P${i + 1}`),
-    xPpm: Number(row[xCol] ?? 0),
-    yPpm: Number(row[yCol] ?? 0),
-    height: Number(row[hCol] ?? 1e5),
+    index: cellNumber(table, i, "INDEX", i + 1),
+    // "None" is NMRPipe's word for no assignment.
+    assignment: String(row[assCol] ?? "None"),
+    xPpm: cellNumber(table, i, "X_PPM"),
+    yPpm: cellNumber(table, i, "Y_PPM"),
+    height: cellNumber(table, i, "HEIGHT", 1e5),
+    yErrPpm: cellNumber(table, i, "DY") * ppmPerPoint,
   }));
+}
+
+/** The assignments that name exactly one pair, with that pair. */
+function byAssignment(pairs: IpapPair[], peaks: PeakCoord[]): Map<string, IpapPair> {
+  const real = new Set(peaks.map((p) => p.assignment).filter((a) => a && a !== "None"));
+  const out = new Map<string, IpapPair>();
+  const seen = new Set<string>();
+  for (const p of pairs) {
+    if (seen.has(p.assignment) || !real.has(p.assignment)) {
+      out.delete(p.assignment);
+    } else {
+      out.set(p.assignment, p);
+    }
+    seen.add(p.assignment);
+  }
+  return out;
+}
+
+/** Half-open point range of a `high low` ppm range on an axis. */
+export function pointRange(text: string, axis: AxisMetadata): [number, number] {
+  const words = text.split(/[\s,]+/).filter(Boolean);
+  if (words.length === 0) {
+    return [0, axis.size];
+  }
+  const [a, b] = words.map(Number);
+  if (words.length !== 2 || !Number.isFinite(a) || !Number.isFinite(b)) {
+    throw new Error("Give a range as two ppm values");
+  }
+  const point = (ppm: number) => axis.size - 1 - ((ppm * axis.obsMhz - axis.origHz) * axis.size) / axis.swHz;
+  const lo = Math.max(0, Math.ceil(point(Math.max(a!, b!))));
+  const hi = Math.min(axis.size, Math.floor(point(Math.min(a!, b!))) + 1);
+  if (hi - lo < 3) {
+    throw new Error(`The range ${text} covers fewer than 3 points`);
+  }
+  return [lo, hi];
 }
 
 export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWorkspaceProps) {
@@ -67,6 +146,18 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
   const [pairs, setPairs] = useState<IpapPair[]>([]);
   const [status, setStatus] = useState("Loading IP/AP spectra…");
   const [exportPath, setExportPath] = useState("ipap/rdc_export.tab");
+  // What is loaded, and the same fields as edited.
+  const [inputs, setInputs] = useState(DEFAULT_IPAP);
+  const [draft, setDraft] = useState(DEFAULT_IPAP);
+  const [showInputs, setShowInputs] = useState(false);
+  const [inPhase, setInPhase] = useState("");
+  const [antiPhase, setAntiPhase] = useState("");
+  const [outDir, setOutDir] = useState("");
+  const quant = useQuantRunner(
+    provider,
+    useCallback((message: string) => setStatus(`Error: ${message}`), []),
+  );
+  const edit = (change: Partial<IpapInputs>) => setDraft((prev) => ({ ...prev, ...change }));
 
   // 2D plane data for IP/AP overlay visualization
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -83,97 +174,118 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
 
   // COSY ACME state
   const [acmeResult, setAcmeResult] = useState<AcmeFitResult | null>(null);
+  const [acme, setAcme] = useState(DEFAULT_ACME);
   const acmeCanvasRef = useRef<HTMLCanvasElement | null>(null);
-
-  const loadIpap = useCallback(
-    async (signOrder: IpapOrder) => {
-      try {
-        setStatus("Loading IP/AP planes & peak tables…");
-        const [sumMeta, difMeta, sumTab, difTab, sumAln, difAln, dsp] = await Promise.all([
-          provider.openSpectrum(SUM_ISO_SPEC),
-          provider.openSpectrum(DIF_ISO_SPEC),
-          provider.readGdbTable(SUM_ISO_TAB),
-          provider.readGdbTable(DIF_ISO_TAB),
-          provider.readGdbTable(SUM_ALN_TAB).catch(() => null),
-          provider.readGdbTable(DIF_ALN_TAB).catch(() => null),
-          loadDsp(),
-        ]);
-
-        const [sumPlane, difPlane] = await Promise.all([
-          provider.fetchPlane(sumMeta.id, { xAxis: 0, yAxis: 1, fixedIndices: [0, 0, 0, 0], component: "real" }),
-          provider.fetchPlane(difMeta.id, { xAxis: 0, yAxis: 1, fixedIndices: [0, 0, 0, 0], component: "real" }),
-        ]);
-
-        const axX = sumMeta.axes[0];
-        const axY = sumMeta.axes[1];
-        const obs = axY && axY.obsMhz > 0 ? axY.obsMhz : 60.818;
-        setYObsMhz(obs);
-        const xLeft = axX ? (axX.origHz + (axX.swHz * (sumPlane.width - 1)) / sumPlane.width) / axX.obsMhz : 10;
-        const xRight = axX ? axX.origHz / axX.obsMhz : 7;
-        const yBottom = axY ? (axY.origHz + (axY.swHz * (sumPlane.height - 1)) / sumPlane.height) / axY.obsMhz : 130;
-        const yTop = axY ? axY.origHz / axY.obsMhz : 110;
-        planesRef.current = {
-          nx: sumPlane.width,
-          ny: sumPlane.height,
-          sum: sumPlane.data,
-          dif: difPlane.data,
-          xLeft,
-          xRight,
-          yBottom,
-          yTop,
-        };
-
-        const sp = gdbToPeaks(sumTab);
-        const dp = gdbToPeaks(difTab);
-        setSumPeaks(sp);
-        setDifPeaks(dp);
-
-        const isoPaired = dsp.pairIpapDoublets(sp, dp, obs, 0.08, 60, 130, signOrder);
-        if (sumAln && difAln) {
-          const alnPaired = dsp.pairIpapDoublets(
-            gdbToPeaks(sumAln),
-            gdbToPeaks(difAln),
-            obs,
-            0.08,
-            60,
-            140,
-            signOrder,
-          );
-          const alnMap = new Map(alnPaired.map((p) => [p.assignment, p.jHz]));
-          for (const p of isoPaired) {
-            const jAln = alnMap.get(p.assignment);
-            if (jAln !== undefined) {
-              p.rdcHz = jAln - p.jHz;
-              p.drdcHz = 0.25;
-            }
-          }
-        }
-        setPairs(isoPaired);
-        setStatus(`Paired ${isoPaired.length} IP/AP doublets (${signOrder})`);
-      } catch (err) {
-        setStatus(`Error: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    },
-    [provider],
-  );
 
   useEffect(() => {
     let active = true;
-    void Promise.resolve().then(() => {
-      if (active) void loadIpap(order);
+    void (async () => {
+      setStatus("Loading IP/AP planes & peak tables…");
+      const jMin = Number(inputs.jMin);
+      const jMax = Number(inputs.jMax);
+      if (!(jMin >= 0 && jMax > jMin)) {
+        throw new Error("Give the J range as two numbers, low then high");
+      }
+      const [sumMeta, difMeta, dsp] = await Promise.all([
+        provider.openSpectrum(inputs.sum),
+        provider.openSpectrum(inputs.dif),
+        loadDsp(),
+      ]);
+      const peaks = (table: string, meta: SpectrumMetadata) =>
+        table ? provider.readGdbTable(table) : provider.pickPeaks(meta.id, { pickNegative: false });
+      const plane = (meta: SpectrumMetadata) =>
+        provider.fetchPlane(meta.id, { xAxis: 0, yAxis: 1, fixedIndices: [0, 0, 0, 0], component: "real" });
+      const aligned = inputs.alnSumTab && inputs.alnDifTab;
+      const [sumTab, difTab, sumPlane, difPlane, sumAln, difAln] = await Promise.all([
+        peaks(inputs.sumTab, sumMeta),
+        peaks(inputs.difTab, difMeta),
+        plane(sumMeta),
+        plane(difMeta),
+        aligned ? provider.readGdbTable(inputs.alnSumTab) : null,
+        aligned ? provider.readGdbTable(inputs.alnDifTab) : null,
+      ]);
+      if (!active) return;
+      const axX = sumMeta.axes[0];
+      const axY = sumMeta.axes[1];
+      if (!axX || !axY || !(axX.obsMhz > 0 && axY.obsMhz > 0)) {
+        throw new Error(`${inputs.sum} is not a calibrated 2D spectrum`);
+      }
+      if (sumPlane.width !== difPlane.width || sumPlane.height !== difPlane.height) {
+        throw new Error("The sum and difference spectra differ in size");
+      }
+      const obs = axY.obsMhz;
+      const sp = gdbToPeaks(sumTab, axY);
+      const dp = gdbToPeaks(difTab, axY);
+      const isoPaired = dsp.pairIpapDoublets(sp, dp, obs, X_TOL_PPM, jMin, jMax, order);
+      if (sumAln && difAln) {
+        const alnSum = gdbToPeaks(sumAln, axY);
+        const alnDif = gdbToPeaks(difAln, axY);
+        const alnPaired = dsp.pairIpapDoublets(alnSum, alnDif, obs, X_TOL_PPM, jMin, jMax + RDC_MARGIN_HZ, order);
+        // Only a shared assignment says two pairs are the same residue.
+        const alnMap = byAssignment(alnPaired, [...alnSum, ...alnDif]);
+        for (const [assignment, p] of byAssignment(isoPaired, [...sp, ...dp])) {
+          const aln = alnMap.get(assignment);
+          if (aln) {
+            p.rdcHz = aln.jHz - p.jHz;
+            p.drdcHz = p.djHz > 0 && aln.djHz > 0 ? Math.hypot(aln.djHz, p.djHz) : null;
+          }
+        }
+      }
+      planesRef.current = {
+        nx: sumPlane.width,
+        ny: sumPlane.height,
+        sum: sumPlane.data,
+        dif: difPlane.data,
+        xLeft: (axX.origHz + (axX.swHz * (sumPlane.width - 1)) / sumPlane.width) / axX.obsMhz,
+        xRight: axX.origHz / axX.obsMhz,
+        yBottom: (axY.origHz + (axY.swHz * (sumPlane.height - 1)) / sumPlane.height) / axY.obsMhz,
+        yTop: axY.origHz / axY.obsMhz,
+      };
+      setYObsMhz(obs);
+      setSumPeaks(sp);
+      setDifPeaks(dp);
+      setPairs(isoPaired);
+      setStatus(`Paired ${isoPaired.length} IP/AP doublets (${order})`);
+    })().catch((err: unknown) => {
+      if (active) {
+        planesRef.current = null;
+        setSumPeaks([]);
+        setDifPeaks([]);
+        setPairs([]);
+        setStatus(`Error: ${messageOf(err)}`);
+      }
     });
     return () => {
       active = false;
     };
-  }, [loadIpap, order]);
+  }, [provider, inputs, order]);
+
+  /** Makes the sum and difference spectra with addNMR and pairs them. */
+  const combine = () => {
+    if (!inPhase || !antiPhase) {
+      setStatus("Error: choose the in-phase and anti-phase spectra");
+      return;
+    }
+    quant.start(async (run) => {
+      setStatus("Combining IP and AP (addNMR)…");
+      const plan = await run({ kind: "ipap", inPhase, antiPhase, outDir: outDir || besideFile(inPhase, "spex_ipap") });
+      const next = { ...draft, sum: plan.outputs[0]!, dif: plan.outputs[1]!, sumTab: "", difTab: "", alnSumTab: "", alnDifTab: "" };
+      setDraft(next);
+      setInputs(next);
+    });
+  };
 
   // Draw 2-layer IP/AP overlay + doublet brackets on canvas.
   useEffect(() => {
     const canvas = overlayCanvasRef.current;
     const pl = planesRef.current;
-    if (!canvas || !pl) return;
+    if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    if (!pl) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
     const w = 480;
     const h = 360;
     canvas.width = w;
@@ -220,7 +332,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
       ctx.stroke();
       ctx.fillText(`${p.assignment} (${p.jHz.toFixed(1)}Hz)`, xs + 6, 0.5 * (ys + yd));
     }
-  }, [pairs]);
+  }, [pairs, mode]);
 
   const handleRePair = useCallback(
     (pairId: number, newDifIndex: number) => {
@@ -239,6 +351,10 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
             yDifPpm: newDif.yPpm,
             yMidPpm: 0.5 * (ySum + newDif.yPpm),
             jHz,
+            djHz: Math.hypot(sp?.yErrPpm ?? 0, newDif.yErrPpm ?? 0) * yObsMhz,
+            // The RDC belonged to the pair before.
+            rdcHz: null,
+            drdcHz: null,
             manual: true,
           };
         }),
@@ -263,7 +379,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
           p.yDifPpm,
           p.yMidPpm,
           p.jHz,
-          p.djHz,
+          p.djHz > 0 ? p.djHz : null,
           p.rdcHz ?? null,
           p.drdcHz ?? null,
         ]),
@@ -274,57 +390,69 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
     [pairs, provider],
   );
 
-  const runAcmeFit = useCallback(async () => {
-    try {
+  // Fits on opening the tab and whenever an input changes.
+  useEffect(() => {
+    if (mode !== "acme") return;
+    let active = true;
+    void (async () => {
       setStatus("Fitting COSY ACME multiplet…");
-      const [meta, dsp] = await Promise.all([provider.openSpectrum(COSY_ACME_SPEC), loadDsp()]);
+      const jStart = Number(acme.j);
+      if (!(jStart > 0)) {
+        throw new Error("the starting J must be a positive number");
+      }
+      const [meta, dsp] = await Promise.all([provider.openSpectrum(acme.spectrum), loadDsp()]);
+      const [axX, axY] = meta.axes;
+      if (!axX || !axY) {
+        throw new Error(`${acme.spectrum} is not a 2D spectrum`);
+      }
+      const x = pointRange(acme.xRange, axX);
+      const y = pointRange(acme.yRange, axY);
+      const [nx, ny] = [x[1] - x[0], y[1] - y[0]];
+      if (nx * ny > MAX_ACME_POINTS) {
+        throw new Error(`the region is ${nx}×${ny} points; choose X and Y ranges around one cross peak`);
+      }
       const plane = await provider.fetchPlane(meta.id, {
         xAxis: 0,
         yAxis: 1,
         fixedIndices: [0, 0, 0, 0],
         component: "real",
+        region: { x, y },
       });
-      const axX = meta.axes[0];
-      const axY = meta.axes[1];
-      const xHz = new Float64Array(plane.width);
-      const yHz = new Float64Array(plane.height);
-      for (let i = 0; i < plane.width; i++) {
-        xHz[i] = axX ? axX.origHz + (axX.swHz / plane.width) * (plane.width - 1 - i) : i;
+      const hz = (ax: AxisMetadata, first: number, n: number) =>
+        Float64Array.from({ length: n }, (_, i) => ax.origHz + (ax.swHz / ax.size) * (ax.size - 1 - first - i));
+      const xHz = hz(axX, x[0], nx);
+      const yHz = hz(axY, y[0], ny);
+      const top = plane.data.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+      if (!(top > 0)) {
+        throw new Error("the region is empty");
       }
-      for (let j = 0; j < plane.height; j++) {
-        yHz[j] = axY ? axY.origHz + (axY.swHz / plane.height) * (plane.height - 1 - j) : j;
-      }
-      const xMid = ((xHz[0] ?? 0) + (xHz[plane.width - 1] ?? 0)) * 0.5;
-      const yMid = ((yHz[0] ?? 0) + (yHz[plane.height - 1] ?? 0)) * 0.5;
-      const res = dsp.fitAcmeRegion(plane.data, xHz, yHz, {
+      const factor = ACME_SCALE / top;
+      const res = dsp.fitAcmeRegion(plane.data.map((v) => v * factor), xHz, yHz, {
         signal: 1,
-        jActive: 7.0,
-        xPos: xMid,
+        jActive: jStart,
+        xPos: (xHz[0]! + xHz[nx - 1]!) / 2,
         xWidth: 3.5,
         xPassive: [0, 0, 0],
-        jHi: 7.0,
-        yPos: yMid,
+        jHi: jStart,
+        yPos: (yHz[0]! + yHz[ny - 1]!) / 2,
         yWidth: 3.5,
         yPassive: [0, 0, 0],
-        amp: 95.0,
+        amp: ACME_START_AMP,
       });
-      setAcmeResult(res);
+      if (!active) return;
+      // Back to the data's own scale; the model image is drawn relative.
+      setAcmeResult({ ...res, rms: res.rms / factor, signal: { ...res.signal, amp: res.signal.amp / factor } });
       setStatus(`ACME fit: J_active = ${res.signal.jActive.toFixed(2)} ± ${res.jActiveErr.toFixed(2)} Hz`);
-    } catch (err) {
-      setStatus(`ACME error: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }, [provider]);
-
-  useEffect(() => {
-    if (mode !== "acme" || acmeResult) return;
-    let active = true;
-    void Promise.resolve().then(() => {
-      if (active) void runAcmeFit();
+    })().catch((err: unknown) => {
+      if (active) {
+        setAcmeResult(null);
+        setStatus(`ACME error: ${messageOf(err)}`);
+      }
     });
     return () => {
       active = false;
     };
-  }, [mode, acmeResult, runAcmeFit]);
+  }, [mode, provider, acme]);
 
   useEffect(() => {
     const canvas = acmeCanvasRef.current;
@@ -348,7 +476,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
       }
     }
     ctx.putImageData(img, 0, 0);
-  }, [acmeResult]);
+  }, [acmeResult, mode]);
 
   const stateRef = useRef({ mode, pairs, acmeResult, handleRePair, exportTab });
   useEffect(() => {
@@ -416,12 +544,52 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
             <button type="button" data-testid="coupling-export-btn" onClick={() => void exportTab(exportPath)}>
               Export .tab
             </button>
+            <button type="button" data-testid="coupling-toggle-inputs" aria-expanded={showInputs} onClick={() => setShowInputs((v) => !v)}>
+              Spectra and peaks {showInputs ? "▴" : "▾"}
+            </button>
+          </>
+        )}
+        {mode === "acme" && (
+          <>
+            <PathField label="Spectrum" value={acme.spectrum} onCommit={(spectrum) => setAcme({ ...acme, spectrum, xRange: "", yRange: "" })} provider={provider} testId="coupling-acme-spec" />
+            <PathField label="X ppm" value={acme.xRange} onCommit={(xRange) => setAcme({ ...acme, xRange })} width={80} placeholder="all" testId="coupling-acme-x" title="Region of one cross peak: high and low ppm" />
+            <PathField label="Y ppm" value={acme.yRange} onCommit={(yRange) => setAcme({ ...acme, yRange })} width={80} placeholder="all" testId="coupling-acme-y" title="Region of one cross peak: high and low ppm" />
+            <PathField label="J start" value={acme.j} onCommit={(j) => setAcme({ ...acme, j })} width={50} testId="coupling-acme-j" />
           </>
         )}
         <span style={styles.status} data-testid="coupling-status">
           {status}
         </span>
       </div>
+
+      {mode === "ipap" && showInputs && (
+        <div style={styles.toolbar} data-testid="coupling-inputs">
+          {/* A new spectrum starts without the last one's tables. */}
+          <PathField label="Sum" value={draft.sum} onCommit={(sum) => edit({ sum, sumTab: "", alnSumTab: "", alnDifTab: "" })} provider={provider} testId="coupling-sum" />
+          <PathField label="Difference" value={draft.dif} onCommit={(dif) => edit({ dif, difTab: "", alnSumTab: "", alnDifTab: "" })} provider={provider} testId="coupling-dif" />
+          <PathField label="Sum peaks" value={draft.sumTab} onCommit={(sumTab) => edit({ sumTab })} provider={provider} placeholder="pick automatically" testId="coupling-sum-tab" />
+          <PathField label="Difference peaks" value={draft.difTab} onCommit={(difTab) => edit({ difTab })} provider={provider} placeholder="pick automatically" testId="coupling-dif-tab" />
+          <PathField label="Aligned sum peaks" value={draft.alnSumTab} onCommit={(alnSumTab) => edit({ alnSumTab })} provider={provider} placeholder="none: no RDCs" testId="coupling-aln-sum-tab" title="Matched to the isotropic pairs by assignment (ASS)" />
+          <PathField label="Aligned difference peaks" value={draft.alnDifTab} onCommit={(alnDifTab) => edit({ alnDifTab })} provider={provider} placeholder="none: no RDCs" testId="coupling-aln-dif-tab" title="Matched to the isotropic pairs by assignment (ASS)" />
+          <PathField label="|J| from" value={draft.jMin} onCommit={(jMin) => edit({ jMin })} width={45} testId="coupling-j-min" />
+          <PathField label="to" value={draft.jMax} onCommit={(jMax) => edit({ jMax })} width={45} testId="coupling-j-max" title="Hz" />
+          <button type="button" disabled={quant.busy} data-testid="coupling-load" onClick={() => setInputs({ ...draft })}>
+            Load and pair
+          </button>
+          <span style={{ flexBasis: "100%" }} />
+          <PathField label="In-phase" value={inPhase} onCommit={setInPhase} provider={provider} testId="coupling-in-phase" />
+          <PathField label="Anti-phase" value={antiPhase} onCommit={setAntiPhase} provider={provider} testId="coupling-anti-phase" />
+          <PathField label="Output folder" value={outDir} onCommit={setOutDir} provider={provider} directory placeholder="spex_ipap" testId="coupling-outdir" title="Created if missing; by default spex_ipap beside the in-phase spectrum" />
+          <button type="button" disabled={quant.busy} data-testid="coupling-combine" title="addNMR: sum and difference" onClick={combine}>
+            Combine and pair
+          </button>
+          {quant.busy && (
+            <button type="button" onClick={quant.cancel}>
+              Cancel
+            </button>
+          )}
+        </div>
+      )}
 
       {mode === "ipap" ? (
         <div style={styles.split}>
@@ -489,7 +657,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
                 <div>Residual RMS: {acmeResult.rms.toFixed(4)}</div>
               </div>
             ) : (
-              <div>Fitting…</div>
+              <div>No fit yet</div>
             )}
           </div>
         </div>

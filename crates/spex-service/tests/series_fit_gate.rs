@@ -1,14 +1,18 @@
 //! P3-02 gate tests:
 //! 1. Offline parse & fit check on committed `fixtures/golden/series_fit/`
-//! 2. `SPEX_NMRPIPE=1` live 64-bit `seriesTab` + `modelXY` gate recovering
-//!    12-peak × 8-delay relaxation rates R within < 2%.
+//! 2. `SPEX_NMRPIPE=1` live gates through the job service, as the apps run
+//!    them: `seriesTab` or `nlinLS`, then `modelXY`, recover 12-peak × 8-delay
+//!    relaxation rates R within < 2%; `addNMR` writes the IP/AP sum and
+//!    difference.
+
+mod common;
 
 use std::path::PathBuf;
 
+use serde_json::json;
 use spex_core::fits::{DecayModelKind, fit_evolution_series, parse_modelxy_tab};
 use spex_core::gdb::GdbTable;
-use spex_runner::{ComRunner, Toolchain};
-use spex_service::series_fit::run_seriestab_and_modelxy;
+use spex_core::storage::Spectrum;
 
 fn make_2d_fdata(nx: usize, ny: usize, plane: &[f32]) -> Vec<u8> {
     let mut f = [0.0_f32; 512];
@@ -74,88 +78,134 @@ fn committed_series_fit_fixture_parses_12_cards_and_dosy() {
     assert!(cards.iter().all(|c| c.source == "modelXY" && c.rate > 0.5));
 }
 
-#[tokio::test]
-async fn live_nmrpipe_seriestab_modelxy_recovers_12_rates_within_2_percent() {
-    if std::env::var("SPEX_NMRPIPE").as_deref() != Ok("1") {
-        return;
-    }
-    let nmrbase = std::env::var("SPEX_NMRBASE").unwrap_or_else(|_| "/softwares/nmrpipe".into());
-    let bintype = std::env::var("SPEX_NMRBINTYPE").unwrap_or_else(|_| "linux239_64".into());
-    let tc = Toolchain::discover(std::path::Path::new(&nmrbase), &bintype)
-        .expect("discover 64-bit NMRPipe toolchain");
-    let runner = ComRunner::new(tc);
+const DELAYS: [f64; 8] = [0.01, 0.05, 0.12, 0.25, 0.45, 0.70, 1.05, 1.50];
+const RATES: [f64; 12] = [
+    0.95, 1.25, 1.48, 1.12, 1.65, 0.88, 1.38, 1.72, 1.05, 1.54, 1.31, 1.85,
+];
 
-    let tmp = std::env::temp_dir().join(format!("spex_p3_series_gate_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(&tmp).unwrap();
-
-    let delays: [f32; 8] = [0.01, 0.05, 0.12, 0.25, 0.45, 0.70, 1.05, 1.50];
-    let rates: [f64; 12] = [
-        0.95, 1.25, 1.48, 1.12, 1.65, 0.88, 1.38, 1.72, 1.05, 1.54, 1.31, 1.85,
-    ];
-    let nx = 64usize;
-    let ny = 64usize;
-
-    // Peak centers well-separated on the 64x64 grid (1-based coordinates).
-    let coords: Vec<(usize, usize)> = (0..12)
-        .map(|i| (8 + (i % 4) * 14, 10 + (i / 4) * 18))
-        .collect();
-
-    let mut list_lines = Vec::new();
-    for (k, &delay) in delays.iter().enumerate() {
-        let mut plane = vec![0.0_f32; nx * ny];
-        for (p_idx, &(cx, cy)) in coords.iter().enumerate() {
-            let amp = 1.0e5 * (-rates[p_idx] * f64::from(delay)).exp();
-            for iy in 0..ny {
-                let dy = (iy as f64) - (cy as f64);
-                let gy = 2.25 / (dy * dy + 2.25);
-                for ix in 0..nx {
-                    let dx = (ix as f64) - (cx as f64);
-                    let gx = 2.25 / (dx * dx + 2.25);
-                    plane[iy * nx + ix] += (amp * gx * gy) as f32;
-                }
+/// Writes `planes/t%03d.ft2` (Gaussian peaks of 3-point width) and
+/// `peaks.tab`, which holds positions in ppm only, as a minimal table does.
+fn write_series(root: &std::path::Path) {
+    let n = 64_usize;
+    let centre = |p: usize| (8.0 + (p % 4) as f64 * 14.0, 10.0 + (p / 4) as f64 * 18.0);
+    std::fs::create_dir(root.join("planes")).unwrap();
+    for (k, delay) in DELAYS.iter().enumerate() {
+        let mut plane = vec![0.0_f32; n * n];
+        for (p, rate) in RATES.iter().enumerate() {
+            let (cx, cy) = centre(p);
+            let amp = 1.0e5 * (-rate * delay).exp();
+            for (i, v) in plane.iter_mut().enumerate() {
+                let (dx, dy) = ((i % n) as f64 - cx, (i / n) as f64 - cy);
+                *v += (amp * (-(dx * dx + dy * dy) * 4.0 * 2f64.ln() / 9.0).exp()) as f32;
             }
         }
-        let name = format!("t{:03}.ft2", k + 1);
-        std::fs::write(tmp.join(&name), make_2d_fdata(nx, ny, &plane)).unwrap();
-        list_lines.push(name);
+        // A deterministic +/- 50 ripple stands in for noise.
+        for (i, v) in plane.iter_mut().enumerate() {
+            *v += if (i * 7 + i / n + k).is_multiple_of(2) {
+                50.0
+            } else {
+                -50.0
+            };
+        }
+        std::fs::write(
+            root.join(format!("planes/t{:03}.ft2", k + 1)),
+            make_2d_fdata(n, n, &plane),
+        )
+        .unwrap();
     }
-    std::fs::write(tmp.join("list.txt"), list_lines.join("\n") + "\n").unwrap();
-
-    // Write full 25-column peak table required by seriesTab.
-    let mut tab = String::from(
-        "VARS   INDEX X_AXIS DX X_PPM X_HZ XW XW_HZ X1 X3 Y_AXIS DY Y_PPM Y_HZ YW YW_HZ Y1 Y3 HEIGHT DHEIGHT VOL PCHI2 TYPE ASS CLUSTID MEMCNT\n\
-         FORMAT %5d %9.3f %6.3f %8.3f %9.3f %7.3f %8.3f %4d %4d %9.3f %6.3f %8.3f %9.3f %7.3f %8.3f %4d %4d %+e %+e %+e %5.3f %2d %s %4d %4d\n\n",
-    );
-    for (i, &(cx, cy)) in coords.iter().enumerate() {
-        let idx = i + 1;
-        let x1 = cx + 1; // 1-based
-        let y1 = cy + 1;
-        tab.push_str(&format!(
-            "{idx:5} {x1:9.3} 0.000 8.000 4800.000 2.000 12.000 {xlo:4} {xhi:4} {y1:9.3} 0.000 120.000 7296.000 2.000 10.000 {ylo:4} {yhi:4} +1.000000e+05 +1.000000e+02 +1.000000e+05 0.000  1 P{idx} {idx:4}    1\n",
-            x1 = x1 as f64,
-            y1 = y1 as f64,
-            xlo = x1 - 1,
-            xhi = x1 + 1,
-            ylo = y1 - 1,
-            yhi = y1 + 1,
-        ));
+    let mut tab =
+        String::from("VARS INDEX X_PPM Y_PPM XW YW ASS\nFORMAT %5d %9.5f %9.5f %5.2f %5.2f %s\n\n");
+    for p in 0..RATES.len() {
+        let (cx, cy) = centre(p);
+        let x = (4200.0 + 2400.0 / 64.0 * (63.0 - cx)) / 600.0;
+        let y = (6600.0 + 1200.0 / 64.0 * (63.0 - cy)) / 60.8;
+        tab.push_str(&format!("{} {x:.5} {y:.5} 3.0 3.0 R{}\n", p + 1, p + 1));
     }
-    std::fs::write(tmp.join("peaks.tab"), tab).unwrap();
+    std::fs::write(root.join("peaks.tab"), tab).unwrap();
+}
 
-    let cards = run_seriestab_and_modelxy(&runner, &tmp, "peaks.tab", "list.txt", &delays, 20)
-        .await
-        .expect("seriesTab + modelXY run");
-    assert_eq!(cards.len(), 12);
-    for (card, &true_r) in cards.iter().zip(&rates) {
-        let rel_err = ((card.rate - true_r) / true_r).abs();
-        assert!(
-            rel_err < 0.02,
-            "peak {} rate={} vs true={true_r} (rel_err={rel_err:.4})",
-            card.index,
-            card.rate
-        );
+#[tokio::test]
+async fn live_series_and_decay_jobs_recover_12_rates_within_2_percent() {
+    let Some(service) = common::live_service() else {
+        return;
+    };
+    let root = common::scratch("series");
+    write_series(&root);
+    for method in ["heights", "lineshapes"] {
+        let out = format!("fit_{method}");
+        let series = common::run(
+            &service,
+            &root,
+            json!({ "kind": "series", "planes": ["planes/t%03d.ft2"], "table": "peaks.tab",
+                    "method": method, "outDir": out }),
+        )
+        .await;
+        let decay = common::run(
+            &service,
+            &root,
+            json!({ "kind": "decay", "table": series.outputs[0], "delays": DELAYS,
+                    "trials": 20, "outDir": out }),
+        )
+        .await;
+
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+        let table = GdbTable::parse(&read(&series.outputs[0])).unwrap();
+        let fits = parse_modelxy_tab(&read(&decay.outputs[0])).unwrap();
+        assert_eq!(fits.len(), 12, "{method}");
+        let xs = DELAYS.map(|d| d as f32);
+        let cards = fit_evolution_series(&table, &xs, DecayModelKind::ExpDecay2p, &fits).unwrap();
+        for (card, rate) in cards.iter().zip(RATES) {
+            assert_eq!(card.source, "modelXY");
+            assert!(
+                card.rate_err > 0.0,
+                "{method} peak {}: no error bar",
+                card.index
+            );
+            assert!(
+                ((card.rate - rate) / rate).abs() < 0.02,
+                "{method} peak {}: R {} vs {rate}",
+                card.index,
+                card.rate
+            );
+        }
+        // Staging leaves nothing behind.
+        let left: Vec<_> = std::fs::read_dir(root.join(&out))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with('.'))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
     }
+    std::fs::remove_dir_all(&root).unwrap();
+}
 
-    let _ = std::fs::remove_dir_all(&tmp);
+#[tokio::test]
+async fn live_ipap_job_writes_sum_and_difference() {
+    let Some(service) = common::live_service() else {
+        return;
+    };
+    let root = common::scratch("ipap");
+    let ip: Vec<f32> = (0..256).map(|i| i as f32).collect();
+    let ap: Vec<f32> = (0..256).map(|i| (i % 7) as f32).collect();
+    std::fs::write(root.join("ip.ft2"), make_2d_fdata(16, 16, &ip)).unwrap();
+    std::fs::write(root.join("ap.ft2"), make_2d_fdata(16, 16, &ap)).unwrap();
+    let plan = common::run(
+        &service,
+        &root,
+        json!({ "kind": "ipap", "inPhase": "ip.ft2", "antiPhase": "ap.ft2", "outDir": "." }),
+    )
+    .await;
+    for (path, sign) in plan.outputs.iter().zip([1.0_f32, -1.0]) {
+        let got = Spectrum::open(root.join(path))
+            .unwrap()
+            .read_plane_2d()
+            .unwrap();
+        for (i, v) in got.data.iter().enumerate() {
+            assert!(
+                (v - (ip[i] + sign * ap[i])).abs() < 1e-3,
+                "{path} point {i}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(&root).unwrap();
 }

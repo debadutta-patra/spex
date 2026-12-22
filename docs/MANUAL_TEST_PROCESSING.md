@@ -259,9 +259,12 @@ relative to `~/spex-try`.
    - Click **Next ▶** (or press `ArrowRight` / `PageDown`) to step to `Page 2 / 2` (cards `#7`–`#12`).
    - Switch **Sort** to `Rate R (desc)` and confirm the fastest-decaying peak (`#12 R53`, `R ≈ 1.85 s⁻¹`) moves to the top-left of Page 1.
    - Switch **Model** between `Exp Decay (2p)`, `Exp Decay (3p)`, `Exp Recovery (3p)`, and `Bi-Exp (4p)` and verify curves re-fit live via WASM.
+   - Change **Delays** to three numbers and press Enter: the status says the table has 8 series columns.
+   - **On your own series:** open **Fit with NMRPipe**, give the **Planes** (`ft/test%03d.ft2`, or file names separated by spaces), a **Peaks** table, and one delay per plane; click **Measure and fit** with each **Intensities** choice. Every card should say `modelXY` and show an error bar; `nlin.tab` and `decay.tab` land in `spex_fit/` beside the peak table. **Fit this table** runs only `modelXY` on the table shown.
 3. **1D Lineshapes (`sim1D`):**
    - Click **1D Lineshapes**, adjust a peak's `Center` or `FWHM`, and verify the dashed component curves and solid total spectrum update live.
 4. **2D DOSY (`dosyView`):**
+   - **Spectrum**, **Gradients** (one b value per row) and **D max** take your own data.
    - Click **2D DOSY**: loads `series_fit/dosy_2comp.ft2` + `series_fit/dosy_b.txt`, renders the pseudo-2D `(ppm, D)` heatmap, and lists the two recovered diffusion components (`~6.4 ppm, D ≈ 1.85` and `~2.6 ppm, D ≈ 0.42`).
 
 ---
@@ -274,7 +277,9 @@ relative to `~/spex-try`.
    - Toggle **Order** between `Sum − Dif` and `Dif − Sum` and confirm $J$ signs flip cleanly.
    - On row `V31`, change the **DIF Partner** dropdown to `#6 V31_alt` (decoy peak): confirm `V31 *` updates to `J ≈ 108 Hz` and the bracket moves on the canvas.
    - Click **Export `.tab`** and verify `ipap/rdc_export.tab` is written with `INDEX ASS X_PPM Y_SUM_PPM Y_DIF_PPM Y_PPM J DJ RDC DRDC`.
+   - **On your own spectra:** open **Spectra and peaks**. Either choose sum and difference spectra (leave a peak table empty to pick peaks) and click **Load and pair**, or choose the **In-phase** and **Anti-phase** spectra and click **Combine and pair** (`addNMR`). RDCs need assignments (`ASS`) in all four tables.
 3. **COSY ACME (`acme2D`):**
+   - On your own COSY, set **X ppm** and **Y ppm** to the range of one cross peak (e.g. `4.35 4.15`).
    - Click **COSY ACME**: loads `ipap/cosy_acme.ft2`, fits the constrained anti-phase multiplet, renders the 2D model, and reports `J_active ≈ 8.40 Hz`.
 
 ---
@@ -290,6 +295,9 @@ relative to `~/spex-try`.
 5. **PCA:**
    - Confirm **PCA Explained Variance** shows `PC1 + PC2 > 99.9%`.
    - Switch **Layer** to `PCA Score PC1` and `PCA Score PC2` to inspect the 2D spatial component score maps.
+   - Click **Run pcaNMR**, with and without **Centre**/**Scale**: the label changes from `built in` to `pcaNMR` and PC1 changes by a few percent at most (the two define it differently).
+6. **Classes:** place the ROI on each region and click **Add ROI as class**, then **Run imClassify**: the **Class map** layer colours every pixel by its nearest class. Files land in `spex_stack/` beside the stack.
+7. **Stack** takes a cube or a `%03d` series of 2D files.
 
 ---
 

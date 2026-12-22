@@ -91,6 +91,11 @@ export const commands = {
 	 * that runs `proc1d.com` on it.
 	 */
 	spexProc1d: (req: Proc1dRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Proc1dScript>("spex_proc1d", { req }, options),
+	/**
+	 * Phase 3 fitting and image jobs: writes the job's input files into its
+	 * output folder and returns the script to run.
+	 */
+	spexQuant: (req: QuantRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<QuantPlan>("spex_quant", { req }, options),
 	/** Starts a `.com` job; progress arrives as `spexJobEvent` events. */
 	spexRunJob: (req: JobRequest, options?: InvokeOptions) => __TAURI_INVOKE<JobInfo_Serialize>("spex_run_job", { req }, options),
 	/** Cancels a running job. */
@@ -494,6 +499,12 @@ export type FileUpdated = {
 	byteLen: number,
 	/**  Open spectra that now read the new data. */
 	spectrumIds: string[],
+};
+
+/**  A point of a frame: 0-based, may lie between pixels. */
+export type FramePoint = {
+	x: number | null,
+	y: number | null,
 };
 
 /**
@@ -1962,6 +1973,106 @@ export type PsStage_Serialize = {
 	p1: number | null,
 };
 
+/**  A job to run: `text` in `cwd`. */
+export type QuantPlan = {
+	text: string,
+	/**  `outDir`, as the client names it. */
+	cwd: string,
+	/**
+	 *  The files the job writes, as the client names them, in the order the
+	 *  request's description lists them.
+	 */
+	outputs: string[],
+};
+
+/**
+ *  Body of `POST /processing/quant`. `outDir` is created when missing (its
+ *  parent must exist); every output goes there.
+ */
+export type QuantRequest = QuantRequest_Serialize | QuantRequest_Deserialize;
+
+/**
+ *  Body of `POST /processing/quant`. `outDir` is created when missing (its
+ *  parent must exist); every output goes there.
+ */
+export type QuantRequest_Deserialize = 
+/**  Peak intensities along a series of 2D planes. Writes `nlin.tab`. */
+{ kind: "series"; 
+/**  The planes in order: one `%03d` template, or the files. */
+planes: string[]; 
+/**  Peak `.tab`; needs `X_AXIS`/`Y_AXIS` or `X_PPM`/`Y_PPM`. */
+table: string; method: SeriesMethod; outDir: string } | 
+/**
+ *  Two-parameter exponential decay of every row of a series table, with
+ *  Monte Carlo errors. Writes `decay.tab`.
+ */
+{ kind: "decay"; 
+/**  `nlin.tab` of a `series` job (or `autoFit`'s). */
+table: string; 
+/**  One per series column. */
+delays: (number | null)[]; 
+/**  Monte Carlo trials (default 50). */
+trials?: number | null; outDir: string } | 
+/**  In-phase plus and minus anti-phase. Writes `sum.ft2` and `dif.ft2`. */
+{ kind: "ipap"; inPhase: string; antiPhase: string; outDir: string } | 
+/**
+ *  PCA of a series of frames. Writes `pca_summary.tab`, `pca_load.dat`
+ *  (frames × components) and `pca_score/score%03d.dat`.
+ */
+{ kind: "pca"; 
+/**  A `%03d` template of frames. */
+stack: string; components: number; center: boolean; scale: boolean; outDir: string } | 
+/**  Nearest reference class of every pixel. Writes `class.dat` (1-based). */
+{ kind: "classify"; 
+/**  A `%03d` template of frames. */
+stack: string; 
+/**
+ *  One polygon per class: the class's reference is the mean of its
+ *  pixels in each frame.
+ */
+classes: FramePoint[][]; outDir: string };
+
+/**
+ *  Body of `POST /processing/quant`. `outDir` is created when missing (its
+ *  parent must exist); every output goes there.
+ */
+export type QuantRequest_Serialize = 
+/**  Peak intensities along a series of 2D planes. Writes `nlin.tab`. */
+{ kind: "series"; 
+/**  The planes in order: one `%03d` template, or the files. */
+planes: string[]; 
+/**  Peak `.tab`; needs `X_AXIS`/`Y_AXIS` or `X_PPM`/`Y_PPM`. */
+table: string; method: SeriesMethod; outDir: string } | 
+/**
+ *  Two-parameter exponential decay of every row of a series table, with
+ *  Monte Carlo errors. Writes `decay.tab`.
+ */
+{ kind: "decay"; 
+/**  `nlin.tab` of a `series` job (or `autoFit`'s). */
+table: string; 
+/**  One per series column. */
+delays: (number | null)[]; 
+/**  Monte Carlo trials (default 50). */
+trials: number | null; outDir: string } | 
+/**  In-phase plus and minus anti-phase. Writes `sum.ft2` and `dif.ft2`. */
+{ kind: "ipap"; inPhase: string; antiPhase: string; outDir: string } | 
+/**
+ *  PCA of a series of frames. Writes `pca_summary.tab`, `pca_load.dat`
+ *  (frames × components) and `pca_score/score%03d.dat`.
+ */
+{ kind: "pca"; 
+/**  A `%03d` template of frames. */
+stack: string; components: number; center: boolean; scale: boolean; outDir: string } | 
+/**  Nearest reference class of every pixel. Writes `class.dat` (1-based). */
+{ kind: "classify"; 
+/**  A `%03d` template of frames. */
+stack: string; 
+/**
+ *  One polygon per class: the class's reference is the mean of its
+ *  pixels in each frame.
+ */
+classes: FramePoint[][]; outDir: string };
+
 /**
  *  What to resample, as `resampleNMR.com`'s options. Paths are relative to
  *  the request's directory.
@@ -2066,6 +2177,13 @@ export type ResampledNus_Serialize = {
 	/**  The sampling profile (`profY.dat`, `profYZ.dat`), when written. */
 	profile: string | null,
 };
+
+/**  How series intensities are measured. */
+export type SeriesMethod = 
+/**  Peak heights (`seriesTab`). */
+"heights" | 
+/**  Gaussian lineshape fits (`seriesTab`, then `nlinLS`), as `autoFit.tcl`. */
+"lineshapes";
 
 /**  A request for one 1D vector. */
 export type Slice1DRequest = Slice1DRequest_Serialize | Slice1DRequest_Deserialize;

@@ -401,6 +401,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/processing/quant": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Phase 3 fitting and image jobs (`seriesTab`/`nlinLS`, `modelXY`,
+         *     `addNMR`, `pcaNMR`, `imClassify`): write the job's input files into
+         *     `outDir` and return its script. Run it with `POST /jobs`.
+         */
+        post: operations["quant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/spectra/open": {
         parameters: {
             query?: never;
@@ -931,6 +952,13 @@ export interface components {
             byteLen: number;
             /** @description Open spectra that now read the new data. */
             spectrumIds: string[];
+        };
+        /** @description A point of a frame: 0-based, may lie between pixels. */
+        FramePoint: {
+            /** Format: double */
+            x: number;
+            /** Format: double */
+            y: number;
         };
         /**
          * @description One table cell. Numbers are typed by their column's `FORMAT` (`%d`
@@ -1729,6 +1757,71 @@ export interface components {
             /** Format: double */
             p1: number | null;
         };
+        /** @description A job to run: `text` in `cwd`. */
+        QuantPlan: {
+            text: string;
+            /** @description `outDir`, as the client names it. */
+            cwd: string;
+            /**
+             * @description The files the job writes, as the client names them, in the order the
+             *     request's description lists them.
+             */
+            outputs: string[];
+        };
+        /**
+         * @description Body of `POST /processing/quant`. `outDir` is created when missing (its
+         *     parent must exist); every output goes there.
+         */
+        QuantRequest: {
+            /** @description The planes in order: one `%03d` template, or the files. */
+            planes: string[];
+            /** @description Peak `.tab`; needs `X_AXIS`/`Y_AXIS` or `X_PPM`/`Y_PPM`. */
+            table: string;
+            method: components["schemas"]["SeriesMethod"];
+            outDir: string;
+            /** @enum {string} */
+            kind: "series";
+        } | {
+            /** @description `nlin.tab` of a `series` job (or `autoFit`'s). */
+            table: string;
+            /** @description One per series column. */
+            delays: number[];
+            /**
+             * Format: int32
+             * @description Monte Carlo trials (default 50).
+             */
+            trials?: number | null;
+            outDir: string;
+            /** @enum {string} */
+            kind: "decay";
+        } | {
+            inPhase: string;
+            antiPhase: string;
+            outDir: string;
+            /** @enum {string} */
+            kind: "ipap";
+        } | {
+            /** @description A `%03d` template of frames. */
+            stack: string;
+            /** Format: int32 */
+            components: number;
+            center: boolean;
+            scale: boolean;
+            outDir: string;
+            /** @enum {string} */
+            kind: "pca";
+        } | {
+            /** @description A `%03d` template of frames. */
+            stack: string;
+            /**
+             * @description One polygon per class: the class's reference is the mean of its
+             *     pixels in each frame.
+             */
+            classes: components["schemas"]["FramePoint"][][];
+            outDir: string;
+            /** @enum {string} */
+            kind: "classify";
+        };
         /**
          * @description What to resample, as `resampleNMR.com`'s options. Paths are relative to
          *     the request's directory.
@@ -1770,6 +1863,11 @@ export interface components {
             /** @description The sampling profile (`profY.dat`, `profYZ.dat`), when written. */
             profile?: string | null;
         };
+        /**
+         * @description How series intensities are measured.
+         * @enum {string}
+         */
+        SeriesMethod: "heights" | "lineshapes";
         /** @description Everything pushed to clients (the `/ws` JSON messages). */
         ServiceEvent: (components["schemas"]["JobUpdate"] & {
             /** @enum {string} */
@@ -3026,6 +3124,75 @@ export interface operations {
             };
             /** @description Not an NMRPipe file */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    quant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuantRequest"];
+            };
+        };
+        responses: {
+            /** @description The job to run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuantPlan"];
+                };
+            };
+            /** @description The request does not fit the data */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description An input file was not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description An input is not an NMRPipe file or `.tab` table */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description NMRPipe not configured */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };

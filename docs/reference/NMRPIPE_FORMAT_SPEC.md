@@ -183,6 +183,7 @@ Both `seriesTab` and `nlinLS` append per-plane relative intensity columns to a s
   - `Z_A0`, `Z_A1`, …, `Z_A{K-1}` (pseudo-3D / 2D series, default for `seriesTab -adVar VOL` and `nlinLS`),
   - `A_A0`, `A_A1`, …, `A_A{K-1}` (pseudo-4D series).
 - **Absolute scale:** Multiplying `Z_A{k}` by `HEIGHT` (or `VOL` when `-adVar VOL`) recovers the unnormalized plane-$k$ intensity. `seriesTab` requires the full standard peak table columns in its input `-in` table.
+- **`nlinLS -ppm`** updates the `_PPM`/`_HZ` columns through an `nmrWish` script (`updateTab.tcl`), so spex omits it: in a `nlinLS` table made by spex, `X_AXIS`/`Y_AXIS` hold the fitted positions and the `_PPM`/`_HZ` columns the input ones.
 
 ### 6.2 `modelXY` M-Language Macros & Fit Summary Tables
 
@@ -191,7 +192,8 @@ Both `seriesTab` and `nlinLS` append per-plane relative intensity columns to a s
 - **Macro syntax:**
   - The point count variable is `xyCount`; loop counters are floating-point and must be formatted with `%.0f` (never `%d`).
   - Outer `if (reportFlag) { ... };` blocks **must** terminate with a trailing semicolon (`};`), and top-level macro code does not permit `return;`.
-  - File output uses `fd = dOpen( outName, "w" ); (void) fprintf( fd, ... ); (void) dClose( fd );` with at most **3 format arguments** per `fprintf` call; literal `%` characters in `FORMAT` lines must be escaped as `%%`.
+  - File output uses `fd = dOpen( outName, "w" ); (void) fprintf( fd, ... ); (void) dClose( fd );` with at most **3 format arguments** per `fprintf` call; literal `%` characters in `FORMAT` lines must be escaped as `%%`. `dOpen( name, "a" )` fails when the file is missing and crashes `modelXY` when it exists, so rows of several runs cannot be appended this way.
+  - `printf` writes to **stderr**. spex's macro prints one table row per run and the script collects them with `>&` and `>>&`. `modelXY` exits 0 even when the macro is missing, so check that every peak has a row.
   - Standard outputs expose fitted parameters (`amp`, `rate`, etc.), Monte Carlo standard deviations in `eList[0..p-1]`, and residual chi-squared `lsRes`.
 - **Per-peak fit tables (`fit001.tab`, …):** Standard GDB `.tab` with `VARS` containing parameter values, parameter errors (`DAMP`, `DRATE`, `DOFFSET` or `E0`, `E1`, …), `CHI2`/`RMS`, and/or `X`, `Y`, `FIT`, `RES` columns.
 
@@ -218,4 +220,6 @@ Verified from `/softwares/nmrpipe/com/{pcaNMR.com,pcaView.tcl,imClassify.com}` a
   - **`-load load.dat`:** 2D NMRPipe binary float matrix (`FDSIZE = K`, `FDSPECNUM = n_comp`), where row $c$ is the unit-norm per-frame loading vector $p_c \in \mathbb{R}^K$.
   - **`-score score%03d.dat`:** Series of `n_comp` 2D NMRPipe spatial planes (`nx × ny`), where plane $c$ is the spatial score image $t_c = X p_c$.
   - **`stdout`:** GDB table with `VARS COMP ITER VAR MAX CHI2 PCHI EXPL SIG` summarizing explained variance (`EXPL`) and significance (`SIG`) per principal component.
-- **`imClassify`:** Assigns each spatial pixel to the nearest reference class mean/signature across the $K$-frame stack (Euclidean distance), writing a 2D integer-valued classification map (1-based class index per pixel, `0` = unclassified).
+  - `COMP 0` is the data before any component, so component $c$ is the row with `COMP = c`, not row $c$ counted from the first. `VAR` is what remains after the component; `EXPL` (in %) is the drop in that residual variance about the mean, as a share of `COMP 0`'s. spex's built-in PCA reports each component's share of the eigenvalues instead, so the two percentages differ by a few points even though scores and loadings agree ($|r| > 0.999$).
+  - Without `-center`/`-scale` nothing is centred or scaled. `-in` takes the frame files as a list.
+- **`imClassify in1 in2 … out`** (no flags): writes, for each pixel, the 1-based number of the input image with the **largest** value. Its inputs are the similarity images of `imDistance.M`, $100 / (1 + d)$, with $d$ the Euclidean distance over the $K$ frames between the pixel and a class reference; given raw distances it would pick the farthest class. `imDistance.com` also median-filters them; spex does not.

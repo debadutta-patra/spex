@@ -97,6 +97,10 @@ export type ExtractWritten = Schemas["ExtractWritten"];
 /** nmrDraw's Auto-Process 1D (`proc1d.com`): P1-25. */
 export type Proc1dRequest = Schemas["Proc1dRequest"];
 export type Proc1dScript = Schemas["Proc1dScript"];
+/** Phase 3 fitting and image jobs on NMRPipe's 64-bit tools. */
+export type QuantRequest = Schemas["QuantRequest"];
+export type QuantPlan = Schemas["QuantPlan"];
+export type SeriesMethod = Schemas["SeriesMethod"];
 /** Defaults for a FID, the suggested script path and notes; `nus` is NUS
  * mode's `nmr_nus.com` when a mask or schedule is beside the FID. */
 export type ProcessingDefaults = Schemas["ProcessingDefaults"];
@@ -221,6 +225,12 @@ export interface SpectrumDataProvider {
    * through `proc1d.com` into `output`.
    */
   proc1d(req: Proc1dRequest): Promise<Proc1dScript>;
+  /**
+   * A series intensity, decay fit, IP/AP, PCA or classification job: writes
+   * its input files into `outDir` and returns the job (run it with
+   * `runJob({ text, cwd })`) and the files it will write.
+   */
+  quantPlan(req: QuantRequest): Promise<QuantPlan>;
   /** The `nmrproc.com` text for processing parameters. */
   emitProcScript(params: ProcParams): Promise<string>;
   /** Parameters of a basicFT-form script; null when it was edited by hand. */

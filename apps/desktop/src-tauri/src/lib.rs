@@ -25,9 +25,9 @@ use spex_service::{
     CalibrateSpectrumRequest, CalibrateSpectrumResponse, CenterPeakRequest, CenteredPeak,
     ExtractRequest, ExtractWritten, FileUpdated, HeaderText, HealthResponse, JobInfo, JobRequest,
     JobUpdate, NmrPipeConfig, PickPeaksRequest, PlaneData, PlaneRequest, Proc1dRequest,
-    Proc1dScript, ProjectionsRequest, ProjectionsWritten, ResampleNusRequest, ResampledNus,
-    ResolvedJob, ServiceError, ServiceEvent, Slice1DRequest, SpectrumMetadata,
-    SpectrumProjectionRequest, SpexService, StripRequest, StripsFromTableRequest,
+    Proc1dScript, ProjectionsRequest, ProjectionsWritten, QuantPlan, QuantRequest,
+    ResampleNusRequest, ResampledNus, ResolvedJob, ServiceError, ServiceEvent, Slice1DRequest,
+    SpectrumMetadata, SpectrumProjectionRequest, SpexService, StripRequest, StripsFromTableRequest,
 };
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -479,6 +479,21 @@ async fn spex_proc1d(service: Svc<'_>, req: Proc1dRequest) -> Result<Proc1dScrip
     .await
 }
 
+/// Phase 3 fitting and image jobs: writes the job's input files into its
+/// output folder and returns the script to run.
+#[tauri::command]
+async fn spex_quant(service: Svc<'_>, req: QuantRequest) -> Result<QuantPlan, String> {
+    let service = Arc::clone(&service);
+    blocking(move || {
+        let root = data_root();
+        let inputs: Vec<PathBuf> = req.inputs().into_iter().map(|p| root.join(p)).collect();
+        service
+            .quant_plan(&req, &inputs, &root.join(req.out_dir()))
+            .map_err(err)
+    })
+    .await
+}
+
 /// Starts a `.com` job; progress arrives as `spexJobEvent` events.
 #[tauri::command]
 async fn spex_run_job(service: Svc<'_>, req: JobRequest) -> Result<JobInfo, String> {
@@ -553,6 +568,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_write_projections,
             spex_extract,
             spex_proc1d,
+            spex_quant,
             spex_run_job,
             spex_cancel_job,
             spex_list_jobs,

@@ -571,12 +571,7 @@ impl ComRunner {
             )));
         }
         let outputs = script.outputs();
-        let quant_stdout_only = !script.all_stages().is_empty()
-            && script
-                .all_stages()
-                .iter()
-                .all(|s| matches!(s.program_name(), "modelXY" | "pcaNMR"));
-        if outputs.is_empty() && !is_autophase_only(script) && !quant_stdout_only {
+        if outputs.is_empty() && !is_autophase_only(script) {
             return Err(RunnerError::Script("script has no -out target".into()));
         }
 
