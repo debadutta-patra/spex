@@ -281,6 +281,7 @@ relative to `~/spex-try`.
 3. **COSY ACME (`acme2D`):**
    - On your own COSY, set **X ppm** and **Y ppm** to the range of one cross peak (e.g. `4.35 4.15`).
    - Click **COSY ACME**: loads `ipap/cosy_acme.ft2`, fits the constrained anti-phase multiplet, renders the 2D model, and reports `J_active ≈ 8.40 Hz`.
+   - On real data (`acme` demo, `P3_REAL_DATA_TESTS.md` §3): fit an isolated peak of `diag.ft2` with **Diagonal peak** ticked, press **Hold it for cross peaks**, then fit cross peaks of `test.ft2`.
 
 ---
 

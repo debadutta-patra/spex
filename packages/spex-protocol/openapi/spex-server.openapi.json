@@ -2472,6 +2472,10 @@
             "format": "int32",
             "description": "`NDX1`: the first point `EXT` kept, 1-based, when the header records it.",
             "minimum": 0
+          },
+          "timeDomain": {
+            "$ref": "#/components/schemas/AxisTimeDomain",
+            "description": "How the axis was sampled and windowed before its transform, when the\nheader records it."
           }
         }
       },
@@ -2493,6 +2497,50 @@
             "type": "number",
             "format": "double",
             "description": "Chemical-shift offset `ppm_true - ppm_current`."
+          }
+        }
+      },
+      "AxisTimeDomain": {
+        "type": "object",
+        "description": "Time-domain sampling and window of a transformed axis.",
+        "required": [
+          "points",
+          "swHz",
+          "window",
+          "q1",
+          "q2",
+          "q3"
+        ],
+        "properties": {
+          "points": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`NDAPOD`: valid time-domain points.",
+            "minimum": 0
+          },
+          "swHz": {
+            "type": "number",
+            "format": "double",
+            "description": "Sweep width of the whole transform (Hz), before any `EXT`."
+          },
+          "window": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`NDAPODCODE`: 0 none, 1 SP, 2 EM, 3 GM, 7 GMB.",
+            "minimum": 0
+          },
+          "q1": {
+            "type": "number",
+            "format": "double",
+            "description": "`NDAPODQ1`–`NDAPODQ3`."
+          },
+          "q2": {
+            "type": "number",
+            "format": "double"
+          },
+          "q3": {
+            "type": "number",
+            "format": "double"
           }
         }
       },

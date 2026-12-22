@@ -349,6 +349,23 @@ export interface IpApCombined {
   sum: number[];
   dif: number[];
 }
+export interface AcmeTimeDomain {
+  points: number;
+  swHz: number;
+  window: number;
+  q1: number;
+  q2: number;
+  q3: number;
+}
+
+export interface AcmeOptions {
+  x: AcmeTimeDomain;
+  y: AcmeTimeDomain;
+  jStart: number;
+  amplitude: number | null;
+  diagonal: boolean;
+}
+
 export interface AcmeSignalSpec {
   signal: number;
   jActive: number;
@@ -364,6 +381,7 @@ export interface AcmeSignalSpec {
 export interface AcmeFitResult {
   signal: AcmeSignalSpec;
   jActiveErr: number;
+  ampErr: number;
   rms: number;
   nx: number;
   ny: number;
@@ -562,6 +580,18 @@ export interface ImageStackAnalysis {
         let init: crate::coupling::AcmeSignalSpec = parse_json(initial, "initial")?;
         let res = crate::coupling::fit_acme_region(region, x_hz, y_hz, &init).map_err(err)?;
         to_js_json(&res, "fitAcmeRegion result")
+    }
+
+    #[wasm_bindgen(js_name = fitAcmeMultiplet, unchecked_return_type = "AcmeFitResult")]
+    pub fn fit_acme_multiplet(
+        region: &[f32],
+        #[wasm_bindgen(js_name = xHz)] x_hz: &[f64],
+        #[wasm_bindgen(js_name = yHz)] y_hz: &[f64],
+        #[wasm_bindgen(unchecked_param_type = "AcmeOptions")] options: JsValue,
+    ) -> Result<JsValue, JsError> {
+        let options: crate::acme::AcmeOptions = parse_json(options, "options")?;
+        let res = crate::acme::fit_acme_multiplet(region, x_hz, y_hz, &options).map_err(err)?;
+        to_js_json(&res, "fitAcmeMultiplet result")
     }
 
     #[allow(clippy::too_many_arguments)]

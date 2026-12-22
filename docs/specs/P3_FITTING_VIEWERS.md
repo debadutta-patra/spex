@@ -176,5 +176,5 @@ None of it uses `nmrDraw`, `nmrWish` or any 32-bit binary.
 >
 > **Wired up (2026-12-22):** the NMRPipe jobs run from both apps through `POST /processing/quant` / `spex_quant` (`crates/spex-service/src/quant.rs`), which writes a job's input files and returns a script for the job service. Every workspace takes the user's own files. Differences from the tickets above:
 > - `modelXY` fits the 2-parameter decay; the other relaxation models and DOSY are fitted by the built-in code.
-> - COSY ACME is fitted by the built-in code, not `modelXY`, one cross peak at a time and without passive couplings.
+> - COSY ACME is fitted by the built-in code with `acme2D.M`'s signal model, not through `modelXY`, one cross peak at a time with one passive coupling per axis. Compared with `acme2D.com` on real data in `P3_REAL_DATA_TESTS.md` §3.
 > - `nlinLS` runs without `-ppm`, which needs `nmrWish`; class images are not median-filtered.

@@ -188,6 +188,11 @@ export type AxisMetadata_Deserialize = {
 	ftSize?: number | null,
 	/**  `NDX1`: the first point `EXT` kept, 1-based, when the header records it. */
 	extX1?: number | null,
+	/**
+	 *  How the axis was sampled and windowed before its transform, when the
+	 *  header records it.
+	 */
+	timeDomain?: AxisTimeDomain | null,
 };
 
 /**  Calibration of one physical axis (`NMRPIPE_FORMAT_SPEC.md` §3). */
@@ -220,6 +225,11 @@ export type AxisMetadata_Serialize = {
 	ftSize?: number,
 	/**  `NDX1`: the first point `EXT` kept, 1-based, when the header records it. */
 	extX1?: number,
+	/**
+	 *  How the axis was sampled and windowed before its transform, when the
+	 *  header records it.
+	 */
+	timeDomain?: AxisTimeDomain,
 };
 
 /**  One axis shift for [`CalibrateSpectrumRequest`]. */
@@ -228,6 +238,20 @@ export type AxisShift = {
 	axis: number,
 	/**  Chemical-shift offset `ppm_true - ppm_current`. */
 	deltaPpm: number | null,
+};
+
+/**  Time-domain sampling and window of a transformed axis. */
+export type AxisTimeDomain = {
+	/**  `NDAPOD`: valid time-domain points. */
+	points: number,
+	/**  Sweep width of the whole transform (Hz), before any `EXT`. */
+	swHz: number | null,
+	/**  `NDAPODCODE`: 0 none, 1 SP, 2 EM, 3 GM, 7 GMB. */
+	window: number,
+	/**  `NDAPODQ1`–`NDAPODQ3`. */
+	q1: number | null,
+	q2: number | null,
+	q3: number | null,
 };
 
 /**  `bruk2pipe` options. */

@@ -9,7 +9,7 @@ import {
   type PeakCoord,
 } from "@spex/dsp-wasm";
 import type { AxisMetadata, GdbTable, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
@@ -72,9 +72,20 @@ interface AcmeInputs {
   xRange: string;
   yRange: string;
   j: string;
+  /** Amplitude to hold, as measured on the diagonal; empty fits it. */
+  amplitude: string;
+  /** The region is a diagonal peak: measure its amplitude. */
+  diagonal: boolean;
 }
 
-const DEFAULT_ACME: AcmeInputs = { spectrum: "ipap/cosy_acme.ft2", xRange: "", yRange: "", j: "7" };
+const DEFAULT_ACME: AcmeInputs = {
+  spectrum: "ipap/cosy_acme.ft2",
+  xRange: "",
+  yRange: "",
+  j: "7",
+  amplitude: "",
+  diagonal: false,
+};
 /** The fit runs in the page, so its region is limited. */
 const MAX_ACME_POINTS = 128 * 128;
 /** Height the data is scaled to for the fit, and the amplitude it starts from. */
@@ -400,6 +411,10 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
       if (!(jStart > 0)) {
         throw new Error("the starting J must be a positive number");
       }
+      const held = acme.amplitude.trim() === "" || acme.diagonal ? null : Number(acme.amplitude);
+      if (held !== null && !(Number.isFinite(held) && held !== 0)) {
+        throw new Error("the amplitude must be a number, or empty to fit it");
+      }
       const [meta, dsp] = await Promise.all([provider.openSpectrum(acme.spectrum), loadDsp()]);
       const [axX, axY] = meta.axes;
       if (!axX || !axY) {
@@ -426,23 +441,43 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
       if (!(top > 0)) {
         throw new Error("the region is empty");
       }
-      const factor = ACME_SCALE / top;
-      const res = dsp.fitAcmeRegion(plane.data.map((v) => v * factor), xHz, yHz, {
-        signal: 1,
-        jActive: jStart,
-        xPos: (xHz[0]! + xHz[nx - 1]!) / 2,
-        xWidth: 3.5,
-        xPassive: [0, 0, 0],
-        jHi: jStart,
-        yPos: (yHz[0]! + yHz[ny - 1]!) / 2,
-        yWidth: 3.5,
-        yPassive: [0, 0, 0],
-        amp: ACME_START_AMP,
-      });
+      const { timeDomain: tdX } = axX;
+      const { timeDomain: tdY } = axY;
+      let res: AcmeFitResult;
+      if (tdX && tdY) {
+        res = dsp.fitAcmeMultiplet(plane.data, xHz, yHz, { x: tdX, y: tdY, jStart, amplitude: held, diagonal: acme.diagonal });
+      } else {
+        if (held !== null || acme.diagonal) {
+          throw new Error("the header does not say how the spectrum was transformed, so its amplitude cannot be used");
+        }
+        const factor = ACME_SCALE / top;
+        const raw = dsp.fitAcmeRegion(plane.data.map((v) => v * factor), xHz, yHz, {
+          signal: 1,
+          jActive: jStart,
+          xPos: (xHz[0]! + xHz[nx - 1]!) / 2,
+          xWidth: 3.5,
+          xPassive: [0, 0, 0],
+          jHi: jStart,
+          yPos: (yHz[0]! + yHz[ny - 1]!) / 2,
+          yWidth: 3.5,
+          yPassive: [0, 0, 0],
+          amp: ACME_START_AMP,
+        });
+        // Back to the data's own scale; the model image is drawn relative.
+        res = {
+          ...raw,
+          rms: raw.rms / factor,
+          ampErr: raw.ampErr / factor,
+          signal: { ...raw.signal, amp: raw.signal.amp / factor },
+        };
+      }
       if (!active) return;
-      // Back to the data's own scale; the model image is drawn relative.
-      setAcmeResult({ ...res, rms: res.rms / factor, signal: { ...res.signal, amp: res.signal.amp / factor } });
-      setStatus(`ACME fit: J_active = ${res.signal.jActive.toFixed(2)} ± ${res.jActiveErr.toFixed(2)} Hz`);
+      setAcmeResult(res);
+      setStatus(
+        acme.diagonal
+          ? `Diagonal fit: amplitude = ${res.signal.amp.toPrecision(4)} ± ${res.ampErr.toPrecision(2)}`
+          : `ACME fit: J_active = ${res.signal.jActive.toFixed(2)} ± ${res.jActiveErr.toFixed(2)} Hz`,
+      );
     })().catch((err: unknown) => {
       if (active) {
         setAcmeResult(null);
@@ -456,9 +491,12 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
 
   useEffect(() => {
     const canvas = acmeCanvasRef.current;
-    if (!canvas || !acmeResult) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    if (!acmeResult) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
     const { nx, ny, model2d } = acmeResult;
     canvas.width = nx;
     canvas.height = ny;
@@ -477,6 +515,37 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
     }
     ctx.putImageData(img, 0, 0);
   }, [acmeResult, mode]);
+
+  // Each row lists every partner: hundreds of picked pairs are slow to draw,
+  // so typing in the fields must not draw them again.
+  const pairRows = useMemo(
+    () =>
+      pairs.map((p) => (
+          <tr key={p.id} data-testid={`coupling-row-${p.assignment}`}>
+            <td>
+              {p.assignment}
+              {p.manual ? " *" : ""}
+            </td>
+            <td data-testid={`coupling-j-${p.assignment}`}>{p.jHz.toFixed(2)}</td>
+            <td>{p.rdcHz !== null && p.rdcHz !== undefined ? p.rdcHz.toFixed(2) : "—"}</td>
+            <td>
+              <select
+                value={p.difIndex}
+                data-testid={`coupling-repair-${p.assignment}`}
+                onChange={(e) => handleRePair(p.id, Number(e.target.value))}
+                style={styles.select}
+              >
+                {difPeaks.map((d) => (
+                  <option key={d.index} value={d.index}>
+                    #{d.index} {d.assignment} ({d.yPpm.toFixed(2)})
+                  </option>
+                ))}
+              </select>
+            </td>
+          </tr>
+      )),
+    [pairs, difPeaks, handleRePair],
+  );
 
   const stateRef = useRef({ mode, pairs, acmeResult, handleRePair, exportTab });
   useEffect(() => {
@@ -555,6 +624,11 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
             <PathField label="X ppm" value={acme.xRange} onCommit={(xRange) => setAcme({ ...acme, xRange })} width={80} placeholder="all" testId="coupling-acme-x" title="Region of one cross peak: high and low ppm" />
             <PathField label="Y ppm" value={acme.yRange} onCommit={(yRange) => setAcme({ ...acme, yRange })} width={80} placeholder="all" testId="coupling-acme-y" title="Region of one cross peak: high and low ppm" />
             <PathField label="J start" value={acme.j} onCommit={(j) => setAcme({ ...acme, j })} width={50} testId="coupling-acme-j" />
+            <PathField label="Amplitude" value={acme.amplitude} onCommit={(amplitude) => setAcme({ ...acme, amplitude })} width={70} placeholder="fit" testId="coupling-acme-amp" title="Hold the amplitude measured on the diagonal, as ACME does: J is then measured apart from the line width" />
+            <label style={{ fontSize: font.size.sm }} title="Fit one peak of the diagonal-only spectrum, to measure the amplitude">
+              <input type="checkbox" data-testid="coupling-acme-diagonal" checked={acme.diagonal} onChange={(e) => setAcme({ ...acme, diagonal: e.target.checked })} />{" "}
+              Diagonal peak
+            </label>
           </>
         )}
         <span style={styles.status} data-testid="coupling-status">
@@ -591,8 +665,9 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
         </div>
       )}
 
+      {/* Keys: without them both views would share one canvas and its picture. */}
       {mode === "ipap" ? (
-        <div style={styles.split}>
+        <div key="ipap" style={styles.split}>
           <div style={styles.canvasWrap}>
             <canvas ref={overlayCanvasRef} data-testid="coupling-overlay-canvas" style={styles.canvas} />
           </div>
@@ -607,36 +682,13 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
                 </tr>
               </thead>
               <tbody>
-                {pairs.map((p) => (
-                  <tr key={p.id} data-testid={`coupling-row-${p.assignment}`}>
-                    <td>
-                      {p.assignment}
-                      {p.manual ? " *" : ""}
-                    </td>
-                    <td data-testid={`coupling-j-${p.assignment}`}>{p.jHz.toFixed(2)}</td>
-                    <td>{p.rdcHz !== null && p.rdcHz !== undefined ? p.rdcHz.toFixed(2) : "—"}</td>
-                    <td>
-                      <select
-                        value={p.difIndex}
-                        data-testid={`coupling-repair-${p.assignment}`}
-                        onChange={(e) => handleRePair(p.id, Number(e.target.value))}
-                        style={styles.select}
-                      >
-                        {difPeaks.map((d) => (
-                          <option key={d.index} value={d.index}>
-                            #{d.index} {d.assignment} ({d.yPpm.toFixed(2)})
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                  </tr>
-                ))}
+                {pairRows}
               </tbody>
             </table>
           </div>
         </div>
       ) : (
-        <div style={styles.split} data-testid="coupling-acme-view">
+        <div key="acme" style={styles.split} data-testid="coupling-acme-view">
           <div style={styles.canvasWrap}>
             <canvas
               ref={acmeCanvasRef}
@@ -648,13 +700,34 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
             <h3 style={{ marginTop: 0 }}>COSY ACME Fitted Multiplet</h3>
             {acmeResult ? (
               <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: font.size.md }}>
-                <div data-testid="acme-j-active">
-                  J_active: <strong>{acmeResult.signal.jActive.toFixed(2)} Hz</strong> (±{" "}
-                  {acmeResult.jActiveErr.toFixed(2)} Hz)
+                {!acme.diagonal && (
+                  <div data-testid="acme-j-active">
+                    J_active: <strong>{acmeResult.signal.jActive.toFixed(2)} Hz</strong> (±{" "}
+                    {acmeResult.jActiveErr.toFixed(2)} Hz)
+                  </div>
+                )}
+                <div data-testid="acme-amplitude">
+                  Amplitude: <strong>{acmeResult.signal.amp.toPrecision(4)}</strong>{" "}
+                  {acmeResult.ampErr > 0 ? `(± ${acmeResult.ampErr.toPrecision(2)})` : "(held)"}
                 </div>
                 <div>X Width: {acmeResult.signal.xWidth.toFixed(2)} Hz</div>
                 <div>Y Width: {acmeResult.signal.yWidth.toFixed(2)} Hz</div>
+                <div>
+                  Passive J: {acmeResult.signal.xPassive[0].toFixed(2)} Hz (X), {acmeResult.signal.yPassive[0].toFixed(2)} Hz (Y)
+                </div>
                 <div>Residual RMS: {acmeResult.rms.toFixed(4)}</div>
+                {acme.diagonal && (
+                  <>
+                    <div>Divide by the number of protons in the peak.</div>
+                    <button
+                      type="button"
+                      data-testid="coupling-acme-use-amp"
+                      onClick={() => setAcme({ ...acme, amplitude: acmeResult.signal.amp.toPrecision(5), diagonal: false, xRange: "", yRange: "" })}
+                    >
+                      Hold it for cross peaks
+                    </button>
+                  </>
+                )}
               </div>
             ) : (
               <div>No fit yet</div>

@@ -68,6 +68,8 @@ NMRPipe stores per-axis parameters by **dimension code**, not by physical axis. 
 | `NDP0` | Zero-order phase (deg) | `109` | `245` | `60` | `62` |
 | `NDP1` | First-order phase (deg) | `110` | `246` | `61` | `63` |
 | `NDFTSIZE` | Points when the axis was Fourier transformed (`PS` spreads `-p1` over these) | `96` | `98` | `200` | `201` |
+| `NDAPODCODE` | Window: 0 none, 1 `SP`, 2 `EM`, 3 `GM`, 4 `TM`, 6 `TRI`, 7 `GMB`, 8 `JMOD` | `413` | `414` | `400` | `405` |
+| `NDAPODQ1`–`Q3` | Window parameters, in the order of the function's options (`SP`: `-off -end -pow`) | `415`–`417` | `420`–`422` | `401`–`403` | `406`–`408` |
 | `NDX1` | First point kept by `EXT` (1-based; 0 = never extracted) | `257` | `259` | `261` | `263` |
 | `NDLABEL` | 8-byte ASCII label (2 floats) | `16`–`17` | `18`–`19` | `20`–`21` | `22`–`23` |
 

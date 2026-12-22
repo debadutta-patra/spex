@@ -157,7 +157,7 @@ function finite(value: number | null, what: string): number {
 export function toSpectrumMetadata(meta: TauriSpectrumMetadata): SpectrumMetadata {
   return {
     ...meta,
-    axes: meta.axes.map(({ swHz, origHz, obsMhz, phase, ...rest }) => ({
+    axes: meta.axes.map(({ swHz, origHz, obsMhz, phase, timeDomain, ...rest }) => ({
       ...rest,
       swHz: finite(swHz, `Axis ${rest.label} sweep width`),
       origHz: finite(origHz, `Axis ${rest.label} origin`),
@@ -165,6 +165,18 @@ export function toSpectrumMetadata(meta: TauriSpectrumMetadata): SpectrumMetadat
       // The backend leaves a non-finite header phase out.
       ...(phase
         ? { phase: { p0: finite(phase.p0, `Axis ${rest.label} P0`), p1: finite(phase.p1, `Axis ${rest.label} P1`) } }
+        : {}),
+      ...(timeDomain
+        ? {
+            timeDomain: {
+              points: timeDomain.points,
+              window: timeDomain.window,
+              swHz: finite(timeDomain.swHz, `Axis ${rest.label} time-domain sweep width`),
+              q1: finite(timeDomain.q1, `Axis ${rest.label} Q1`),
+              q2: finite(timeDomain.q2, `Axis ${rest.label} Q2`),
+              q3: finite(timeDomain.q3, `Axis ${rest.label} Q3`),
+            },
+          }
         : {}),
     })),
     dataRange: meta.dataRange && {

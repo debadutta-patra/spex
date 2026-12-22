@@ -707,6 +707,11 @@ export interface components {
              * @description `NDX1`: the first point `EXT` kept, 1-based, when the header records it.
              */
             extX1?: number;
+            /**
+             * @description How the axis was sampled and windowed before its transform, when the
+             *     header records it.
+             */
+            timeDomain?: components["schemas"]["AxisTimeDomain"];
         };
         /** @description One axis shift for [`CalibrateSpectrumRequest`]. */
         AxisShift: {
@@ -720,6 +725,33 @@ export interface components {
              * @description Chemical-shift offset `ppm_true - ppm_current`.
              */
             deltaPpm: number;
+        };
+        /** @description Time-domain sampling and window of a transformed axis. */
+        AxisTimeDomain: {
+            /**
+             * Format: int32
+             * @description `NDAPOD`: valid time-domain points.
+             */
+            points: number;
+            /**
+             * Format: double
+             * @description Sweep width of the whole transform (Hz), before any `EXT`.
+             */
+            swHz: number;
+            /**
+             * Format: int32
+             * @description `NDAPODCODE`: 0 none, 1 SP, 2 EM, 3 GM, 7 GMB.
+             */
+            window: number;
+            /**
+             * Format: double
+             * @description `NDAPODQ1`–`NDAPODQ3`.
+             */
+            q1: number;
+            /** Format: double */
+            q2: number;
+            /** Format: double */
+            q3: number;
         };
         /** @description `bruk2pipe` options. */
         BrukerOptions: {

@@ -1,6 +1,7 @@
 //! Core 64-bit NMRPipe binary I/O, FDATA header parsing, axis calibration,
 //! GDB `.tab` support, 1D DSP (FFT/Hilbert/phasing), peak picking, and Phase 3 models.
 
+pub mod acme;
 pub mod axis;
 pub mod coupling;
 pub mod dsp;

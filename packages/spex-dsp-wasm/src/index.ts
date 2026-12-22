@@ -194,11 +194,34 @@ export interface AcmeSignalSpec {
 export interface AcmeFitResult {
   signal: AcmeSignalSpec;
   jActiveErr: number;
+  /** 0 when the amplitude was held. */
+  ampErr: number;
   rms: number;
   nx: number;
   ny: number;
   model2d: number[];
   residual2d: number[];
+}
+
+/** Sampling and window of a transformed axis (`AxisMetadata.timeDomain`). */
+export interface AcmeTimeDomain {
+  points: number;
+  swHz: number;
+  window: number;
+  q1: number;
+  q2: number;
+  q3: number;
+}
+
+/** What `fitAcmeMultiplet` fits; it uses the model of NMRPipe's `acme2D.M`. */
+export interface AcmeOptions {
+  x: AcmeTimeDomain;
+  y: AcmeTimeDomain;
+  jStart: number;
+  /** Amplitude to hold, on the data's own scale; `null` fits it. */
+  amplitude: number | null;
+  /** Fit a diagonal peak to measure the amplitude (`ACME -diag`). */
+  diagonal: boolean;
 }
 
 export type RoiShape =
@@ -329,6 +352,7 @@ export interface Dsp {
     yHz: Float64Array,
     initial: AcmeSignalSpec,
   ): AcmeFitResult;
+  fitAcmeMultiplet(region: Float32Array, xHz: Float64Array, yHz: Float64Array, options: AcmeOptions): AcmeFitResult;
   analyzeImageStack(
     stack: Float32Array,
     nFrames: number,
@@ -373,6 +397,7 @@ async function instantiate(wasm: WasmSource | undefined): Promise<Dsp> {
     combineIpAp: mod.combineIpAp,
     pairIpapDoublets: mod.pairIpapDoublets,
     fitAcmeRegion: mod.fitAcmeRegion,
+    fitAcmeMultiplet: mod.fitAcmeMultiplet,
     analyzeImageStack: mod.analyzeImageStack,
   };
 }

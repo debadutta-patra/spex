@@ -274,6 +274,8 @@ pub struct AcmeSignalSpec {
 pub struct AcmeFitResult {
     pub signal: AcmeSignalSpec,
     pub j_active_err: f64,
+    /// 0 when the amplitude was held.
+    pub amp_err: f64,
     pub rms: f64,
     pub nx: usize,
     pub ny: usize,
@@ -349,7 +351,9 @@ pub fn synthesize_acme_2d(x_hz: &[f64], y_hz: &[f64], spec: &AcmeSignalSpec) -> 
 
 /// Fits a constrained COSY `ACME` anti-phase multiplet `(amp, j_active, x_pos,
 /// y_pos, x_width, y_width)` to a 2D ROI (`ny × nx` row-major) using
-/// Levenberg-Marquardt with finite-difference Jacobian.
+/// Levenberg-Marquardt with finite-difference Jacobian. Lines are plain
+/// Lorentzians: for spectra whose header does not say how they were
+/// transformed. Otherwise use [`crate::acme::fit_acme_multiplet`].
 pub fn fit_acme_region(
     region: &[f32],
     x_hz: &[f64],
@@ -404,6 +408,23 @@ pub fn fit_acme_region(
         spec.amp * fx * fy
     };
 
+    // The cross peak must lie in the region and its lines must fit in it.
+    // Without this a noisy region can send J and the widths to infinity.
+    let limits = |hz: &[f64]| {
+        let lo = hz.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = hz.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        (lo, hi, hi - lo)
+    };
+    let (x_lo, x_hi, x_span) = limits(x_hz);
+    let (y_lo, y_hi, y_span) = limits(y_hz);
+    let in_region = |th: &[f64]| {
+        th[1].abs() <= x_span.min(y_span)
+            && (x_lo..=x_hi).contains(&th[2])
+            && (y_lo..=y_hi).contains(&th[3])
+            && th[4].abs() <= x_span
+            && th[5].abs() <= y_span
+    };
+
     let init_th = vec![
         initial.amp,
         initial.j_active.max(1.0),
@@ -414,6 +435,9 @@ pub fn fit_acme_region(
     ];
     let eps = [1e-3, 1e-3, 1e-3, 1e-3, 1e-3, 1e-3];
     let fit = levenberg_marquardt(&pairs, init_th, 40, |idx_f, th| {
+        if !in_region(th) {
+            return (f64::NAN, vec![0.0; 6]); // the fitter refuses this step
+        }
         let idx = idx_f as usize;
         let base = eval_at(idx, th);
         let mut jac = vec![0.0_f64; 6];
@@ -444,6 +468,7 @@ pub fn fit_acme_region(
     Ok(AcmeFitResult {
         signal: fitted,
         j_active_err: fit.errors[1],
+        amp_err: fit.errors[0],
         rms: fit.rmse,
         nx,
         ny,
@@ -615,6 +640,48 @@ mod tests {
         let gdb = ipap_rows_to_gdb(&aln).unwrap();
         assert_eq!(gdb.rows().len(), 1);
         assert!(gdb.column("RDC").is_some());
+    }
+
+    /// A multiplet split by large passive couplings, fitted from the app's
+    /// start values, once sent J and the widths to 1e5 Hz and beyond.
+    #[test]
+    fn acme_fit_never_leaves_its_region() {
+        let x_hz: Vec<f64> = (-20..=20).map(|k| f64::from(k) * 2.2).collect();
+        let y_hz: Vec<f64> = (-14..=15).map(|k| f64::from(k) * 4.4).collect();
+        for step in 10..20 {
+            let truth = AcmeSignalSpec {
+                signal: 1,
+                j_active: 12.3,
+                x_pos: 1.3 * f64::from(step % 5) - 2.6,
+                x_width: 10.0 + f64::from(step % 4) * 3.0,
+                x_passive: [f64::from(step % 3) * 5.0, 0.0, 0.0],
+                j_hi: 12.3,
+                y_pos: 2.1 * f64::from(step % 7) - 6.3,
+                y_width: 30.0,
+                y_passive: [17.0 + f64::from(step % 6) * 3.0, 0.0, 0.0],
+                amp: 5.5e6,
+            };
+            let region = synthesize_acme_2d(&x_hz, &y_hz, &truth);
+            let start = AcmeSignalSpec {
+                j_active: 7.0,
+                x_pos: 0.0,
+                y_pos: 0.0,
+                x_width: 3.5,
+                y_width: 3.5,
+                x_passive: [0.0; 3],
+                y_passive: [0.0; 3],
+                amp: if step % 2 == 0 { 5.5e6 } else { -5.5e6 },
+                ..truth
+            };
+            let s = fit_acme_region(&region, &x_hz, &y_hz, &start)
+                .unwrap()
+                .signal;
+            assert!(s.j_active <= 88.0, "step {step}: {s:?}");
+            assert!(
+                s.x_width <= 88.0 && s.y_width <= 127.6,
+                "step {step}: {s:?}"
+            );
+        }
     }
 
     #[test]
