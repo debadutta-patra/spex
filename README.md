@@ -1,6 +1,6 @@
 # spex
 
-A 64-bit, cross-platform replacement for NMRPipe's `nmrDraw`. One TypeScript/WebGL2 frontend runs as a **web app** (backed by `spex-server`) and as a **Tauri desktop app**. Contributor and agent rules are in [AGENTS.md](AGENTS.md).
+A 64-bit replacement for NMRPipe's `nmrDraw`, for Linux; macOS and Windows are [planned](docs/specs/CROSS_PLATFORM.md). One TypeScript/WebGL2 frontend runs as a **web app** (backed by `spex-server`) and as a **Tauri desktop app**. Contributor and agent rules are in [AGENTS.md](AGENTS.md).
 
 ## Prerequisites
 
