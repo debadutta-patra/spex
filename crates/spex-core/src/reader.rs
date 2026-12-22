@@ -223,6 +223,11 @@ pub trait PlaneSource {
     /// Calls `f` with the bytes of stored plane `index` (Z inner, A outer),
     /// exactly `layout().plane_bytes()` long, in the header's byte order.
     fn visit_plane(&self, index: usize, f: &mut dyn FnMut(&[u8])) -> Result<(), CoreError>;
+    /// How many planes can be read, from index 0. Fewer than
+    /// `layout().plane_count()` when one plane file of a set was opened alone.
+    fn stored_planes(&self) -> usize {
+        self.layout().plane_count()
+    }
 }
 
 /// Which part of complex data a plane returns.
