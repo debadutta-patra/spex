@@ -13,10 +13,14 @@
 // SPEX_WEB=build (`pnpm test:e2e:build`) builds apps/web as it ships and runs
 // the specs below on it: minified code, hashed asset and WASM URLs. The other
 // specs need the debug handles and commit counter that only dev builds have.
+// The build is served with the desktop app's content security policy: it is
+// the same interface, and the desktop window cannot be driven from here.
 import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { defineConfig } from "@playwright/test";
+
+import tauriConf from "./apps/desktop/src-tauri/tauri.conf.json" with { type: "json" };
 
 const WEBGL_FLAGS = {
   gpu: ["--use-angle=vulkan", "--ignore-gpu-blocklist"],
@@ -108,7 +112,7 @@ export default defineConfig({
         : `npx vite --host 127.0.0.1 --port ${WEB_PORT} --strictPort`,
       cwd: path.join(root, "apps/web"),
       url: WEB_URL,
-      env: { SPEX_SERVER_URL: SERVER_URL },
+      env: { SPEX_SERVER_URL: SERVER_URL, ...(PRODUCTION ? { SPEX_CSP: tauriConf.app.security.csp } : {}) },
       timeout: 120_000,
       reuseExistingServer: !process.env.CI,
     },

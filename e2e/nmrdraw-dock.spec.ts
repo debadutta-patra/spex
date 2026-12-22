@@ -187,6 +187,50 @@ test.describe("dock", () => {
     expect(existsSync(path.join(scratch, "late.fid"))).toBe(false);
   });
 
+  test("the processing panel says how a script ended while another workspace was shown", async ({ page }) => {
+    test.skip(!NMRPIPE, "needs NMRPipe (SPEX_NMRPIPE=1)");
+    writeFileSync(path.join(scratch, "nmrproc.com"), `#!/bin/csh\necho begun\nwhile (! -e go)\n  sleep 0.1\nend\n${pipeTo("away.fid")}`);
+    await openWorkspace(page, `${SCRATCH}/2d_hypercomplex.fid`);
+    const bar = page.getByTestId("spex-job-status");
+    const show = (workspace: string) => page.locator(`[data-workspace="${workspace}"]`).click();
+    const run = async () => {
+      await page.getByTitle(/^Execute Script: run the script on disk/).click();
+      await expect(page.getByTestId("spex-job-log")).toContainText("begun", { timeout: 30_000 });
+      await show("overlay");
+    };
+    const finished = page.getByText("Script finished: Show FT opens the result.");
+
+    // It ends while the workspace is away.
+    await run();
+    writeFileSync(path.join(scratch, "go"), "");
+    await expect.poll(() => existsSync(path.join(scratch, "away.fid")), { timeout: 30_000 }).toBe(true);
+    await show("spectrum");
+    await expect(finished).toBeVisible();
+    await expect(bar).toHaveAttribute("data-state", "finished");
+
+    // It ends after the return; the next run's start takes the old message away.
+    rmSync(path.join(scratch, "go"));
+    await run();
+    await show("spectrum");
+    await expect(bar).toHaveAttribute("data-state", "running");
+    await expect(finished).toHaveCount(0);
+    writeFileSync(path.join(scratch, "go"), "");
+    await expect(finished).toBeVisible({ timeout: 30_000 });
+  });
+
+  test("a narrow window keeps the cursor readout and the Keys selector in the status bar", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 700 });
+    await openWorkspace(page, `${SCRATCH}/2d_hypercomplex.fid`);
+    const inside = (id: ReturnType<Page["getByTestId"]>) =>
+      id.evaluate((el) => {
+        const own = el.getBoundingClientRect();
+        const bar = el.closest("footer")!.getBoundingClientRect();
+        return own.width > 0 && own.left >= bar.left && own.right <= bar.right && bar.right <= window.innerWidth;
+      });
+    expect(await inside(page.getByLabel("Keymap mode"))).toBe(true);
+    expect(await inside(page.getByTestId("spex-cursor-readout"))).toBe(true);
+  });
+
   test("1D trial stages show named fields and keep the script's arguments", async ({ page }) => {
     cpSync(path.join(golden, "nmrproc.com"), path.join(scratch, "nmrproc.com"));
     const problems = await openWorkspace(page, `${SCRATCH}/2d_hypercomplex.fid`);

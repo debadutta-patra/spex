@@ -18,6 +18,7 @@ spex-core = { workspace = true }
 spex-conv = { workspace = true }
 spex-runner = { workspace = true }
 serde = { workspace = true }
+notify = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 toml = { workspace = true }

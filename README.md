@@ -1,6 +1,6 @@
 # spex
 
-A 64-bit, cross-platform replacement for NMRPipe's `nmrDraw`. One TypeScript/WebGL2 frontend runs as a **web app** (backed by `spex-server`) and as a **Tauri desktop app**. Contributor and agent rules are in [AGENTS.md](AGENTS.md).
+A 64-bit replacement for NMRPipe's `nmrDraw`, for Linux; macOS and Windows are [planned](docs/specs/CROSS_PLATFORM.md). One TypeScript/WebGL2 frontend runs as a **web app** (backed by `spex-server`) and as a **Tauri desktop app**. Contributor and agent rules are in [AGENTS.md](AGENTS.md).
 
 ## Prerequisites
 
@@ -108,3 +108,13 @@ This runs every gate: Rust format, lint and tests, the WASM build, TypeScript ty
   ```
 - `pnpm audit:deps` checks the Rust and npm dependencies for known vulnerabilities. It needs `cargo install cargo-audit --locked` and is not part of `verify:all`.
 - Cargo never deletes old build output. `pnpm prune:target` keeps `target/` under 20 GB, and `verify:all` runs it first.
+
+## Licence
+
+spex is licensed under either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.
+
+This covers spex's own code and documentation. It does not cover the test data under `fixtures/`, `crates/*/tests/data/` and `e2e/real-data/` that came from elsewhere: NMR data recorded in laboratories, cuts of the NMRPipe demo data, and files written by NMRPipe. Those remain with their owners, and no spex build includes them.
+
+NMRPipe is separate software with its own terms. spex does not include it.
+
+Unless you state otherwise, any contribution you submit for inclusion in spex is licensed under both, without additional terms.

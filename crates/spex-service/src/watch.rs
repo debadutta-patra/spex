@@ -6,6 +6,9 @@
 //!
 //! Directories are watched rather than files, because an atomic rename
 //! replaces the inode a file watch would follow.
+//!
+//! The kernel reports changes made on this machine. On a network folder,
+//! what another machine writes is seen when the spectrum is opened again.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -14,7 +17,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use spex_service::SpexService;
+
+use crate::SpexService;
 
 /// Quiet period after the last filesystem event before reloading.
 pub const DEBOUNCE: Duration = Duration::from_millis(200);
@@ -102,13 +106,12 @@ mod tests {
     use std::path::Path;
     use std::time::Instant;
 
-    use spex_service::ServiceEvent;
-
     use super::*;
+    use crate::ServiceEvent;
 
     #[test]
     fn an_outside_replacement_reloads_the_spectrum_after_the_debounce() {
-        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/golden");
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/golden");
         let dir = std::env::temp_dir().join(format!("spex-watch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();

@@ -5,8 +5,6 @@
 //! file-update events are tauri-specta events. Relative paths resolve
 //! against `SPEX_DATA_ROOT`, or the current directory when it is unset.
 
-pub mod watch;
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -28,12 +26,11 @@ use spex_service::{
     Proc1dScript, ProjectionsRequest, ProjectionsWritten, QuantPlan, QuantRequest,
     ResampleNusRequest, ResampledNus, ResolvedJob, ServiceError, ServiceEvent, Slice1DRequest,
     SpectrumMetadata, SpectrumProjectionRequest, SpexService, StripRequest, StripsFromTableRequest,
+    watch::SpectrumWatcher,
 };
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_specta::{Builder, Event, collect_commands, collect_events};
-
-use watch::SpectrumWatcher;
 
 /// Where the generated command bindings live, relative to the repository root.
 pub const BINDINGS_EXPORT_PATH: &str = "packages/spex-protocol/src/generated/tauri.ts";

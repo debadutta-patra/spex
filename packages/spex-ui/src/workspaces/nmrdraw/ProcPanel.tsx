@@ -88,7 +88,7 @@ import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, use
 
 import { FileChooserButton, type FileChooserProvider } from "../../shell/FileChooser";
 import { color, font, radius, space } from "../../shell/tokens";
-import { dropDraft, hasScriptEdits, keepDraft, keptDraft } from "../../state/drafts";
+import { dropDraft, hasScriptEdits, keepDraft, keptDraft, useKeptState } from "../../state/drafts";
 import { useSpexStore } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
 import { type DiffLine, diffLines } from "../conversion/line-diff";
@@ -247,6 +247,12 @@ const FORM_DRAFT = "procForm";
 
 type Message = { kind: "info" | "error"; text: string } | null;
 
+/** What a run of `script` had to say after its panel was gone (another workspace was shown). */
+interface LateMessage {
+  script: string;
+  message: Message;
+}
+
 /** Phase typed in the form settles into the phasing row after this many ms. */
 const PHASE_SETTLE_MS = 150;
 
@@ -269,7 +275,30 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
   /** The spectrum the form was loaded for. */
   const [owner, setOwner] = useState<string | null>(kept?.owner ?? null);
   const [notes, setNotes] = useState<string[]>(kept?.notes ?? []);
-  const [message, setMessage] = useState<Message>(null);
+  const [ownMessage, setOwnMessage] = useState<Message>(null);
+  const [late, setLate] = useKeptState<LateMessage | null>(store, "procLateMessage", null);
+  const setMessage = useCallback(
+    (m: Message) => {
+      setOwnMessage(m);
+      setLate(null);
+    },
+    [setLate],
+  );
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  /** A message of the running `script`: a script goes on without its panel, and the next panel shows it. */
+  const report = (script: string, m: Message) => {
+    if (mounted.current) {
+      setMessage(m);
+    } else {
+      setLate({ script, message: m });
+    }
+  };
   const [busy, setBusy] = useState<"load" | "update" | "execute" | "parm" | "resample" | null>(null);
   const [pending, setPending] = useState<PendingWrite | null>(null);
   /** The parameter file Update Script also writes, once one was read or saved. */
@@ -320,6 +349,8 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
     tools.procForm.set({ params: () => paramsRef.current, script: () => docRef.current?.path ?? null });
     return () => tools.procForm.set(null);
   }, [tools]);
+  const lateHere = late && ((doc && samePath(late.script, doc.path)) || (nusDoc && samePath(late.script, nusDoc.path))) ? late.message : null;
+  const message = ownMessage ?? lateHere;
   const visibleMessage = showing || (!docState && !paramsState) ? message : null;
   const loadRef = useRef(0);
   const settleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -439,7 +470,8 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
         if (defaults && loaded && canExtrapolate(loaded)) {
           void checkMethods(target.path, script, loaded, request);
         }
-        setMessage(
+        // Not setMessage: how a run ended meanwhile is still news.
+        setOwnMessage(
           disk === null && !defaults
             ? { kind: "info", text: `No ${script} yet. Open its FID to start from the processing defaults.` }
             : null,
@@ -467,7 +499,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
         }
       }
     },
-    [provider, store, readScript, checkMethods],
+    [provider, store, readScript, checkMethods, setMessage],
   );
 
   // A newly opened spectrum loads its script, unless it is the input or the
@@ -746,7 +778,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
           // One event per IST iteration (cold state: a few per second at most).
           if (ev.kind === "istProgress") {
             const t = ev.threshold === null ? "" : `, threshold ${ev.threshold.toFixed(3)}%`;
-            setMessage({ kind: "info", text: `IST iteration ${ev.iteration}${t}` });
+            report(nusTarget.path, { kind: "info", text: `IST iteration ${ev.iteration}${t}` });
           }
         },
       },
@@ -760,19 +792,19 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
         const outDir = nusProjectionDir(target.path);
         try {
           await provider.writeProjections({ input: output, outDir });
-          setMessage({ kind: "info", text: `NUS script finished, projections written to ${outDir}: Show NUS or Show NUS XY… opens them.` });
+          report(nusTarget.path, { kind: "info", text: `NUS script finished, projections written to ${outDir}: Show NUS or Show NUS XY… opens them.` });
         } catch (e) {
-          setMessage({ kind: "error", text: `NUS script finished, but the projections were not written: ${errorText(e)}` });
+          report(nusTarget.path, { kind: "error", text: `NUS script finished, but the projections were not written: ${errorText(e)}` });
         }
       } else if (resampleRef.current) {
-        setMessage({ kind: "info", text: "NUS script finished: Show NUS opens the result, Compare shows it beside the full-data FT." });
+        report(nusTarget.path, { kind: "info", text: "NUS script finished: Show NUS opens the result, Compare shows it beside the full-data FT." });
       } else {
-        setMessage({ kind: "info", text: "NUS script finished: Show NUS opens the result." });
+        report(nusTarget.path, { kind: "info", text: "NUS script finished: Show NUS opens the result." });
       }
     } else if (last) {
-      setMessage({ kind: "error", text: "NUS script did not finish: see the Job log." });
+      report(nusTarget.path, { kind: "error", text: "NUS script did not finish: see the Job log." });
     } else {
-      setMessage(null);
+      report(nusTarget.path, null);
     }
     setBusy(null);
   };
@@ -1199,7 +1231,8 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
     if (ok && ran?.resample) {
       // NUS Resampling: spex's own full-data FT beside the FT script's (for Compare).
       const full = await runFullData(target.path, ran);
-      setMessage(
+      report(
+        target.path,
         full
           ? {
               kind: "info",
@@ -1213,21 +1246,21 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
         const outDir = projectionDir(target.path);
         try {
           await provider.writeProjections({ input: scriptFiles(target.path, ran, target.handEdited ? target.disk : null).ft, outDir });
-          setMessage({
+          report(target.path, {
             kind: "info",
             text: `Script finished${autoNote ? `: ${autoNote};` : ","} projections written to ${outDir}: Show FT or Show XY… opens them.`,
           });
         } catch (e) {
-          setMessage({
+          report(target.path, {
             kind: "error",
             text: `Script finished${autoNote ? ` (${autoNote})` : ""}, but the projections were not written: ${errorText(e)}`,
           });
         }
       } else {
-        setMessage({ kind: "info", text: `Script finished: ${autoNote ? `${autoNote}. ` : ""}Show FT opens the result.` });
+        report(target.path, { kind: "info", text: `Script finished: ${autoNote ? `${autoNote}. ` : ""}Show FT opens the result.` });
       }
     } else if (last) {
-      setMessage({ kind: "error", text: "Script did not finish: see the Job log." });
+      report(target.path, { kind: "error", text: "Script did not finish: see the Job log." });
     }
     setBusy(null);
   };
@@ -1243,7 +1276,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
       const last = await tools.runJob("Full-data FT", { text, cwd: dirname(scriptPath) });
       return last?.kind === "finished" && last.exitCode === 0 ? scriptFiles(scriptPath, full).ft : null;
     } catch (e) {
-      setMessage({ kind: "error", text: errorText(e) });
+      report(scriptPath, { kind: "error", text: errorText(e) });
       return null;
     }
   };

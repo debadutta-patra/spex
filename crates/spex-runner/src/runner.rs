@@ -65,6 +65,7 @@ use crate::env::{
 };
 use crate::executor::{CancelHandle, CommandSpec, LOG_CHANNEL_CAPACITY, LogLine, RunningProcess};
 use crate::guard::Guard;
+use crate::leftovers::{self, Record};
 use crate::proc_script::{SMILE_FT1_3D, SMILE_TMP_3D};
 use crate::script_ast::{ComScript, Stage};
 
@@ -441,6 +442,8 @@ pub struct ScriptJob {
     /// `tmp/` and `ft1/`), removed when it ends.
     scratch: Option<JobDir>,
     guard: Option<Guard>,
+    /// Kept until the last of the job's files is dealt with.
+    _record: Option<Record>,
     events: broadcast::Sender<FileUpdatedEvent>,
 }
 
@@ -681,6 +684,7 @@ impl ComRunner {
             })?),
         };
         let abs_cwd = std::path::absolute(cwd).map_err(|e| RunnerError::io(cwd, e))?;
+        leftovers::sweep(&abs_cwd);
         let mut recon_extra: Vec<(String, Vec<Vec<String>>)> = Vec::new();
         for name in &recon {
             let mut per_call = Vec::new();
@@ -832,6 +836,10 @@ impl ComRunner {
         if !text.ends_with('\n') {
             text.push('\n');
         }
+        let mut leftovers = vec![temp_script.clone()];
+        leftovers.extend(staged.iter().map(|s| s.staging.clone()));
+        leftovers.extend(job_dir.iter().chain(&scratch).map(|d| d.root.clone()));
+        let record = Record::keep(cwd, &leftovers);
         if let Err(e) = std::fs::write(&temp_script, text) {
             cleanup(&staged);
             return Err(RunnerError::io(&temp_script, e));
@@ -849,9 +857,7 @@ impl ComRunner {
                 return Err(e);
             }
         };
-        let mut leftovers = vec![temp_script.clone()];
-        leftovers.extend(staged.iter().map(|s| s.staging.clone()));
-        leftovers.extend(job_dir.iter().chain(&scratch).map(|d| d.root.clone()));
+        leftovers.extend(record.iter().map(|r| r.path().to_owned()));
         let guard = Guard::watch(process.pid(), &leftovers);
         tracing::debug!(pid = process.pid(), script = %temp_script.display(), "started .com script");
         Ok(ScriptJob {
@@ -861,6 +867,7 @@ impl ComRunner {
             job_dir,
             scratch,
             guard,
+            _record: record,
             events: self.events.clone(),
         })
     }
