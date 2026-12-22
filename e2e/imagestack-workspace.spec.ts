@@ -13,7 +13,7 @@ type W = Window & {
       pca: { nComponents: number; explainedVariance: number[] };
     } | null;
   };
-  __spexDevStats?: { commits: number };
+  __SPEX_DEV__: { commits: number };
 };
 
 test("scrubs 6-frame stack with zero React commits, extracts ROI stats, and computes rank-2 PCA", async ({ page }) => {
@@ -28,14 +28,14 @@ test("scrubs 6-frame stack with zero React commits, extracts ROI stats, and comp
   );
 
   // Hot-path frame scrubbing: scrub across frames 1..5 imperatively with ZERO React commits.
-  const commitsBefore = await page.evaluate(() => (window as unknown as W).__spexDevStats?.commits ?? 0);
+  const commitsBefore = await page.evaluate(() => (window as unknown as W).__SPEX_DEV__.commits);
   await page.evaluate(() => {
     const h = (window as unknown as W).spexImageStack!;
     for (let f = 0; f < 6; f++) {
       h.scrubFrame(f);
     }
   });
-  const commitsAfter = await page.evaluate(() => (window as unknown as W).__spexDevStats?.commits ?? 0);
+  const commitsAfter = await page.evaluate(() => (window as unknown as W).__SPEX_DEV__.commits);
   expect(commitsAfter).toBe(commitsBefore);
   await expect(page.getByTestId("imagestack-frame-label")).toHaveText("Frame 6 / 6");
 
