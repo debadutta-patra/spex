@@ -121,6 +121,8 @@ export interface TauriEvents {
 export interface TauriWindow {
   setTitle(title: string): Promise<void>;
   close(): Promise<void>;
+  /** Optional: a window without it closes unasked. */
+  onCloseRequested?(handler: (ev: { preventDefault(): void }) => Promise<void>): Promise<() => void>;
 }
 
 /** Error a desktop command returned (invoke rejects with the Rust error string). */
@@ -524,6 +526,23 @@ export class TauriDataProvider implements SpectrumDataProvider {
   /** Needs the `core:window:allow-set-title` capability. */
   async setWindowTitle(title: string): Promise<void> {
     await (await this.window()).setTitle(title);
+  }
+
+  /** Needs the `core:window:allow-destroy` capability. */
+  onCloseRequested(mayClose: () => Promise<boolean>): () => void {
+    let stopped = false;
+    const unlisten = this.window().then((w) =>
+      w.onCloseRequested?.(async (ev) => {
+        // A question that cannot be asked must not leave a window that never closes.
+        if (!stopped && !(await mayClose().catch(() => true))) {
+          ev.preventDefault();
+        }
+      }),
+    );
+    return () => {
+      stopped = true;
+      void unlisten.then((fn) => fn?.());
+    };
   }
 
   /** Needs the `core:window:allow-close` capability. */

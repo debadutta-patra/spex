@@ -94,6 +94,19 @@ type FidComText = components["schemas"]["FidComText"];
 type ProcScriptText = components["schemas"]["ProcScriptText"];
 type ParsedProcScript = components["schemas"]["ParsedProcScript"];
 
+const JSON_TYPE = "application/json";
+const BINARY_TYPE = "application/octet-stream";
+
+/** A spectrum this client opened. */
+interface OpenedSpectrum {
+  path: string;
+  /** Its id on the server now; differs from the client's after a restart. */
+  serverId: string;
+  reopening?: Promise<void>;
+}
+
+const isNotFound = (e: unknown) => e instanceof HttpRequestError && e.status === 404;
+
 const withId = (path: string, id: string) => path.replace("{id}", encodeURIComponent(id));
 
 /** The subset of the browser WebSocket the provider uses. */
@@ -134,13 +147,17 @@ export class HttpRequestError extends Error {
 }
 
 /** One shared `/ws` connection, open while anyone listens. After a drop it
- * reconnects with exponential backoff and re-sends nothing: clients refetch. */
+ * reconnects with exponential backoff. The server does not repeat what was
+ * sent meanwhile, so the provider then asks for the state it missed. */
 class EventSocket {
+  /** How many times a connection has opened. */
+  opens = 0;
   private socket: WebSocketLike | null = null;
   private open = false;
   private waiters: Array<() => void> = [];
   private readonly listeners = new Set<(ev: ServiceEvent) => void>();
   private delay: number;
+  private lost = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -148,8 +165,15 @@ class EventSocket {
     private readonly factory: (url: string) => WebSocketLike,
     private readonly firstDelay: number,
     private readonly maxDelay: number,
+    /** `again`: an earlier connection was lost, so events may be missing. */
+    private readonly onOpen: (again: boolean) => void,
+    private readonly onLost: () => void,
   ) {
     this.delay = firstDelay;
+  }
+
+  get isOpen(): boolean {
+    return this.open;
   }
 
   listen(fn: (ev: ServiceEvent) => void): () => void {
@@ -186,8 +210,12 @@ class EventSocket {
     socket.onopen = () => {
       this.open = true;
       this.delay = this.firstDelay;
+      this.opens++;
       const waiters = this.waiters.splice(0);
       waiters.forEach((w) => w());
+      const again = this.lost;
+      this.lost = false;
+      this.onOpen(again);
     };
     socket.onmessage = (msg) => {
       if (typeof msg.data !== "string") {
@@ -209,9 +237,14 @@ class EventSocket {
         return;
       }
       this.socket = null;
+      const wasOpen = this.open;
       this.open = false;
       if (this.listeners.size === 0) {
         return;
+      }
+      if (wasOpen) {
+        this.lost = true;
+        this.onLost();
       }
       this.timer = setTimeout(() => {
         this.timer = null;
@@ -229,6 +262,7 @@ class EventSocket {
     const socket = this.socket;
     this.socket = null;
     this.open = false;
+    this.lost = false;
     this.delay = this.firstDelay;
     socket?.close();
   }
@@ -241,19 +275,31 @@ export class HttpDataProvider implements SpectrumDataProvider {
   private readonly events: EventSocket;
   private readonly jobs = new JobEventRouter();
   private readonly openTimeout: number;
+  private readonly retryDelay: number;
   private stopJobListener: (() => void) | null = null;
+  /** Spectra this client opened, by the id it was given. */
+  private readonly opened = new Map<string, OpenedSpectrum>();
+  private readonly fileListeners = new Set<(ev: FileUpdatedEvent) => void>();
 
   constructor(options: HttpDataProviderOptions = {}) {
     this.baseUrl = (options.baseUrl ?? "").replace(/\/+$/, "");
     this.headers = options.headers ?? {};
     this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.openTimeout = options.socketOpenTimeoutMs ?? 5000;
+    this.retryDelay = options.reconnectDelayMs ?? 500;
     const factory = options.webSocket ?? ((url: string) => new WebSocket(url) as unknown as WebSocketLike);
     this.events = new EventSocket(
       () => this.webSocketUrl(),
       factory,
-      options.reconnectDelayMs ?? 500,
+      this.retryDelay,
       options.maxReconnectDelayMs ?? 10_000,
+      (again) => {
+        void this.catchUpJobs();
+        if (again) {
+          this.reloadSpectra();
+        }
+      },
+      () => this.jobs.note("[spex: connection to the server lost; reconnecting]"),
     );
   }
 
@@ -290,8 +336,70 @@ export class HttpDataProvider implements SpectrumDataProvider {
   }
 
   private async json<T>(path: string, init?: { method?: string; json?: unknown }): Promise<T> {
-    const response = await this.request(path, "application/json", init);
+    const response = await this.request(path, JSON_TYPE, init);
     return (await response.json()) as T;
+  }
+
+  /**
+   * A request about the open spectrum `id`. The server forgets its spectra
+   * when it restarts, and another client may close a shared one: then the
+   * file is opened again and `id` goes on naming it.
+   */
+  private async onSpectrum(
+    id: string,
+    route: string,
+    accept: string,
+    init: { method?: string; json?: unknown; query?: string } = {},
+  ): Promise<Response> {
+    const { query: q = "", ...rest } = init;
+    const used = this.opened.get(id)?.serverId ?? id;
+    try {
+      return await this.request(withId(route, used) + q, accept, rest);
+    } catch (e) {
+      if (!isNotFound(e) || !(await this.reopen(id, used))) {
+        throw e;
+      }
+      return this.request(withId(route, this.opened.get(id)?.serverId ?? id) + q, accept, rest);
+    }
+  }
+
+  /** Opens `id`'s file again unless that has happened since `used` was its id; false when nothing changed. */
+  private async reopen(id: string, used: string): Promise<boolean> {
+    const entry = this.opened.get(id);
+    if (!entry) {
+      return false;
+    }
+    if (entry.serverId === used) {
+      entry.reopening ??= this.json<SpectrumMetadata>(P.open, { json: { path: entry.path } })
+        .then((meta) => {
+          entry.serverId = meta.id;
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          delete entry.reopening;
+        });
+      await entry.reopening;
+    }
+    return entry.serverId !== used;
+  }
+
+  /** `meta` under the id this client knows the spectrum by. */
+  private adopt(meta: SpectrumMetadata, known?: string): SpectrumMetadata {
+    const id = known ?? this.clientIds(meta.id)[0] ?? meta.id;
+    if (known === undefined || this.opened.has(id)) {
+      const entry = this.opened.get(id);
+      if (entry) {
+        entry.serverId = meta.id;
+        entry.path = meta.path;
+      } else {
+        this.opened.set(id, { path: meta.path, serverId: meta.id });
+      }
+    }
+    return id === meta.id ? meta : { ...meta, id };
+  }
+
+  private clientIds(serverId: string): string[] {
+    return [...this.opened].filter(([, s]) => s.serverId === serverId).map(([id]) => id);
   }
 
   async health(): Promise<HealthResponse> {
@@ -299,58 +407,73 @@ export class HttpDataProvider implements SpectrumDataProvider {
   }
 
   async openSpectrum(path: string): Promise<SpectrumMetadata> {
-    return this.json(P.open, { json: { path } });
+    return this.adopt(await this.json<SpectrumMetadata>(P.open, { json: { path } }));
   }
 
   async getSpectrum(id: string): Promise<SpectrumMetadata> {
-    return this.json(withId(P.spectrum, id));
+    const response = await this.onSpectrum(id, P.spectrum, JSON_TYPE);
+    return this.adopt((await response.json()) as SpectrumMetadata, id);
   }
 
   async headerText(id: string): Promise<string> {
-    return (await this.json<{ text: string }>(withId(P.header, id))).text;
+    const response = await this.onSpectrum(id, P.header, JSON_TYPE);
+    return ((await response.json()) as { text: string }).text;
   }
 
   async closeSpectrum(id: string): Promise<void> {
-    await this.request(withId(P.spectrum, id), "application/json", { method: "DELETE" });
+    const entry = this.opened.get(id);
+    this.opened.delete(id);
+    try {
+      await this.request(withId(P.spectrum, entry?.serverId ?? id), JSON_TYPE, { method: "DELETE" });
+    } catch (e) {
+      // Already gone after a server restart: closed is what was asked for.
+      if (!entry || !isNotFound(e)) {
+        throw e;
+      }
+    }
   }
 
   async fetchPlane(id: string, req?: PlaneRequest): Promise<PlaneFrame> {
-    const response = await this.request(withId(P.plane, id) + planeQuery(req), "application/octet-stream");
+    const response = await this.onSpectrum(id, P.plane, BINARY_TYPE, { query: planeQuery(req) });
     return decodeHttpPlane(await response.arrayBuffer(), response.headers);
   }
 
   async fetchSlice1D(id: string, req: Slice1DRequest): Promise<Slice1DFrame> {
     const [x, y, z, a] = req.coords ?? [0, 0, 0, 0];
     const q = query({ axis: req.axis, x, y, z, a, complex: req.complex ?? false });
-    const response = await this.request(withId(P.slice, id) + q, "application/octet-stream");
+    const response = await this.onSpectrum(id, P.slice, BINARY_TYPE, { query: q });
     return decodeHttpPlane(await response.arrayBuffer(), response.headers);
   }
 
   async fetchStripsBatch(id: string, reqs: StripRequest[]): Promise<StripFrame[]> {
-    const response = await this.request(withId(P.strips, id), "application/octet-stream", { json: reqs });
+    const response = await this.onSpectrum(id, P.strips, BINARY_TYPE, { json: reqs });
     return decodeStripBatch(await response.arrayBuffer());
   }
 
   async stripsFromTable(id: string, req: StripsFromTableRequest): Promise<StripFrame[]> {
-    const response = await this.request(withId(P.stripsFromTable, id), "application/octet-stream", { json: req });
+    const response = await this.onSpectrum(id, P.stripsFromTable, BINARY_TYPE, { json: req });
     return decodeStripBatch(await response.arrayBuffer());
   }
 
   async fetchProjection(id: string, req: SpectrumProjectionRequest): Promise<PlaneFrame> {
-    const response = await this.request(withId(P.projection, id), "application/octet-stream", { json: req });
+    const response = await this.onSpectrum(id, P.projection, BINARY_TYPE, { json: req });
     return decodeHttpPlane(await response.arrayBuffer(), response.headers);
   }
 
   async pickPeaks(id: string, req: PickPeaksRequest = {}): Promise<GdbTable> {
-    return this.json(withId(P.pickPeaks, id), { json: req });
+    const response = await this.onSpectrum(id, P.pickPeaks, JSON_TYPE, { json: req });
+    return (await response.json()) as GdbTable;
   }
 
   async centerPeak(id: string, req: CenterPeakRequest): Promise<CenteredPeak> {
-    return this.json(withId(P.centerPeak, id), { json: req });
+    const response = await this.onSpectrum(id, P.centerPeak, JSON_TYPE, { json: req });
+    return (await response.json()) as CenteredPeak;
   }
 
   async calibrateSpectrum(id: string, req: CalibrateSpectrumRequest): Promise<CalibrateSpectrumResponse> {
-    return this.json(withId(P.calibrate, id), { json: req });
+    const response = await this.onSpectrum(id, P.calibrate, JSON_TYPE, { json: req });
+    const done = (await response.json()) as CalibrateSpectrumResponse;
+    return { ...done, metadata: this.adopt(done.metadata, id) };
   }
 
   private ensureJobListener(): void {
@@ -368,10 +491,62 @@ export class HttpDataProvider implements SpectrumDataProvider {
     }
   }
 
+  /**
+   * Ends the jobs whose last event was sent while the socket was down: their
+   * outcome comes from the server's job list. A job the server no longer
+   * knows was cut off by a restart.
+   */
+  private async catchUpJobs(): Promise<void> {
+    if (this.jobs.running.length === 0) {
+      return;
+    }
+    const opens = this.events.opens;
+    let list: JobInfo[];
+    try {
+      list = await this.listJobs();
+    } catch {
+      // While this connection lasts, nothing else would ask again.
+      setTimeout(() => {
+        if (this.events.isOpen && this.events.opens === opens) {
+          void this.catchUpJobs();
+        }
+      }, this.retryDelay);
+      return;
+    }
+    for (const id of this.jobs.running) {
+      const job = list.find((j) => j.id === id);
+      const last = job ? lastJobEvent(job) : LOST_JOB;
+      if (!last) {
+        continue;
+      }
+      if (last.kind === "finished" && last.exitCode === 0) {
+        job?.outputs.forEach((path) => this.fileUpdated({ path, mtimeMs: job.finishedMs ?? 0, byteLen: 0, spectrumIds: [] }));
+      }
+      this.jobs.push({ jobId: id, event: last });
+    }
+  }
+
+  /** Files may have been replaced while the socket was down: tells listeners to read open spectra again. */
+  private reloadSpectra(): void {
+    if (this.fileListeners.size === 0) {
+      return;
+    }
+    for (const [id, s] of this.opened) {
+      this.fileUpdated({ path: s.path, mtimeMs: 0, byteLen: 0, spectrumIds: [id] });
+    }
+  }
+
+  private fileUpdated(ev: FileUpdatedEvent): void {
+    for (const fn of [...this.fileListeners]) {
+      fn(ev);
+    }
+  }
+
   async runJob(req: JobRequest, onEvent: (ev: JobEvent) => void): Promise<JobHandle> {
     this.ensureJobListener();
     this.jobs.expect();
     await this.events.ready(this.openTimeout);
+    const opens = this.events.opens;
     let job: JobInfo;
     try {
       job = await this.json<JobInfo>(P.jobs, { json: req });
@@ -384,6 +559,10 @@ export class HttpDataProvider implements SpectrumDataProvider {
       this.releaseJobListener();
       return ev;
     });
+    if (this.events.opens !== opens) {
+      // The socket (re)connected before the job was known here.
+      void this.catchUpJobs();
+    }
     return {
       job,
       done,
@@ -486,11 +665,41 @@ export class HttpDataProvider implements SpectrumDataProvider {
   }
 
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void {
-    return this.events.listen((ev) => {
+    const stop = this.events.listen((ev) => {
       if (ev.type === "fileUpdated") {
-        onChange(ev);
+        const ids = ev.spectrumIds.flatMap((id) => {
+          const mine = this.clientIds(id);
+          return mine.length > 0 ? mine : [id];
+        });
+        onChange({ ...ev, spectrumIds: ids });
       }
     });
+    const listener = (ev: FileUpdatedEvent) => onChange(ev);
+    this.fileListeners.add(listener);
+    return () => {
+      this.fileListeners.delete(listener);
+      stop();
+    };
+  }
+}
+
+/** What a job lost with its server ends with. */
+const LOST_JOB: JobEvent = {
+  kind: "failed",
+  message: "the server was restarted while this job ran; it did not finish",
+};
+
+/** The terminal event of a job that has ended; null while it runs. */
+function lastJobEvent(job: JobInfo): JobEvent | null {
+  switch (job.state) {
+    case "running":
+      return null;
+    case "finished":
+      return { kind: "finished", exitCode: job.exitCode ?? 0 };
+    case "cancelled":
+      return { kind: "cancelled" };
+    case "failed":
+      return { kind: "failed", message: job.message ?? "the job failed" };
   }
 }
 

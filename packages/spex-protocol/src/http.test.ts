@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HttpDataProvider, HttpRequestError } from "./http";
 
@@ -280,7 +280,7 @@ describe("HttpDataProvider events", () => {
     expect(FakeSocket.all[0]!.closed).toBe(true);
   });
 
-  it("reconnects with exponential backoff and re-sends nothing", () => {
+  it("reconnects with exponential backoff", () => {
     vi.useFakeTimers();
     try {
       FakeSocket.all = [];
@@ -359,5 +359,178 @@ describe("HttpDataProvider events", () => {
     });
     await expect(p.runJob({ text: "x", cwd: "." }, () => {})).rejects.toThrow(/503.*NMRPipe not configured/);
     expect(FakeSocket.all[0]!.closed).toBe(true);
+  });
+});
+
+/** A server that can restart: it then knows no spectrum and no job. */
+class FakeServer {
+  boot = 1;
+  jobs: Record<string, unknown>[] = [];
+  open = new Map<string, string>();
+  calls: string[] = [];
+  failJobList = 0;
+  /** While true, every request fails as if nothing listened. */
+  down = false;
+
+  restart() {
+    this.boot++;
+    this.jobs = [];
+    this.open.clear();
+  }
+
+  fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    this.calls.push(`${method} ${url}`);
+    if (this.down) {
+      throw new TypeError("fetch failed");
+    }
+    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+    if (url.endsWith("/spectra/open")) {
+      const { path } = JSON.parse(String(init?.body)) as { path: string };
+      if (path === "gone.ft2") {
+        return json({ error: "not found: gone.ft2" }, 404);
+      }
+      const known = [...this.open].find(([, p]) => p === path)?.[0];
+      const id = known ?? `s${this.boot}-${this.open.size + 1}`;
+      this.open.set(id, path);
+      return json({ id, path });
+    }
+    if (url.endsWith("/jobs")) {
+      if (method === "POST") {
+        const job = { id: `j${this.boot}-${this.jobs.length + 1}`, state: "running", outputs: ["out.ft2"], exitCode: null, message: null };
+        this.jobs.push(job);
+        return json(job);
+      }
+      return this.failJobList-- > 0 ? json({ error: "busy" }, 500) : json(this.jobs);
+    }
+    const id = /spectra\/([^/?]+)/.exec(url)?.[1] ?? "";
+    const path = this.open.get(id);
+    if (!path) {
+      return json({ error: `unknown spectrum id: ${id}` }, 404);
+    }
+    if (method === "DELETE") {
+      this.open.delete(id);
+      return new Response(null, { status: 204 });
+    }
+    return url.endsWith("/header") ? json({ text: `header of ${path}` }) : json({ id, path });
+  }) as typeof fetch;
+}
+
+describe("HttpDataProvider after a lost connection", () => {
+  const setup = () => {
+    vi.useFakeTimers();
+    FakeSocket.all = [];
+    const server = new FakeServer();
+    const p = new HttpDataProvider({ webSocket: factory, fetch: server.fetch, reconnectDelayMs: 100 });
+    const latest = () => FakeSocket.all[FakeSocket.all.length - 1]!;
+    const startJob = async (events: unknown[]) => {
+      const starting = p.runJob({ scriptPath: "a.com" }, (ev) => events.push(ev));
+      latest().open();
+      return starting;
+    };
+    const reconnect = async () => {
+      latest().drop();
+      await vi.advanceTimersByTimeAsync(100);
+      latest().open();
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    return { server, p, latest, startJob, reconnect };
+  };
+  afterEach(() => vi.useRealTimers());
+
+  it("fails a job the restarted server does not know", async () => {
+    const { server, startJob, latest } = setup();
+    const events: { kind: string; line?: string }[] = [];
+    const job = await startJob(events);
+    server.restart();
+    latest().drop();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: "log", line: expect.stringContaining("connection to the server lost") });
+    await vi.advanceTimersByTimeAsync(100);
+    latest().open();
+    await expect(job.done).resolves.toMatchObject({ kind: "failed", message: expect.stringContaining("restarted") });
+    expect(events.at(-1)?.kind).toBe("failed");
+    // Nothing listens any more: the socket is released.
+    expect(latest().closed).toBe(true);
+  });
+
+  it.each([
+    [{ state: "finished", exitCode: 0 }, { kind: "finished", exitCode: 0 }],
+    [{ state: "finished", exitCode: 3 }, { kind: "finished", exitCode: 3 }],
+    [{ state: "cancelled" }, { kind: "cancelled" }],
+    [{ state: "failed", message: "no output" }, { kind: "failed", message: "no output" }],
+  ])("reads the outcome of a job that ended meanwhile: %o", async (ended, last) => {
+    const { server, p, startJob, reconnect } = setup();
+    const files: string[] = [];
+    p.subscribeFileChanges((ev) => files.push(ev.path));
+    const job = await startJob([]);
+    Object.assign(server.jobs[0]!, ended);
+    await reconnect();
+    await expect(job.done).resolves.toEqual(last);
+    expect(files).toEqual("exitCode" in last && last.exitCode === 0 ? ["out.ft2"] : []);
+  });
+
+  it("goes on following a job that still runs, also when the first question fails", async () => {
+    const { server, startJob, reconnect, latest } = setup();
+    server.failJobList = 1;
+    const events: unknown[] = [];
+    const job = await startJob(events);
+    await reconnect();
+    const asked = () => server.calls.filter((c) => c === "GET /api/v1/jobs").length;
+    expect(asked()).toBe(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(asked()).toBe(2);
+    latest().send({ type: "job", jobId: job.job.id, event: { kind: "finished", exitCode: 0 } });
+    await expect(job.done).resolves.toEqual({ kind: "finished", exitCode: 0 });
+  });
+
+  it("keeps a spectrum's id across a server restart", async () => {
+    const { server, p } = setup();
+    const a = await p.openSpectrum("a.ft2");
+    const b = await p.openSpectrum("b.ft2");
+    server.restart();
+    // The restarted server gives its first id to another file.
+    await p.openSpectrum("c.ft2");
+    const texts = await Promise.all([p.headerText(a.id), p.headerText(a.id), p.headerText(b.id)]);
+    expect(texts).toEqual(["header of a.ft2", "header of a.ft2", "header of b.ft2"]);
+    expect(server.calls.filter((c) => c.endsWith("/spectra/open"))).toHaveLength(5);
+    expect((await p.getSpectrum(a.id)).id).toBe(a.id);
+    // Opening the file again names the same spectrum.
+    expect((await p.openSpectrum("a.ft2")).id).toBe(a.id);
+    // The server's events name its new id; listeners get theirs.
+    const seen: string[][] = [];
+    p.subscribeFileChanges((ev) => seen.push(ev.spectrumIds));
+    FakeSocket.all[0]!.open();
+    const now = [...server.open].find(([, path]) => path === "a.ft2")![0];
+    expect(now).not.toBe(a.id);
+    FakeSocket.all[0]!.send({ type: "fileUpdated", path: "a.ft2", mtimeMs: 1, byteLen: 2, spectrumIds: [now] });
+    expect(seen).toEqual([[a.id]]);
+    // Closing works on the new id, and also when the server forgot it again.
+    await p.closeSpectrum(a.id);
+    expect(server.open.has(now)).toBe(false);
+    server.restart();
+    await expect(p.closeSpectrum(b.id)).resolves.toBeUndefined();
+  });
+
+  it("still reports a 404 that opening again does not cure", async () => {
+    const { server, p } = setup();
+    await expect(p.headerText("never-opened")).rejects.toMatchObject({ status: 404 });
+    const a = await p.openSpectrum("a.ft2");
+    server.restart();
+    server.open.set = () => server.open; // the file cannot be opened any more
+    await expect(p.headerText(a.id)).rejects.toMatchObject({ status: 404 });
+    await expect(p.openSpectrum("gone.ft2")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("has open spectra read again after a reconnect, not on the first connection", async () => {
+    const { p, latest, reconnect } = setup();
+    const a = await p.openSpectrum("a.ft2");
+    const seen: unknown[] = [];
+    p.subscribeFileChanges((ev) => seen.push(ev.spectrumIds));
+    latest().open();
+    expect(seen).toEqual([]);
+    await reconnect();
+    expect(seen).toEqual([[a.id]]);
   });
 });
