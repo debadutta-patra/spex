@@ -254,3 +254,61 @@ async fn forbidden_scripts_are_refused() {
         .unwrap_err();
     assert!(matches!(err, RunnerError::ForbiddenTool(ref n) if n == "nmrDraw"));
 }
+
+/// A power cut takes spex and the job's guard at once; the next job in the
+/// folder removes what the cut-off one made, and nothing else.
+#[tokio::test]
+async fn the_next_job_clears_what_a_cut_off_one_left() {
+    if !enabled() {
+        eprintln!("skipped: needs NMRPipe (SPEX_NMRPIPE=1)");
+        return;
+    }
+    let dir = TempDir::new("cut-off");
+    let kept = TempDir::new("cut-off-copy");
+    std::fs::copy(golden("2d_hypercomplex.fid"), dir.0.join("test.fid")).unwrap();
+    std::fs::write(dir.0.join(".notes"), "mine").unwrap();
+    let pipe = "nmrPipe -in test.fid -fn MULT -c 2 -ov -out";
+    let names = || {
+        let mut v: Vec<String> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        v.sort();
+        v
+    };
+    let runner = runner();
+    let slow = ComScript::parse(&format!(
+        "#!/bin/csh\n{pipe} a.fid\n{pipe} ft/a%03d.fid\ntouch ready\nsleep 60\n"
+    ));
+    let job = runner.start_script(&slow, &dir.0).unwrap();
+    for _ in 0..200 {
+        if dir.0.join("ready").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    std::fs::remove_file(dir.0.join("ready")).expect("the script never got to its end");
+    let running = names();
+
+    // The folder as a cut would leave it, put back after an orderly end.
+    let copy = |from: &Path, to: &Path| {
+        let ok = std::process::Command::new("cp")
+            .arg("-a")
+            .arg(from.join("."))
+            .arg(to)
+            .status()
+            .unwrap();
+        assert!(ok.success());
+    };
+    copy(&dir.0, &kept.0);
+    job.cancel();
+    assert!(matches!(job.finish().await, Err(RunnerError::Cancelled)));
+    assert_eq!(names(), [".notes", "test.fid"]);
+    copy(&kept.0, &dir.0);
+    assert_eq!(names(), running);
+    assert!(running.len() >= 5, "{running:?}");
+
+    let quick = ComScript::parse(&format!("#!/bin/csh\n{pipe} b.fid\n"));
+    runner.run_script(&quick, &dir.0).await.unwrap();
+    assert_eq!(names(), [".notes", "b.fid", "test.fid"]);
+}

@@ -15,9 +15,9 @@
 //! directory stay readable because unlinking does not free an open inode.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::UNIX_EPOCH;
+use std::sync::{LazyLock, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use spex_core::storage::FileTemplate;
@@ -57,10 +57,20 @@ pub struct StagedTarget {
 
 static NONCE: AtomicU64 = AtomicU64::new(0);
 
+/// Tells this run of spex from an earlier or another one with the same
+/// process id: in a container that is often 1, and what a killed one left
+/// would be in the way of the next.
+static RUN: LazyLock<u32> = LazyLock::new(|| {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u32)
+});
+
 pub(crate) fn unique_tag() -> String {
     format!(
-        "spex-stage-{}-{}",
+        "spex-stage-{}-{:x}-{}",
         std::process::id(),
+        *RUN,
         NONCE.fetch_add(1, Ordering::Relaxed)
     )
 }

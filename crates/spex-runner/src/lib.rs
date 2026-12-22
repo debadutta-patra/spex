@@ -4,6 +4,7 @@
 //! - [`script_ast`]: line-preserving `.com` parser, `PS` patching, 1D trial chains.
 //! - [`executor`]: `tokio::process` runner with log streaming and group cancel.
 //! - `guard`: ends a script when spex dies without ending it.
+//! - `leftovers`: removes the files of jobs that ended with their guard.
 //! - [`atomic_io`]: staging, exit check, atomic rename, [`FileUpdatedEvent`].
 //! - [`runner`]: runs a `.com` script end to end through those pieces.
 //! - [`proc_script`]: `basicFT1/2/3/4.com`-form processing scripts: model,
@@ -16,6 +17,7 @@ pub mod atomic_io;
 pub mod env;
 pub mod executor;
 mod guard;
+mod leftovers;
 pub mod nus_script;
 pub mod proc1d;
 pub mod proc_parm;
