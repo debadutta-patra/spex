@@ -55,10 +55,13 @@ SPEX_DATA_ROOT=/path/to/data cargo run -p spex-server
 | `SPEX_DATA_ROOT` | current directory | Folders clients may open files from, separated like `PATH` |
 | `SPEX_ADDR` | `127.0.0.1:8787` | Listen address. If you change it, start Vite with `SPEX_SERVER_URL=http://<addr> pnpm dev:web` |
 | `SPEX_NMRBASE` | unset | NMRPipe installation folder (see below) |
+| `SPEX_ALLOWED_ORIGINS` | unset | Other web origins whose pages may call the server, separated by commas, for example `https://spex.example.org` |
 
 Paths typed in the app are relative to the first data root.
 
-`spex-server` can run `.com` scripts on request. Keep it bound to `127.0.0.1`, and never expose it to untrusted users.
+`spex-server` can run `.com` scripts on request. Keep it bound to `127.0.0.1`, and never expose it to untrusted users: it has no login.
+
+Pages from other sites are refused (`403`), so a web page you visit cannot use the server through your browser. The web app needs no setting. Set `SPEX_ALLOWED_ORIGINS` only if a page on another origin calls the server directly, or if a reverse proxy serves it under a domain name.
 
 ## Run the desktop app
 

@@ -6,7 +6,7 @@
 
 ## 1. Non-Negotiable Architectural Invariants
 
-Every agent must enforce these five rules on all PRs and tickets:
+Every agent must enforce these five rules on all PRs and tickets. Rule 1's lists are implemented in `crates/spex-runner/src/env.rs`; change the rule and the code together, and only with the user's approval.
 
 1. **Zero 32-Bit Dependencies:** Never invoke `nmrDraw`, `nmrWish`, or any 32-bit `i386` binary. Only verified 64-bit CLI tools (`nmrPipe`, `bruk2pipe`, `var2pipe`, `delta2pipe`, `xyz2pipe`, `pipe2xyz`, `addNMR`, `nlinLS`, `modelXY`, `phaseNMR`, `seriesTab`, `pcaNMR`, `imClassify`) may be executed by `crates/spex-runner`. A processing script may also call these NMRPipe csh scripts, resolved only under `$NMRBASE/com` (never `PATH`): `basicAutoPhase.com`, `basicFT1.com` and `basicFT2.com` for `-xP0 Auto` (P1-20), `ext_xy.com`, `ext_xz.com` and `ext_xa.com` for `basicFT2.com -xy/-xz/-xa` and `copyTau.com` for pseudo-3D (spec §5.7, P1-31), with their 64-bit helpers (`nmrPrintf`, `getParm`, `string`, `sethdr`, `M`) checked. Any other `.com` script of `$NMRBASE/com` called by a script is refused before it runs, and every script job runs with the tripwires on its `PATH` (P1-31). Those scripts reach `nmrWish` only through `prettyPrintCmnd.tcl`, which the runner replaces with a stand-in, and `readROI` (`ext_xy.com` on input that is not a plane series; `ext_xz.com`/`ext_xa.com` always), which every job gets as spex's `spex-nus` stand-in: it serves only their `-ndim 3 -complex -silent` region reads (`-x/-y/-z <AXIS> <first> <last>` in `%` or points, `-dz/-da <AXIS> <loc> 0`, `-out stdout`) and IST's `-vec` statistics, and fails the job on anything else. Without `spex-nus`, `readROI` is a tripwire and `ext_xz.com`/`ext_xa.com` are refused. A script calling `readROI` directly is refused. `nmrWish`, `nmrDraw` and `nmrProgress.tcl` are tripwires that fail the job. NUS reconstruction (P1-28, `docs/specs/P1_NUS.md` §2) adds `ist2D.com`, `ist3D.com`, `smile2D.com` and `smile3D.com` (and `hmsIST2D/3D.com`, `nesta2D/3D.com`, `maxent3D.com` only when their program is installed), run with `-noprogress` in the job's `work/` folder, with their helpers `nusZF.com`, `specStat.com` (which basicFT's IST extrapolation script also calls itself), `series.com`, `cmndExists.com`, `getZFSize.com`, `basicFT3.com`, `showhdr` and `nusPipe`. Their `nmrWish` scripts are replaced, in those jobs only, by spex's `spex-nus` stand-ins: `addPipe.tcl`, `readROI` (`-vec vEstNoise|vMaxAbs` on one real file only, besides the region reads above), `nusExpand.tcl` and `nusCompress.tcl`. NUS Resampling mode (P1-32) adds `resampleNMR.com`, whose job gets the same stand-ins (it reaches `nmrWish` only through `nusCompress.tcl`), with its helpers `flagLoc`, `getArgD`, `fakeNUS.com`, `IMATH` and `MATH` (the last three only when there is no schedule).
 2. **Binary Wire Format for Spectral Data:** All 2D planes, 1D slices, and 3D strips MUST be transferred as raw little-endian IEEE 754 `f32` bytes (`application/octet-stream` over HTTP; `tauri::ipc::Response::new(bytes)` over Tauri IPC). Never serialize spectral float arrays as JSON.
@@ -23,7 +23,7 @@ Every agent must enforce these five rules on all PRs and tickets:
 
 ```text
 spex/
-├── AGENTS.md                           # You are here
+├── AGENTS.md                           # You are here; also read the AGENTS.md in spex-core, spex-canvas and spex-ui before editing them
 ├── CLAUDE.md                           # Imports @AGENTS.md
 ├── docs/
 │   ├── architecture/SYSTEM_ARCHITECTURE.md
@@ -34,7 +34,7 @@ spex/
 ├── fixtures/
 │   ├── golden/                         # Verified .fid, .ft2, %03d.ft3, .tab + P3 series_fit/ipap/imagestack fixtures
 │   └── nmrdraw-probes-2026-12-19/      # Text outputs of nmrDraw probes (P1-32), read as data
-├── e2e/                                # Playwright suite (`pnpm test:e2e`); NMRPipe runs need SPEX_NMRPIPE=1
+├── e2e/                                # Playwright suite (`pnpm test:e2e`); NMRPipe runs need SPEX_NMRPIPE=1; real-data/ holds the nmrDraw/NMRPipe reference numbers
 ├── scripts/prune-target.mjs            # `pnpm prune:target` (§4.5)
 ├── test-data/                          # Real spectrometer data, git-ignored (manual tests only)
 ├── crates/
@@ -45,7 +45,7 @@ spex/
 │   └── spex-server/                    # Axum HTTP/WS server + utoipa-axum OpenAPI
 ├── apps/
 │   ├── desktop/src-tauri/              # Tauri v2 wrapper + tauri-specta bindings (`spex` binary); `pnpm bundle:desktop` → AppImage/.deb with `spex-nus` sidecar
-│   └── web/                            # Standalone web app + embeddable <SpexViewer /> entrypoint
+│   └── web/                            # Standalone web app (the embeddable <SpexViewer /> is planned, not built: §5)
 └── packages/
     ├── spex-protocol/                  # @spex/protocol: Generated TS types + SpectrumDataProvider
     ├── spex-dsp-wasm/                  # @spex/dsp-wasm: spex-core DSP + P3 fitters/coupling/PCA as WASM; pkg/ built by `pnpm build:wasm`
@@ -87,6 +87,10 @@ Backend logic that both transports need (registries, jobs, metadata, the API typ
    - **WASM check (when touching `spex-core`):** `cargo check -p spex-core --no-default-features --target wasm32-unknown-unknown`
    - **TypeScript:** `pnpm build:wasm && pnpm typecheck && pnpm lint && pnpm test` (`build:wasm` needs the `wasm-bindgen-cli` version locked in `Cargo.lock`)
    - **Visual/E2E (when touching `spex-canvas` or `spex-ui`):** `pnpm test:e2e` (Playwright WebGL2 snapshot & interaction suite, tested on both `SPEX_WEBGL=gpu` and `SPEX_WEBGL=swiftshader`).
+   - **API types or routes (when touching `spex-service`, `spex-server` or `src-tauri`):** `pnpm codegen` and commit the result. Tests fail when the committed OpenAPI document or Tauri bindings are stale. Never edit `packages/spex-protocol/src/generated/` by hand.
+   - **NMRPipe gates (when touching `spex-runner`, `spex-conv`, script generation or `quant`):** `SPEX_NMRPIPE=1 SPEX_NMRBASE=/path/to/nmrpipe NMRBASE=/path/to/nmrpipe` (some Rust tests read only `NMRBASE`) with `cargo test --workspace` and `pnpm test:e2e`. Hosted CI has no NMRPipe and skips these, so a green CI does not cover them: say in the PR whether they ran. Without the variables the Rust tests print `skipped` and still pass.
+   - **Real data (when touching peak picking, fits, coupling or `acme.rs`):** `e2e/real-data.spec.ts` with the same variables, on the NMRPipe demo data (`~/Downloads/demo` or `SPEX_NMRPIPE_DEMO`). It skips itself when the data is missing.
+   - `pnpm verify:all` runs the Rust, WASM, TypeScript and E2E gates. If `pnpm` is not on `PATH`, use `npx -y pnpm@10.34.10`.
 5. **Disk Hygiene:** Cargo never deletes old build output, and one `target/` is 10–30 GB. `pnpm prune:target` deletes build folders untouched for 7 days and runs `cargo clean` above 20 GB; `pnpm verify:rust` runs it first, and a Claude Code `SessionStart` hook prunes old folders. Each worktree has its own `target/`: once its branch is merged, remove the worktree (`git worktree remove`) and delete the branch. Do not re-add `staticlib`/`cdylib` to `spex-desktop` or full debug info to `[profile.dev]` without a reason; each costs gigabytes per build.
 
 ---
@@ -95,8 +99,12 @@ Backend logic that both transports need (registries, jobs, metadata, the API typ
 
 - **Phase 0 and Phase 1: done** (2026-12-19, `P0-01`, `P1-00`–`P1-35` merged on `main`). Exit record: `docs/specs/P1_COMPLETION.md` §7 and `P1_CLOSEOUT.md`. GitHub remote (`origin`) and `.github/workflows/ci.yml` are active alongside the local §4 gates.
 - **Phase 2: done** (2026-12-21, `P2-01`–`P2-04` merged on `main` in PR #1 / `3fff211` per `docs/specs/P2_PEAKS_OVERLAYS_STRIPS.md`): multi-workspace shell (`Spectrum` / `Overlay` / `Strips` inline in `MenuBar`), 1D–4D peak picking + parabolic centering + `.tab` editing + instanced WebGL2 `PeakLayer` + atomic `FDORIG` calibration (`P2-01`), multi-spectrum ppm-aligned `MultiOverlayCompositor` + `OverlayWorkspace` (`P2-02`), single-pass batched `read_strips` (`256×128×128` release benchmark: `XZ=3.23 ms/plane`, `YZ=3.76 ms/plane`, 40-strip batch=`3.92 ms`) + virtualized `StripGridPane` + `StripWorkspace` (`P2-03`), cached 1D/2D binary projections + toggleable edge projections + marching-squares SVG/PDF 1.4/EPS Level 2 `VectorExporter` + `ExportDialog` (`P2-04`). Adds zero NMRPipe subprocesses.
-- **Phase 3: done on `feat/phase-3`** (`993a663`, `docs/specs/P3_FITTING_VIEWERS.md`, `P3-01`–`P3-04`): Wave E (`P3-01`: WebGL2 `XYPlot`, `GdbGrid`, `PlotTabWorkspace`, `VectorExporter` XY scenes, `spex-core` `models.rs` + WASM `fitXy`, `D3-1` 64-bit allowlist `seriesTab`/`pcaNMR`/`imClassify`) and Wave F (`P3-02`: `spex-core::fits`, `spex-runner::quant_tools`, `SeriesFitWorkspace` relaxation cards/1D lineshapes/2D DOSY; `P3-03`: `spex-core::coupling`, `CouplingWorkspace` IP/AP + RDC + COSY ACME; `P3-04`: `spex-core::roi` + Jacobi-SVD PCA, `@spex/canvas` `RoiLayer`, `ImageStackWorkspace` zero-commit frame scrubbing/ROI/PCA; `NMRPIPE_FORMAT_SPEC.md` §6; golden fixtures & Playwright E2E specs passing on `gpu` and `swiftshader`).
+- **Phase 3: done** (2026-12-22, `P3-01`–`P3-04` merged on `main` in PR #2 / `6668721` per `docs/specs/P3_FITTING_VIEWERS.md`): WebGL2 `XYPlot`, `GdbGrid` and `PlotTabWorkspace` (`P3-01`); `SeriesFitWorkspace` relaxation cards, 1D lineshapes and 2D DOSY (`P3-02`); `CouplingWorkspace` IP/AP, RDC and COSY ACME (`P3-03`); `ImageStackWorkspace` frame scrubbing, ROIs and PCA (`P3-04`). Fits live in `spex-core` (native and WASM). `seriesTab`, `pcaNMR` and `imClassify` joined the 64-bit allowlist (`D3-1`).
 - **Phase 3 jobs wired to both apps** (2026-12-22): `spex-service::quant` plans `seriesTab`/`nlinLS`, `modelXY`, `addNMR`, `pcaNMR` and `imClassify` jobs for the job service; the live gates (`series_fit_gate`, `pca_gate`, `e2e/quant-jobs.spec.ts`) pass with `SPEX_NMRPIPE=1`.
 - **Real-data comparison** (2026-12-22, `docs/specs/P3_REAL_DATA_TESTS.md`): relaxation, IPAP and COSY against nmrDraw/NMRPipe on the public demo data, `e2e/real-data.spec.ts` (needs `SPEX_NMRPIPE=1` and the data). COSY uses ACME's signal model (`spex-core::acme`) with the amplitude held from the diagonal and matches `acme2D.com` within 0.02 Hz.
-- **Remaining to close Phase 3:** hand-test the Phase 3 workspaces (`docs/MANUAL_TEST_PROCESSING.md` §8–§12) in web + desktop after rebuilding the desktop bundle, and open PR / merge `feat/phase-3` → `main` with GitHub CI green.
+- **Open from Phase 3:** the hand walkthrough of its workspaces in web and desktop (`docs/MANUAL_TEST_PROCESSING.md` §8–§12, the user's). Known limits: `P3_REAL_DATA_TESTS.md` §3 (automatic IPAP pairing picks into the noise; COSY fits one cross peak at a time with one passive coupling per axis).
+- **Known gaps** (checked 2026-12-22; remove each when fixed):
+  - `spex-server` has no authentication, while `POST /api/v1/jobs` runs script text. `origin.rs` refuses other sites' pages (`Host` and `Origin` checks, `SPEX_ALLOWED_ORIGINS`), but any program that can reach the port can use it: keep it on `127.0.0.1`. Never loosen those checks or go back to `CorsLayer::permissive()`.
+  - `<SpexViewer />` and multi-window detachment are described in `SYSTEM_ARCHITECTURE.md` §5.3 but not implemented.
+  - `SYSTEM_ARCHITECTURE.md` lags the code: it lists a `spex-core` `quant` module (really `models`, `fits`, `coupling`, `acme`, `roi`) and calls `spex-service`'s jobs "planned".
 - **Deferred / Open from Phase 1:** E3 (phasing row values kept across spectra, to check against nmrDraw), the `-sum -scale` projection factor (`P1_PROC_PARITY.md` §5.8), the `P1-33` "Not done" list (Read Parameters entering NUS mode without a mask, desktop `pickPath` start folder, single-plane series template conversion), and the NUS items deferred until after Phase 2 (`P1_CLOSEOUT.md` §3: Varian NUS expansion, `nusCompress.tcl` compress mode, Bruker duplicate-increment integer rounding, 4D NUS, and optional hmsIST/NESTA/MaxEnt when installed). The desktop window checks by hand are the user's.

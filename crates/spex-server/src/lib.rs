@@ -8,20 +8,21 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::{Json, Router, routing::get};
+use axum::{Json, Router, middleware, routing::get};
 use spex_service::{HealthResponse, NmrPipeConfig, ServiceEvent, SpexService};
-use tower_http::cors::CorsLayer;
 use utoipa::OpenApi;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 pub mod error;
 pub mod files;
 pub mod jobs;
+pub mod origin;
 pub mod processing;
 pub mod sandbox;
 pub mod spectra;
 
 use error::ApiError;
+use origin::AllowedOrigins;
 use sandbox::PathSandbox;
 
 /// Prefix shared by every spex API route.
@@ -78,6 +79,8 @@ pub struct ServerConfig {
     pub data_roots: Vec<PathBuf>,
     /// The NMRPipe installation jobs run against; `None` disables jobs.
     pub nmrpipe: Option<NmrPipeConfig>,
+    /// Other web origins whose pages may call the API.
+    pub allowed_origins: AllowedOrigins,
 }
 
 /// Shared handler state.
@@ -173,5 +176,10 @@ pub fn build_router(config: ServerConfig) -> std::io::Result<Router> {
     Ok(router
         .route(OPENAPI_ROUTE, get(move || async move { Json(spec) }))
         .with_state(state)
-        .layer(CorsLayer::permissive()))
+        .layer(config.allowed_origins.cors_layer())
+        // Outermost, so refused pages never reach a route or get CORS headers.
+        .layer(middleware::from_fn_with_state(
+            Arc::new(config.allowed_origins),
+            origin::guard,
+        )))
 }

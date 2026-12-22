@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 
 use std::path::PathBuf;
 
-use spex_server::{ServerConfig, build_router};
+use spex_server::{ServerConfig, build_router, origin::AllowedOrigins};
 use spex_service::NmrPipeConfig;
 use tracing_subscriber::EnvFilter;
 
@@ -41,9 +41,13 @@ async fn main() {
     // NMRBASE: SPEX_NMRBASE, else spex.toml next to the first data root.
     let nmrpipe = NmrPipeConfig::from_env_and_dir(roots.first().map(PathBuf::as_path))
         .unwrap_or_else(|e| panic!("invalid NMRPipe configuration: {e}"));
+    let allowed_origins =
+        AllowedOrigins::parse(&std::env::var("SPEX_ALLOWED_ORIGINS").unwrap_or_default())
+            .unwrap_or_else(|e| panic!("invalid SPEX_ALLOWED_ORIGINS: {e}"));
     let router = build_router(ServerConfig {
         data_roots: roots.clone(),
         nmrpipe,
+        allowed_origins,
     })
     .unwrap_or_else(|e| panic!("invalid SPEX_DATA_ROOT {roots:?}: {e}"));
     tracing::info!("spex-server listening on http://{addr}, serving files under {roots:?}");
