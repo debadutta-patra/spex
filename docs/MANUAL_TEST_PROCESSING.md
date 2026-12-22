@@ -179,7 +179,7 @@ relative to `~/spex-try`.
 5. **Chemical-shift calibration (`FDORIG`):**
    - Select a reference peak (or press `C` / `File ▸ Calibrate Axis…`).
    - Enter a shifted **True ppm** (e.g., add `+0.050` ppm on `HN`), observe the live `ΔORIG (Hz)` preview, and click **Apply Calibration**.
-   - Confirm `hsqc/test.ft2` reloads automatically with the shifted ppm axis (without breaking `mmap`), and the dialog displays the exact equivalent `sethdr` command (`nmrproc.com` is untouched).
+   - Confirm `hsqc/test.ft2` reloads automatically with the shifted ppm axis (the open view never fails), and the dialog displays the exact equivalent `sethdr` command (`nmrproc.com` is untouched).
    - Repeat once on 3D `hnco/ft/test%03d.ft3` (shift `13C` by `+0.10` ppm) and verify all 132 plane headers update atomically (`Updated 132 file(s)`).
 
 ---
