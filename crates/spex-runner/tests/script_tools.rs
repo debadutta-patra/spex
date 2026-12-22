@@ -138,6 +138,7 @@ async fn unknown_or_missing_script_tools_are_refused() {
     let base = fake_nmrbase(&tmp.0, "echo 0");
     std::fs::remove_file(base.join("com/basicAutoPhase.com")).unwrap();
     if !have_csh() {
+        eprintln!("skipped: no C shell");
         return;
     }
     let runner = ComRunner::new(Toolchain::discover(&base, DEFAULT_BINTYPE).unwrap());
