@@ -45,6 +45,10 @@ try {
   const env = { ...process.env };
   delete env.SPEX_NUS_BIN;
   env.SPEX_DATA_ROOT = join(repo, "fixtures", "golden");
+  // No session bus: GTK and the window library ask the desktop portal for its
+  // settings before the window opens, and where the portal is installed but
+  // cannot start (CI has no desktop) they wait 30 s for an answer.
+  env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${join(root, "no-session-bus")}`;
   app = spawn(join(bin, "spex"), [], { env, stdio: ["ignore", "inherit", "pipe"] });
   let log = "";
   app.stderr.setEncoding("utf8").on("data", (text) => {
