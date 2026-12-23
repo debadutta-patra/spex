@@ -5,7 +5,7 @@
 // the processing panel, the macro editor and the row's Apply.
 
 import type { PhaseAxis, PhaseSettings } from "../../state/nmrdraw";
-import { activeSpectrum, type SpexStore } from "../../state/store";
+import { activeSpectrum, type SpexData, type SpexStore } from "../../state/store";
 import { psForDim } from "./com-script";
 import { phaseOf } from "./proc-form";
 import { type EditorBridge, type ProcFormBridge, phaseDim } from "./tools";
@@ -19,6 +19,15 @@ export interface PsPair {
 export function headerPhase(store: SpexStore, axis: PhaseAxis): PsPair {
   const phase = activeSpectrum(store.getState())?.axes[phaseDim(store, axis)]?.phase;
   return { p0: phase?.p0 ?? 0, p1: phase?.p1 ?? 0 };
+}
+
+/**
+ * Whether the row's phase was moved (a slider, a field, the pivot, a typed `PS`).
+ * Opening another spectrum resets the row too, and that must not reach the script:
+ * the panel and the macro editor keep theirs.
+ */
+export function phaseMoved(s: SpexData, prev: SpexData): boolean {
+  return s.nmrdraw.phase !== prev.nmrdraw.phase && activeSpectrum(s)?.path === activeSpectrum(prev)?.path;
 }
 
 /** The script's `PS` for the row's `PS` on `axis`: header phase + row correction. */

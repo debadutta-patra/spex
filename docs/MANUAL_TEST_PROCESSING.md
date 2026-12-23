@@ -104,6 +104,7 @@ relative to `~/spex-try`.
 9. Press `h`, click a row with peaks, then press `$` (`Proc ▸ Phasing row`) and drag P0 and P1.
    - The phasing row reads `H-Axis: HN` and re-phases at 60 FPS without lag.
    - The phasing row is relative to the opened spectrum: the panel's X P0 displays header phase + row P0.
+   - Opening another spectrum sets the row back to P0 0, P1 0 and the pivot to the first point; the panel and the script keep their P0. Reading the same file again keeps the row.
 10. **Update** and **Execute** again. The 2D contour view reloads automatically when `test.ft2` is atomically replaced, preserving zoom/camera state.
 11. Optional: open **1D trial** on `test.fid`, click **From script**, tweak `SP` `pow`, and click **Run trial** to overlay only that single processed row.
 

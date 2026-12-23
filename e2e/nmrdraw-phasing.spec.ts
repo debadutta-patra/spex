@@ -373,6 +373,55 @@ test.describe(".com macro editor", () => {
     expect(problems).toEqual([]);
   });
 
+  test("another spectrum resets the row and leaves the script alone; reading the same file keeps it", async ({ page }) => {
+    const problems = await openWorkspace(page);
+    await openEditor(page);
+    await phaseMiddleRow(page);
+    const onOff = page.getByRole("switch", { name: "Phasing" });
+    const pivot = page.getByLabel("Pivot", { exact: true });
+    const open = async (file: string) => {
+      const loads = Number(await page.getByTestId("spex-plane-canvas").getAttribute("data-loads"));
+      await page.getByRole("menuitem", { name: "File" }).click();
+      await page.getByRole("menuitem", { name: /Open…/ }).click();
+      await page.getByLabel("Spectrum path").fill(file);
+      await page.getByRole("button", { name: "Open", exact: true }).click();
+      await expect(page.getByTestId("spex-plane-canvas")).toHaveAttribute("data-loads", String(loads + 1));
+    };
+    const set = async (label: string, value: string) => {
+      await page.getByLabel(label, { exact: true }).fill(value);
+      await page.getByLabel(label, { exact: true }).press("Enter");
+    };
+    await set("P0 degrees", "60");
+    await set("P1 degrees", "30");
+    await dragSlider(page, "Pivot", 0.5);
+    await expect(pivot).toHaveAttribute("max", "127");
+    expect(Number(await pivot.inputValue())).toBeGreaterThan(50);
+    await expect.poll(() => comText(page)).toMatch(/-fn PS -p0 \d+\.\d+ -p1 30\.0 -di \| nmrPipe -fn TP/);
+    const script = await comText(page);
+    await onOff.click();
+    await expect(onOff).toHaveAttribute("aria-checked", "false");
+
+    // The same file again keeps P0, P1 and the pivot.
+    const row = await phase(page);
+    await open("2d_real.ft2");
+    expect(await phase(page)).toEqual(row);
+    await expect(page.getByLabel("P0 degrees")).toHaveValue("60.00");
+
+    // Another file starts unphased, with phasing On and the pivot on its own points.
+    await open("cube3d/test%03d.ft3");
+    expect(await phase(page)).toMatchObject({ p0: 0, p1: 0, pivotPpm: null, axis: 0 });
+    await expect(page.getByLabel("P0 degrees")).toHaveValue("0.00");
+    await expect(page.getByLabel("P1 degrees")).toHaveValue("0.00");
+    await expect(page.getByTestId("spex-ps-text")).toHaveText("PS -p0 0.0 -p1 0.0");
+    await expect(pivot).toHaveValue("0");
+    await expect(pivot).toHaveAttribute("max", "63");
+    await expect(onOff).toHaveAttribute("aria-checked", "true");
+    // The reset is not a phase the user set: the script keeps its PS.
+    await page.waitForTimeout(500);
+    expect(await comText(page)).toBe(script);
+    expect(problems).toEqual([]);
+  });
+
   test("runs the script and the fileUpdated reload keeps the camera", async ({ page }) => {
     test.skip(!NMRPIPE, "needs a local 64-bit NMRPipe: set SPEX_NMRPIPE=1 (and SPEX_NMRBASE)");
     test.info().annotations.push({ type: "nmrpipe", description: "ran against a local NMRPipe" });

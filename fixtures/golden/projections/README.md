@@ -8,7 +8,8 @@
 | `hnco_cut/test%03d.ft3` | A cut of the processed HNCO (`~/spex-try/hnco/ft`, 1024 x 64 x 256): X points 201-296 (the amide peaks), Y 1-32, Z 1-24, each `EXT -sw`. Real, 96 x 32 x 24. |
 | `ref/<set>/skyline/proj{XY,XZ,YZ}.dat` | Skyline projections of `cube3d` (`../cube3d`) and `hnco_cut`. |
 | `ref/<set>/sum/proj{XY,XZ,YZ}.dat` | Unscaled sums of the same. |
-| `generate.csh` | The script that made them. |
+| `ref/hnco_cut/proj3d-sum{,-abs}/proj{XY,XZ,YZ}.dat` | `proj3D.tcl`'s own `-sum` and `-sum -abs` output for the cut (see below). |
+| `generate.csh` | The script that made the others. |
 
 ## How the references were made
 
@@ -45,9 +46,21 @@ these:
   script passes them to `readROI` (XY `2 1 3 4`, XZ `2 3 1 4`, YZ `1 3 2 4`).
   `FDMIN`/`FDMAX` and the rest are the first plane's, unchanged.
 
-Not observed, so taken from the scripts' text and kept consistent with the
-above: `-sum` with `-scale` (the default) is taken to divide by the number of
-points added (no `-sum` output existed to check, and running `proj3D.tcl`
-needs nmrWish); `-abs` projects absolute values; transposed data
+`proj3D.tcl` and `proj4D.tcl` were also run once by hand, outside spex, with
+the user's go-ahead (2026-12-23), on `cube3d`, `hnco_cut` and a synthetic 4D:
+
+- **`-sum`** with `-scale` (the default) divides by the number of points
+  added; with a region (`-z1 1 -zn 4`), by the points of that region. The
+  header is the skyline's.
+- **`-abs`** is the absolute value of the finished projection: of the sum, not
+  a sum of absolute values. For a skyline the two are the same.
+- **4D** data gives six files, a sum divided by the product of the two
+  projected sizes.
+
+`ref/hnco_cut/proj3d-sum` and `proj3d-sum-abs` are that run's `-axis -sum` and
+`-axis -sum -abs` files, unchanged. (`cube3d` does not serve for this: its
+generated headers leave fields at 0 that NMRPipe fills in when it reads them.)
+
+Not observed, so taken from the scripts' text: transposed data
 (`FDTRANSPOSED`) is projected in the FID's orientation and written with
-`FDTRANSPOSED 0`; 4D data gives `proj4D.tcl`'s six files in its order.
+`FDTRANSPOSED 0`.

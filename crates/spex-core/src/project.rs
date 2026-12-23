@@ -9,9 +9,9 @@
 //!   of largest magnitude along the projected axes, with its sign (NMRPipe's
 //!   `addNMR -max`). A tie keeps the first value met.
 //! - **Sum** adds the values. With `scale` (the scripts' default) the sum is
-//!   divided by the number of points added; that factor was not observed
-//!   (no `-sum` output was available), see the README.
-//! - **Abs** projects absolute values.
+//!   divided by the number of points added.
+//! - **Abs** takes the absolute value of the finished projection, as the
+//!   scripts do (`vAbs` on the result): of a sum, not of the points it adds.
 //! - The header is the first plane's, with `FDDIMCOUNT 2`, `FDF3SIZE` and
 //!   `FDF4SIZE 0`, `FDFILECOUNT 1`, the plane sizes, and `FDDIMORDER` naming
 //!   the projection's axes, then the projected ones in the order the scripts
@@ -65,7 +65,7 @@ impl ProjectionMode {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectionOptions {
     pub mode: ProjectionMode,
-    /// Project absolute values (`-abs`).
+    /// Absolute values (`-abs`): of a finished sum, not of the points it adds.
     pub abs: bool,
     /// Divide a sum by the number of points added (`-scale`, the default).
     /// Skyline projections ignore it.
@@ -253,7 +253,8 @@ pub fn project<S: PlaneSource + ?Sized>(
                     let at = base + xp * 4;
                     let word: [u8; 4] = bytes[at..at + 4].try_into().expect("4 bytes");
                     let mut v = order.read_f32(word);
-                    if opts.abs {
+                    // A sum's absolute value is taken once it is complete.
+                    if opts.abs && mode != ProjectionMode::Sum {
                         v = v.abs();
                     }
                     let s = [xp, yp, zp, ap];
@@ -295,6 +296,11 @@ pub fn project<S: PlaneSource + ?Sized>(
                 let n = (total / (points[x] * points[y])) as f32;
                 for v in &mut data {
                     *v /= n;
+                }
+            }
+            if mode == ProjectionMode::Sum && opts.abs {
+                for v in &mut data {
+                    *v = v.abs();
                 }
             }
             Ok(Projection {
@@ -525,7 +531,7 @@ mod tests {
         };
         let raw = project(&src, &opts(false, false)).unwrap();
         let scaled = project(&src, &opts(false, true)).unwrap();
-        let abs = project(&src, &opts(true, false)).unwrap();
+        let abs = project(&src, &opts(true, true)).unwrap();
         let sky_abs = project(
             &src,
             &ProjectionOptions {
@@ -537,11 +543,11 @@ mod tests {
         for y in 0..2 {
             for x in 0..3 {
                 let s: f32 = (0..4).map(|z| f(x, y, z)).sum();
-                let a: f32 = (0..4).map(|z| f(x, y, z).abs()).sum();
                 let m = (0..4).map(|z| f(x, y, z).abs()).fold(0.0, f32::max);
                 assert_eq!(raw[0].data[y * 3 + x], s);
                 assert_eq!(scaled[0].data[y * 3 + x], s / 4.0);
-                assert_eq!(abs[0].data[y * 3 + x], a);
+                // The sum's absolute value, not a sum of absolute values.
+                assert_eq!(abs[0].data[y * 3 + x], (s / 4.0).abs());
                 assert_eq!(sky_abs[0].data[y * 3 + x], m);
             }
         }

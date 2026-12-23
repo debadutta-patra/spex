@@ -34,6 +34,34 @@ describe("spex store", () => {
     expect(store.getState().activeId).toBeNull();
   });
 
+  it("starts another file unphased and keeps the phase when the same file is read again, as nmrDraw does", () => {
+    const store = createSpexStore();
+    const { actions } = store.getState();
+    const phase = () => store.getState().nmrdraw.phase;
+    const unphased = { p0: 0, p1: 0, pivotPpm: null, axis: 0 };
+    actions.openSpectrum(meta("a"));
+    const set = { p0: 60, p1: 30, pivotPpm: 8.9, axis: 1, zfht: true } as const;
+    actions.setPhase(set);
+    // A script wrote the file again: same file, new metadata, or a new id after a server restart.
+    actions.openSpectrum(meta("a", [128, 32]));
+    actions.openSpectrum({ ...meta("a2"), path: "a.ft2" });
+    expect(phase()).toEqual(set);
+    // Another file: opened, chosen, or shown because the active one was closed. -zfht is a preference.
+    actions.openSpectrum(meta("b"));
+    expect(phase()).toEqual({ ...unphased, zfht: true });
+    actions.setPhase({ p0: 10 });
+    actions.setActiveSpectrum("a");
+    expect(phase()).toMatchObject(unphased);
+    actions.setPhase({ p0: 10 });
+    actions.closeSpectrum("a");
+    expect(phase()).toMatchObject(unphased);
+    // Closing a spectrum that is not shown changes nothing.
+    actions.setActiveSpectrum("b");
+    actions.setPhase({ p0: 10 });
+    actions.closeSpectrum("a2");
+    expect(phase().p0).toBe(10);
+  });
+
   it("clamps plane selection and rejects equal display axes", () => {
     let s = initialSpexData();
     const opened = { ...s, spectra: { c: meta("c", [64, 32, 8]) }, activeId: "c" };

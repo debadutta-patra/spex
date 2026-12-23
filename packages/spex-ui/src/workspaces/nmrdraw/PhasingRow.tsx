@@ -427,6 +427,15 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
 
     const unsubscribe = store.subscribe((s, prev) => {
       const phase = s.nmrdraw.phase;
+      if (activeSpectrum(s)?.path !== activeSpectrum(prev)?.path) {
+        // Another spectrum: the store reset the phase, and phasing is On again, as in nmrDraw.
+        enabled = true;
+        els.onOff.setAttribute("aria-checked", "true");
+        sync(phase);
+        // The view takes the new plane in this same task; the pivot's range follows from it.
+        queueMicrotask(() => !disposed && sync(store.getState().nmrdraw.phase));
+        return;
+      }
       if (phase !== prev.nmrdraw.phase && !samePhase(phase, read())) {
         sync(phase);
       }
