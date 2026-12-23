@@ -266,7 +266,8 @@ describe("TauriDataProvider", () => {
     await expect(p.expandNus("nus", spec)).resolves.toBe("ser_full");
     await expect(p.writeNusMask("nus", spec)).resolves.toBe("./mask.fid");
     await expect(p.listJobs()).resolves.toEqual([JOB]);
-    await expect(p.pickPath({ directory: true })).resolves.toBe("/picked");
+    await expect(p.pickPath({ directory: true, start: "ft" })).resolves.toBe("/picked");
+    await p.pickPath({ directory: false });
     expect(calls.map(([name]) => name)).toEqual([
       "spexCloseSpectrum",
       "spexReadTab",
@@ -280,11 +281,13 @@ describe("TauriDataProvider", () => {
       "spexWriteNusMask",
       "spexListJobs",
       "spexPickPath",
+      "spexPickPath",
     ]);
     expect(calls[4]![1]).toEqual(["x.com", "text"]);
     expect(calls[8]![1]).toEqual(["nus", spec]);
     expect(calls[9]![1]).toEqual(["nus", spec]);
-    expect(calls[11]![1]).toEqual([true]);
+    expect(calls[11]![1]).toEqual([true, "ft"]);
+    expect(calls[12]![1]).toEqual([false, null]);
   });
 
   it("maps processing defaults, emit and parse onto commands", async () => {

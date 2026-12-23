@@ -26,6 +26,7 @@ import { type CSSProperties, useCallback, useEffect, useId, useRef, useState } f
 
 import { FileChooserButton } from "../../shell/FileChooser";
 import { color, font, radius, space } from "../../shell/tokens";
+import { baseName, dirname } from "../../state/paths";
 import { useSpexStore, useTheme } from "../../state/react";
 import type { SpexStore } from "../../state/store";
 import { ExportDialog } from "../nmrdraw/ExportDialog";
@@ -655,7 +656,7 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
                 }
               }}
             />
-            <FileChooserButton provider={provider} label="Choose overlay spectrum" dir="" current={addPath} onChoose={(p) => setAddPath(p)} />
+            <FileChooserButton provider={provider} label="Choose overlay spectrum" dir={dirname(addPath || (openSpectra[0]?.path ?? ""))} current={baseName(addPath)} onChoose={(p) => setAddPath(p)} />
             <button
               type="button"
               style={styles.btnPrimary}

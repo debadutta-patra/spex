@@ -14,7 +14,7 @@ export interface OpenDialogProps {
   recentFiles: readonly string[];
   busy: boolean;
   /** The native "Open…" dialog, when the host has one. */
-  pickPath?: (() => Promise<string | null>) | undefined;
+  pickPath?: ((start: string) => Promise<string | null>) | undefined;
   /** The web's file list: a provider with `listDirectory` (used when there is no `pickPath`). */
   chooser?: FileChooserProvider | undefined;
   onOpen(path: string): void;
@@ -44,7 +44,7 @@ export function OpenDialog({ initialPath, recentFiles, busy, pickPath, chooser, 
       setBrowsing(true);
       return;
     }
-    const chosen = await pickPath();
+    const chosen = await pickPath(dirname(path));
     if (chosen) {
       onOpen(chosen);
     }

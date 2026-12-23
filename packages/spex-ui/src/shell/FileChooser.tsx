@@ -22,7 +22,7 @@ export interface FileChooserButtonProps {
   provider: FileChooserProvider;
   /** Accessible name, e.g. "Choose NUS Mask". */
   label: string;
-  /** Where the web browser starts (the script's directory); the server's form. */
+  /** The folder shown first (the script's directory, say), in the backend's form. */
   dir: string;
   /** The field's current value, selected in the browser when it lies in `dir`. */
   current?: string;
@@ -40,7 +40,7 @@ export function FileChooserButton({ provider, label, dir, current, directory, di
   }
   const open = async () => {
     if (provider.pickPath) {
-      const chosen = await provider.pickPath({ directory: Boolean(directory) });
+      const chosen = await provider.pickPath({ directory: Boolean(directory), start: dir });
       if (chosen) {
         onChoose(chosen);
       }

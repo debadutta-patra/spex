@@ -251,8 +251,11 @@ export interface SpectrumDataProvider {
   parseNusScript(text: string): Promise<NusScriptParams | null>;
   /** Calls `onChange` for every replaced file; returns an unsubscribe function. */
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void;
-  /** Native "Open…" dialog (desktop only); null when cancelled. */
-  pickPath?(options: { directory: boolean }): Promise<string | null>;
+  /**
+   * Native "Open…" dialog (desktop only); null when cancelled. It opens in
+   * the folder `start`, or the nearest one above it that exists.
+   */
+  pickPath?(options: { directory: boolean; start?: string }): Promise<string | null>;
   /**
    * A directory's entries inside the server's workspace roots (web only: its
    * file chooser, where the desktop has `pickPath`). `""` lists the first

@@ -7,6 +7,7 @@ import { type CSSProperties, useState } from "react";
 import { FileChooserButton, type FileChooserProvider } from "../../../shell/FileChooser";
 import { color, font, radius, space } from "../../../shell/tokens";
 import { unless, useLimits } from "../../../state/limits";
+import { baseName, dirname } from "../../../state/paths";
 import { parsePeakRows, type PeakRow, type PeakSession } from "./model";
 
 export interface PeaksPanelProps {
@@ -192,8 +193,8 @@ export function PeaksPanel({
           <FileChooserButton
             provider={provider}
             label="Choose peak table"
-            dir=""
-            current={tabPath}
+            dir={dirname(tabPath)}
+            current={baseName(tabPath)}
             onChoose={(p) => setTabPath(p)}
           />
           <button type="button" style={styles.btn} disabled={busy || !tabPath.trim()} onClick={() => void run(() => onLoad(tabPath.trim()))}>

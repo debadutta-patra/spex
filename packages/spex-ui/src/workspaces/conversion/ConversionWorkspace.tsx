@@ -193,7 +193,7 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
       return;
     }
     try {
-      const picked = await provider.pickPath({ directory: true });
+      const picked = await provider.pickPath({ directory: true, start: dir.trim() });
       if (picked) {
         actions.setDir(picked);
         await scanDir(picked);

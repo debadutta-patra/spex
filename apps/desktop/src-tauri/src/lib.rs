@@ -530,11 +530,17 @@ fn spex_list_jobs(service: Svc<'_>) -> Vec<JobInfo> {
 }
 
 /// Shows the native "Open…" dialog and returns the chosen path, or null
-/// when cancelled. `directory` picks a folder (e.g. a Bruker dataset).
+/// when cancelled. `directory` picks a folder (e.g. a Bruker dataset);
+/// `start` is the folder it opens in.
 #[tauri::command]
-async fn spex_pick_path(app: tauri::AppHandle, directory: bool) -> Result<Option<String>, String> {
+async fn spex_pick_path(
+    app: tauri::AppHandle,
+    directory: bool,
+    start: Option<String>,
+) -> Result<Option<String>, String> {
     blocking(move || {
-        let dialog = app.dialog().file().set_directory(data_root());
+        let start = dialog_dir(&data_root(), start.as_deref().unwrap_or_default());
+        let dialog = app.dialog().file().set_directory(start);
         let picked = if directory {
             dialog.blocking_pick_folder()
         } else {
@@ -546,6 +552,20 @@ async fn spex_pick_path(app: tauri::AppHandle, directory: bool) -> Result<Option
         })
     })
     .await
+}
+
+/// The folder a dialog opens in: `start`, relative to `root`, or the nearest
+/// folder above it (an output folder may not exist yet). `root` when only the
+/// top of the file system is left, or `start` is empty.
+fn dialog_dir(root: &Path, start: &str) -> PathBuf {
+    let wanted = root.join(start.trim());
+    let dir = wanted
+        .ancestors()
+        .find(|d| d.is_dir())
+        .filter(|d| d.parent().is_some())
+        .unwrap_or(root);
+    // With `\` between folders on Windows: its dialog ignores a path with `/`.
+    dir.components().collect()
 }
 
 /// The single list of IPC commands and events: it drives both the invoke
@@ -777,6 +797,23 @@ mod tests {
         );
         assert_eq!(start_dir(Some(root.into()), None, None), root);
         assert_eq!(start_dir(None, None, Some(home.clone())), home);
+    }
+
+    #[test]
+    fn a_dialog_opens_in_the_folder_of_its_field() {
+        let root = golden().canonicalize().unwrap();
+        let cube = root.join("cube3d");
+        assert_eq!(dialog_dir(&root, "cube3d"), cube);
+        // The form the interface has paths in: `/` on Windows too.
+        assert_eq!(
+            Path::new(&shown(&dialog_dir(&root, &shown(&cube)))),
+            Path::new(&shown(&cube))
+        );
+        // A folder that a script has yet to make.
+        assert_eq!(dialog_dir(&root, "cube3d/ist/new"), cube);
+        for nowhere in ["", " ", "not/there", "/no-such-folder/x"] {
+            assert_eq!(dialog_dir(&root, nowhere), root, "{nowhere:?}");
+        }
     }
 
     fn golden() -> PathBuf {

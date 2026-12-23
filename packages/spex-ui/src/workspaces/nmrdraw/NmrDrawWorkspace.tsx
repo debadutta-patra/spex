@@ -1679,7 +1679,7 @@ function Shell({
               initialPath={meta?.path ?? initialPath ?? ""}
               recentFiles={recentFiles}
               busy={status.kind === "loading"}
-              pickPath={provider.pickPath ? () => provider.pickPath!({ directory: false }) : undefined}
+              pickPath={provider.pickPath ? (start) => provider.pickPath!({ directory: false, start }) : undefined}
               chooser={provider}
               onOpen={openFile}
               onClose={() => {
