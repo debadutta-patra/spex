@@ -438,6 +438,16 @@ interface GeneratedModule extends Dsp {
 }
 
 let loading: Promise<Dsp> | undefined;
+let wasmUrl: string | URL | undefined;
+
+/**
+ * Loads the `.wasm` from `url` instead of beside the JavaScript, for bundlers
+ * that do not carry it along. Call it before the first viewer is shown: once
+ * the module is loaded it stays.
+ */
+export function setWasmUrl(url: string | URL): void {
+  wasmUrl = url;
+}
 
 async function instantiate(wasm: WasmSource | undefined): Promise<Dsp> {
   // pkg/ exists only after `pnpm build:wasm`, so this import cannot be
@@ -470,7 +480,7 @@ async function instantiate(wasm: WasmSource | undefined): Promise<Dsp> {
  */
 export function loadDsp(wasm?: WasmSource): Promise<Dsp> {
   if (!loading) {
-    loading = instantiate(wasm).catch((e: unknown) => {
+    loading = instantiate(wasm ?? wasmUrl).catch((e: unknown) => {
       loading = undefined;
       throw e;
     });

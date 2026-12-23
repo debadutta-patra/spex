@@ -194,6 +194,31 @@ importers:
         specifier: ^4.1.12
         version: 4.1.12(@types/node@24.19.5)(vite@6.4.6(@types/node@24.19.5))
 
+  packages/spex-viewer:
+    dependencies:
+      '@spex/dsp-wasm':
+        specifier: workspace:*
+        version: link:../spex-dsp-wasm
+      '@spex/protocol':
+        specifier: workspace:*
+        version: link:../spex-protocol
+      '@spex/ui':
+        specifier: workspace:*
+        version: link:../spex-ui
+    devDependencies:
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: ^19.0.0
+        version: 19.3.0(@types/react@19.3.3)
+      dts-bundle-generator:
+        specifier: ^10.0.0
+        version: 10.0.0
+      vite:
+        specifier: ^6.2.0
+        version: 6.4.6(@types/node@24.19.5)
+
 packages:
 
   '@babel/code-frame@7.29.17':
@@ -999,6 +1024,10 @@ packages:
   colorette@1.4.0:
     resolution: {integrity: sha512-Y2oEozpomLn7Q3HFP7dpww7AtMJplbM9lGZP6RDfHqmbeRjiwRg4n6VM6j4KLmRke85uWEI7JqF17f3pqdRA0g==}
 
+  commander@15.1.0:
+    resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
+    engines: {node: '>=22.12.0'}
+
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
 
@@ -1023,6 +1052,11 @@ packages:
 
   deep-is@0.1.4:
     resolution: {integrity: sha512-oIPzksmTg4/MriiaYGO+okXDT7ztn/w3Eptv/+gSIdMdKsJo0u4CfYNFJPy+4SKMuCqGw2wxnA+URMg3t8a/bQ==}
+
+  dts-bundle-generator@10.0.0:
+    resolution: {integrity: sha512-1K3NXbPWfAEVPqnNFprwsomTRK4BcL3hkjh4XosuUiPKq8Hf0oVmBVHtMeS303UsooDfD3q3//K5+OmhbxRqhg==}
+    engines: {node: '>=24.0.0'}
+    hasBin: true
 
   electron-to-chromium@1.5.506:
     resolution: {integrity: sha512-JhFskueBono6E/zOUXtRaCigBZ/jMcHXk5xhm3yIoQxTTSjmtff89uj8JbI7xUxRYuTJ5FhArUlfqF1MkD+wjw==}
@@ -2324,6 +2358,8 @@ snapshots:
 
   colorette@1.4.0: {}
 
+  commander@15.1.0: {}
+
   convert-source-map@2.0.0: {}
 
   crelt@1.0.7: {}
@@ -2343,6 +2379,11 @@ snapshots:
       supports-color: 10.2.2
 
   deep-is@0.1.4: {}
+
+  dts-bundle-generator@10.0.0:
+    dependencies:
+      commander: 15.1.0
+      typescript: 5.9.3
 
   electron-to-chromium@1.5.506: {}
 

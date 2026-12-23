@@ -77,6 +77,17 @@ jobs:
         run: pnpm run bundle:desktop
       - name: Check their contents and start the app
         run: xvfb-run -a node apps/desktop/scripts/check-bundle.mjs
+      - name: Build the component for other web applications (docs/EMBEDDING.md)
+        if: env.PACKAGES == 'true'
+        run: pnpm run build:viewer
+      - name: Keep it
+        if: env.PACKAGES == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: spex-viewer
+          path: packages/spex-viewer/dist/*.tgz
+          if-no-files-found: error
+          retention-days: 14
       - name: Keep the packages
         if: env.PACKAGES == 'true'
         uses: actions/upload-artifact@v4
@@ -223,13 +234,14 @@ jobs:
         run: test "$TAG" = "v$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
       - uses: actions/download-artifact@v4
         with:
-          path: packages
+          # Not packages/, which holds sources of the checkout.
+          path: release
           merge-multiple: true
       - name: Put the packages and their SHA-256 sums in a draft release
         run: |
-          find packages -mindepth 2 -type f -exec mv -t packages {} +
-          find packages -mindepth 1 -type d -empty -delete
-          cd packages
+          find release -mindepth 2 -type f -exec mv -t release {} +
+          find release -mindepth 1 -type d -empty -delete
+          cd release
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes --title "spex $TAG" -- *

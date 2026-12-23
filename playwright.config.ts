@@ -1,11 +1,6 @@
 // Playwright: headless Chromium WebGL2 smoke tests (P0-04).
 //
-// WebGL backend, chosen by SPEX_WEBGL (default: swiftshader on CI, gpu elsewhere):
-//   gpu          ANGLE on Vulkan with the GPU blocklist ignored: the real driver path.
-//   swiftshader  ANGLE's CPU Vulkan implementation: deterministic and needs no GPU,
-//                for hosted CI runners.
-// Do not add --enable-features=Vulkan: with ANGLE on Vulkan it leaves headless
-// Chromium without WebGL2.
+// SPEX_WEBGL chooses the WebGL backend (e2e/webgl.ts).
 //
 // The tests start their own spex-server and Vite on dedicated ports, so they
 // do not collide with `pnpm dev:server` / `pnpm dev:web`.
@@ -15,24 +10,15 @@
 // specs need the debug handles and commit counter that only dev builds have.
 // The build is served with the desktop app's content security policy: it is
 // the same interface, and the desktop window cannot be driven from here.
+//
+// The viewer inside another application is tested by e2e/host.
 import { existsSync } from "node:fs";
 import path from "node:path";
 
 import { defineConfig } from "@playwright/test";
 
 import tauriConf from "./apps/desktop/src-tauri/tauri.conf.json" with { type: "json" };
-
-const WEBGL_FLAGS = {
-  gpu: ["--use-angle=vulkan", "--ignore-gpu-blocklist"],
-  swiftshader: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
-} as const;
-
-type Backend = keyof typeof WEBGL_FLAGS;
-
-const backend = (process.env.SPEX_WEBGL ?? (process.env.CI ? "swiftshader" : "gpu")) as Backend;
-if (!(backend in WEBGL_FLAGS)) {
-  throw new Error(`SPEX_WEBGL must be one of ${Object.keys(WEBGL_FLAGS).join(", ")}; got ${backend}`);
-}
+import { backend, WEBGL_FLAGS } from "./e2e/webgl";
 
 // NMRPipe-backed steps (SPEX_NMRPIPE=1) need spex-server to know where
 // NMRPipe lives. Fail here, not deep inside a run step.
@@ -57,6 +43,8 @@ const root = __dirname;
 
 export default defineConfig({
   testDir: "e2e",
+  // The embedded viewer has a suite of its own (`pnpm test:e2e:host`).
+  testIgnore: "host/**",
   ...(PRODUCTION ? { testMatch: PRODUCTION_SPECS } : {}),
   snapshotPathTemplate: "{testDir}/__snapshots__/{testFilePath}/{arg}{ext}",
   forbidOnly: !!process.env.CI,

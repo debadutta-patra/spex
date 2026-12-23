@@ -57,7 +57,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["*.{js,mjs,cjs}", "**/*.config.{js,mjs,ts}", "**/scripts/**/*.{js,mjs}"],
+    files: ["*.{js,mjs,cjs}", "**/*.config.{js,mjs,ts}", "**/scripts/**/*.{js,mjs}", "e2e/host/*.mjs"],
     languageOptions: { globals: { ...globals.node } },
   },
   {
@@ -127,6 +127,14 @@ export default tseslint.config(
           message: "All backend I/O must go through the injected SpectrumDataProvider.",
         },
       ],
+    },
+  },
+  {
+    files: ["packages/spex-viewer/src/**/*.{ts,tsx}"],
+    rules: {
+      // The package for other applications: re-exports only, HTTP only.
+      "@typescript-eslint/no-restricted-imports": forbid(["@tauri-apps/api", "@spex/protocol/tauri", "@spex/canvas"]),
+      "no-restricted-globals": ["error", "fetch", "WebSocket"],
     },
   },
   {

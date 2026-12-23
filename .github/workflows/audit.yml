@@ -13,12 +13,14 @@ on:
       - scripts/audit-npm.mjs
       - Cargo.lock
       - pnpm-lock.yaml
+      - e2e/host/package-lock.json
   pull_request:
     paths:
       - .github/workflows/audit.yml
       - scripts/audit-npm.mjs
       - Cargo.lock
       - pnpm-lock.yaml
+      - e2e/host/package-lock.json
   workflow_dispatch:
 
 env:
@@ -54,5 +56,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Scan pnpm-lock.yaml
+      - name: Scan the lock files
         run: node scripts/audit-npm.mjs
