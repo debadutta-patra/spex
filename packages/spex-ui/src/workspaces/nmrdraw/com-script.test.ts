@@ -2,15 +2,13 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
+import { dirname, joinPath, relativePath } from "../../state/paths";
 import {
   buildTrialScript,
   cshQuote,
-  dirname,
   fmtPhase,
-  joinPath,
   lineDiff,
   parseComPipelines,
-  relativePath,
   psForDim,
   scriptInput,
   splitArgs,

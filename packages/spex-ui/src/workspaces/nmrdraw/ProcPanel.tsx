@@ -89,11 +89,11 @@ import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, use
 import { FileChooserButton, type FileChooserProvider } from "../../shell/FileChooser";
 import { color, font, radius, space } from "../../shell/tokens";
 import { dropDraft, hasScriptEdits, keepDraft, keptDraft, useKeptState } from "../../state/drafts";
+import { baseName, dirname, joinPath, relativePath } from "../../state/paths";
 import { useSpexStore } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
 import { type DiffLine, diffLines } from "../conversion/line-diff";
 import { AUTOPHASE_DEFAULTS, AUTOPHASE_MODES, autoP0Text, autoPhaseRegion } from "./autophase";
-import { dirname, joinPath, relativePath } from "./com-script";
 import {
   type AxisKey,
   type AutoPhaseTextField,
@@ -102,7 +102,6 @@ import {
   BASELINES,
   type BaselineChoice,
   baselineChoice,
-  baseName,
   canTakeXyPlane,
   PLANE_CHOICES,
   planeAxes,

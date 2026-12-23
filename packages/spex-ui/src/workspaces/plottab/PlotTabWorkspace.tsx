@@ -24,6 +24,7 @@ import { FileChooserButton } from "../../shell/FileChooser";
 import { loadOver, useConfirm } from "../../shell/ConfirmDialog";
 import { color, font, radius, space } from "../../shell/tokens";
 import { dropDraft, keepDraft, keptDraft } from "../../state/drafts";
+import { baseName } from "../../state/paths";
 import { useOptionalSpexStoreApi } from "../../state/react";
 import { GdbGrid } from "./GdbGrid";
 import {
@@ -591,7 +592,7 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
         return "";
       }
       const out = exportVector(pane.toExportScene(), format);
-      const base = (loadedPath ?? "xyplot").replace(/^.*\//, "").replace(/\.[^.]+$/, "");
+      const base = baseName(loadedPath ?? "xyplot").replace(/\.[^.]+$/, "");
       const mime = format === "svg" ? "image/svg+xml" : format === "pdf" ? "application/pdf" : "application/postscript";
       downloadBlob(out, `${base}.${format}`, mime);
       return out;

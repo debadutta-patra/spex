@@ -144,12 +144,6 @@ export function useQuantRunner(provider: SpectrumDataProvider, name: string): Qu
   );
 }
 
-/** `name` in the folder of `path`. */
-export function besideFile(path: string, name: string): string {
-  const i = path.lastIndexOf("/");
-  return i < 0 ? name : `${path.slice(0, i + 1)}${name}`;
-}
-
 /** The numbers in `text`; null when anything else is in it. `#` starts a comment. */
 export function parseNumbers(text: string): number[] | null {
   const words = text

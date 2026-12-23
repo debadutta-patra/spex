@@ -1,6 +1,7 @@
 import type { ProcAxis, ProcParams } from "@spex/protocol";
 import { describe, expect, it } from "vitest";
 
+import { baseName } from "../../state/paths";
 import {
   axisKeys,
   dimAxisKey,
@@ -21,7 +22,6 @@ import {
   scriptFiles,
   scriptIo,
   BASELINES,
-  baseName,
   baselineChoice,
   canTakeXyPlane,
   defaultParmPath,

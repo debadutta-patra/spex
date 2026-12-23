@@ -15,7 +15,7 @@ import type {
   ResampledNus,
 } from "@spex/protocol";
 
-import { dirname, joinPath } from "./com-script";
+import { dirname, isAbsolutePath, joinPath } from "../../state/paths";
 import { axisKeys, axisOf, type ProjectionButton, samePath, type ScriptShape, shapeOf, updateAxis } from "./proc-form";
 
 /** nmrDraw's NUS Reconstruction menu, in its order (`NUS_RECON_VAL`). */
@@ -257,7 +257,7 @@ export function patternOf(f: ResampleForm): NusPattern | null {
 /** Problems a resample would hit, one line each. */
 export function resampleProblems(f: ResampleForm): string[] {
   const out: string[] = [];
-  const bad = (v: string) => v.trim() === "" || v.startsWith("/") || v.split("/").includes("..");
+  const bad = (v: string) => v.trim() === "" || isAbsolutePath(v.trim()) || v.split(/[\\/]/).includes("..");
   if (bad(f.schedule)) out.push("NUS Schedule: give a file beside the data, such as nuslist_us");
   if (bad(f.fid)) out.push("FID Name: give the uniform FID, such as test.fid");
   if (bad(f.resampled)) out.push("Resampled FID: give a file beside the data, such as nus.fid");

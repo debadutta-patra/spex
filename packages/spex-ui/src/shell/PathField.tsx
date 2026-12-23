@@ -4,6 +4,7 @@
 
 import { type CSSProperties, useState } from "react";
 
+import { dirname } from "../state/paths";
 import { FileChooserButton, type FileChooserProvider } from "./FileChooser";
 import { color, font, radius } from "./tokens";
 
@@ -53,7 +54,7 @@ export function PathField({ label, value, onCommit, provider, directory, placeho
         <FileChooserButton
           provider={provider}
           label={`Choose ${label}`}
-          dir={value.includes("/") ? value.slice(0, value.lastIndexOf("/")) : ""}
+          dir={dirname(value)}
           directory={directory}
           onChoose={(chosen) => {
             setDraft(null);

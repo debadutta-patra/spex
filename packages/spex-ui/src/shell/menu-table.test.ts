@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { CLASSIC_BINDINGS, type KeyAction, MODERN_BINDINGS } from "../keymap/bindings";
 import {
   CALIBRATE_TOOLTIP,
+  JOB_COMMANDS,
   keyText,
   type MenuCommand,
   menuItemState,
@@ -104,6 +105,13 @@ describe("keyText", () => {
 describe("menuItemState", () => {
   it("disables Phase 2 items whatever the workspace implements", () => {
     expect(menuItemState(item("dotPlot"), () => true, "D")).toEqual({ enabled: false, tooltip: PHASE2_TOOLTIP });
+  });
+
+  it("gives the reason a command cannot run here", () => {
+    const reason = "processing needs NMRPipe, which does not run on Windows";
+    const available = (c: MenuCommand) => (JOB_COMMANDS.has(c) ? { reason } : true);
+    expect(menuItemState(item("executeScript"), available, null)).toEqual({ enabled: false, tooltip: reason });
+    expect(menuItemState(item("macroEdit"), available, null).enabled).toBe(true);
   });
 
   it("disables commands the workspace does not implement", () => {

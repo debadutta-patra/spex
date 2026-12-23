@@ -1,7 +1,8 @@
 import type { GdbTable, JobEvent, SpectrumDataProvider } from "@spex/protocol";
 import { describe, expect, it, vi } from "vitest";
 
-import { besideFile, cellNumber, parseNumbers, QuantTask, runQuant, seriesColumnCount } from "./quant-job";
+import { besideFile } from "../../state/paths";
+import { cellNumber, parseNumbers, QuantTask, runQuant, seriesColumnCount } from "./quant-job";
 
 const table = (vars: string[], rows: GdbTable["rows"] = []): GdbTable => ({ vars, formats: [], remarks: [], data: [], rows });
 
