@@ -67,7 +67,7 @@ Do NOT violate these unidirectional dependency rules:
 | `crates/spex-core` | Pure Rust math/IO (`std::fs` behind `native-io`, `rustfft`, `serde`) | `axum`, `tauri`, `tokio::process` |
 | `crates/spex-conv` | `spex-core` | `axum`, `tauri`, `spex-runner` |
 | `crates/spex-runner` | `spex-core`, `tokio` | `axum`, `tauri` |
-| `crates/spex-service` | `spex-core`, `spex-conv`, `spex-runner`, `serde`, `tokio` (no `process`), `notify`; `utoipa`/`specta` only as optional schema derives (`openapi`/`specta` features) | `axum`, `tauri`, `spex-server` |
+| `crates/spex-service` | `spex-core`, `spex-conv`, `spex-runner`, `serde`, `tokio` (no `process`), `notify`, `toml`, `toml_edit`, `thiserror`, `tracing`; `utoipa`/`specta` only as optional schema derives (`openapi`/`specta` features) | `axum`, `tauri`, `spex-server` |
 | `crates/spex-server` | `spex-service` (feature `openapi`), `spex-core`, `spex-conv`, `spex-runner`, `axum`, `utoipa` | `tauri` |
 | `apps/desktop/src-tauri` | `spex-service` (feature `specta`), `spex-core`, `spex-conv`, `spex-runner`, `tauri`, `tauri-specta` | `axum`, `spex-server` |
 | `packages/spex-protocol` | Generated TS types, lazy `@tauri-apps/api` (adapter-isolated) | `react`, `@spex/canvas`, `@spex/ui`, `@spex/dsp-wasm` |
@@ -121,7 +121,7 @@ Backend logic that both transports need (registries, jobs, metadata, the API typ
 - **NMRPipe folder in the desktop app** (2026-12-23): Proc ▸ NMRPipe folder… checks the folder, writes `spex.toml` in the app's config directory and uses it at once (`spex-service/src/config.rs`, `NmrPipeSetup`; `NmrPipeFolderWindow.tsx`). `SPEX_NMRBASE` overrides it. The server has no route for this, on purpose: whoever starts it says which programs it runs. The menu item shows only where the provider has the calls (`e2e/nmrpipe-folder.spec.ts` adds them to the web's provider).
 - **What is left** (checked against the code 2026-12-23; remove each when done):
   - **By hand, the user's** (`docs/MANUAL_TEST_PROCESSING.md`): the Phase 3 workspaces in web and desktop (§8–§11), the installed desktop app (§12), Windows 11 as a viewer and an ARM Mac with NMRPipe (§13).
-  - **First release:** no version is tagged yet. The packages of 2026-12-23 are older than the pseudo-3D conversion and the embedded viewer (`CROSS_PLATFORM.md` §5).
+  - **First release:** no version is tagged yet. The last packages for all systems (2026-12-23, commit `b26af78`) lack only the NMRPipe folder window (`CROSS_PLATFORM.md` §5).
   - **Embedding:** the work in the host application itself (its route, login and one server for each user: `docs/EMBEDDING.md` §3) is not in this repository. Here: the npm registry (left for later, the user's decision), ready-made `spex-server` downloads.
   - **Processing on Windows through WSL 2:** not tried (`CROSS_PLATFORM.md` W-6, W-7).
   - **Data spex does not convert or reconstruct:** NUS data with a series axis (converted unexpanded), Varian NUS (its schedules are read), 4D NUS, `nusCompress.tcl`'s compress mode; hmsIST, NESTA and MaxEnt only where they are installed. Averaging a duplicate increment of integer Bruker data may round differently from NMRPipe (`P1_CLOSEOUT.md` §3).

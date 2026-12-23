@@ -47,7 +47,7 @@ gh workflow run desktop.yml --ref main
 gh run download "$(gh run list --workflow desktop.yml --event workflow_dispatch --status success --limit 1 --json databaseId -q '.[0].databaseId')" --dir ~/spex-packages
 ```
 
-The second command takes the newest run that has finished. If the run failed only because GitHub had no free Mac, **Re-run failed jobs** is enough.
+The second command takes the newest run that has finished. If GitHub had no free Mac, the run shows as failed at first; its Mac job is started again by itself, up to three times within about two hours. After that, use **Re-run failed jobs**.
 
 A tag `v<version>` that matches `tauri.conf.json` builds the same packages and puts them, `@spex/viewer` and a `SHA256SUMS` file into a draft release.
 
