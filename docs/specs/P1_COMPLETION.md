@@ -260,7 +260,7 @@ Use the same prompt with `P1-07b` or `P1-07c`.
 
 | # | Question | Recommendation |
 | :--- | :--- | :--- |
-| D1 | Where does `NMRBASE` come from? | An `SPEX_NMRBASE` environment variable plus an optional `spex.toml` (server: next to the data root; desktop: the app config dir), with `bintype` defaulting to `linux239_64`. Never inferred from `PATH`. |
+| D1 | Where does `NMRBASE` come from? | An `SPEX_NMRBASE` environment variable plus an optional `spex.toml` (server: next to the data root; desktop: the app config dir), with `bintype` defaulting to `linux239_64`. Never inferred from `PATH`. Since 2026-12-23 the desktop app writes its `spex.toml` itself: Proc ▸ NMRPipe folder…. |
 | D2 | Commit WASM build outputs, or build them? | Build them (`pnpm build:wasm`, with a pinned `wasm-bindgen-cli`) and git-ignore them. Committed `.wasm` files are not byte-reproducible across machines, so a drift check would be noisy. |
 | D3 | WebSocket message format | JSON with a `type` tag, one shared socket per client, no binary frames (invariant 2). |
 | D4 | Delta converter validation | Get one real JEOL `.jdf` dataset and run the emitted script through `delta2pipe`, under `SPEX_NMRPIPE=1`. Until then, the UI labels Delta conversion "unverified". |

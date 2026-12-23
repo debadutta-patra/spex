@@ -317,9 +317,8 @@ pub struct Toolchain {
 /// Absolute csh/tcsh candidates; the shell is not looked up on `PATH`.
 const CSH_CANDIDATES: &[&str] = &["/bin/csh", "/usr/bin/csh", "/bin/tcsh", "/usr/bin/tcsh"];
 
-/// The 64-bit bin types an installation has, for the message that the wanted
-/// one is missing; empty when there are none.
-fn other_bintypes(nmrbase: &Path) -> String {
+/// The 64-bit bin types an installation has, in the order of their names.
+pub fn bintypes(nmrbase: &Path) -> Vec<String> {
     let mut found: Vec<String> = std::fs::read_dir(nmrbase)
         .into_iter()
         .flatten()
@@ -327,10 +326,33 @@ fn other_bintypes(nmrbase: &Path) -> String {
         .filter(|e| classify_file(&e.path().join("nmrPipe")).is_ok_and(|class| class.is_64bit()))
         .filter_map(|e| Some(e.file_name().to_str()?.strip_prefix("nmrbin.")?.to_owned()))
         .collect();
+    found.sort();
+    found
+}
+
+/// Whether NMRPipe made `bintype` for this system and processor, by its name:
+/// `linux235_64` is for x86-64 Linux, `mac_arm64` for ARM Macs.
+pub fn bintype_is_for_this_computer(bintype: &str) -> bool {
+    let system = if cfg!(target_os = "macos") {
+        "mac"
+    } else {
+        "linux"
+    };
+    let processor = if cfg!(target_arch = "aarch64") {
+        "_arm64"
+    } else {
+        "_64"
+    };
+    bintype.starts_with(system) && bintype.ends_with(processor)
+}
+
+/// The other bin types, for the message that the wanted one is missing;
+/// empty when there are none.
+fn other_bintypes(nmrbase: &Path) -> String {
+    let found = bintypes(nmrbase);
     if found.is_empty() {
         return String::new();
     }
-    found.sort();
     format!(
         "; this NMRPipe has {}: name the one for this computer as bintype in spex.toml",
         found.join(", ")

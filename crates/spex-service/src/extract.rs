@@ -198,21 +198,19 @@ impl SpexService {
             .unwrap_or(Path::new("."));
         let toolchain = self.jobs().toolchain();
         let macro_path =
-            find_macro(folder, toolchain.as_ref().ok().copied()).ok_or_else(
-                || match &toolchain {
-                    Err(e) => ServiceError::NmrPipeNotConfigured(format!(
-                        "no {} in {} and {e}",
-                        proc1d::PROC1D_MACRO,
-                        folder.display()
-                    )),
-                    Ok(tc) => ServiceError::NotFound(format!(
-                        "{} in {} or {}",
-                        proc1d::PROC1D_MACRO,
-                        folder.display(),
-                        proc1d::text_dir(tc).display()
-                    )),
-                },
-            )?;
+            find_macro(folder, toolchain.as_deref().ok()).ok_or_else(|| match &toolchain {
+                Err(e) => ServiceError::NmrPipeNotConfigured(format!(
+                    "no {} in {} and {e}",
+                    proc1d::PROC1D_MACRO,
+                    folder.display()
+                )),
+                Ok(tc) => ServiceError::NotFound(format!(
+                    "{} in {} or {}",
+                    proc1d::PROC1D_MACRO,
+                    folder.display(),
+                    proc1d::text_dir(tc).display()
+                )),
+            })?;
         let macro_text = std::fs::read_to_string(&macro_path)
             .map_err(|e| ServiceError::Io(format!("{}: {e}", macro_path.display())))?;
 

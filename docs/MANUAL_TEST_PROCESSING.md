@@ -368,11 +368,15 @@ relative to `~/spex-try`.
 
    ```bash
    sudo apt install ./target/release/bundle/deb/spex_0.1.0_amd64.deb
-   SPEX_NMRBASE=/softwares/nmrpipe spex
+   spex
    ```
+
+   Then choose `/softwares/nmrpipe` in Proc ▸ NMRPipe folder…. Without
+   `SPEX_NMRBASE` the installed app reads the folder from its own setting.
 
    Verify in the desktop window:
    - Terminal startup prints `spex-nus stand-in: /tmp/.mount_…/usr/bin/spex-nus` (from AppImage) or `/usr/bin/spex-nus` (from `.deb`).
+   - Proc ▸ NMRPipe folder…: `/tmp` is refused with a reason and changes nothing. After `/softwares/nmrpipe` is saved, a script runs at once, and again after a restart from the menu.
    - Native OS file chooser dialogs open from `File ▸ Open…`, `Settings ▸ …`, Peaks `.tab` load/save, and Overlay/Strips path pickers.
    - Run one quick NUS IST job (§1b or §3) from the AppImage window to confirm the bundled `spex-nus` sidecar executes end to end.
    - Spot-check `Spectrum` (peaks + calibration + vector export), `Overlay`, `Strips`, `Table`, `Series`, `Coupling`, and `Stack` over Tauri binary IPC. `Table`, `Series`, `Coupling` and `Stack` start empty in an installed app.
@@ -392,7 +396,7 @@ Install the package from a run of the "Desktop bundle" workflow ([`apps/desktop/
 
 **ARM Mac with NMRPipe.**
 
-1. Install it and go through **Open Anyway** (README). Put the NMRPipe folder into `spex.toml`: an app started from the Finder sees no shell variables.
+1. Install it and go through **Open Anyway** (README). Choose the NMRPipe folder in Proc ▸ NMRPipe folder…: the window should name `mac_arm64`.
 2. §1 to §3 with §2a: conversion, processing, IST or SMILE. Compare the phases and peak positions with those given here.
 3. Cancel a running job, and quit with Cmd+Q during another: spex asks first, no `nmrPipe` is left running, and no `.spex-*` file stays in the folder.
 4. §4 to §11, looking for anything the window draws differently from Linux: contours, live phasing, exports.

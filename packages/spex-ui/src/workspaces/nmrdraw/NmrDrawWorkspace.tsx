@@ -46,6 +46,7 @@ import { type ExtractKind, extractAxes, hiddenAxes, parametersText, parseNmrPipe
 import { ComparePane } from "./ComparePane";
 import type { CompareView } from "./compare-view";
 import { InfoWindow, NmrPipeCommandWindow, WriteDialog } from "./MenuWindows";
+import { hasNmrPipeFolder, NmrPipeFolderWindow } from "./NmrPipeFolderWindow";
 import { rowPhaseForAxis } from "./phase-sync";
 import { PhasingRow } from "./PhasingRow";
 import { ScriptJobs } from "./script-jobs";
@@ -275,6 +276,7 @@ function Shell({
   const [settingsWindow, setSettingsWindow] = useState<"settings2D" | "settings1D" | "limits2D" | null>(null);
   /** The Information window's text, or null when it is closed. */
   const [info, setInfo] = useState<string | null>(null);
+  const [folderWindow, setFolderWindow] = useState(false);
   const [nmrPipeCmd, setNmrPipeCmd] = useState<{ busy: boolean; error: string | null } | null>(null);
   const [writeDialog, setWriteDialog] = useState<{ what: string; path: string; busy: boolean; error: string | null } | null>(
     null,
@@ -1457,6 +1459,9 @@ function Shell({
     if (provider.quit) {
       table.quit = () => void provider.quit?.();
     }
+    if (hasNmrPipeFolder(provider)) {
+      table.nmrPipeFolder = () => setFolderWindow(true);
+    }
     return table;
   }, [
     store,
@@ -1713,6 +1718,13 @@ function Shell({
                 setNmrPipeCmd(null);
                 viewerRef.current?.focus({ preventScroll: true });
               }}
+            />
+          )}
+          {folderWindow && hasNmrPipeFolder(provider) && (
+            <NmrPipeFolderWindow
+              provider={provider}
+              onChanged={() => tools.procForm.get()?.nmrPipeChanged()}
+              onClose={() => closeWindow(() => setFolderWindow(false))}
             />
           )}
           {writeDialog && (

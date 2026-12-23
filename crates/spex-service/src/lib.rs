@@ -35,7 +35,7 @@ use spex_core::CoreError;
 use tokio::sync::broadcast;
 
 pub use access::Access;
-pub use config::NmrPipeConfig;
+pub use config::{NmrPipeConfig, NmrPipeSettings, NmrPipeSetup};
 pub use conversion::{
     ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, InspectConversionRequest, NusMask,
 };

@@ -108,6 +108,16 @@ export const commands = {
 	 * `start` is the folder it opens in.
 	 */
 	spexPickPath: (directory: boolean, start: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("spex_pick_path", { directory, start }, options),
+	/**
+	 * The NMRPipe folder in use. Reads the settings file again, so an edit of it
+	 * by hand counts from now on too.
+	 */
+	spexNmrpipeSettings: (options?: InvokeOptions) => __TAURI_INVOKE<NmrPipeSettings_Serialize>("spex_nmrpipe_settings", undefined, options),
+	/**
+	 * Checks `folder`, writes it to the settings file and uses it at once; an
+	 * empty one takes the setting out.
+	 */
+	spexSetNmrpipeFolder: (folder: string, options?: InvokeOptions) => __TAURI_INVOKE<NmrPipeSettings_Serialize>("spex_set_nmrpipe_folder", { folder }, options),
 };
 
 /** Events */
@@ -743,6 +753,37 @@ export type JobUpdate = {
 
 /**  Which stream a log line came from. */
 export type LogStream = "stdout" | "stderr";
+
+/**  The NMRPipe folder as the desktop app's settings window shows it. */
+export type NmrPipeSettings = NmrPipeSettings_Serialize | NmrPipeSettings_Deserialize;
+
+/**  The NMRPipe folder as the desktop app's settings window shows it. */
+export type NmrPipeSettings_Deserialize = {
+	/**  The folder in use; null when none is chosen. */
+	nmrbase?: string | null,
+	/**  Which of its programs: `linux239_64` stands for `nmrbin.linux239_64`. */
+	bintype?: string | null,
+	/**  Why no job can run with it, or why the settings file cannot be read. */
+	problem?: string | null,
+	/**  `SPEX_NMRBASE` names the folder: nothing can be chosen. */
+	fromEnvironment: boolean,
+	/**  The settings file, which need not exist yet. */
+	file?: string | null,
+};
+
+/**  The NMRPipe folder as the desktop app's settings window shows it. */
+export type NmrPipeSettings_Serialize = {
+	/**  The folder in use; null when none is chosen. */
+	nmrbase: string | null,
+	/**  Which of its programs: `linux239_64` stands for `nmrbin.linux239_64`. */
+	bintype: string | null,
+	/**  Why no job can run with it, or why the settings file cannot be read. */
+	problem: string | null,
+	/**  `SPEX_NMRBASE` names the folder: nothing can be chosen. */
+	fromEnvironment: boolean,
+	/**  The settings file, which need not exist yet. */
+	file: string | null,
+};
 
 /**  Result of writing a NUS sampling mask. */
 export type NusMask = {

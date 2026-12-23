@@ -49,7 +49,7 @@ export function fromScriptPs(store: SpexStore, axis: PhaseAxis, script: PsPair):
  */
 export function rowPhaseForAxis(
   store: SpexStore,
-  sources: { form: ProcFormBridge | null; editor: EditorBridge | null },
+  sources: { form: Pick<ProcFormBridge, "params" | "script"> | null; editor: EditorBridge | null },
   axis: PhaseAxis,
   base: PhaseSettings = store.getState().nmrdraw.phase,
 ): PhaseSettings {

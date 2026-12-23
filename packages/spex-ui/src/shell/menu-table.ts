@@ -15,6 +15,7 @@ export type ShellCommand =
   | "procPanel"
   | "executeScript"
   | "cancelJob"
+  | "nmrPipeFolder"
   | "planeXY"
   | "planeXZ"
   | "planeYZ"
@@ -31,7 +32,7 @@ export interface MenuItemSpec {
   label: string;
   /** Shown, always disabled, with this reason as the tooltip. */
   disabled?: string;
-  /** Hidden where the host cannot do it (Quit on the web). */
+  /** Hidden where the host cannot do it (Quit and NMRPipe folder on the web). */
   hostOnly?: boolean;
   /** Radio group (one checked) or a checkbox item. */
   check?: "radio" | "checkbox";
@@ -156,6 +157,7 @@ export const MENUS: readonly MenuSpec[] = [
       { command: "macroEdit", label: "Macro edit" },
       { command: "executeScript", label: "Execute script", separator: true },
       { command: "cancelJob", label: "Cancel job" },
+      { command: "nmrPipeFolder", label: "NMRPipe folder…", hostOnly: true, separator: true },
     ],
   },
 ];

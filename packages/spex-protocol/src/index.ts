@@ -127,6 +127,20 @@ export type FileUpdatedEvent = Schemas["FileUpdated"];
 /** One message of the server's `/ws` stream. */
 export type ServiceEvent = Schemas["ServiceEvent"];
 
+/** Where NMRPipe is on this computer, for a backend that can be told (the desktop app). */
+export interface NmrPipeSettings {
+  /** The folder in use; null when none is chosen. */
+  nmrbase: string | null;
+  /** Which of its programs: `linux239_64` stands for `nmrbin.linux239_64`. */
+  bintype: string | null;
+  /** Why no job can run with it, or why the settings file cannot be read. */
+  problem: string | null;
+  /** `SPEX_NMRBASE` names the folder: nothing can be chosen. */
+  fromEnvironment: boolean;
+  /** The settings file, which need not exist yet. */
+  file: string | null;
+}
+
 /** True for the last event of a job. */
 export function isTerminalJobEvent(event: JobEvent): boolean {
   return event.kind === "finished" || event.kind === "failed" || event.kind === "cancelled";
@@ -262,6 +276,13 @@ export interface SpectrumDataProvider {
    * root; paths come back in the form the other calls take.
    */
   listDirectory?(path: string): Promise<DirectoryListing>;
+  /** The NMRPipe folder that jobs use (desktop only: a server's is for whoever starts it to say). */
+  nmrPipeSettings?(): Promise<NmrPipeSettings>;
+  /**
+   * Uses the NMRPipe in `folder` from now on, also after a restart; `""` takes
+   * the setting out. Rejects, and changes nothing, when no job could run with it.
+   */
+  setNmrPipeFolder?(folder: string): Promise<NmrPipeSettings>;
   /** Sets the native window's title (desktop only; a web page sets `document.title`). */
   setWindowTitle?(title: string): Promise<void>;
   /**

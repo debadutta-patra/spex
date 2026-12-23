@@ -94,6 +94,7 @@ import { useSpexStore } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
 import { unless, useLimits } from "../../state/limits";
 import { type DiffLine, diffLines } from "../conversion/line-diff";
+import { hasNmrPipeFolder } from "./NmrPipeFolderWindow";
 import { AUTOPHASE_DEFAULTS, AUTOPHASE_MODES, autoP0Text, autoPhaseRegion } from "./autophase";
 import {
   type AxisKey,
@@ -346,11 +347,6 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
     nusFormRef.current = nusForm;
     resampleRef.current = resample;
   }, [doc, params, nusDoc, nusForm, resample]);
-  // The phasing row's Auto reads the form's auto-phase options and script.
-  useEffect(() => {
-    tools.procForm.set({ params: () => paramsRef.current, script: () => docRef.current?.path ?? null });
-    return () => tools.procForm.set(null);
-  }, [tools]);
   const lateHere = late && ((doc && samePath(late.script, doc.path)) || (nusDoc && samePath(late.script, nusDoc.path))) ? late.message : null;
   const message = ownMessage ?? lateHere;
   const visibleMessage = showing || (!docState && !paramsState) ? message : null;
@@ -405,6 +401,30 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
     },
     [provider],
   );
+
+  /** Asks {@link checkMethods} again for the form shown. */
+  const recheckMethods = useCallback(() => {
+    const p = paramsRef.current;
+    if (docRef.current && p && canExtrapolate(p)) {
+      void checkMethods(scriptFiles(docRef.current.path, p).fid, docRef.current.path, p, loadRef.current);
+    }
+  }, [checkMethods]);
+  // The phasing row's Auto reads the form's auto-phase options and script.
+  useEffect(() => {
+    tools.procForm.set({
+      params: () => paramsRef.current,
+      script: () => docRef.current?.path ?? null,
+      nmrPipeChanged: recheckMethods,
+    });
+    return () => tools.procForm.set(null);
+  }, [tools, recheckMethods]);
+  // A form kept while the panel was closed may know the methods of another NMRPipe folder.
+  const askAgain = !!kept && hasNmrPipeFolder(provider);
+  useEffect(() => {
+    if (askAgain) {
+      recheckMethods();
+    }
+  }, [askAgain, recheckMethods]);
 
   /** Loads the form for `target`: its script if there is one, else the FID's defaults. */
   const load = useCallback(

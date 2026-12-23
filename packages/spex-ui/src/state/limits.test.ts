@@ -26,6 +26,7 @@ describe("commandLimit", () => {
   const limits = { edit: "no edit", jobs: "no jobs" };
   it("covers what writes and what runs, and nothing else", () => {
     expect(commandLimit("executeScript", limits)).toBe("no jobs");
+    expect(commandLimit("nmrPipeFolder", limits)).toBe("no jobs");
     expect(commandLimit("write", limits)).toBe("no edit");
     expect(commandLimit("macroEdit", limits)).toBeNull();
     expect(commandLimit("write", NO_LIMITS)).toBeNull();
