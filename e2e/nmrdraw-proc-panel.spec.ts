@@ -278,9 +278,9 @@ test.describe("processing panel", () => {
     });
     expect(ft.domains).toEqual(["freq", "freq"]);
     // X: complex points ×4 (-zf 2), to a power of two (-auto), real after PS -di, EXT 0%–100%.
-    // Y: ×2 (-zf 1), the same rounding.
+    // Y: ×2 (-zf 1), the same rounding. The FID shows two rows for each complex Y point.
     const pow2 = (n: number) => 2 ** Math.ceil(Math.log2(n));
-    expect(ft.sizes).toEqual([pow2(fid[0]! * 4), pow2(fid[1]! * 2)]);
+    expect(ft.sizes).toEqual([pow2(fid[0]! * 4), pow2((fid[1]! / 2) * 2)]);
     // The panel keeps the script it showed (the output is the script's own).
     await expect(p.getByTestId("spex-proc-script")).toContainText(`${SCRATCH}/nmrproc.com`);
     await expect(p.getByLabel("X zero fill", { exact: true })).toHaveValue("2");

@@ -59,18 +59,32 @@ describe("axis units", () => {
 });
 
 describe("store: units and time-domain defaults", () => {
-  it("opens a FID as contours, with a grey absolute-value PixMap one key away", () => {
+  it("opens a FID as a Dot Plot, with a grey absolute-value PixMap one key away", () => {
     const store = createSpexStore();
     const { actions } = store.getState();
     actions.openSpectrum(ft2);
     actions.setDrawMode("pixmap");
     actions.openSpectrum(fid);
-    expect(store.getState().drawMode).toBe("contour");
+    expect(store.getState().drawMode).toBe("dot");
     expect(store.getState().pixmap).toMatchObject({ abs: true, lut: "grayscale", log: true });
     actions.setDrawMode("pixmap");
     actions.openSpectrum(ft2);
     expect(store.getState().drawMode).toBe("contour");
     expect(store.getState().pixmap).toMatchObject({ abs: false, lut: "hsv" });
+  });
+
+  it("opens half-processed data as a PixMap in the contours' colours", () => {
+    const store = createSpexStore();
+    const { actions } = store.getState();
+    const half = spectrum("half", [axis("HN", "freq"), axis("15N", "time")]);
+    for (const before of [ft2, fid]) {
+      actions.openSpectrum(before);
+      actions.openSpectrum(half);
+      expect(store.getState().drawMode).toBe("pixmap");
+      expect(store.getState().pixmap).toMatchObject({ abs: false, lut: "hsv" });
+    }
+    actions.openSpectrum(ft2);
+    expect(store.getState().drawMode).toBe("contour");
   });
 
   it("keeps the user's draw mode between two spectra, and between two FIDs", () => {

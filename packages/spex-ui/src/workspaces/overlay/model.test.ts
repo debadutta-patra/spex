@@ -1,3 +1,4 @@
+import { rampColor } from "@spex/canvas";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -7,13 +8,22 @@ import {
   parseOverlaySession,
   reorderList,
   serializeOverlaySession,
+  shownColor,
 } from "./model";
 
 describe("overlay/model", () => {
   it("converts hex colors to valid HSV ramps and cycles palette defaults", () => {
-    const r = hexToHsvRamp("#38bdf8");
-    expect(r.hueStart).toBeGreaterThan(180);
-    expect(r.hueStart).toBeLessThan(220);
+    // The lowest contour has the chosen colour, and the ramp stays near its hue.
+    for (const hex of ["#38bdf8", "#f87171", "#4ade80", "#fbbf24"]) {
+      const ramp = hexToHsvRamp(hex);
+      const got = rampColor(ramp, 0).map((v) => Math.round(v * 255));
+      expect(got).toEqual([1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
+      expect(ramp.hueEnd - ramp.hueStart).toBeCloseTo(14 / 360, 9);
+    }
+    // On a light page the palette's colours are darker; the user's own stay.
+    expect(shownColor("#38bdf8", "dark")).toBe("#38bdf8");
+    expect(shownColor("#38bdf8", "light")).not.toBe("#38bdf8");
+    expect(shownColor("#123456", "light")).toBe("#123456");
     expect(defaultPaletteForIndex(0).pos).not.toBe(defaultPaletteForIndex(1).pos);
   });
 

@@ -11,6 +11,7 @@
 import { type AxisUnit, axisTicksInRange, niceTickStep, ppmToPoint, tickDecimals, unitText } from "./axis";
 import type { Camera2D } from "./camera";
 import type { PeakLayer } from "./peak-layer";
+import { CANVAS_THEMES, type CanvasTheme } from "./theme";
 
 export interface HudMargins {
   left: number;
@@ -51,23 +52,28 @@ export interface HudMarker {
   label?: string;
 }
 
-export const DEFAULT_HUD_STYLE: HudStyle = {
+export const DEFAULT_HUD_STYLE: Omit<HudStyle, keyof ReturnType<typeof themeColors>> = {
   font: "11px sans-serif",
-  textColor: "#c9d1d9",
-  frameColor: "#5b6573",
-  tickColor: "#8b949e",
-  crosshairColor: "rgba(230, 237, 243, 0.75)",
-  pivotColor: "#3fb950",
-  rubberBandColor: "#e6edf3",
   tickLength: 6,
   approxTicks: 6,
   grid: false,
-  gridColor: "rgba(105, 105, 105, 0.55)",
-  labelColor: "#c9d1d9",
   showCrosshair: true,
   pivotBar: true,
-  markerColor: "#f0f6fc",
 };
+
+function themeColors(theme: CanvasTheme) {
+  return {
+    textColor: theme.text,
+    frameColor: theme.frame,
+    tickColor: theme.muted,
+    crosshairColor: theme.crosshair,
+    pivotColor: theme.pivot,
+    rubberBandColor: theme.strong,
+    gridColor: theme.gridLine,
+    labelColor: theme.text,
+    markerColor: theme.strong,
+  };
+}
 
 export interface HudOptions {
   margins?: Partial<HudMargins>;
@@ -89,6 +95,9 @@ export function formatTick(value: number, step: number): string {
 export class HudOverlay2D {
   private readonly ctx: CanvasRenderingContext2D;
   private margins: HudMargins;
+  private theme: CanvasTheme = CANVAS_THEMES.dark;
+  /** What was set apart from the theme's colours. */
+  private ownStyle: Partial<HudStyle>;
   private style: HudStyle;
   private labels: [string, string] | null;
   private units: [AxisUnit, AxisUnit];
@@ -113,7 +122,8 @@ export class HudOverlay2D {
     }
     this.ctx = ctx;
     this.margins = { left: 64, right: 16, top: 12, bottom: 44, ...options.margins };
-    this.style = { ...DEFAULT_HUD_STYLE, ...options.style };
+    this.ownStyle = { ...options.style };
+    this.style = { ...DEFAULT_HUD_STYLE, ...themeColors(this.theme), ...this.ownStyle };
     this.labels = options.labels ?? null;
     this.units = options.units ?? ["ppm", "ppm"];
     this.unsubscribe = camera.subscribe(() => this.requestRender());
@@ -157,7 +167,15 @@ export class HudOverlay2D {
   }
 
   setStyle(style: Partial<HudStyle>): void {
+    this.ownStyle = { ...this.ownStyle, ...style };
     this.style = { ...this.style, ...style };
+    this.requestRender();
+  }
+
+  /** The colours of `theme`, except those {@link setStyle} has set. */
+  setTheme(theme: CanvasTheme): void {
+    this.theme = theme;
+    this.style = { ...DEFAULT_HUD_STYLE, ...themeColors(theme), ...this.ownStyle };
     this.requestRender();
   }
 
@@ -477,7 +495,7 @@ export class HudOverlay2D {
     const y = Math.round(plot.y + Math.min(box.y0, box.y1)) + 0.5;
     const w = Math.round(Math.abs(box.x1 - box.x0));
     const h = Math.round(Math.abs(box.y1 - box.y0));
-    ctx.fillStyle = "rgba(230, 237, 243, 0.08)";
+    ctx.fillStyle = this.theme.rubberBandFill;
     ctx.fillRect(x, y, w, h);
     ctx.strokeStyle = this.style.rubberBandColor;
     ctx.setLineDash([5, 3]);

@@ -1,5 +1,5 @@
-// The P1-13 shell: menu bar (every enabled item fires its command, Phase 2
-// items are disabled, keyboard use), File ▸ Convert as a full-window view, and
+// The P1-13 shell: menu bar (every enabled item fires its command, keyboard
+// use), File ▸ Convert as a full-window view, and
 // the panel layout kept between visits. Runs apps/web against spex-server on
 // the golden 2D plane (dev build: window.spexNmrDraw is mounted).
 import { expect, type Locator, type Page, test } from "@playwright/test";
@@ -8,9 +8,6 @@ import type { SpexStore } from "../packages/spex-ui/src/state/store";
 
 /** What the dev build exposes on window (packages/spex-ui NmrDrawDebugHandle). */
 type W = Window & { spexNmrDraw?: { store: SpexStore } };
-
-/** Menu items of later phases (packages/spex-ui/src/shell/menu-table.ts). */
-const PHASE2 = ["dotPlot"];
 
 /**
  * Enabled items not clicked in the sweep: Convert leaves the spectrum view
@@ -53,7 +50,7 @@ async function items(menu: Locator): Promise<[string, boolean][]> {
     .evaluateAll((els) => els.map((e) => [e.getAttribute("data-command")!, e.getAttribute("aria-disabled") === "true"]));
 }
 
-test("every enabled menu item fires its command; Phase 2 items are disabled", async ({ page }) => {
+test("every enabled menu item fires its command", async ({ page }) => {
   const problems = await openWorkspace(page);
   const root = page.getByTestId("spex-nmrdraw");
   const fired: string[] = [];
@@ -102,22 +99,13 @@ test("every enabled menu item fires its command; Phase 2 items are disabled", as
     }
   }
 
-  for (const command of PHASE2) {
-    expect(disabled, command).toContain(command);
-    expect(fired, command).not.toContain(command);
-  }
-  // Remaining Phase 2 items say so in their tooltip.
-  const draw = await openMenu(page, "Draw");
-  await expect(draw.locator('[data-command="dotPlot"]')).toHaveAttribute("aria-disabled", "true");
-  await expect(draw.locator('[data-command="dotPlot"]')).toHaveAttribute("title", "Phase 2");
-  await page.keyboard.press("Escape");
   // Quit is a desktop item: hidden on the web.
   const file = await openMenu(page, "File");
   await expect(file.locator('[data-command="quit"]')).toHaveCount(0);
   await expect(file.getByRole("menuitem", { name: /Open…/ })).toHaveText(/^S\)\s*Open…/);
   await page.keyboard.press("Escape");
 
-  expect(fired).toEqual(expect.arrayContaining(["selectFile", "drawContours", "drawPixmap", "fullView", "zoomBack", "macroEdit", "procPanel"]));
+  expect(fired).toEqual(expect.arrayContaining(["selectFile", "drawContours", "drawPixmap", "dotPlot", "fullView", "zoomBack", "macroEdit", "procPanel"]));
   expect(problems).toEqual([]);
 });
 

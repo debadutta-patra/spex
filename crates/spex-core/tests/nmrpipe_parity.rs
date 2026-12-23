@@ -201,6 +201,23 @@ fn four_d_stream_and_02d03d_files_agree() {
     assert_eq!(pts, [(4, true), (2, true), (3, true), (2, true)]);
     assert_eq!(stream.axis(PhysicalAxis::A).unwrap().label, "CA");
 
+    // Counted in rows, Y, Z and A have every stored plane: Z plane 2k + 1 is
+    // the imaginary part of Z point k.
+    let rows = open("d4/m/t%02d%03d.fid").into_rows(None).unwrap();
+    let pts: Vec<_> = (0..4).map(|k| rows.layout().points(k)).collect();
+    assert_eq!(pts, [4, 4, 6, 4]);
+    assert_eq!(rows.layout().plane_count(), lay.plane_count());
+    for (y, z, a) in [(0, 0, 0), (1, 2, 1), (0, 1, 1)] {
+        let pair = multi.read_slice_1d(2, [3, y, 0, a], true).unwrap();
+        for (part, values) in [pair.real, pair.imag.unwrap()].iter().enumerate() {
+            let req = PlaneRequest {
+                fixed_indices: [0, 0, 2 * z + part, 2 * a],
+                ..PlaneRequest::new(0, 1)
+            };
+            assert_eq!(rows.read_plane_le(&req).unwrap().get(3, 2 * y), values[z]);
+        }
+    }
+
     // Every plane orientation reads the same from both.
     for (p, q) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
         for f in [[0, 0, 0, 0], [1, 1, 2, 1], [3, 0, 1, 1]] {

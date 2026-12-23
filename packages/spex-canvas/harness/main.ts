@@ -133,7 +133,7 @@ const hud = new HudOverlay2D(hudCanvas, camera, {
 const plot = hud.plotRect();
 const overlay = new Trace1DRenderer(manager);
 const main = new Plane2DPane(manager, { id: "main", rect: plot, mode, camera, traces: overlay });
-main.pixmap.setLut(divergingLut([1, 0.78, 0.3], [0.35, 0.75, 1]));
+main.pixmap.setLut(divergingLut(manager.theme.background, [1, 0.78, 0.3], [0.35, 0.75, 1]));
 const xProjTraces = new Trace1DRenderer(manager);
 const yProjTraces = new Trace1DRenderer(manager);
 const xPane = new TracePane("x-proj", { x: plot.x, y: 16, width: plot.width, height: 80 }, xProjTraces, camera);

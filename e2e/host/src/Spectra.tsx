@@ -42,7 +42,7 @@ export default function Spectra({ two, plain, onUnsaved }: SpectraProps) {
         </div>
         {two && (
           <div style={height} data-testid="right">
-            <SpexViewer provider={provider} store={right} file="shifted.ft2" workspaces={["nmrDraw"]} />
+            <SpexViewer provider={provider} store={right} file="shifted.ft2" workspaces={["nmrDraw"]} theme="auto" />
           </div>
         )}
       </div>

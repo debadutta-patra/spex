@@ -84,7 +84,8 @@ relative to `~/spex-try`.
    - The preview ends with `| nmrPipe -fn MULT -c 9.76562e-01` and `-out ./test.fid -ov`.
 2. Click **Write and run**. The Job log streams `bruk2pipe` output and finishes with exit status `0`.
 3. Click **Open result**. You return to the `Spectrum` workspace with `hsqc/test.fid` open.
-   - Axes are in points, and the FID shows contours of both signs with nmrDraw's Plus, Minus and First (`10`, `10`, `62190.1`). `i` shows it as a grey image, `d` as contours again.
+   - Axes are in points, and the FID is a Dot Plot (blue positive, grey negative) with nmrDraw's Plus, Minus and First (`10`, `10`, `62190.1`). Y counts to 512: both rows of each complex pair are shown. `i` shows it as a grey image, `d` as contours, `D` as dots again.
+   - `Draw ▸ Light theme` changes the page and the plot, and is still set after a reload.
    - The title reads `2D, Plane: ./hsqc/test.fid (512x2)(256x2)`.
 
 **Process**

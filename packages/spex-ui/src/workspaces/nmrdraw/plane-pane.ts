@@ -1,6 +1,6 @@
 // NmrDrawPane: the nmrDraw plot pane. Like @spex/canvas Plane2DPane it draws
 // one plane as contours, a pixmap, or both, with superimposed 1D traces; it
-// also shows a texture that is already in the shared TexturePool, so planes
+// also draws nmrDraw's Dot Plot, and shows a texture that is already in the shared TexturePool, so planes
 // prefetched by PlaneStepper are drawn without a second upload.
 
 import {
@@ -8,29 +8,29 @@ import {
   type ContextManager,
   Contour2DShader,
   type ContourLevels,
-  DEFAULT_BACKGROUND,
+  Dot2DShader,
   type Pane,
   type PaneRect,
   type PaneRenderContext,
   PeakLayer,
   Pixmap2DShader,
-  type PlaneDrawMode,
   type PlaneSource,
   type PlaneTexture,
-  type Rgba,
   type Trace1DRenderer,
 } from "@spex/canvas";
+
+import type { DrawMode } from "../../state/store";
 
 export class NmrDrawPane implements Pane {
   readonly id: string;
   rect: PaneRect;
-  background: Rgba = DEFAULT_BACKGROUND;
   visible = true;
   readonly contour: Contour2DShader;
   readonly pixmap: Pixmap2DShader;
+  readonly dots: Dot2DShader;
   readonly peaks: PeakLayer;
   private plane: PlaneTexture | null = null;
-  private drawMode: PlaneDrawMode = "contour";
+  private drawMode: DrawMode = "contour";
   private readonly unsubscribe: () => void;
 
   constructor(
@@ -43,15 +43,16 @@ export class NmrDrawPane implements Pane {
     this.rect = { x: 0, y: 0, width: 1, height: 1 };
     this.contour = new Contour2DShader(manager);
     this.pixmap = new Pixmap2DShader(manager);
+    this.dots = new Dot2DShader(manager);
     this.peaks = new PeakLayer(manager);
     this.unsubscribe = camera.subscribe(() => manager.requestRender());
   }
 
-  get mode(): PlaneDrawMode {
+  get mode(): DrawMode {
     return this.drawMode;
   }
 
-  setMode(mode: PlaneDrawMode): void {
+  setMode(mode: DrawMode): void {
     this.drawMode = mode;
     this.manager.requestRender();
   }
@@ -81,10 +82,13 @@ export class NmrDrawPane implements Pane {
 
   setContourLevels(levels: ContourLevels): void {
     this.contour.setLevels(levels);
+    this.dots.setLevels(levels);
   }
 
   render(ctx: PaneRenderContext): void {
-    if (this.plane) {
+    if (this.plane && this.drawMode === "dot") {
+      this.dots.draw(ctx, this.plane, this.camera);
+    } else if (this.plane) {
       if (this.drawMode !== "contour") {
         this.pixmap.draw(ctx, this.plane, this.camera);
       }

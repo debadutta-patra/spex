@@ -193,6 +193,21 @@ impl Spectrum {
         })
     }
 
+    /// The same dataset with every stored row and plane of a FID as a point of
+    /// its own, as nmrDraw counts them: a complex Y, Z or A axis in the time
+    /// domain reads as a real one of twice the points, whose rows are real and
+    /// imaginary in turn. `keep` is an axis to leave complex, for a vector
+    /// along it. Transformed axes stay complex: their imaginary part is what
+    /// phasing needs.
+    pub fn into_rows(mut self, keep: Option<usize>) -> Result<Self, CoreError> {
+        for axis in PhysicalAxis::ALL.into_iter().take(self.layout.dims) {
+            if Some(axis.index()) != keep && !self.header.axis(axis)?.frequency_domain {
+                self.layout.unpair(axis.index());
+            }
+        }
+        Ok(self)
+    }
+
     /// The path given to [`Self::open`] (a template for a multi-file set).
     pub fn path(&self) -> &Path {
         &self.path
@@ -249,12 +264,14 @@ impl Spectrum {
         }
     }
 
-    /// Calibration of a physical axis. Its size is the layout's point count,
-    /// which differs from the header's own reading only for a file that fits
-    /// [`crate::fdata::SizeReading::StoredRows`] alone.
+    /// Calibration of a physical axis. Its size and quadrature are the
+    /// layout's, which differ from the header's own reading for a file that
+    /// fits [`crate::fdata::SizeReading::StoredRows`] alone and after
+    /// [`Self::into_rows`].
     pub fn axis(&self, axis: PhysicalAxis) -> Result<AxisCalibration, CoreError> {
         let mut cal = self.header.axis(axis)?;
         cal.size = self.layout.points(axis.index());
+        cal.complex = self.layout.axes[axis.index()].complex;
         Ok(cal)
     }
 

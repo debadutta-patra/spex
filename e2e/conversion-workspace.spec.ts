@@ -313,7 +313,8 @@ test.describe("with NMRPipe", () => {
     expect(await canvas.getAttribute("data-state"), (await page.getByRole("status").textContent()) ?? "").toBe("ready");
     await expect(page.getByRole("status")).toHaveText(`${DATA_DIR}/${OUTPUT}: HN 128 × 15N 16`);
 
-    // Header vs. bruk2pipe: complex axes hold N/2 points, SW/OBS/LAB as
+    // Header vs. bruk2pipe: complex X holds N/2 points, Y shows every stored
+    // row (`interleaved`: the two of each complex point in turn), SW/OBS/LAB as
     // given, and the carrier sits at point N/2 (ORIG = CAR·OBS − SW/2 + SW/size).
     const spec = await serviceSpec(page);
     spec.dims[1]!.carPpm = 119.5;
@@ -321,7 +322,7 @@ test.describe("with NMRPipe", () => {
     expect(res.ok(), await res.text()).toBe(true);
     const meta = (await res.json()) as {
       dims: number;
-      axes: { label: string; size: number; swHz: number; origHz: number; obsMhz: number; complex: boolean; domain: string }[];
+      axes: { label: string; size: number; swHz: number; origHz: number; obsMhz: number; complex: boolean; interleaved?: boolean; domain: string }[];
     };
     expect(meta.dims).toBe(2);
     spec.dims.forEach((d, i) => {
@@ -329,8 +330,9 @@ test.describe("with NMRPipe", () => {
       const r3 = (v: number) => Number(v.toFixed(3)); // fid.com carries 3 decimals
       const size = d.n / 2;
       expect(axis.label).toBe(d.label);
-      expect(axis.size).toBe(size);
-      expect(axis.complex).toBe(true);
+      expect(axis.size).toBe(i === 0 ? size : d.n);
+      expect(axis.complex).toBe(i === 0);
+      expect(axis.interleaved ?? false).toBe(i === 1);
       expect(axis.domain).toBe("time");
       expect(axis.swHz).toBeCloseTo(r3(d.swHz), 2);
       expect(axis.obsMhz).toBeCloseTo(r3(d.obsMhz), 3);

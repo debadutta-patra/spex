@@ -9,7 +9,6 @@ import {
   menuKey,
   MENUS,
   NOT_YET_TOOLTIP,
-  PHASE2_TOOLTIP,
   type MenuSpec,
   SHELL_TOOLTIP,
   visibleMenus,
@@ -21,12 +20,6 @@ const item = (command: MenuCommand) =>
 describe("MENUS", () => {
   it("has nmrDraw's menus in nmrDraw's order", () => {
     expect(MENUS.map((m) => m.label)).toEqual(["File", "Draw", "1D", "Mouse", "Peak", "Proc"]);
-  });
-
-  it("marks remaining Phase 2 dotPlot item as Phase 2 and enables Peak and Print/Export items", () => {
-    expect(MENUS.find((m) => m.id === "peak")!.items.every((i) => !i.phase2)).toBe(true);
-    expect(item("hardCopyPlot").phase2).toBeFalsy();
-    expect(item("dotPlot").phase2).toBe(true);
   });
 
   it("labels each item once per menu", () => {
@@ -104,10 +97,6 @@ describe("keyText", () => {
 });
 
 describe("menuItemState", () => {
-  it("disables Phase 2 items whatever the workspace implements", () => {
-    expect(menuItemState(item("dotPlot"), () => true, "D")).toEqual({ enabled: false, tooltip: PHASE2_TOOLTIP });
-  });
-
   it("gives the reason a command cannot run here", () => {
     const reason = "processing needs NMRPipe, which does not run on Windows";
     const available = (c: MenuCommand) => (c === "executeScript" ? { reason } : true);

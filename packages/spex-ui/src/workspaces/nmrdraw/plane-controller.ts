@@ -23,6 +23,7 @@
 import {
   type AxisUnit,
   Camera2D,
+  CANVAS_THEMES,
   classicLut,
   type ColorLut,
   ContextManager,
@@ -38,6 +39,7 @@ import {
   pointToUnit,
   ppmToPoint,
   stepContourLevels,
+  type ThemeName,
   Trace1DRenderer,
   unitText,
   type ViewRect,
@@ -47,7 +49,7 @@ import type { PlaneFrame, SpectrumMetadata } from "@spex/protocol";
 import type { KeymapMode } from "../../keymap/bindings";
 import { colorRgba, x11Color } from "../../state/display";
 import type { PhaseAxis } from "../../state/nmrdraw";
-import { activeSpectrum, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
+import { activeSpectrum, type ContourSettings, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
 import { isTimeDomainPlane, planeUnits } from "../../state/units";
 import {
   type Box,
@@ -117,16 +119,17 @@ export const PIXMAP_FID_FLOOR = 1e-3 * NMRDRAW_FACTOR ** NMRDRAW_LEVELS;
 /** Wheel gestures settle (and commit the view) after this many ms without a wheel event. */
 const WHEEL_SETTLE_MS = 200;
 
-export function lutByName(name: PixmapLutName): ColorLut {
+/** A PixMap colour table; `hsv` takes the contours' colours, as nmrDraw's PixMap does. */
+export function lutByName(name: PixmapLutName, ramps: Pick<ContourSettings, "positiveRamp" | "negativeRamp">, theme: ThemeName): ColorLut {
   switch (name) {
     case "classic":
       return classicLut();
     case "diverging":
-      return divergingLut();
+      return divergingLut(CANVAS_THEMES[theme].background);
     case "grayscale":
-      return grayscaleLut();
+      return grayscaleLut(CANVAS_THEMES[theme].background);
     default:
-      return hsvLut();
+      return hsvLut(ramps.positiveRamp, ramps.negativeRamp);
   }
 }
 
@@ -556,6 +559,11 @@ export class PlaneController {
   // ---- store -> engine ----
 
   private applySettings(s: SpexData, prev: SpexData | null): void {
+    const theme = !prev || s.theme !== prev.theme;
+    if (theme) {
+      this.manager.setTheme(CANVAS_THEMES[s.theme]);
+      this.hud.setTheme(CANVAS_THEMES[s.theme]);
+    }
     if (!prev || s.drawMode !== prev.drawMode) {
       this.pane.setMode(s.drawMode);
       this.container.dataset.drawMode = s.drawMode;
@@ -563,14 +571,15 @@ export class PlaneController {
     if (!prev || s.aspectLock !== prev.aspectLock) {
       this.camera.setAspectLock(s.aspectLock);
     }
-    if (!prev || s.contour.positiveRamp !== prev.contour.positiveRamp || s.contour.negativeRamp !== prev.contour.negativeRamp) {
+    const ramps = !prev || s.contour.positiveRamp !== prev.contour.positiveRamp || s.contour.negativeRamp !== prev.contour.negativeRamp;
+    if (ramps) {
       this.pane.contour.setStyle({ positiveRamp: s.contour.positiveRamp, negativeRamp: s.contour.negativeRamp });
     }
     if (s.contour.levels && (!prev || s.contour.levels !== prev.contour.levels)) {
       this.pane.setContourLevels(s.contour.levels);
     }
-    if (!prev || s.pixmap.lut !== prev.pixmap.lut) {
-      this.pane.pixmap.setLut(lutByName(s.pixmap.lut));
+    if (theme || ramps || s.pixmap.lut !== prev.pixmap.lut) {
+      this.pane.pixmap.setLut(lutByName(s.pixmap.lut, s.contour, s.theme));
     }
     if (!prev || s.pixmap !== prev.pixmap || s.contour.levels !== prev.contour.levels) {
       this.applyPixmapScale(s);
@@ -587,7 +596,7 @@ export class PlaneController {
         this.setMouseMode(defaultMouseMode(s.keymapMode));
       }
     }
-    if (!prev || s.display !== prev.display) {
+    if (theme || s.display !== prev.display) {
       this.applyDisplay(s);
     }
   }
@@ -599,21 +608,22 @@ export class PlaneController {
     const c = d1.colors;
     this.hud.setStyle({
       grid: d2.gridLines,
-      gridColor: x11Color(c.gridLine),
-      crosshairColor: x11Color(c.cursorBar),
+      gridColor: x11Color(c.gridLine, s.theme),
+      crosshairColor: x11Color(c.cursorBar, s.theme),
       showCrosshair: d1.cursorBars,
-      labelColor: x11Color(c.axisLabel),
+      labelColor: x11Color(c.axisLabel, s.theme),
       pivotBar: d1.phasePivotBar,
     });
     this.slices.setDisplay({
       colors: {
-        x: colorRgba(c.active1D),
-        y: colorRgba(c.active1D),
-        appended: colorRgba(c.xAxis1D),
-        appendedY: colorRgba(c.yAxis1D),
-        z: colorRgba(c.zAxis1D),
-        a: colorRgba(c.aAxis1D),
-        zero: colorRgba(c.zeroLine, 0.8),
+        x: colorRgba(c.active1D, s.theme),
+        y: colorRgba(c.active1D, s.theme),
+        appended: colorRgba(c.xAxis1D, s.theme),
+        appendedY: colorRgba(c.yAxis1D, s.theme),
+        z: colorRgba(c.zAxis1D, s.theme),
+        a: colorRgba(c.aAxis1D, s.theme),
+        zero: colorRgba(c.zeroLine, s.theme, 0.8),
+        trial: CANVAS_THEMES[s.theme].trial,
       },
       relativeScaling: d1.relativeScaling,
       zeroLine: d1.zeroLine,
@@ -623,12 +633,14 @@ export class PlaneController {
   /** The pixmap follows nmrDraw: its threshold is the lowest contour height, but for a FID's grey |v| scale. */
   private applyPixmapScale(s: SpexData): void {
     const levels = s.contour.levels;
-    const floor = s.pixmap.abs && isTimeDomainPlane(activeSpectrum(s), s.plane) ? PIXMAP_FID_FLOOR : 1;
+    const time = isTimeDomainPlane(activeSpectrum(s), s.plane);
+    const floor = s.pixmap.abs && time ? PIXMAP_FID_FLOOR : 1;
     this.pane.pixmap.setScale({
       threshold: levels ? levels.fhi * floor : 0,
       maxAbs: s.pixmap.maxAbs ?? this.maxAbs,
       log: s.pixmap.log,
       abs: s.pixmap.abs,
+      flat: time,
     });
   }
 

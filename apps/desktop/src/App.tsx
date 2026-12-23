@@ -1,6 +1,6 @@
 import { TauriDataProvider } from "@spex/protocol/tauri";
 import { createSpexStore, DevProfiler, persistSpexStore, SpexViewer } from "@spex/ui";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useLayoutEffect, useState } from "react";
 
 import { DEFAULT_SPECTRUM } from "./boot";
 
@@ -11,8 +11,8 @@ const Root = import.meta.env.DEV ? DevProfiler : Fragment;
 
 export function App() {
   const [store] = useState(() => createSpexStore());
-  // Recent files and panel sizes are kept between sessions.
-  useEffect(() => persistSpexStore(store, window.localStorage), [store]);
+  // Recent files, panel sizes and the theme are kept between sessions.
+  useLayoutEffect(() => persistSpexStore(store, window.localStorage), [store]);
   return (
     <main>
       <Root>

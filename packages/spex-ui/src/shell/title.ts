@@ -3,7 +3,7 @@
 // dimensions and kind, the file holding the shown plane, each axis's size
 // (`x2` for a complex axis) and, for 3D/4D, the plane on Z (and A), 1-based.
 
-import type { SpectrumMetadata } from "@spex/protocol";
+import type { AxisMetadata, SpectrumMetadata } from "@spex/protocol";
 
 import type { PlaneSelection } from "../state/store";
 
@@ -22,7 +22,8 @@ export function formatTemplate(template: string, values: readonly number[]): str
 /**
  * The file that holds the plane `(z, a)` of a multi-file set (`%03d` or
  * `%02d%03d`), following spex-core's `plane_file`: stored planes run Z inner,
- * A outer, and a complex axis stores two planes per point.
+ * A outer, and a complex axis stores two planes per point (each plane of a
+ * FID is a point of its own).
  */
 export function planeFile(meta: SpectrumMetadata, plane: Pick<PlaneSelection, "z" | "a">): string {
   const fields = meta.path.match(FIELD)?.length ?? 0;
@@ -46,11 +47,21 @@ export function displayPath(path: string): string {
   return path.startsWith("./") || path.startsWith("../") ? path : `./${parts.join("/")}`;
 }
 
+/** Points along an axis: complex points of a complex one, also for the rows of a FID. */
+export function axisPoints(axis: AxisMetadata): number {
+  return axis.interleaved ? axis.size / 2 : axis.size;
+}
+
+/** An axis's size as nmrDraw writes it: `512x2` for 512 complex points. */
+export function axisSize(axis: AxisMetadata): string {
+  return `${axisPoints(axis)}${axis.complex || axis.interleaved ? "x2" : ""}`;
+}
+
 /** `3D, Plane Series: ./fid/test001.fid (512x2)(22x2)(80x2) 13C=1`. */
 export function nmrDrawTitle(meta: SpectrumMetadata, plane: Pick<PlaneSelection, "z" | "a">): string {
   const multi = !!meta.fileTemplate || /%0?\d*d/.test(meta.path);
   const kind = meta.dims >= 3 ? (multi ? "Plane Series" : "Cube") : meta.dims === 2 ? "Plane" : "Vector";
-  const sizes = meta.axes.map((a) => `(${a.size}${a.complex ? "x2" : ""})`).join("");
+  const sizes = meta.axes.map((a) => `(${axisSize(a)})`).join("");
   const planes: string[] = [];
   if (meta.dims >= 3 && meta.axes[2]) {
     planes.push(`${meta.axes[2].label}=${plane.z + 1}`);

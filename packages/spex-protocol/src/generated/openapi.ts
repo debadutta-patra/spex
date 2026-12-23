@@ -672,7 +672,8 @@ export interface components {
             label: string;
             /**
              * Format: int32
-             * @description Points along the axis (complex points when `complex`).
+             * @description Points along the axis: complex points when `complex`, stored rows or
+             *     planes when `interleaved`.
              */
             size: number;
             /**
@@ -690,8 +691,15 @@ export interface components {
              * @description Observe frequency (MHz).
              */
             obsMhz: number;
-            /** @description True when the axis stores real and imaginary parts. */
+            /** @description True when each point has an imaginary part that a slice can return. */
             complex: boolean;
+            /**
+             * @description True for the complex Y, Z or A axis of a FID. Its rows (or planes) are
+             *     real and imaginary in turn, and each counts as a point, as in nmrDraw:
+             *     `size` is twice the complex points, and `complex` is false. Absent
+             *     otherwise.
+             */
+            interleaved?: boolean;
             /** @description Frequency or time domain (`NDFTFLAG`). */
             domain: components["schemas"]["AxisDomain"];
             /**

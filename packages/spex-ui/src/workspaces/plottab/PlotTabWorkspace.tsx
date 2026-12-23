@@ -7,9 +7,11 @@
 // Pointer hover and brush dragging stay strictly imperative (invariant 5).
 
 import {
+  CANVAS_THEMES,
   ContextManager,
   exportVector,
   type Rgba,
+  type ThemeName,
   type VectorExportFormat,
   type XyPlotMode,
   XYPlotPane,
@@ -25,7 +27,7 @@ import { loadOver, useConfirm } from "../../shell/ConfirmDialog";
 import { color, font, radius, space } from "../../shell/tokens";
 import { dropDraft, keepDraft, keptDraft } from "../../state/drafts";
 import { baseName } from "../../state/paths";
-import { useOptionalSpexStoreApi } from "../../state/react";
+import { useOptionalSpexStoreApi, useTheme } from "../../state/react";
 import { unless, useLimits } from "../../state/limits";
 import { GdbGrid } from "./GdbGrid";
 import {
@@ -69,16 +71,31 @@ interface KeptTable {
   table: GdbTable;
 }
 
-const SERIES_PALETTE: readonly Rgba[] = [
-  [0.35, 0.65, 1.0, 0.96],
-  [0.98, 0.48, 0.45, 0.96],
-  [0.30, 0.85, 0.56, 0.96],
-  [0.84, 0.58, 1.0, 0.96],
-  [0.98, 0.78, 0.30, 0.96],
-  [0.28, 0.84, 0.92, 0.96],
-];
-
-const FIT_COLOR: Rgba = [0.98, 0.72, 0.24, 0.98];
+/** The curves' colours, and a fit's. */
+const PLOT_COLORS: Record<ThemeName, { series: readonly Rgba[]; fit: Rgba }> = {
+  dark: {
+    series: [
+      [0.35, 0.65, 1.0, 0.96],
+      [0.98, 0.48, 0.45, 0.96],
+      [0.30, 0.85, 0.56, 0.96],
+      [0.84, 0.58, 1.0, 0.96],
+      [0.98, 0.78, 0.30, 0.96],
+      [0.28, 0.84, 0.92, 0.96],
+    ],
+    fit: [0.98, 0.72, 0.24, 0.98],
+  },
+  light: {
+    series: [
+      [0.04, 0.41, 0.85, 0.96],
+      [0.81, 0.13, 0.18, 0.96],
+      [0.08, 0.50, 0.24, 0.96],
+      [0.51, 0.24, 0.80, 0.96],
+      [0.60, 0.40, 0.0, 0.96],
+      [0.04, 0.45, 0.52, 0.96],
+    ],
+    fit: [0.74, 0.30, 0.0, 0.98],
+  },
+};
 
 function pickDefaultColumns(table: GdbTable): { xCol: string; yCols: string[]; errCol: string } {
   const numericCols = table.vars.filter((_, idx) => inferColumnKind(table.formats[idx]) !== "string");
@@ -282,7 +299,6 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
     let manager: ContextManager;
     try {
       manager = new ContextManager(glCanvas, {
-        background: [0.067, 0.082, 0.11, 1.0],
         preserveDrawingBuffer: true,
       });
     } catch (e: unknown) {
@@ -345,6 +361,9 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
     };
   }, []);
 
+  const theme = useTheme();
+  useEffect(() => managerRef.current?.setTheme(CANVAS_THEMES[theme]), [theme]);
+
   // Build active XY series specs (raw Float32Arrays).
   const numericVars = useMemo(
     () => (table ? table.vars.filter((_, idx) => inferColumnKind(table.formats[idx]) !== "string") : []),
@@ -370,7 +389,8 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
       const matchedErr = sIdx === 0 ? errCol : guessErrorColumn(table.vars, yc) ?? "";
       const eIdx = matchedErr ? table.vars.indexOf(matchedErr) : -1;
       const yError = eIdx >= 0 ? extractFloat32Column(table, eIdx) : undefined;
-      const col = SERIES_PALETTE[sIdx % SERIES_PALETTE.length]!;
+      const { series } = PLOT_COLORS[theme];
+      const col = series[sIdx % series.length]!;
       out.push({
         id: yc,
         label: yc,
@@ -382,7 +402,7 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
       });
     });
     return out;
-  }, [table, xCol, yCols, errCol, plotMode]);
+  }, [table, xCol, yCols, errCol, plotMode, theme]);
 
   // Compute spex-core WASM fit overlay when enabled.
   useEffect(() => {
@@ -471,12 +491,12 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
         x: curveX,
         y: curveY,
         mode: "line",
-        color: FIT_COLOR,
+        color: PLOT_COLORS[theme].fit,
         lineWidthPx: 2.0,
         isOverlay: true,
       },
     ];
-  }, [baseSeries, activeFitOverlay, selectedRows]);
+  }, [baseSeries, activeFitOverlay, selectedRows, theme]);
 
   // Push series, scales, labels, and selection into the imperative XYPlotPane.
   useEffect(() => {
@@ -961,7 +981,7 @@ const styles = {
   },
   btnPrimary: {
     background: color.accent,
-    color: "#0b111a",
+    color: color.onAccent,
     border: `1px solid ${color.accent}`,
     borderRadius: radius.sm,
     padding: `3px ${space.md}px`,

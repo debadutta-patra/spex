@@ -168,6 +168,18 @@ impl DataLayout {
         Ok(layout)
     }
 
+    /// The layout with physical axis `axis` (Y, Z or A) counted in stored rows
+    /// or planes: a complex axis of `n` points becomes `2n` real ones, real and
+    /// imaginary in turn. X, whose parts are stored apart, stays as it is.
+    pub(crate) fn unpair(&mut self, axis: usize) {
+        if axis > 0 {
+            self.axes[axis] = AxisLayout {
+                points: self.axes[axis].stored(),
+                complex: false,
+            };
+        }
+    }
+
     /// Points along physical axis `axis` (0 = X .. 3 = A).
     pub fn points(&self, axis: usize) -> usize {
         self.axes[axis].points

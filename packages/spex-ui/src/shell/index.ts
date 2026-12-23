@@ -13,7 +13,6 @@ export {
   MENUS,
   type MenuSpec,
   NOT_YET_TOOLTIP,
-  PHASE2_TOOLTIP,
   type ShellCommand,
 } from "./menu-table";
 export {

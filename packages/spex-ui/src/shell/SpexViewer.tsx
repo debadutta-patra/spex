@@ -6,6 +6,7 @@
 // It belongs to a page it does not own: what reaches outside its root element
 // (the page's title, the question on closing the page) is a prop.
 
+import type { ThemeName } from "@spex/canvas";
 import type { JobInfo, SpectrumDataProvider } from "@spex/protocol";
 import {
   type CSSProperties,
@@ -17,7 +18,9 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
+import { useStore } from "zustand";
 
 import { hasUnsavedWork, subscribeUnsavedWork, unsavedWork } from "../state/drafts";
 import { type Limits, LimitsProvider, limitsOf, NO_LIMITS } from "../state/limits";
@@ -36,7 +39,7 @@ import { useConfirm } from "./ConfirmDialog";
 import { ErrorScreen } from "./ErrorScreen";
 import type { MenuCommand } from "./menu-table";
 import { PAGE_CSS } from "./page";
-import { color, font, radius, size, space } from "./tokens";
+import { color, font, radius, size, space, themeVars } from "./tokens";
 import { offeredWorkspaces, type SpexWorkspaceId, switcherWorkspaces, windowTitle, WORKSPACES } from "./workspaces";
 
 export interface SpexViewerProps {
@@ -70,6 +73,11 @@ export interface SpexViewerProps {
   confirmUnload?: boolean | undefined;
   /** Application name in the title and in questions. */
   appName?: string | undefined;
+  /**
+   * The colours; `auto` follows the system's setting. Without it spex starts
+   * dark and the user chooses (Draw ▸ Light theme).
+   */
+  theme?: ThemeName | "auto" | undefined;
   className?: string | undefined;
   /** For the root element, which fills its parent: the parent needs a height. */
   style?: CSSProperties | undefined;
@@ -96,6 +104,14 @@ async function runningJobs(provider: SpectrumDataProvider): Promise<string[]> {
     new Promise<JobInfo[]>((resolve) => setTimeout(resolve, 1000, [])),
   ]);
   return jobs.filter((j) => j.state === "running").map((j) => `running job ${j.scriptPath ?? `in ${j.cwd}`}`);
+}
+
+const LIGHT = "(prefers-color-scheme: light)";
+const systemTheme = (): ThemeName => (window.matchMedia(LIGHT).matches ? "light" : "dark");
+function subscribeSystemTheme(listener: () => void): () => void {
+  const query = window.matchMedia(LIGHT);
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
 }
 
 interface WorkspaceNavProps {
@@ -169,6 +185,7 @@ export function SpexViewer({
   documentTitle = false,
   confirmUnload = true,
   appName = "spex",
+  theme: givenTheme,
   className,
   style,
   ref,
@@ -176,6 +193,12 @@ export function SpexViewer({
 }: SpexViewerProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [store] = useState(() => given ?? createSpexStore());
+  // The host's theme goes into the store, where the plots read it, before they are drawn.
+  const system = useSyncExternalStore(subscribeSystemTheme, systemTheme);
+  const hostTheme = givenTheme === "auto" ? system : givenTheme;
+  const chosenTheme = useStore(store, (s) => s.theme);
+  const theme = hostTheme ?? chosenTheme;
+  useLayoutEffect(() => store.getState().actions.setTheme(theme), [store, theme]);
   const offered = offeredWorkspaces(workspaces);
   const has = (id: SpexWorkspaceId) => offered.includes(id);
   const [chosen, setChosen] = useState<SpexWorkspaceId | undefined>(initialWorkspace);
@@ -187,7 +210,7 @@ export function SpexViewer({
   const [path, setPath] = useState<string | null>(() => activeSpectrum(store.getState())?.path ?? null);
 
   // By content: a host may write the list in its JSX, a new array each time.
-  const hiddenKey = hiddenCommands?.join("\n") ?? "";
+  const hiddenKey = [...(hiddenCommands ?? []), ...(givenTheme ? ["lightTheme"] : [])].join("\n");
   const hidden = useMemo(() => new Set(hiddenKey.split("\n") as MenuCommand[]), [hiddenKey]);
 
   /** The spectrum workspace opens `target` (default: what was last shown) as it mounts, or at once. */
@@ -347,7 +370,7 @@ export function SpexViewer({
   const own = has("nmrDraw") ? undefined : file;
 
   return (
-    <div ref={rootRef} data-spex-root="" className={className} style={{ ...styles.root, ...style }} tabIndex={-1}>
+    <div ref={rootRef} data-spex-root="" className={className} data-theme={theme} style={{ ...styles.root, ...themeVars(theme), ...style }} tabIndex={-1}>
       <style>{PAGE_CSS}</style>
       <SpexStoreProvider store={store}>
         <LimitsProvider value={limits}>
@@ -453,7 +476,7 @@ export function SpexViewer({
 
 const styles = {
   /** spex's fixed windows and layers stay inside the viewer. */
-  root: { contain: "layout", isolation: "isolate", colorScheme: "dark" },
+  root: { contain: "layout", isolation: "isolate" },
   workspace: { flex: "1 1 0", minHeight: 0 },
   notice: {
     display: "flex",
@@ -496,6 +519,6 @@ const styles = {
   navButtonActive: {
     background: color.surface,
     color: color.text,
-    borderColor: color.border,
+    border: `1px solid ${color.border}`,
   },
 } satisfies Record<string, CSSProperties>;

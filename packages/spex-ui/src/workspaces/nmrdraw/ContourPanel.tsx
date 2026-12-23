@@ -10,6 +10,7 @@
 import type { HsvRamp } from "@spex/canvas";
 import { type CSSProperties, useEffect, useRef } from "react";
 
+import { color } from "../../shell/tokens";
 import type { PixmapLutName, SpexData, SpexStore } from "../../state/store";
 import type { PlaneController } from "./plane-controller";
 
@@ -284,7 +285,7 @@ export function ContourPanel({
 
 const styles = {
   panel: { display: "flex", flexDirection: "column", gap: 6, fontSize: 12, width: 220, flexShrink: 0, overflowY: "auto" },
-  fieldset: { border: "1px solid #2d333b", borderRadius: 4, margin: 0, padding: "4px 8px 8px", display: "grid", gap: 4 },
+  fieldset: { border: `1px solid ${color.border}`, borderRadius: 4, margin: 0, padding: "4px 8px 8px", display: "grid", gap: 4 },
   row: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 },
   num: { width: 96, fontFamily: "monospace" },
   small: { width: 96, fontFamily: "monospace" },

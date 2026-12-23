@@ -45,7 +45,7 @@ function lineElement({ text, stream }: LogLine): HTMLElement {
   line.dataset.stream = stream;
   line.textContent = `${text}\n`;
   if (stream === "stderr") {
-    line.style.color = "#f0883e";
+    line.style.color = color.stderr;
   } else if (stream === "info") {
     line.style.opacity = "0.7";
   }
