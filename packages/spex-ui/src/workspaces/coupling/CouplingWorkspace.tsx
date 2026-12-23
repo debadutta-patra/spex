@@ -10,7 +10,7 @@ import {
   type PeakCoord,
 } from "@spex/dsp-wasm";
 import type { AxisMetadata, GdbTable, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
@@ -550,8 +550,10 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
     [pairs, difPeaks, handleRePair],
   );
 
+  // What the debug handle reports. Set with the commit itself: a plain effect
+  // may run later, and a test that waits for the new status then reads old pairs.
   const stateRef = useRef({ mode, pairs, acmeResult, handleRePair, exportTab });
-  useEffect(() => {
+  useLayoutEffect(() => {
     stateRef.current = { mode, pairs, acmeResult, handleRePair, exportTab };
   }, [mode, pairs, acmeResult, handleRePair, exportTab]);
 
