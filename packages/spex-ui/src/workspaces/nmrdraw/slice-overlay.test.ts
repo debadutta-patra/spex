@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 
+import type { TraceSpec } from "@spex/canvas";
 import { type Dsp, loadDsp } from "@spex/dsp-wasm";
 import { beforeAll, describe, expect, it } from "vitest";
 
@@ -202,6 +203,47 @@ describe("SliceOverlay over the whole plot (a 1D file)", () => {
     // Two traces of one domain share the scale.
     o.setSlice(0, 0, frame(2500, 16), axis("freq", 16));
     expect(height("slice-x", 2500)).toBeCloseTo(0.15 + 0.325, 9);
+  });
+
+  it("lists what is drawn along X for Print/Export: phased, scaled and zoomed, the lowest first", () => {
+    const specs = new Map<string, TraceSpec>();
+    const camera = { view: { x0: 1.5, x1: 5.5, y0: -0.5, y1: VECTOR_ROWS - 0.5 }, calibration: [cal, cal], subscribe: () => () => {} };
+    const traces = {
+      get ids() {
+        return [...specs.keys()];
+      },
+      getTrace: (id: string) => specs.get(id),
+      setTrace: (id: string, spec: TraceSpec) => specs.set(id, spec),
+      setTraceData: (id: string, data: Float32Array) => specs.set(id, { ...specs.get(id)!, data }),
+      updateTrace: (id: string, patch: Partial<TraceSpec>) => specs.set(id, { ...specs.get(id)!, ...patch }),
+      removeTrace: (id: string) => specs.delete(id),
+    };
+    const o = new SliceOverlay({ camera, hud: { setPivot: () => {} }, traces } as unknown as ConstructorParameters<typeof SliceOverlay>[0]);
+    o.setDsp(dsp);
+    o.setWholePlot("freq");
+    o.setScale(10);
+    o.setSlice(0, 0, frame(10), cal);
+    o.append();
+    o.setSlice(0, 0, frame(5), cal);
+    o.setTrial(new Float32Array(8).fill(2), null);
+    // Another part of the workspace may draw with the same renderer.
+    traces.setTrace("proj-x", { axis: "x", data: new Float32Array(8), color: [1, 1, 1, 1], valueRange: [0, 1] });
+    o.setPhase({ axis: 0, p0: 180, p1: 0, pivotPpm: null, zfht: false });
+
+    const drawn = o.drawnAlongX();
+    expect(drawn.map((t) => [t.id, t.color])).toEqual([
+      ["slice-appended-1", "appended"],
+      ["slice-x", "x"],
+      ["zero-x", "zero"],
+      ["trial", "trial"],
+    ]);
+    expect(drawn[0]!.data[3]).toBeCloseTo(-10, 4);
+    expect(drawn[1]!.data[3]).toBeCloseTo(-5, 4);
+    expect(drawn[1]!.along).toEqual([1.5, 5.5]);
+    expect(drawn[1]!.valueRange).toEqual(o.plotRange);
+    // The zero line and a trial without an axis span the plot whatever the zoom.
+    expect(drawn[2]!.along).toEqual([0, 1]);
+    expect(drawn[3]!.along).toEqual([-0.5, 7.5]);
   });
 
   it("goes back to the rows of a plane", () => {

@@ -62,7 +62,6 @@ export const NEEDS_PLANE = "This file is 1D: it has no plane to draw";
 const NEEDS_Y = "This file is 1D: it has no Y axis";
 const NEEDS_PLANES = "This file is 1D: it has no Z or A axis";
 const NEEDS_PLANE_FOR_PEAKS = "This file is 1D: peaks are picked and shown on 2D planes";
-const NEEDS_PLANE_FOR_EXPORT = "This file is 1D: Print/Export draws 2D planes";
 
 /** Commands that act on a plane, and why a 1D file does not have them. */
 const PLANE_COMMANDS: Partial<Record<MenuCommand, string>> = {
@@ -99,7 +98,6 @@ const PLANE_COMMANDS: Partial<Record<MenuCommand, string>> = {
   peakMarks: NEEDS_PLANE_FOR_PEAKS,
   drawLabels: NEEDS_PLANE_FOR_PEAKS,
   eraseLabels: NEEDS_PLANE_FOR_PEAKS,
-  hardCopyPlot: NEEDS_PLANE_FOR_EXPORT,
 };
 
 /** Why `command` cannot run on the open file, or null: a 1D file has no plane. */

@@ -65,11 +65,13 @@ export {
   type Polyline,
   prepareVectorScene,
   prepareXyVectorScene,
+  type TraceVectorExportScene,
   type VectorExportFormat,
   type VectorExportLayer,
   type VectorExportMargins,
   type VectorExportProjections,
   type VectorExportScene,
+  type VectorExportTrace,
   type XyVectorExportScene,
   type XyVectorExportSeries,
 } from "./export";

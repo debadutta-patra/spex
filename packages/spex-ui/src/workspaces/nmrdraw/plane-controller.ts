@@ -50,10 +50,11 @@ import {
 import type { AxisMetadata, PlaneFrame, Slice1DFrame, SpectrumMetadata } from "@spex/protocol";
 
 import type { KeymapMode } from "../../keymap/bindings";
-import { colorRgba, x11Color } from "../../state/display";
+import { colorRgba, type Settings1D, x11Color } from "../../state/display";
 import type { PhaseAxis } from "../../state/nmrdraw";
 import { activeSpectrum, type ContourSettings, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
 import { type AxisUnitOverrides, defaultAxisUnit, isTimeDomainPlane, planeUnits } from "../../state/units";
+import type { TraceExportBase } from "./ExportDialog";
 import {
   type Box,
   type BoxGrip,
@@ -74,7 +75,7 @@ import {
   wheelSteps,
 } from "./mouse-modes";
 import { NmrDrawPane } from "./plane-pane";
-import { maxAbsOf, sameAxis, type Slice, type SliceExtra, SliceOverlay, sliceParts } from "./slice-overlay";
+import { maxAbsOf, sameAxis, type Slice, type SliceColors, type SliceExtra, SliceOverlay, sliceParts } from "./slice-overlay";
 import { heightFraction, isVector, openingMouseMode, VECTOR_ROW_AXIS, VECTOR_ROWS } from "./vector-view";
 
 export { type MouseMode, sliceAxes } from "./mouse-modes";
@@ -128,6 +129,20 @@ export function lutByName(name: PixmapLutName, ramps: Pick<ContourSettings, "pos
     default:
       return hsvLut(ramps.positiveRamp, ramps.negativeRamp);
   }
+}
+
+/** 1D Settings' colours in `theme`. */
+function sliceColors(c: Settings1D["colors"], theme: ThemeName): SliceColors {
+  return {
+    x: colorRgba(c.active1D, theme),
+    y: colorRgba(c.active1D, theme),
+    appended: colorRgba(c.xAxis1D, theme),
+    appendedY: colorRgba(c.yAxis1D, theme),
+    z: colorRgba(c.zAxis1D, theme),
+    a: colorRgba(c.aAxis1D, theme),
+    zero: colorRgba(c.zeroLine, theme, 0.8),
+    trial: CANVAS_THEMES[theme].trial,
+  };
 }
 
 export interface PlaneControllerOptions {
@@ -509,6 +524,26 @@ export class PlaneController {
     return this.vector?.axis ?? null;
   }
 
+  /** The shown 1D file's plot for Print/Export, with its colours for a dark and a white page; null for a plane. */
+  vectorExport(): TraceExportBase | null {
+    const calibration = this.camera.calibration?.[0];
+    if (!this.vector || !calibration) {
+      return null;
+    }
+    const { colors } = this.store.getState().display.settings1D;
+    const dark = sliceColors(colors, "dark");
+    const light = sliceColors(colors, "light");
+    const { x0, x1 } = this.camera.view;
+    return {
+      kind: "trace1d",
+      view: { x0, x1 },
+      calibration,
+      axisLabel: this.vector.axis.label,
+      axisUnit: this.units[0],
+      traces: this.slices.drawnAlongX().map((t) => ({ ...t, color: { dark: dark[t.color], light: light[t.color] } })),
+    };
+  }
+
   /** Whether a plane or a 1D file is shown. */
   get hasPlane(): boolean {
     return this.frame !== null;
@@ -794,16 +829,7 @@ export class PlaneController {
       pivotBar: d1.phasePivotBar,
     });
     this.slices.setDisplay({
-      colors: {
-        x: colorRgba(c.active1D, s.theme),
-        y: colorRgba(c.active1D, s.theme),
-        appended: colorRgba(c.xAxis1D, s.theme),
-        appendedY: colorRgba(c.yAxis1D, s.theme),
-        z: colorRgba(c.zAxis1D, s.theme),
-        a: colorRgba(c.aAxis1D, s.theme),
-        zero: colorRgba(c.zeroLine, s.theme, 0.8),
-        trial: CANVAS_THEMES[s.theme].trial,
-      },
+      colors: sliceColors(c, s.theme),
       relativeScaling: d1.relativeScaling,
       zeroLine: d1.zeroLine,
     });

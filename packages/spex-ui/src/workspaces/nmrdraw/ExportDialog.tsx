@@ -1,28 +1,40 @@
 // ExportDialog: publication vector export (SVG, PDF 1.4, PostScript EPS Level 2)
 // preserving exact active contours, colors, ticks, peaks, edge projections, and
-// multi-spectrum overlays (File ▸ Print/Export…, P; P2-04).
+// multi-spectrum overlays (File ▸ Print/Export…, P; P2-04). A 1D file's plot is
+// exported as its traces, without the options that need a plane.
 
 import {
   exportSvg,
   exportVector,
   prepareVectorScene,
+  type Rgba,
+  type ThemeName,
+  type TraceVectorExportScene,
   type VectorExportFormat,
   type VectorExportLayer,
   type VectorExportProjections,
   type VectorExportScene,
+  type VectorExportTrace,
 } from "@spex/canvas";
 import { type CSSProperties, useMemo, useState } from "react";
 
 import { color, font, radius, space } from "../../shell/tokens";
 
+type PageOption = "widthPt" | "heightPt" | "lineWidth" | "fontSize" | "background" | "foreground";
+
+/** A plane to export; the dialog adds the page. */
+export type PlaneExportBase = Omit<VectorExportScene, PageOption | "includePeaks" | "includeLabels" | "projections">;
+
+/** A 1D file's plot to export; its colours depend on the page. */
+export interface TraceExportBase extends Omit<TraceVectorExportScene, PageOption | "traces"> {
+  traces: readonly (Omit<VectorExportTrace, "color"> & { color: Record<ThemeName, Rgba> })[];
+}
+
 export interface ExportDialogProps {
   open: boolean;
   onClose(): void;
   title?: string;
-  baseScene: Omit<
-    VectorExportScene,
-    "widthPt" | "heightPt" | "lineWidth" | "fontSize" | "background" | "foreground" | "includePeaks" | "includeLabels" | "projections"
-  > | null;
+  baseScene: PlaneExportBase | TraceExportBase | null;
   availableProjections?: VectorExportProjections | undefined;
   /** Optional hook to supply extra layers (e.g. from OverlayWorkspace). */
   extraLayers?: readonly VectorExportLayer[];
@@ -73,20 +85,27 @@ export function ExportDialog({
   const lineWidth = Math.max(0.2, Number(lineWidthText) || 0.9);
   const fontSize = Math.max(6, Number(fontSizeText) || 10);
 
-  const scene: VectorExportScene | null = useMemo(() => {
+  const scene: VectorExportScene | TraceVectorExportScene | null = useMemo(() => {
     if (!open || !baseScene) {
       return null;
     }
-    const layers = extraLayers && extraLayers.length > 0 ? extraLayers : baseScene.layers;
-    return {
-      ...baseScene,
-      layers,
+    const page = {
       widthPt,
       heightPt,
       lineWidth,
       fontSize,
       background: lightTheme ? "#ffffff" : "#0d1117",
       foreground: lightTheme ? "#111827" : "#e6edf3",
+    };
+    if (baseScene.kind === "trace1d") {
+      const theme = lightTheme ? "light" : "dark";
+      return { ...baseScene, ...page, traces: baseScene.traces.map((t) => ({ ...t, color: t.color[theme] })) };
+    }
+    const layers = extraLayers && extraLayers.length > 0 ? extraLayers : baseScene.layers;
+    return {
+      ...baseScene,
+      ...page,
+      layers,
       includePeaks,
       includeLabels,
       ...(includeProjections && availableProjections ? { projections: availableProjections } : {}),
@@ -112,12 +131,18 @@ export function ExportDialog({
     }
     const prepared = prepareVectorScene(scene);
     const svg = exportSvg(scene);
-    return { svg, polylines: prepared.totalPolylines };
+    const points = prepared.contourGroups.reduce((n, g) => n + g.polylines.reduce((m, l) => m + l.points.length, 0), 0);
+    return { svg, polylines: prepared.totalPolylines, points };
   }, [scene]);
 
   if (!open || !scene || !preview) {
     return null;
   }
+
+  const plane = scene.kind !== "trace1d";
+  const drawn = plane
+    ? `${scene.layers.length} layer(s) • ${preview.polylines} polylines`
+    : `${scene.traces.length} line(s) • ${preview.points} points`;
 
   const onPresetChange = (key: PagePresetKey) => {
     setPreset(key);
@@ -138,7 +163,7 @@ export function ExportDialog({
     const filename = `spex-spectrum.${format}`;
     triggerDownload(filename, out, mime);
     const sizeBytes = typeof out === "string" ? out.length : out.byteLength;
-    setStatus(`Exported ${filename} (${preview.polylines} contour polylines, ${sizeBytes} bytes)`);
+    setStatus(`Exported ${filename} (${preview.polylines} ${plane ? "contour polylines" : "lines"}, ${sizeBytes} bytes)`);
   };
 
   return (
@@ -216,27 +241,29 @@ export function ExportDialog({
               <input type="checkbox" checked={lightTheme} onChange={(e) => setLightTheme(e.target.checked)} />
               <span>White publication background</span>
             </label>
-            <label style={styles.check}>
-              <input type="checkbox" checked={includePeaks} onChange={(e) => setIncludePeaks(e.target.checked)} />
-              <span>Include peak markers</span>
-            </label>
-            <label style={styles.check}>
-              <input type="checkbox" checked={includeLabels} onChange={(e) => setIncludeLabels(e.target.checked)} />
-              <span>Include peak labels</span>
-            </label>
-            <label style={styles.check}>
-              <input
-                type="checkbox"
-                checked={includeProjections}
-                disabled={!availableProjections}
-                onChange={(e) => setIncludeProjections(e.target.checked)}
-              />
-              <span>Include 1D edge projections</span>
-            </label>
+            {plane && (
+              <>
+                <label style={styles.check}>
+                  <input type="checkbox" checked={includePeaks} onChange={(e) => setIncludePeaks(e.target.checked)} />
+                  <span>Include peak markers</span>
+                </label>
+                <label style={styles.check}>
+                  <input type="checkbox" checked={includeLabels} onChange={(e) => setIncludeLabels(e.target.checked)} />
+                  <span>Include peak labels</span>
+                </label>
+                <label style={styles.check}>
+                  <input
+                    type="checkbox"
+                    checked={includeProjections}
+                    disabled={!availableProjections}
+                    onChange={(e) => setIncludeProjections(e.target.checked)}
+                  />
+                  <span>Include 1D edge projections</span>
+                </label>
+              </>
+            )}
 
-            <div style={styles.meta}>
-              {scene.layers.length} layer(s) • {preview.polylines} polylines
-            </div>
+            <div style={styles.meta}>{drawn}</div>
             {status && (
               <div style={styles.status} data-testid="spex-export-status">
                 {status}

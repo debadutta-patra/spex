@@ -26,9 +26,11 @@ import {
   type HudOverlay2D,
   pointToPpm,
   ppmToPoint,
+  resolveAlong,
   type Rgba,
   type Trace1DRenderer,
   type TraceAlong,
+  type TraceSpec,
 } from "@spex/canvas";
 import type { Dsp } from "@spex/dsp-wasm";
 import type { AxisMetadata, Slice1DFrame } from "@spex/protocol";
@@ -42,6 +44,15 @@ export const SLICE_AMPLITUDE = 0.35;
 
 /** The colours a SliceOverlay draws with (1D Settings sets them). */
 export type SliceColors = Record<"x" | "y" | "trial" | "appended" | "appendedY" | "z" | "a" | "zero", Rgba>;
+
+/** A trace as it is drawn over the current view. */
+export interface DrawnTrace extends Pick<TraceSpec, "data" | "valueRange"> {
+  id: string;
+  /** Which of the {@link SliceColors} it is drawn in. */
+  color: keyof SliceColors;
+  /** Point indices at the left and right edge of the plot. */
+  along: [number, number];
+}
 
 /** nmrDraw's defaults: Active 1D yellow, X/Y-Axis 1D green, Z violet, A magenta, Zero Line orange. */
 export const DEFAULT_SLICE_COLORS: SliceColors = {
@@ -318,6 +329,23 @@ export class SliceOverlay {
   /** The samples drawn for the slice along `axis`: phased while phasing is On. */
   shownData(axis: PhaseAxis): Float32Array | undefined {
     return this.slices[axis] ? this.traces.getTrace(traceId(axis))?.data : undefined;
+  }
+
+  /** The traces along X and their zero line as they are drawn now (phased, scaled, zoomed), the lowest first. */
+  drawnAlongX(): DrawnTrace[] {
+    const colors = new Map<string, keyof SliceColors>([
+      [traceId(0), "x"],
+      [zeroId(0), "zero"],
+      ...this.appendedSlices.filter((a) => a.slice.axis === 0).map((a) => [a.id, "appended"] as const),
+    ]);
+    if (this.trial?.axis === 0) {
+      colors.set("trial", "trial");
+    }
+    return this.traces.ids.flatMap((id) => {
+      const color = colors.get(id);
+      const spec = this.traces.getTrace(id);
+      return color && spec ? [{ id, color, data: spec.data, valueRange: spec.valueRange, along: resolveAlong(spec, this.camera) }] : [];
+    });
   }
 
   /** The slice picked or processed last, if it is still shown. */
