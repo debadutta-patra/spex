@@ -84,7 +84,7 @@ relative to `~/spex-try`.
    - The preview ends with `| nmrPipe -fn MULT -c 9.76562e-01` and `-out ./test.fid -ov`.
 2. Click **Write and run**. The Job log streams `bruk2pipe` output and finishes with exit status `0`.
 3. Click **Open result**. You return to the `Spectrum` workspace with `hsqc/test.fid` open.
-   - Axes are in points, and the FID renders as a greyscale PixMap raster.
+   - Axes are in points, and the FID shows contours of both signs with nmrDraw's Plus, Minus and First (`10`, `10`, `62190.1`). `i` shows it as a grey image, `d` as contours again.
    - The title reads `2D, Plane: ./hsqc/test.fid (512x2)(256x2)`.
 
 **Process**
@@ -163,7 +163,8 @@ relative to `~/spex-try`.
 2. Click **Write and run**, then **Open result**.
    - `fid/test001.fid` … `fid/test010.fid` are in order of delay: 20, 20, 60, 60, 100, 200, 600, 600, 800, 1200 ms.
    - The processing panel has **Pseudo-3D** ticked.
-3. Click **Update** and **Execute**, then **FT**. `ft/test%03d.ft2` opens: ten ¹H–¹⁵N planes. Phase X as in §1.
+   - The FID opens at Z `1`, the shortest delay, as in nmrDraw.
+3. Click **Update** and **Execute**, then **FT**. `ft/test%03d.ft2` opens, also at Z `1`: ten ¹H–¹⁵N planes. Phase X as in §1.
 4. Do the same with a relaxation or CEST series of your own. Without a delay list the planes are numbered `1 … N`; type the values into **Tau list**, one for each plane.
 5. Optional: run the `fid.com` that NMRPipe's `bruker` writes for the same data from the `Script` tab. It ends with `sortPlanes.com` and gives the same planes.
 

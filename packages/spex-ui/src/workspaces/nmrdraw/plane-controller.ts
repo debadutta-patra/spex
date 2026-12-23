@@ -83,11 +83,12 @@ export function formatAxisValue(value: number, unit: AxisUnit, ppmDecimals: numb
 }
 
 /**
- * Contour levels for a time-domain plane: the lowest level far below the
- * largest point, so the PixMap's absolute-value scale shows the whole decay.
+ * Contour levels for a time-domain plane, by nmrDraw's rule: ten of each sign,
+ * from the largest point divided by Factor^10. The noise says nothing here: a
+ * FID starts with the near-zero points of the digital filter, and its signal
+ * fills most of the rest.
  */
 export function timeDomainContourLevels(frame: Pick<PlaneFrame, "data" | "noiseMad">): ContourLevels {
-  const levels = defaultContourLevels(frame, NMRDRAW_FACTOR);
   let maxAbs = 0;
   for (const v of frame.data) {
     const a = Math.abs(v);
@@ -95,14 +96,23 @@ export function timeDomainContourLevels(frame: Pick<PlaneFrame, "data" | "noiseM
       maxAbs = a;
     }
   }
-  return maxAbs > 0 ? { ...levels, fhi: Math.min(levels.fhi, maxAbs * TIME_DOMAIN_FLOOR) } : levels;
+  return maxAbs > 0
+    ? { fhi: maxAbs / NMRDRAW_FACTOR ** NMRDRAW_LEVELS, mult: NMRDRAW_FACTOR, plev: NMRDRAW_LEVELS, nlev: NMRDRAW_LEVELS }
+    : defaultContourLevels(frame, NMRDRAW_FACTOR);
 }
 
 /** nmrDraw's default Factor between contour levels (its command row shows 1.30). */
 export const NMRDRAW_FACTOR = 1.3;
 
-/** The PixMap of a FID starts this far below its largest point. */
-export const TIME_DOMAIN_FLOOR = 1e-3;
+/** nmrDraw's default Plus and Minus. */
+export const NMRDRAW_LEVELS = 10;
+
+/**
+ * The grey |v| PixMap of a FID starts at this fraction of First, which is a
+ * thousandth of the largest point at the levels a FID opens with: it shows
+ * the whole decay, and (+)/(−) still move it.
+ */
+export const PIXMAP_FID_FLOOR = 1e-3 * NMRDRAW_FACTOR ** NMRDRAW_LEVELS;
 
 /** Wheel gestures settle (and commit the view) after this many ms without a wheel event. */
 const WHEEL_SETTLE_MS = 200;
@@ -610,11 +620,12 @@ export class PlaneController {
     });
   }
 
-  /** The pixmap follows nmrDraw: its threshold is the lowest contour height. */
+  /** The pixmap follows nmrDraw: its threshold is the lowest contour height, but for a FID's grey |v| scale. */
   private applyPixmapScale(s: SpexData): void {
     const levels = s.contour.levels;
+    const floor = s.pixmap.abs && isTimeDomainPlane(activeSpectrum(s), s.plane) ? PIXMAP_FID_FLOOR : 1;
     this.pane.pixmap.setScale({
-      threshold: levels ? levels.fhi : 0,
+      threshold: levels ? levels.fhi * floor : 0,
       maxAbs: s.pixmap.maxAbs ?? this.maxAbs,
       log: s.pixmap.log,
       abs: s.pixmap.abs,

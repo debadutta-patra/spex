@@ -13,6 +13,12 @@ Processing-panel and auto-phase findings are in [`P1_PROC_PARITY.md` §0.1](../s
 - The file title line reads `2D File: ./test.fid (512x2)(256x2)` (sizes as points × 2 for complex), `2D File: ./test.ft2 (451x1)(512x1)`, `1D File: ./one.ft1 (1024x2)`, `3D, Plane Series: ./test004.ft3 (64x1)(32x1)(8x1) N15=119.800ppm`.
 - **A 3D series opens at the middle plane** (Z = 4 of 8), not plane 1.
 - A FID opens with axes in points (`HN Pts X`, `15N Pts Y`) and a 2D draw; a spectrum opens in ppm.
+- **How a FID opens** (2026-12-23, nmrDraw 13.0, Rev 2026.072.12.03, on five files):
+  - *Levels:* Plus 10, Minus 10, Factor 1.30, and **First = the largest |value| of the shown plane / Factor^10** (real part along X). A T1 series gave 9676.08, the HSQC FID 62190.1, a 3D FID 5559.16. Processed data follow the same rule (HSQC 1.67032e+07); spex takes those levels from the noise.
+  - *Drawing:* a **Dot Plot**, dark grey for positive and blue for negative points. The keys `d`, `i` and `D` show contours, a PixMap in the contour colours, and the Dot Plot again.
+  - *Plane:* **the first** for a 3D FID, and for a pseudo-3D series before and after processing. Only a transformed third axis opens at its middle plane (Z = 64 of 128).
+  - *Rows:* every stored row, so a complex Y of 100 points has 200 rows and Y counts to 200.
+  - spex does the same but for three things: it draws contours, as it has no Dot Plot; it shows one row for each complex Y point, the real one; and it takes First from the rows it shows. On echo/anti-echo data the two rows of a pair differ, so First can be lower than nmrDraw's (3557 for the T1 series).
 - Extra windows exist from start-up but stay hidden until used: "NMRDraw Information", "Help Text", "Auxillary Frame".
 
 ## 2. Command rows

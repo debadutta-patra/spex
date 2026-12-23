@@ -645,7 +645,7 @@ function Shell({
         }
         const state = store.getState();
         const sameSpectrum = state.activeId === meta.id;
-        // A new spectrum starts at its middle plane, as in nmrDraw (the store resets it on open).
+        // A new spectrum starts at the plane nmrDraw opens it at (the store resets it on open).
         const sel = clampSelection(meta, sameSpectrum ? state.plane : initialPlane(meta));
         // 2D Settings ▸ Freeze Zoom / Freeze Levels: never, for the same data (sometimes), always.
         const { freezeZoom, freezeLevels } = state.display.settings2D;

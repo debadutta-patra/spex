@@ -1,11 +1,11 @@
 // P1-14: the command row's X/Y/Z/A fields and axis units. A time-domain file
-// reads in points and opens as an absolute-value PixMap, a processed one in
-// ppm as contours; the unit menus and Draw ▸ Units change the ticks and the
+// reads in points and opens as contours at nmrDraw's levels, a processed one in
+// ppm; the unit menus and Draw ▸ Units change the ticks and the
 // cursor readout. With SPEX_NMRPIPE=1, the FID is processed with
 // fixtures/golden/nmrproc.com (on a scratch copy) and the output is in ppm.
 //
 //   SPEX_NMRPIPE=1 SPEX_NMRBASE=/softwares/nmrpipe CI=1 pnpm test:e2e
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { expect, type Page, test } from "@playwright/test";
@@ -50,16 +50,40 @@ async function hoverPlot(page: Page, fx: number, fy: number) {
   await page.mouse.move(box.x + box.width * fx, box.y + box.height * fy);
 }
 
+/** Largest |value| of the rows spex shows of a 2D FID that is complex in X and Y: every fourth vector, real in both. */
+function largestShown(file: string): number {
+  const bytes = readFileSync(file);
+  const floats = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+  const nx = floats[99]!; // FDSIZE
+  let largest = 0;
+  for (let at = 512; at < floats.length; at += 4 * nx) {
+    for (const v of floats.subarray(at, at + nx)) {
+      largest = Math.max(largest, Math.abs(v));
+    }
+  }
+  return largest;
+}
+
 const viewer = (page: Page) => page.getByTestId("spex-viewer");
 const readout = (page: Page) => page.getByTestId("spex-cursor-readout");
 const commits = (page: Page) => page.evaluate(() => (window as unknown as W).__SPEX_DEV__.commits);
 
-test("a FID reads in points as a PixMap; units switch per axis and from Draw ▸ Units", async ({ page }) => {
+test("a FID opens in points with nmrDraw's levels; units switch per axis and from Draw ▸ Units", async ({ page }) => {
   const problems = await openWorkspace(page, "2d_hypercomplex.fid");
   const root = page.getByTestId("spex-nmrdraw");
 
-  // Time-domain defaults: points on both axes, a greyscale |v| PixMap.
+  // Time-domain defaults: points on both axes, ten contours of each sign up to
+  // the largest point, in the colours of a spectrum.
   await expect(viewer(page)).toHaveAttribute("data-units", "pts,pts");
+  await expect(root).toHaveAttribute("data-draw-mode", "contour");
+  const levels = await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().contour.levels!);
+  expect(levels).toMatchObject({ mult: 1.3, plev: 10, nlev: 10 });
+  expect((levels.fhi * 1.3 ** 10) / largestShown(path.join(golden, "2d_hypercomplex.fid"))).toBeCloseTo(1, 6);
+  await expect(page.getByLabel("Positive levels")).toHaveValue("10");
+  await expect(page.getByLabel("Negative levels")).toHaveValue("10");
+  // Draw ▸ PixMap is the grey image of |v|.
+  await hoverPlot(page, 0.5, 0.5);
+  await page.keyboard.press("i");
   await expect(root).toHaveAttribute("data-draw-mode", "pixmap");
   const pixmap = await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().pixmap);
   expect(pixmap).toMatchObject({ abs: true, lut: "grayscale" });
