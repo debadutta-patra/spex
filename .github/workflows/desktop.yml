@@ -34,6 +34,8 @@ env:
   CARGO_TERM_COLOR: always
   PACKAGES: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
 
+# On macOS and Windows a failed step does not stop the later ones, so that one
+# run shows everything that is wrong; the job fails all the same.
 jobs:
   linux:
     name: Linux AppImage, .deb and .rpm
@@ -124,14 +126,16 @@ jobs:
       - name: Build @spex/dsp-wasm
         run: pnpm run build:wasm
       - name: Test the Rust crates
-        run: node scripts/test-rust.mjs --locked --workspace
+        run: node scripts/test-rust.mjs --locked --no-fail-fast --workspace
       - name: Test the TypeScript packages
+        if: ${{ !cancelled() }}
         run: pnpm run test
       - name: Build the .dmg
-        if: env.PACKAGES == 'true'
+        id: bundle
+        if: ${{ !cancelled() && env.PACKAGES == 'true' }}
         run: pnpm run bundle:desktop
       - name: Check its signature and start the app
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         run: node apps/desktop/scripts/check-bundle.mjs
       - name: Keep the packages
         if: env.PACKAGES == 'true'
@@ -178,17 +182,20 @@ jobs:
         # Not the desktop crate's: Windows gives a test program without the app's
         # manifest an old comctl32.dll, which lacks what Tauri imports from it.
         run: >-
-          node scripts/test-rust.mjs --locked -p spex-core -p spex-conv
+          node scripts/test-rust.mjs --locked --no-fail-fast -p spex-core -p spex-conv
           -p spex-runner -p spex-service -p spex-server
       - name: Compile the desktop app
+        if: ${{ !cancelled() }}
         run: cargo check --locked -p spex-desktop --all-targets
       - name: Test the TypeScript packages
+        if: ${{ !cancelled() }}
         run: pnpm run test
       - name: Build the installer
-        if: env.PACKAGES == 'true'
+        id: bundle
+        if: ${{ !cancelled() && env.PACKAGES == 'true' }}
         run: pnpm run bundle:desktop
       - name: Install it, start the app and uninstall it
-        if: env.PACKAGES == 'true'
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
         run: node apps/desktop/scripts/check-bundle.mjs
       - name: Keep the packages
         if: env.PACKAGES == 'true'

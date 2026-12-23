@@ -261,7 +261,8 @@ pub(crate) fn sweep(dir: &Path) {
     }
 }
 
-#[cfg(test)]
+// Windows runs no jobs (`crate::sys`), so there is nothing to record.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
