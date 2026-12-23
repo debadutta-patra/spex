@@ -23,6 +23,9 @@ const FID = `${SCRATCH}/fid/test%03d.fid`;
 const repoCut = path.join(__dirname, "../crates/spex-conv/tests/data/nus/hnca_cut");
 const istRef = path.join(process.env.SPEX_NUS_REF ?? path.join(os.homedir(), "spex-try/nus-ref"), "ist-ref/hnca_cut");
 
+/** What nmrDraw saved and wrote for this cut with RIST, Extrapolate off. */
+const probe = path.join(__dirname, "../fixtures/nmrdraw-probes-2026-12-19/nus-rist-noext");
+
 const IST_SCRIPT =
   "#!/bin/csh\nist3D.com -in fid/test%03d.fid -mask mask/test%03d.fid \\\n" +
   "          -out ist/test%03d.ft3 -xEXTX1 3% -xEXTXN 47% -nusZF \n";
@@ -63,7 +66,7 @@ async function openWorkspace(page: Page, file: string): Promise<string[]> {
   const problems: string[] = [];
   page.on("console", (msg) => {
     // Looking for scripts that do not exist yet is a 404 the panel expects.
-    const missingScript = msg.text().includes("404") && /\/com\?path=[^&]*(nmrproc|nmr_nus)\.com/.test(msg.location().url);
+    const missingScript = msg.text().includes("404") && /\/com\?path=[^&]*(nmrproc|nmr_nus|my_nus)\.com/.test(msg.location().url);
     if (msg.type() === "error" && !missingScript) {
       problems.push(`console: ${msg.text()}`);
     }
@@ -161,7 +164,12 @@ test.describe("processing panel, NUS mode", () => {
 
     // Settings ▸ NUS Mask's "…" (P1-33): the server's file list on the web,
     // starting in the script's directory; the choice is relative to it and
-    // applies on Done as a typed name does.
+    // applies on Done as a typed name does. One plane stands for its series,
+    // which is what the script needs (File ▸ Open does the same).
+    await settings.getByLabel("NUS Mask", { exact: true }).fill("other.fid");
+    await settings.getByRole("button", { name: "Done" }).click();
+    await p.getByRole("button", { name: "Settings…" }).click();
+    await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("other.fid");
     await settings.getByRole("button", { name: "Choose NUS Mask" }).click();
     const browser = page.getByRole("dialog", { name: "Choose NUS Mask" });
     await expect(browser.getByTestId("spex-file-browser-dir")).toHaveText(`/${SCRATCH}`);
@@ -171,7 +179,7 @@ test.describe("processing panel, NUS mode", () => {
     await browser.getByRole("option", { name: "test002.fid" }).click();
     await browser.getByRole("button", { name: "Choose" }).click();
     await expect(browser).toHaveCount(0);
-    await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("mask/test002.fid");
+    await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("mask/test%03d.fid");
     // Up, and Cancel leaves the field alone.
     await settings.getByRole("button", { name: "Choose NUS Schedule" }).click();
     const schedule = page.getByRole("dialog", { name: "Choose NUS Schedule" });
@@ -181,8 +189,14 @@ test.describe("processing panel, NUS mode", () => {
     await expect(settings.getByLabel("NUS Schedule", { exact: true })).toHaveValue("nuslist");
     await settings.getByRole("button", { name: "Done" }).click();
     await p.getByRole("button", { name: "Settings…" }).click();
-    await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("mask/test002.fid");
-    await settings.getByLabel("NUS Mask", { exact: true }).fill("mask/test%03d.fid");
+    await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("mask/test%03d.fid");
+    // FID Name's "…" too.
+    await settings.getByRole("button", { name: "Choose FID Name" }).click();
+    const fids = page.getByRole("dialog", { name: "Choose FID Name" });
+    await fids.getByRole("option", { name: "fid/" }).click();
+    await fids.getByRole("option", { name: "test003.fid" }).dblclick();
+    await expect(fids).toHaveCount(0);
+    await expect(settings.getByLabel("FID Name", { exact: true })).toHaveValue("fid/test%03d.fid");
     await settings.getByRole("button", { name: "Done" }).click();
 
     // Show Mask opens the sampling mask.
@@ -191,6 +205,49 @@ test.describe("processing panel, NUS mode", () => {
     await expect(page.getByTestId("spex-plane-canvas")).toHaveAttribute("data-state", "ready");
     // Still in NUS mode on the mask.
     await expect(p.getByLabel("NUS Reconstruction")).toHaveValue("smile");
+
+    expect(problems).toEqual([]);
+  });
+
+  test("Read Parameters enters NUS mode for a FID with no mask beside it", async ({ page }) => {
+    buildCut(scratch);
+    rmSync(path.join(scratch, "mask"), { recursive: true });
+    rmSync(path.join(scratch, "nuslist"));
+    // nmrDraw's own file, saved in NUS mode: RIST, Extrapolate off. The NUS
+    // script renamed, as Settings ▸ NUS Script would.
+    writeFileSync(
+      path.join(scratch, "procParm.txt"),
+      readFileSync(path.join(probe, "procParm.txt"), "utf8").replace("nmr_nus.com", "my_nus.com"),
+    );
+    const problems = await openWorkspace(page, FID);
+    const p = panel(page);
+    await expect(p).toHaveAttribute("data-busy", "", { timeout: 30_000 });
+    await expect(p).toHaveAttribute("data-mode", "ft");
+
+    await p.getByRole("button", { name: "Settings…" }).click();
+    const settings = page.getByRole("dialog", { name: "Processing settings" });
+    await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("");
+    await settings.getByRole("button", { name: "Read Parameters…" }).click();
+    await expect(p.getByTestId("spex-proc-message")).toHaveText(
+      `Read parameters from ${SCRATCH}/procParm.txt. It was saved in NUS mode: check NUS Mask and NUS Schedule in Settings.`,
+    );
+    await expect(p).toHaveAttribute("data-mode", "nus");
+    // The open window shows the names NUS mode has now, and Done keeps them.
+    await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("mask/test%03d.fid");
+    await expect(settings.getByLabel("NUS Schedule", { exact: true })).toHaveValue("nuslist");
+    await expect(settings.getByLabel("NUS Script", { exact: true })).toHaveValue("my_nus.com");
+    await settings.getByRole("button", { name: "Done" }).click();
+    await expect(settings).toHaveCount(0);
+
+    await nusReady(page);
+    await expect(p.getByLabel("NUS Reconstruction")).toHaveValue("rist");
+    await expect(p.getByLabel("Extrapolate")).not.toBeChecked();
+    await expect(p.getByLabel("Output", { exact: true })).toHaveValue("rist_nonuszf/test%03d.ft3");
+    await p.getByRole("button", { name: /^Update/ }).click();
+    await expect(p.getByTestId("spex-proc-message")).toContainText("NUS Script: my_nus.com");
+    // nmrDraw's script but for its last line: spex makes the projections itself.
+    const drawn = readFileSync(path.join(probe, "nmr_nus.com"), "utf8").replace(/^proj3D\.tcl .*\n/m, "");
+    expect(readFileSync(path.join(scratch, "my_nus.com"), "utf8")).toBe(drawn);
 
     expect(problems).toEqual([]);
   });

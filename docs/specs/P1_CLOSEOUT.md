@@ -119,10 +119,10 @@ The probes ran by hand on 2026-12-19 (§5). Their outputs are kept in `~/spex-tr
       - `nmrdraw-compare.spec.ts`: colours and levels match the main view's on 2D, including after a ramp change and `+`. On the cube and on the HNCA cut's IST reconstruction beside its SMILE one (the references in `~/spex-try/nus-ref/ist-ref`), wheel steps move the pane's plane with no React commit, and Follow view off holds it.
     - In `nmrdraw-compare.spec.ts` the pane is opened through the debug handle, not the Compare button: no uniform 3D FID was at hand to run resampling mode in 3D. The Compare button itself is still covered on 2D by `nmrdraw-nus-resample.spec.ts` (`SPEX_NMRPIPE=1`).
   - **Gates:** `AGENTS.md` §4 all pass. The full `pnpm test:e2e` ran with `SPEX_NMRPIPE=1 SPEX_NMRBASE=/softwares/nmrpipe` (63 passed).
-  - **Not done:**
-    - Read Parameters does not enter NUS mode from a NUS-mode file when the panel is in the normal mode: that needs a mask, as Settings' NUS Mask does.
-    - The desktop's native dialog does not start in the script's directory: `pickPath` takes no start folder.
-    - Choosing one plane of a series (`mask/test002.fid`) is not turned into its template (`%03d`).
+  - **Left then, done 2026-12-23:**
+    - Read Parameters on a file saved in NUS mode puts the normal panel into NUS mode, with a mask beside the FID or without (nmrDraw's default names; the file names none). It also takes the file's `nusScriptName`. Test: `nmrdraw-nus.spec.ts` with nmrDraw's own file `nus-rist-noext/procParm.txt`; Update then writes nmrDraw's `nmr_nus.com`.
+    - The desktop's native dialog opens in the folder of the field beside it (`pickPath`'s `start`), or the nearest one above it that exists. The Overlay, Strips, Table and peak table choosers pass their folder too, on the web as well.
+    - One plane of a series chosen for a spectrum (FID Name, NUS Mask, the resampling section's files) becomes its series (`mask/test002.fid` → `mask/test%03d.fid`, `series-file.ts`), for 3D data. A typed name stays as typed.
 
 ### `P1-34`: desktop packaging (`apps/desktop/src-tauri`, `spex-runner`)
 
