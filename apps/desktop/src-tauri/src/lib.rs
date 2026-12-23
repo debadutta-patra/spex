@@ -23,8 +23,8 @@ use spex_service::processing::{
 use spex_service::{
     Access, CalibrateSpectrumRequest, CalibrateSpectrumResponse, CenterPeakRequest, CenteredPeak,
     ExtractRequest, ExtractWritten, FileUpdated, HeaderText, HealthResponse, JobInfo, JobRequest,
-    JobUpdate, NmrPipeConfig, PickPeaksRequest, PlaneData, PlaneRequest, Proc1dRequest,
-    Proc1dScript, ProjectionsRequest, ProjectionsWritten, QuantPlan, QuantRequest,
+    JobUpdate, NmrPipeSettings, NmrPipeSetup, PickPeaksRequest, PlaneData, PlaneRequest,
+    Proc1dRequest, Proc1dScript, ProjectionsRequest, ProjectionsWritten, QuantPlan, QuantRequest,
     ResampleNusRequest, ResampledNus, ResolvedJob, ServiceError, ServiceEvent, Slice1DRequest,
     SpectrumMetadata, SpectrumProjectionRequest, SpexService, StripRequest, StripsFromTableRequest,
     watch::SpectrumWatcher,
@@ -554,6 +554,39 @@ async fn spex_pick_path(
     .await
 }
 
+/// The NMRPipe folder in use. Reads the settings file again, so an edit of it
+/// by hand counts from now on too.
+#[tauri::command]
+async fn spex_nmrpipe_settings(
+    service: State<'_, Arc<SpexService>>,
+    setup: State<'_, Arc<NmrPipeSetup>>,
+) -> Result<NmrPipeSettings, String> {
+    let (service, setup) = (Arc::clone(&service), Arc::clone(&setup));
+    blocking(move || Ok(setup.apply(service.jobs()))).await
+}
+
+/// Checks `folder`, writes it to the settings file and uses it at once; an
+/// empty one takes the setting out.
+#[tauri::command]
+async fn spex_set_nmrpipe_folder(
+    service: State<'_, Arc<SpexService>>,
+    setup: State<'_, Arc<NmrPipeSetup>>,
+    folder: String,
+) -> Result<NmrPipeSettings, String> {
+    let (service, setup) = (Arc::clone(&service), Arc::clone(&setup));
+    blocking(move || {
+        let folder = Some(folder.trim()).filter(|f| !f.is_empty());
+        setup
+            .choose(service.jobs(), folder.map(Path::new))
+            .map_err(|e| match e {
+                // The window shows the reason as it is.
+                ServiceError::BadRequest(why) => why,
+                e => err(e),
+            })
+    })
+    .await
+}
+
 /// The folder a dialog opens in: `start`, relative to `root`, or the nearest
 /// folder above it (an output folder may not exist yet). `root` when only the
 /// top of the file system is left, or `start` is empty.
@@ -610,6 +643,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_cancel_job,
             spex_list_jobs,
             spex_pick_path,
+            spex_nmrpipe_settings,
+            spex_set_nmrpipe_folder,
         ])
         .events(collect_events![SpexJobEvent, SpexFileUpdated])
         // Job timestamps and file sizes are u64; JS numbers hold them exactly
@@ -715,13 +750,6 @@ pub fn run() {
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app)?;
-            // NMRBASE: SPEX_NMRBASE, else spex.toml in the app config dir.
-            let config_dir = app.path().app_config_dir().ok();
-            let nmrpipe =
-                NmrPipeConfig::from_env_and_dir(config_dir.as_deref()).unwrap_or_else(|e| {
-                    eprintln!("ignoring invalid NMRPipe configuration: {e}");
-                    None
-                });
             // NUS reconstruction needs the bundled `spex-nus` sidecar (P1-34).
             // scripts/check-bundle.mjs waits for one of these lines.
             match (
@@ -734,7 +762,13 @@ pub fn run() {
                     eprintln!("spex-nus stand-in not found: NUS reconstruction is off");
                 }
             }
-            let service = Arc::new(SpexService::new(nmrpipe));
+            let service = Arc::new(SpexService::new(None));
+            // NMRBASE: SPEX_NMRBASE, else spex.toml in the app config dir.
+            let setup = NmrPipeSetup::new(app.path().app_config_dir().ok().as_deref());
+            if let Some(e) = setup.apply(service.jobs()).problem {
+                eprintln!("NMRPipe jobs are off: {e}");
+            }
+            app.manage(Arc::new(setup));
             let watcher = SpectrumWatcher::new(Arc::clone(&service))
                 .map(Arc::new)
                 .map_err(|e| eprintln!("file watcher disabled: {e}"))

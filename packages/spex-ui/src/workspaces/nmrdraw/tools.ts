@@ -29,6 +29,8 @@ export interface ProcFormBridge {
   params(): ProcParams | null;
   /** The script the form writes, or null. */
   script(): string | null;
+  /** Another NMRPipe is used from now on: asks again which NUS methods it has. */
+  nmrPipeChanged(): void;
 }
 
 export interface NmrDrawTools {

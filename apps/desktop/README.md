@@ -136,8 +136,10 @@ Remove it with `sudo apt remove spex`.
 
 ## Point it at NMRPipe
 
-Processing and NUS jobs need a 64-bit NMRPipe install, on Linux or macOS. Set
-`SPEX_NMRBASE`, or write `~/.config/io.spex.desktop/spex.toml` (macOS:
+Processing and NUS jobs need a 64-bit NMRPipe install, on Linux or macOS.
+Choose its folder in **Proc ▸ NMRPipe folder…** of the Spectrum view, or set
+`SPEX_NMRBASE`, which overrides the choice. The window writes
+`~/.config/io.spex.desktop/spex.toml` (macOS:
 `~/Library/Application Support/io.spex.desktop/spex.toml`):
 
 ```toml

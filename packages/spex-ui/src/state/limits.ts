@@ -55,13 +55,14 @@ const EDIT_COMMANDS: ReadonlySet<MenuCommand> = new Set<MenuCommand>([
   "extract2DZA",
 ]);
 
-/** Commands that start or stop NMRPipe jobs. */
+/** Commands that start or stop NMRPipe jobs, or only matter to them. */
 const JOB_COMMANDS: ReadonlySet<MenuCommand> = new Set<MenuCommand>([
   "autoProcess1D",
   "nmrPipeCommand",
   "trial1D",
   "executeScript",
   "cancelJob",
+  "nmrPipeFolder",
 ]);
 
 /** Why `command` cannot run on this server, or null. */

@@ -22,6 +22,10 @@ spex has no paid signing certificate, so macOS and Windows warn before the first
 - **macOS:** open the `.dmg` (`aarch64` for Apple chips, `x64` for Intel) and drag spex to Applications. The first start is blocked. Open System Settings ▸ Privacy & Security, scroll down to the message about spex, click **Open Anyway** and enter your password. This is needed once per version.
 - **Windows:** start `spex_<version>_x64-setup.exe`. When SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**. It installs for your user only and needs no administrator.
 
+To run scripts and conversions, [tell spex where NMRPipe is](#connecting-nmrpipe-optional) once.
+
+**Uninstall:** `sudo apt remove spex` or `sudo dnf remove spex` on Linux (an AppImage is one file: delete it), move spex from Applications to the Trash on macOS, and Settings ▸ Apps on Windows. Your spectra, scripts and tables stay. So do spex's own settings, on Linux in `~/.config/io.spex.desktop` and `~/.local/share/io.spex.desktop`; delete these two folders to remove them too.
+
 ## Prerequisites
 
 | Tool | Version | Notes |
@@ -103,10 +107,14 @@ SPEX_DATA_ROOT=/path/to/data pnpm --filter @spex/desktop tauri dev
 
 ## Connecting NMRPipe (optional)
 
-spex never looks for NMRPipe on `PATH`. Tell it where NMRPipe is installed in one of two ways:
+spex never looks for NMRPipe on `PATH`. It needs the folder that holds NMRPipe's `com` and `nmrbin.…` folders.
 
-- set `SPEX_NMRBASE=/path/to/nmrpipe` before starting the server or the desktop app; or
-- create a `spex.toml`, next to the server's first data root or in the desktop app's config directory (`~/.config/io.spex.desktop/` on Linux, `~/Library/Application Support/io.spex.desktop/` on macOS). An app started from the macOS Finder or a Linux menu does not see variables set in your shell, so use this file there:
+**Desktop app:** in the Spectrum view, open **Proc ▸ NMRPipe folder…**, choose the folder and click **Save**. spex checks it, uses it at once and keeps it for the next start. Of the programs in it, spex takes those for your computer.
+
+**Server, or without the window:**
+
+- set `SPEX_NMRBASE=/path/to/nmrpipe` before starting the server or the desktop app. It overrides the other ways. An app started from the macOS Finder or a Linux menu does not see variables set in your shell; or
+- write a `spex.toml`, next to the server's first data root. The desktop app's window writes the same file, in `~/.config/io.spex.desktop/` on Linux and `~/Library/Application Support/io.spex.desktop/` on macOS:
 
   ```toml
   [nmrpipe]
@@ -115,6 +123,8 @@ spex never looks for NMRPipe on `PATH`. Tell it where NMRPipe is installed in on
   ```
 
   Without `bintype`, spex takes `linux239_64` (Linux), `linux235_arm64` (ARM Linux), `mac_arm64` (Apple chips) or `mac11_64` (Intel Macs). If your installation has another one, the error names those it has.
+
+NMRPipe's scripts need a C shell: on Debian and Ubuntu, `sudo apt install tcsh` if `/bin/csh` is missing.
 
 Only 64-bit NMRPipe tools are used. `nmrDraw` and `nmrWish` are never called.
 

@@ -123,6 +123,14 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
     spexCancelJob: () => ({ ...JOB, state: "cancelled" }),
     spexListJobs: () => [JOB],
     spexPickPath: () => "/picked",
+    spexNmrpipeSettings: () => ({ nmrbase: null, bintype: null, problem: null, fromEnvironment: false, file: "/home/u/spex.toml" }),
+    spexSetNmrpipeFolder: (folder: string) => ({
+      nmrbase: folder,
+      bintype: "linux239_64",
+      problem: null,
+      fromEnvironment: false,
+      file: "/home/u/spex.toml",
+    }),
     ...overrides,
   };
   const commands = Object.fromEntries(
@@ -288,6 +296,26 @@ describe("TauriDataProvider", () => {
     expect(calls[9]![1]).toEqual(["nus", spec]);
     expect(calls[11]![1]).toEqual([true, "ft"]);
     expect(calls[12]![1]).toEqual([false, null]);
+  });
+
+  it("asks for the NMRPipe folder and sets it", async () => {
+    const { commands, calls } = fakeCommands({
+      spexSetNmrpipeFolder: (folder: string) => {
+        if (!folder) {
+          throw "no 64-bit NMRPipe in /tmp";
+        }
+        return { nmrbase: folder, bintype: "linux239_64", problem: null, fromEnvironment: false, file: null };
+      },
+    });
+    const p = new TauriDataProvider({ commands });
+    await expect(p.nmrPipeSettings()).resolves.toMatchObject({ nmrbase: null, file: "/home/u/spex.toml" });
+    await expect(p.setNmrPipeFolder("/opt/nmr")).resolves.toMatchObject({ nmrbase: "/opt/nmr", bintype: "linux239_64" });
+    await expect(p.setNmrPipeFolder("")).rejects.toThrow("no 64-bit NMRPipe");
+    expect(calls).toEqual([
+      ["spexNmrpipeSettings", []],
+      ["spexSetNmrpipeFolder", ["/opt/nmr"]],
+      ["spexSetNmrpipeFolder", [""]],
+    ]);
   });
 
   it("maps processing defaults, emit and parse onto commands", async () => {

@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -117,7 +117,8 @@ struct JobTable {
 }
 
 struct Shared {
-    toolchain: Result<Toolchain, String>,
+    /// Changes when the user chooses another folder ([`crate::NmrPipeSetup`]).
+    toolchain: RwLock<Result<Arc<Toolchain>, String>>,
     table: Mutex<JobTable>,
     /// Told after every job that ends.
     ended: Notify,
@@ -191,7 +192,7 @@ impl JobService {
         }
         Self {
             shared: Arc::new(Shared {
-                toolchain,
+                toolchain: RwLock::new(toolchain.map(Arc::new)),
                 table: Mutex::new(JobTable::default()),
                 ended: Notify::new(),
                 spectra,
@@ -200,19 +201,31 @@ impl JobService {
         }
     }
 
+    /// The NMRPipe that jobs started from now on use, or why there is none.
+    /// Running jobs go on with the one they have.
+    pub(crate) fn use_toolchain(&self, toolchain: Result<Toolchain, String>) {
+        *self
+            .shared
+            .toolchain
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = toolchain.map(Arc::new);
+    }
+
     fn table(&self) -> MutexGuard<'_, JobTable> {
         self.shared.table.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The verified toolchain, or why jobs are unavailable.
-    pub fn toolchain(&self) -> Result<&Toolchain, ServiceError> {
+    pub fn toolchain(&self) -> Result<Arc<Toolchain>, ServiceError> {
         if let Some(why) = JOBS_UNSUPPORTED {
             return Err(ServiceError::JobsUnsupported(why));
         }
         self.shared
             .toolchain
-            .as_ref()
-            .map_err(|e| ServiceError::NmrPipeNotConfigured(e.clone()))
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .map_err(ServiceError::NmrPipeNotConfigured)
     }
 
     /// Whether NUS reconstruction script `script` (`ist3D.com`, …) can run:
@@ -279,7 +292,7 @@ impl JobService {
     /// [`ServiceEvent::Job`] events, `started` first. Must be called inside
     /// a Tokio runtime.
     pub fn start(&self, job: PreparedJob) -> Result<JobInfo, ServiceError> {
-        let toolchain = self.toolchain()?.clone();
+        let toolchain = Toolchain::clone(&*self.toolchain()?);
         let closing = || ServiceError::Io("spex is shutting down".into());
         if self.table().closing {
             return Err(closing());

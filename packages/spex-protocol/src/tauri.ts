@@ -27,6 +27,7 @@ import {
   type FileUpdatedEvent,
   type GdbTable,
   type HealthResponse,
+  type NmrPipeSettings,
   type JobEvent,
   type JobHandle,
   type JobRequest,
@@ -104,6 +105,8 @@ export type TauriCommands = Pick<
   | "spexCancelJob"
   | "spexListJobs"
   | "spexPickPath"
+  | "spexNmrpipeSettings"
+  | "spexSetNmrpipeFolder"
 >;
 
 /** A tauri-specta event: `listen` resolves to an unlisten function. */
@@ -522,6 +525,14 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async pickPath(options: { directory: boolean; start?: string }): Promise<string | null> {
     return await (await this.commands()).spexPickPath(options.directory, options.start ?? null);
+  }
+
+  async nmrPipeSettings(): Promise<NmrPipeSettings> {
+    return await (await this.commands()).spexNmrpipeSettings();
+  }
+
+  async setNmrPipeFolder(folder: string): Promise<NmrPipeSettings> {
+    return await (await this.commands()).spexSetNmrpipeFolder(folder);
   }
 
   /** Needs the `core:window:allow-set-title` capability. */
