@@ -25,9 +25,10 @@ export {
   type FileChooserProvider,
 } from "./FileChooser";
 export { OpenDialog, type OpenDialogProps } from "./OpenDialog";
-export { SpexApp, type SpexAppProps, type SpexView, windowTitle } from "./SpexApp";
+export { SpexViewer, type SpexViewerHandle, type SpexViewerProps } from "./SpexViewer";
 export { SpectrumTitle, type SpectrumTitleProps } from "./SpectrumTitle";
 export { Splitter, type SplitterProps } from "./Splitter";
 export { StatusBar, type StatusBarProps } from "./StatusBar";
 export { displayPath, formatTemplate, nmrDrawTitle, planeFile } from "./title";
 export { SHELL_CSS, tokens } from "./tokens";
+export { ALL_WORKSPACES, isWorkspaceId, type SpexWorkspaceId, windowTitle } from "./workspaces";

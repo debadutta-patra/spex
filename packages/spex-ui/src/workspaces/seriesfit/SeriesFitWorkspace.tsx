@@ -17,7 +17,9 @@ import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
 import { useKeptState } from "../../state/drafts";
 import { besideFile } from "../../state/paths";
+import { focusIsElsewhere } from "../../shell/page";
 import { useOptionalSpexStoreApi } from "../../state/react";
+import { unless, useLimits } from "../../state/limits";
 import { cellNumber, parseNumbers, seriesColumnCount, useQuantRunner } from "../quant/quant-job";
 import { QuantNote } from "../quant/QuantNote";
 
@@ -47,9 +49,14 @@ export type SeriesTabMode = "relaxation" | "sim1d" | "dosy";
 type SortField = "index" | "rate" | "chi2";
 
 const CARDS_PER_PAGE = 6;
-const DEFAULT_SERIES_TAB = "series_fit/nlin.tab";
-const DEFAULT_DOSY_SPEC = "series_fit/dosy_2comp.ft2";
-const DEFAULT_DOSY_B = "series_fit/dosy_b.txt";
+/** This repository's fixtures, for development and tests. */
+const SAMPLES = {
+  table: "series_fit/nlin.tab",
+  delays: "0.01, 0.05, 0.12, 0.25, 0.45, 0.70, 1.05, 1.50",
+  dosySpec: "series_fit/dosy_2comp.ft2",
+  dosyB: "series_fit/dosy_b.txt",
+};
+const NO_SAMPLES: typeof SAMPLES = { table: "", delays: "", dosySpec: "", dosyB: "" };
 
 const DEFAULT_SIM_PEAKS: SimPeakSpec[] = [
   { label: "P1", kind: "lorentzian", center: 7.8, fwhm: 0.16, height: 100 },
@@ -162,14 +169,17 @@ function CardMiniPlot({ card }: { card: EvolutionCard }) {
 
 export function SeriesFitWorkspace({
   provider,
-  initialTablePath = DEFAULT_SERIES_TAB,
+  initialTablePath,
   debugHandle = false,
 }: SeriesFitWorkspaceProps) {
+  const limits = useLimits();
+  const start = debugHandle ? SAMPLES : NO_SAMPLES;
+  const rootRef = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<SeriesTabMode>("relaxation");
   // Kept while another workspace is shown: a running fit puts its result here.
   const store = useOptionalSpexStoreApi();
-  const [tablePath, setTablePath] = useKeptState(store, "series:table", initialTablePath);
-  const [delaysText, setDelaysText] = useKeptState(store, "series:delays", "0.01, 0.05, 0.12, 0.25, 0.45, 0.70, 1.05, 1.50");
+  const [tablePath, setTablePath] = useKeptState(store, "series:table", initialTablePath ?? start.table);
+  const [delaysText, setDelaysText] = useKeptState(store, "series:delays", start.delays);
   const [model, setModel] = useKeptState<DecayModelKind>(store, "series:model", "expDecay2p");
   const [sortBy, setSortBy] = useState<SortField>("index");
   const [page, setPage] = useState(0);
@@ -194,14 +204,19 @@ export function SeriesFitWorkspace({
   // 2D DOSY state
   const [dosyResult, setDosyResult] = useState<DosyResult | null>(null);
   const [dosyStatus, setDosyStatus] = useState("Idle");
-  const [dosySpec, setDosySpec] = useState(DEFAULT_DOSY_SPEC);
-  const [dosyB, setDosyB] = useState(DEFAULT_DOSY_B);
+  const [dosySpec, setDosySpec] = useState(start.dosySpec);
+  const [dosyB, setDosyB] = useState(start.dosyB);
   const [dosyMax, setDosyMax] = useState("3");
   const dosyCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     let active = true;
     void (async () => {
+      if (!tablePath) {
+        setCards([]);
+        setStatus("Choose a series table, or fit one from planes and peaks");
+        return;
+      }
       try {
         const [tab, dsp] = await Promise.all([provider.readGdbTable(tablePath), loadDsp()]);
         if (!active) return;
@@ -286,6 +301,11 @@ export function SeriesFitWorkspace({
   }, [simPeaks]);
 
   const loadDosy = useCallback(async () => {
+    if (!dosySpec || !dosyB) {
+      setDosyResult(null);
+      setDosyStatus("Choose a DOSY spectrum and its list of gradients");
+      return;
+    }
     try {
       setDosyStatus("Fitting 2D DOSY…");
       const [meta, dsp] = await Promise.all([provider.openSpectrum(dosySpec), loadDsp()]);
@@ -376,17 +396,21 @@ export function SeriesFitWorkspace({
 
   // Keyboard paging for Relaxation Cards.
   useEffect(() => {
-    if (mode !== "relaxation") return;
+    const root = rootRef.current;
+    if (mode !== "relaxation" || !root) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
       if (e.key === "ArrowRight" || e.key === "PageDown") {
         setPage((p) => Math.min(pageCount - 1, p + 1));
       } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
         setPage((p) => Math.max(0, p - 1));
+      } else {
+        return;
       }
+      e.preventDefault();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    root.addEventListener("keydown", onKey);
+    return () => root.removeEventListener("keydown", onKey);
   }, [mode, pageCount]);
 
   // Debug handle for Playwright E2E.
@@ -412,7 +436,19 @@ export function SeriesFitWorkspace({
   }, [debugHandle]);
 
   return (
-    <div style={styles.root} data-testid="seriesfit-workspace">
+    <div
+      ref={rootRef}
+      style={styles.root}
+      data-testid="seriesfit-workspace"
+      tabIndex={-1}
+      onPointerEnter={() => {
+        // Keys turn the pages while the pointer is here, unless something else has them.
+        const root = rootRef.current;
+        if (root && !root.contains(document.activeElement) && !focusIsElsewhere(root)) {
+          root.focus({ preventScroll: true });
+        }
+      }}
+    >
       <div style={styles.toolbar}>
         <div style={styles.tabGroup}>
           {(
@@ -534,10 +570,10 @@ export function SeriesFitWorkspace({
             </select>
           </label>
           <PathField label="Output folder" value={outDir} onCommit={setOutDir} provider={provider} directory placeholder="spex_fit" testId="seriesfit-outdir" title="Created if missing; by default spex_fit beside the peak table" />
-          <button type="button" disabled={quant.busy} data-testid="seriesfit-run-series" onClick={() => runFit(true)}>
+          <button type="button" {...unless(limits.jobs, quant.busy)} data-testid="seriesfit-run-series" onClick={() => runFit(true)}>
             Measure and fit
           </button>
-          <button type="button" disabled={quant.busy} data-testid="seriesfit-run-decay" title="modelXY on the table shown" onClick={() => runFit(false)}>
+          <button type="button" {...unless(limits.jobs, quant.busy, "modelXY on the table shown")} data-testid="seriesfit-run-decay" onClick={() => runFit(false)}>
             Fit this table
           </button>
         </div>
@@ -680,6 +716,7 @@ export function SeriesFitWorkspace({
 
 const styles = {
   root: {
+    outline: "none",
     display: "flex",
     flexDirection: "column",
     height: "100%",

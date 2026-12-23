@@ -16,21 +16,23 @@
 import type { ContourLevels, ContourStyle, VectorExportProjections, VectorExportScene } from "@spex/canvas";
 import { type Dsp, loadDsp } from "@spex/dsp-wasm";
 import type { SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type PointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isEditableTarget, KeymapEngine } from "../../keymap/engine";
 import { CommandRow, type CursorListener } from "../../shell/CommandRow";
 import { Dock } from "../../shell/Dock";
 import { LeftPanel } from "../../shell/LeftPanel";
 import { MenuBar } from "../../shell/MenuBar";
-import { type Availability, JOB_COMMANDS, type MenuCommand, SHELL_TOOLTIP } from "../../shell/menu-table";
+import { type Availability, type MenuCommand, SHELL_TOOLTIP } from "../../shell/menu-table";
 import { loadOver, useConfirm } from "../../shell/ConfirmDialog";
 import { OpenDialog } from "../../shell/OpenDialog";
+import { focusIsElsewhere } from "../../shell/page";
 import { SpectrumTitle } from "../../shell/SpectrumTitle";
 import { StatusBar } from "../../shell/StatusBar";
 import { color, font, SHELL_CSS } from "../../shell/tokens";
 import { hasScriptEdits, keptDraft, useKeptState } from "../../state/drafts";
 import type { DockTab } from "../../state/layout";
+import { commandLimit, useLimits } from "../../state/limits";
 import type { PhaseAxis } from "../../state/nmrdraw";
 import { dirname, joinPath } from "../../state/paths";
 import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
@@ -76,8 +78,11 @@ import { PeaksPanel } from "./peaks/PeaksPanel";
 
 export interface NmrDrawWorkspaceProps {
   provider: SpectrumDataProvider;
-  /** Opened on mount when given. */
+  /** Opened on mount when given, and again when it or `openings` changes. */
   initialPath?: string;
+  openings?: number;
+  /** Menu commands the host leaves out, with their keys. */
+  hiddenCommands?: ReadonlySet<MenuCommand>;
   /** Share a store with the host; one is created per workspace otherwise. */
   store?: SpexStore;
   /** Dev/test only: exposes `window.spexNmrDraw` (pixels, view, store). */
@@ -208,7 +213,17 @@ type DockTool = Exclude<DockTab, "log">;
 const PEAKS_DRAFT = "peaks";
 const peaksUnsaved = (s: PeakSession) => (s.dirty ? `unsaved peak table ${s.path ?? ""}`.trim() : null);
 
-function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, onOpenOverlay, onOpenStrips }: NmrDrawWorkspaceProps) {
+function Shell({
+  provider,
+  initialPath,
+  openings,
+  hiddenCommands,
+  debugHandle,
+  onConvert,
+  workspaceNav,
+  onOpenOverlay,
+  onOpenStrips,
+}: NmrDrawWorkspaceProps) {
   const store = useSpexStoreApi();
   const rootRef = useRef<HTMLElement>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
@@ -700,7 +715,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
     if (initialPath) {
       void load(initialPath).then(apply);
     }
-  }, [initialPath, load, apply]);
+  }, [initialPath, openings, load, apply]);
 
   const open = useCallback(
     (target: string) => {
@@ -1412,16 +1427,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
     openWrite,
   ]);
 
-  // Windows runs no NMRPipe jobs: the Proc menu says so before anyone tries.
-  const noJobsRef = useRef<string | null>(null);
-  useEffect(() => {
-    provider.health().then(
-      (h) => {
-        noJobsRef.current = h.jobsUnsupported;
-      },
-      () => undefined,
-    );
-  }, [provider]);
+  const limits = useLimits();
 
   /** Runs a command; one without a handler reports that it is not available yet. */
   const dispatch = useCallback(
@@ -1430,8 +1436,9 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
       if (rootRef.current) {
         rootRef.current.dataset.lastCommand = command;
       }
-      if (noJobsRef.current && JOB_COMMANDS.has(command)) {
-        flash(noJobsRef.current);
+      const why = commandLimit(command, limits);
+      if (why) {
+        flash(why);
       } else if (run) {
         flash("");
         run();
@@ -1439,7 +1446,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
         flash(`${label}: not available yet`);
       }
     },
-    [commands, flash],
+    [commands, flash, limits],
   );
 
   // Keyboard: one native listener on the workspace root.
@@ -1453,7 +1460,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
         return;
       }
       const binding = keymap.resolveBinding(event);
-      if (!binding) {
+      if (!binding || hiddenCommands?.has(binding.action)) {
         return;
       }
       event.preventDefault();
@@ -1461,7 +1468,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
     };
     root.addEventListener("keydown", onKeyDown);
     return () => root.removeEventListener("keydown", onKeyDown);
-  }, [keymap, dispatch]);
+  }, [keymap, dispatch, hiddenCommands]);
 
   // The job log's elements live in the dock and the status bar.
   useEffect(() => {
@@ -1471,8 +1478,9 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
 
   /** Menu state, read when a menu opens (not per frame). */
   const available = (command: MenuCommand): Availability => {
-    if (noJobsRef.current && JOB_COMMANDS.has(command)) {
-      return { reason: noJobsRef.current };
+    const why = commandLimit(command, limits);
+    if (why) {
+      return { reason: why };
     }
     switch (command) {
       case "executeScript":
@@ -1535,10 +1543,15 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
     dispatch(command, command);
   };
 
-  // nmrDraw takes keys while the pointer is over the graphics area.
-  const focusViewer = () => {
+  // nmrDraw takes keys while the pointer is over the graphics area. Around
+  // spex may be a page of another application: moving the pointer takes the
+  // focus from nothing there, a click does.
+  const focusViewer = (event: PointerEvent<HTMLDivElement>) => {
     const active = document.activeElement;
     if (isEditableTarget(active) || active?.closest('.cm-editor, [role="menu"], [role="dialog"], [role="separator"]')) {
+      return;
+    }
+    if (event.type === "pointerenter" && focusIsElsewhere(rootRef.current)) {
       return;
     }
     viewerRef.current?.focus({ preventScroll: true });
@@ -1566,6 +1579,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
       <MenuBar
         keymapMode={keymapMode}
         available={available}
+        {...(hiddenCommands ? { hidden: hiddenCommands } : {})}
         checked={checked}
         dispatch={runMenuCommand}
         recentFiles={recentFiles}
@@ -1661,6 +1675,7 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
             tabIndex={0}
             aria-label="Spectrum view"
             data-testid="spex-viewer"
+            data-spex-plot=""
             onPointerEnter={focusViewer}
             onPointerDown={focusViewer}
           >

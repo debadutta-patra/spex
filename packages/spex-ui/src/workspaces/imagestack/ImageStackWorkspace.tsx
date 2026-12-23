@@ -15,6 +15,7 @@ import { color, font, radius, space } from "../../shell/tokens";
 import { useKeptState } from "../../state/drafts";
 import { besideFile } from "../../state/paths";
 import { useOptionalSpexStoreApi } from "../../state/react";
+import { unless, useLimits } from "../../state/limits";
 import { cellNumber, useQuantRunner } from "../quant/quant-job";
 import { QuantNote } from "../quant/QuantNote";
 import { frameFile, readFrames } from "../quant/stack-frames";
@@ -39,7 +40,8 @@ declare global {
   }
 }
 
-const DEFAULT_STACK_PATH = "imagestack/frame%03d.ft3";
+/** One of this repository's fixtures, for development and tests. */
+const SAMPLE_STACK_PATH = "imagestack/frame%03d.ft3";
 const CANVAS_W = 384;
 const CANVAS_H = 384;
 const DEFAULT_ROI: RoiShapeSpec = { kind: "box", x0: 4, y0: 4, x1: 16, y1: 16 };
@@ -92,12 +94,13 @@ function roiPolygon(roi: RoiShapeSpec): { x: number; y: number }[] {
 
 export function ImageStackWorkspace({
   provider,
-  initialStackPath = DEFAULT_STACK_PATH,
+  initialStackPath,
   debugHandle = false,
 }: ImageStackWorkspaceProps) {
+  const limits = useLimits();
   // Kept while another workspace is shown: a running job puts its result here.
   const store = useOptionalSpexStoreApi();
-  const [stackPath, setStackPath] = useKeptState(store, "stack:path", initialStackPath);
+  const [stackPath, setStackPath] = useKeptState(store, "stack:path", initialStackPath ?? (debugHandle ? SAMPLE_STACK_PATH : ""));
   const [frameCount, setFrameCount] = useState(0);
   const [viewLayer, setViewLayer] = useKeptState<ViewLayer>(store, "stack:layer", "frame");
   const [roiTool, setRoiTool] = useState<"box" | "polygon">("box");
@@ -287,6 +290,10 @@ export function ImageStackWorkspace({
   useEffect(() => {
     let active = true;
     void (async () => {
+      if (!stackPath) {
+        setStatus("Choose an image stack");
+        return;
+      }
       try {
         setStatus(`Loading ${stackPath}…`);
         const planes = await readFrames(provider, stackPath);
@@ -570,7 +577,7 @@ export function ImageStackWorkspace({
               <input type="checkbox" checked={scale} data-testid="imagestack-pca-scale" onChange={(e) => changePcaOptions({ center, scale: e.target.checked })} />
               Scale
             </label>
-            <button type="button" disabled={quant.busy || !analysis} data-testid="imagestack-run-pca" onClick={runPcaNmr}>
+            <button type="button" {...unless(limits.jobs, quant.busy || !analysis)} data-testid="imagestack-run-pca" onClick={runPcaNmr}>
               Run pcaNMR
             </button>
             <span
@@ -600,7 +607,7 @@ export function ImageStackWorkspace({
             <button type="button" data-testid="imagestack-add-class" title="The mean of the region of interest in each frame is the class's reference" onClick={() => setClasses((prev) => [...prev, roi])}>
               Add ROI as class
             </button>
-            <button type="button" disabled={quant.busy || classes.length < 2} data-testid="imagestack-run-classify" onClick={runClassify}>
+            <button type="button" {...unless(limits.jobs, quant.busy || classes.length < 2)} data-testid="imagestack-run-classify" onClick={runClassify}>
               Run imClassify
             </button>
           </div>

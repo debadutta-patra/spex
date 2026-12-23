@@ -121,10 +121,20 @@ export interface WebSocketLike {
 export interface HttpDataProviderOptions {
   /** Origin (and optional path prefix) of spex-server. Default: same origin. */
   baseUrl?: string;
-  /** Extra headers sent with every request, e.g. auth for embedded use. */
-  headers?: HeadersInit;
+  /**
+   * Extra headers sent with every request, such as the login of the
+   * application that embeds spex. A function is asked before each request, so
+   * a renewed login is used.
+   */
+  headers?: HeadersInit | (() => HeadersInit | Promise<HeadersInit>);
   /** Injected fetch, for tests and non-browser hosts. Default: globalThis.fetch. */
   fetch?: typeof fetch;
+  /**
+   * The address of the event stream, asked before each connection; `url` is
+   * the default one. A browser sends no extra headers with a WebSocket, so
+   * this is the place to add a short-lived ticket: `` `${url}?ticket=…` ``.
+   */
+  webSocketUrl?: (url: string) => string | Promise<string>;
   /** Injected WebSocket factory. Default: `new WebSocket(url)`. */
   webSocket?: (url: string) => WebSocketLike;
   /** First reconnect delay in ms (doubles up to {@link maxReconnectDelayMs}). Default 500. */
@@ -159,9 +169,11 @@ class EventSocket {
   private delay: number;
   private lost = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** The address being asked for; another one once this attempt is given up. */
+  private asking: Promise<void> | null = null;
 
   constructor(
-    private readonly url: () => string,
+    private readonly url: () => string | Promise<string>,
     private readonly factory: (url: string) => WebSocketLike,
     private readonly firstDelay: number,
     private readonly maxDelay: number,
@@ -202,10 +214,37 @@ class EventSocket {
   }
 
   private connect(): void {
-    if (this.socket || this.timer || this.listeners.size === 0) {
+    if (this.socket || this.timer || this.asking || this.listeners.size === 0) {
       return;
     }
-    const socket = this.factory(this.url());
+    const url = this.url();
+    if (typeof url === "string") {
+      this.openAt(url);
+      return;
+    }
+    const finish = (then: () => void) => () => {
+      if (this.asking === asking) {
+        this.asking = null;
+        then();
+      }
+    };
+    const asking: Promise<void> = url.then(
+      (at) => finish(() => this.openAt(at))(),
+      finish(() => this.retry()),
+    );
+    this.asking = asking;
+  }
+
+  private retry(): void {
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.connect();
+    }, this.delay);
+    this.delay = Math.min(this.delay * 2, this.maxDelay);
+  }
+
+  private openAt(url: string): void {
+    const socket = this.factory(url);
     this.socket = socket;
     socket.onopen = () => {
       this.open = true;
@@ -246,11 +285,7 @@ class EventSocket {
         this.lost = true;
         this.onLost();
       }
-      this.timer = setTimeout(() => {
-        this.timer = null;
-        this.connect();
-      }, this.delay);
-      this.delay = Math.min(this.delay * 2, this.maxDelay);
+      this.retry();
     };
   }
 
@@ -261,6 +296,7 @@ class EventSocket {
     }
     const socket = this.socket;
     this.socket = null;
+    this.asking = null;
     this.open = false;
     this.lost = false;
     this.delay = this.firstDelay;
@@ -270,7 +306,7 @@ class EventSocket {
 
 export class HttpDataProvider implements SpectrumDataProvider {
   private readonly baseUrl: string;
-  private readonly headers: HeadersInit;
+  private readonly headers: () => HeadersInit | Promise<HeadersInit>;
   private readonly fetchImpl: typeof fetch;
   private readonly events: EventSocket;
   private readonly jobs = new JobEventRouter();
@@ -283,13 +319,17 @@ export class HttpDataProvider implements SpectrumDataProvider {
 
   constructor(options: HttpDataProviderOptions = {}) {
     this.baseUrl = (options.baseUrl ?? "").replace(/\/+$/, "");
-    this.headers = options.headers ?? {};
+    const headers = options.headers ?? {};
+    this.headers = typeof headers === "function" ? headers : () => headers;
     this.fetchImpl = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     this.openTimeout = options.socketOpenTimeoutMs ?? 5000;
     this.retryDelay = options.reconnectDelayMs ?? 500;
     const factory = options.webSocket ?? ((url: string) => new WebSocket(url) as unknown as WebSocketLike);
     this.events = new EventSocket(
-      () => this.webSocketUrl(),
+      () => {
+        const url = this.webSocketUrl();
+        return options.webSocketUrl?.(url) ?? url;
+      },
       factory,
       this.retryDelay,
       options.maxReconnectDelayMs ?? 10_000,
@@ -303,12 +343,10 @@ export class HttpDataProvider implements SpectrumDataProvider {
     );
   }
 
-  /** `ws(s)://` URL of the event stream. */
+  /** Full `ws(s)://` address of the event stream: not every browser accepts one without a host. */
   webSocketUrl(): string {
-    const origin =
-      this.baseUrl ||
-      (typeof location === "undefined" ? "http://localhost" : `${location.protocol}//${location.host}`);
-    return origin.replace(/^http/, "ws") + P.ws;
+    const page = typeof document === "undefined" ? "http://localhost" : document.baseURI;
+    return new URL(this.baseUrl + P.ws, page).href.replace(/^http/, "ws");
   }
 
   private async request(
@@ -317,7 +355,7 @@ export class HttpDataProvider implements SpectrumDataProvider {
     init: { method?: string; json?: unknown } = {},
   ): Promise<Response> {
     const url = this.baseUrl + path;
-    const headers = new Headers(this.headers);
+    const headers = new Headers(await this.headers());
     headers.set("Accept", accept);
     const req: RequestInit = { headers };
     if (init.method) {

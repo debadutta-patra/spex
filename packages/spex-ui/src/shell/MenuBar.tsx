@@ -15,11 +15,10 @@ import {
   keyText,
   type MenuCommand,
   type MenuId,
-  type MenuItemSpec,
   menuItemState,
   menuKey,
-  MENUS,
   RECENT_AFTER,
+  visibleMenus,
 } from "./menu-table";
 import { color, font, radius, size, space } from "./tokens";
 
@@ -27,6 +26,8 @@ export interface MenuBarProps {
   keymapMode: KeymapMode;
   /** Whether the workspace implements `command` here. */
   available(command: MenuCommand): Availability;
+  /** Commands the host leaves out. A menu with nothing left is not shown. */
+  hidden?: ReadonlySet<MenuCommand>;
   /** Checked state of radio and checkbox items (read when a menu opens). */
   checked(command: MenuCommand): boolean;
   dispatch(command: MenuCommand): void;
@@ -59,7 +60,7 @@ interface Row {
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 export function MenuBar(props: MenuBarProps) {
-  const { keymapMode, available, checked, dispatch, recentFiles, onOpenRecent, title, workspaces } = props;
+  const { keymapMode, available, hidden, checked, dispatch, recentFiles, onOpenRecent, title, workspaces } = props;
   const [open, setOpen] = useState<MenuId | null>(null);
   const [focusMenu, setFocusMenu] = useState<MenuId>("file");
   const barRef = useRef<HTMLDivElement>(null);
@@ -68,15 +69,17 @@ export function MenuBar(props: MenuBarProps) {
   /** Which item to focus when a menu opens. */
   const initialItem = useRef<"first" | "last">("first");
 
-  const visibleItems = (items: readonly MenuItemSpec[]) => items.filter((i) => !i.hostOnly || available(i.command) === true);
+  const menus = visibleMenus((i) => !!hidden?.has(i.command) || (!!i.hostOnly && available(i.command) !== true));
+  /** The menu the Tab key reaches. */
+  const tabMenu = menus.some((m) => m.id === focusMenu) ? focusMenu : menus[0]?.id;
 
   const rows = (id: MenuId): Row[] => {
-    const spec = MENUS.find((m) => m.id === id);
+    const spec = menus.find((m) => m.id === id);
     if (!spec) {
       return [];
     }
     const out: Row[] = [];
-    for (const item of visibleItems(spec.items)) {
+    for (const item of spec.items) {
       const key = menuKey(item.command, keymapMode);
       const state = menuItemState(item, available, key);
       out.push({
@@ -153,7 +156,7 @@ export function MenuBar(props: MenuBarProps) {
     return () => document.removeEventListener("pointerdown", onDown, true);
   }, [open]);
 
-  const order = MENUS.map((m) => m.id);
+  const order = menus.map((m) => m.id);
   const neighbour = (id: MenuId, step: number): MenuId => order[(order.indexOf(id) + step + order.length) % order.length]!;
 
   const openMenu = (id: MenuId, at: "first" | "last" = "first") => {
@@ -271,7 +274,7 @@ export function MenuBar(props: MenuBarProps) {
   return (
     <div style={styles.bar} data-testid="spex-menubar">
       <div ref={barRef} role="menubar" aria-label="Menu bar" style={styles.menus}>
-        {MENUS.map((menu) => {
+        {menus.map((menu) => {
           const isOpen = open === menu.id;
           const menuRows = isOpen ? rows(menu.id) : [];
           return (
@@ -287,7 +290,7 @@ export function MenuBar(props: MenuBarProps) {
                 role="menuitem"
                 aria-haspopup="menu"
                 aria-expanded={isOpen}
-                tabIndex={focusMenu === menu.id ? 0 : -1}
+                tabIndex={tabMenu === menu.id ? 0 : -1}
                 data-menu={menu.id}
                 style={{ ...styles.trigger, ...(isOpen ? styles.triggerOpen : {}) }}
                 onClick={() => (isOpen ? close(false) : openMenu(menu.id))}

@@ -1,5 +1,5 @@
 import { TauriDataProvider } from "@spex/protocol/tauri";
-import { createSpexStore, DevProfiler, persistSpexStore, SpexApp } from "@spex/ui";
+import { createSpexStore, DevProfiler, persistSpexStore, SpexViewer } from "@spex/ui";
 import { Fragment, useEffect, useState } from "react";
 
 import { DEFAULT_SPECTRUM } from "./boot";
@@ -16,7 +16,7 @@ export function App() {
   return (
     <main>
       <Root>
-        <SpexApp provider={provider} store={store} initialPath={DEFAULT_SPECTRUM} debugHandle={import.meta.env.DEV} />
+        <SpexViewer provider={provider} store={store} file={DEFAULT_SPECTRUM} documentTitle debugHandle={import.meta.env.DEV} />
       </Root>
     </main>
   );

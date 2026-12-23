@@ -15,6 +15,7 @@ import { color, font, space } from "../../shell/tokens";
 import { TRIAL_FUNCTIONS, type TrialFunction, type TrialStep } from "../../state/nmrdraw";
 import { dirname, joinPath } from "../../state/paths";
 import { useSpexStore } from "../../state/react";
+import { unless, useLimits } from "../../state/limits";
 import { buildTrialScript, scriptInput, trialChainFromScript, type TrialInputQuad } from "./com-script";
 import { drawerStyles } from "./drawer-styles";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
@@ -29,6 +30,7 @@ export interface TrialPanelProps {
 }
 
 export function TrialPanel({ tools, onClose }: TrialPanelProps) {
+  const limits = useLimits();
   const { store, provider } = tools;
   const trial = useSpexStore((s) => s.nmrdraw.trial);
   const comPath = useSpexStore((s) => s.nmrdraw.comPath);
@@ -157,7 +159,7 @@ export function TrialPanel({ tools, onClose }: TrialPanelProps) {
         <button type="button" onClick={() => void fromScript()} disabled={!comPath}>
           From script
         </button>
-        <button type="button" onClick={() => void run()} disabled={busy || !trial.steps.length}>
+        <button type="button" onClick={() => void run()} {...unless(limits.jobs, busy || !trial.steps.length)}>
           Run trial
         </button>
         <button type="button" onClick={() => tools.controller()?.slices.clearTrial()}>

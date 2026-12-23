@@ -3,7 +3,7 @@
 // optional `pickPath`), the server's sandboxed file list on the web
 // (`listDirectory`, FileBrowser).
 
-import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { baseName, dirname } from "../state/paths";
 
 import { FileBrowser, type FileChooserProvider } from "./FileChooser";
@@ -25,6 +25,7 @@ export function OpenDialog({ initialPath, recentFiles, busy, pickPath, chooser, 
   const [path, setPath] = useState(initialPath);
   const [browsing, setBrowsing] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const recentId = useId();
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -70,12 +71,12 @@ export function OpenDialog({ initialPath, recentFiles, busy, pickPath, chooser, 
             ref={inputRef}
             aria-label="Spectrum path"
             value={path}
-            list="spex-recent-files"
+            list={recentId}
             onChange={(e) => setPath(e.target.value)}
             placeholder="path/to/spectrum.ft2 or ft/test%03d.ft3"
             style={styles.input}
           />
-          <datalist id="spex-recent-files">
+          <datalist id={recentId}>
             {recentFiles.map((f) => (
               <option key={f} value={f} />
             ))}

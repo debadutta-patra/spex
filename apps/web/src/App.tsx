@@ -1,5 +1,5 @@
 import { HttpDataProvider } from "@spex/protocol/http";
-import { createSpexStore, DevProfiler, persistSpexStore, SpexApp } from "@spex/ui";
+import { createSpexStore, DevProfiler, persistSpexStore, SpexViewer } from "@spex/ui";
 import { Fragment, useEffect, useState } from "react";
 
 import { initialConversionDir, initialSpectrumPath, initialTabPath, initialWorkspace } from "./boot";
@@ -15,18 +15,17 @@ export function App() {
   const [store] = useState(() => createSpexStore());
   // Recent files and panel sizes are kept between visits.
   useEffect(() => persistSpexStore(store, window.localStorage), [store]);
-  const ws = initialWorkspace(search);
-  const initialView = ws === "nmrDraw" ? "spectrum" : ws;
   return (
     <main>
       <Root>
-        <SpexApp
+        <SpexViewer
           provider={provider}
           store={store}
-          initialPath={initialSpectrumPath(search)}
-          initialView={initialView}
+          file={initialSpectrumPath(search)}
+          initialWorkspace={initialWorkspace(search)}
           initialConversionDir={initialConversionDir(search)}
-          initialTabPath={initialTabPath(search)}
+          initialTable={initialTabPath(search)}
+          documentTitle
           debugHandle={import.meta.env.DEV}
         />
       </Root>

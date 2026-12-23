@@ -187,15 +187,6 @@ export const NOT_YET_TOOLTIP = "Not available yet";
 /** Whether a command can run now; `reason` says why it cannot. */
 export type Availability = boolean | { reason: string };
 
-/** Commands that start or stop NMRPipe jobs. */
-export const JOB_COMMANDS: ReadonlySet<MenuCommand> = new Set<MenuCommand>([
-  "autoProcess1D",
-  "nmrPipeCommand",
-  "trial1D",
-  "executeScript",
-  "cancelJob",
-]);
-
 export interface MenuItemState {
   enabled: boolean;
   /** Shown as the tooltip: the reason an item is disabled, or its key. */
@@ -218,4 +209,26 @@ export function menuItemState(item: MenuItemSpec, available: (c: MenuCommand) =>
     return { enabled: false, tooltip: can === false ? NOT_YET_TOOLTIP : can.reason };
   }
   return { enabled: true, tooltip: key ? `${item.label} (${keyText(key)})` : item.label };
+}
+
+/**
+ * `menus` without the items `hidden` names; a menu with none left goes too.
+ * A separator belongs to the group it starts: when its item is hidden, the
+ * next one of the group carries it.
+ */
+export function visibleMenus(hidden: (item: MenuItemSpec) => boolean, menus: readonly MenuSpec[] = MENUS): MenuSpec[] {
+  return menus
+    .map((menu) => {
+      const items: MenuItemSpec[] = [];
+      let group = false;
+      for (const item of menu.items) {
+        group ||= !!item.separator;
+        if (!hidden(item)) {
+          items.push({ ...item, separator: group && items.length > 0 });
+          group = false;
+        }
+      }
+      return { ...menu, items };
+    })
+    .filter((menu) => menu.items.length > 0);
 }

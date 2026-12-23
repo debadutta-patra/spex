@@ -61,6 +61,9 @@ declare global {
   }
 }
 
+/** One of this repository's fixtures, for development and tests. */
+const SAMPLE_CUBE = "cube3d/test%03d.ft3";
+
 function shortTag(path: string): string {
   return baseName(path).replace(/\.[^.]+$/, "").slice(0, 8);
 }
@@ -74,10 +77,11 @@ export function StripWorkspace({
   debugHandle = false,
 }: StripWorkspaceProps) {
   const parsedArgs = useMemo(() => parseStripArgs(initialStripArgs ?? ""), [initialStripArgs]);
-  const [spectrumPath, setSpectrumPath] = useState(initialSpectrumPath ?? "cube3d/test%03d.ft3");
+  const startPath = initialSpectrumPath ?? (debugHandle ? SAMPLE_CUBE : "");
+  const [spectrumPath, setSpectrumPath] = useState(startPath);
   const [tabPath, setTabPath] = useState(initialTabPath ?? "peaks.tab");
   const [pairMode, setPairMode] = useState(!!parsedArgs.pair);
-  const [pairPath, setPairPath] = useState(initialSpectrumPath ?? "cube3d/test%03d.ft3");
+  const [pairPath, setPairPath] = useState(startPath);
   const [perm, setPerm] = useState<AxisPermutation>("XZ");
   const [widthPpm, setWidthPpm] = useState(String(parsedArgs.widthPpm ?? 0.6));
 

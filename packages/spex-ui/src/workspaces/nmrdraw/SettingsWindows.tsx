@@ -212,7 +212,7 @@ export function Colors2DWindow({ store, controller, onClose }: Colors2DWindowPro
             const el = field(`${key}.${end}.${HSV[i]}`);
             if (el) {
               el.value = String(v);
-              const out = form.querySelector(`output[for="${key}.${end}.${HSV[i]}"]`);
+              const out = form.querySelector(`output[data-for="${key}.${end}.${HSV[i]}"]`);
               if (out) {
                 out.textContent = String(v);
               }
@@ -250,7 +250,7 @@ export function Colors2DWindow({ store, controller, onClose }: Colors2DWindowPro
     const onInput = (e: Event) => {
       const el = e.target as HTMLInputElement;
       if (el.type === "range") {
-        const out = form.querySelector(`output[for="${el.name}"]`);
+        const out = form.querySelector(`output[data-for="${el.name}"]`);
         if (out) {
           out.textContent = el.value;
         }
@@ -301,8 +301,8 @@ export function Colors2DWindow({ store, controller, onClose }: Colors2DWindowPro
                   return (
                     <label key={c} style={styles.row}>
                       {c}
-                      <input name={name} id={name} aria-label={`${title} ${c}`} type="range" min="0" max="100" step="1" style={styles.range} />
-                      <output htmlFor={name} style={styles.value} />
+                      <input name={name} aria-label={`${title} ${c}`} type="range" min="0" max="100" step="1" style={styles.range} />
+                      <output data-for={name} style={styles.value} />
                     </label>
                   );
                 })}

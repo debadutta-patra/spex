@@ -258,6 +258,90 @@ describe("HttpDataProvider processing scripts", () => {
   });
 });
 
+describe("HttpDataProvider behind a host's login", () => {
+  it("asks for the headers before each request", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json([]));
+    let login = "one";
+    const p = new HttpDataProvider({
+      baseUrl: "/api/spex",
+      headers: async () => ({ Authorization: `Bearer ${login}` }),
+      fetch: fetchMock,
+    });
+    await p.listJobs();
+    login = "two";
+    await p.listJobs();
+    expect(fetchMock.mock.calls.map(([url, init]) => [url, new Headers(init?.headers).get("Authorization")])).toEqual([
+      ["/api/spex/api/v1/jobs", "Bearer one"],
+      ["/api/spex/api/v1/jobs", "Bearer two"],
+    ]);
+  });
+
+  it("gives the WebSocket a full address when baseUrl is only a path", () => {
+    vi.stubGlobal("document", { baseURI: "https://app.example.org/lab/page" });
+    try {
+      const url = (baseUrl: string) => new HttpDataProvider({ baseUrl }).webSocketUrl();
+      expect(url("")).toBe("wss://app.example.org/api/v1/ws");
+      expect(url("/api/spex/")).toBe("wss://app.example.org/api/spex/api/v1/ws");
+      expect(url("http://127.0.0.1:8787")).toBe("ws://127.0.0.1:8787/api/v1/ws");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("fetches a ticket for each connection, and tries again when that fails", async () => {
+    vi.useFakeTimers();
+    FakeSocket.all = [];
+    try {
+      const answers: (() => string)[] = [
+        () => "t1",
+        () => {
+          throw new Error("logged out");
+        },
+        () => "t2",
+      ];
+      const p = new HttpDataProvider({
+        baseUrl: "https://host",
+        webSocket: factory,
+        webSocketUrl: async (url) => `${url}?ticket=${answers.shift()!()}`,
+        reconnectDelayMs: 100,
+      });
+      const stop = p.subscribeFileChanges(() => {});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(FakeSocket.all.map((s) => s.url)).toEqual(["wss://host/api/v1/ws?ticket=t1"]);
+      FakeSocket.all[0]!.open();
+      FakeSocket.all[0]!.drop();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(FakeSocket.all).toHaveLength(1);
+      expect(answers).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(FakeSocket.all[1]!.url).toBe("wss://host/api/v1/ws?ticket=t2");
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens no socket when nobody listens any more once the ticket is there", async () => {
+    FakeSocket.all = [];
+    let give: (ticket: string) => void = () => {};
+    const p = new HttpDataProvider({
+      webSocket: factory,
+      webSocketUrl: (url) => new Promise((resolve) => (give = (t) => resolve(url + t))),
+    });
+    p.subscribeFileChanges(() => {})();
+    give("?ticket=late");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(FakeSocket.all).toHaveLength(0);
+    const stop = p.subscribeFileChanges(() => {});
+    give("?ticket=new");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(FakeSocket.all).toHaveLength(1);
+    stop();
+  });
+});
+
 describe("HttpDataProvider events", () => {
   it("shares one socket, delivers file updates and closes when unused", () => {
     FakeSocket.all = [];

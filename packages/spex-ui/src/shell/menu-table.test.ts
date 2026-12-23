@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { CLASSIC_BINDINGS, type KeyAction, MODERN_BINDINGS } from "../keymap/bindings";
 import {
   CALIBRATE_TOOLTIP,
-  JOB_COMMANDS,
   keyText,
   type MenuCommand,
   menuItemState,
@@ -11,7 +10,9 @@ import {
   MENUS,
   NOT_YET_TOOLTIP,
   PHASE2_TOOLTIP,
+  type MenuSpec,
   SHELL_TOOLTIP,
+  visibleMenus,
 } from "./menu-table";
 
 const item = (command: MenuCommand) =>
@@ -109,7 +110,7 @@ describe("menuItemState", () => {
 
   it("gives the reason a command cannot run here", () => {
     const reason = "processing needs NMRPipe, which does not run on Windows";
-    const available = (c: MenuCommand) => (JOB_COMMANDS.has(c) ? { reason } : true);
+    const available = (c: MenuCommand) => (c === "executeScript" ? { reason } : true);
     expect(menuItemState(item("executeScript"), available, null)).toEqual({ enabled: false, tooltip: reason });
     expect(menuItemState(item("macroEdit"), available, null).enabled).toBe(true);
   });
@@ -131,5 +132,35 @@ describe("menuItemState", () => {
   it("names the key in the tooltip of an enabled item", () => {
     expect(menuItemState(item("drawContours"), () => true, "d")).toEqual({ enabled: true, tooltip: "Contours (d)" });
     expect(menuItemState(item("convert"), () => true, null).tooltip).toBe("Convert spectrometer data…");
+  });
+});
+
+describe("visibleMenus", () => {
+  it("shows everything when nothing is hidden", () => {
+    const all = visibleMenus(() => false);
+    expect(all.map((m) => m.id)).toEqual(MENUS.map((m) => m.id));
+    expect(all.flatMap((m) => m.items.map((i) => i.command))).toEqual(MENUS.flatMap((m) => m.items.map((i) => i.command)));
+  });
+
+  it("drops an empty menu, and moves a group's separator to its first item left", () => {
+    const menus: MenuSpec[] = [
+      { id: "file", label: "File", items: [{ command: "selectFile", label: "Open" }] },
+      {
+        id: "draw",
+        label: "Draw",
+        items: [
+          { command: "drawContours", label: "a", separator: true },
+          { command: "drawPixmap", label: "b" },
+          { command: "drawBoth", label: "c", separator: true },
+          { command: "limits2D", label: "d" },
+        ],
+      },
+    ];
+    const show = (...hidden: MenuCommand[]) =>
+      visibleMenus((i) => hidden.includes(i.command), menus).map((m) => m.items.map((i) => (i.separator ? `|${i.label}` : i.label)).join(""));
+    expect(show("selectFile")).toEqual(["ab|cd"]);
+    expect(show("selectFile", "drawBoth")).toEqual(["ab|d"]);
+    expect(show("selectFile", "drawContours", "drawPixmap")).toEqual(["cd"]);
+    expect(show("drawContours", "drawPixmap", "drawBoth", "limits2D")).toEqual(["Open"]);
   });
 });

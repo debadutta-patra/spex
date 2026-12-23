@@ -6,6 +6,7 @@ import { type CSSProperties, useState } from "react";
 
 import { FileChooserButton, type FileChooserProvider } from "../../../shell/FileChooser";
 import { color, font, radius, space } from "../../../shell/tokens";
+import { unless, useLimits } from "../../../state/limits";
 import { parsePeakRows, type PeakRow, type PeakSession } from "./model";
 
 export interface PeaksPanelProps {
@@ -51,6 +52,7 @@ export function PeaksPanel({
   onResolveConflict,
   onOpenCalibrate,
 }: PeaksPanelProps) {
+  const limits = useLimits();
   const defaultNoise = meta?.noiseMad && meta.noiseMad > 0 ? meta.noiseMad : 1;
   const defaultHi = (10 * defaultNoise).toFixed(2);
   const [hiOverride, setHiOverride] = useState<{ key: string; value: string } | null>(null);
@@ -116,7 +118,7 @@ export function PeaksPanel({
           >
             {peakEditMode ? "Edit Mode: On" : "Edit Mode"}
           </button>
-          <button type="button" style={styles.btn} onClick={onOpenCalibrate} disabled={!meta}>
+          <button type="button" style={styles.btn} onClick={onOpenCalibrate} {...unless(limits.edit, !meta)}>
             Calibrate…
           </button>
           <button type="button" style={styles.btn} onClick={onClose} aria-label="Close peaks panel">
@@ -200,7 +202,7 @@ export function PeaksPanel({
           <button
             type="button"
             style={styles.btn}
-            disabled={busy || !session.table || !tabPath.trim()}
+            {...unless(limits.edit, busy || !session.table || !tabPath.trim())}
             onClick={() => void run(() => onSave(tabPath.trim()))}
           >
             Save

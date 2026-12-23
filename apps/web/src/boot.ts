@@ -1,3 +1,5 @@
+import { isWorkspaceId, type SpexWorkspaceId } from "@spex/ui";
+
 /** Spectrum opened at start-up: `?file=...`, else the golden Hello Plane
  * fixture (relative to the server's workspace root). */
 export const DEFAULT_SPECTRUM = "2d_real.ft2";
@@ -6,31 +8,10 @@ export function initialSpectrumPath(search: string): string {
   return new URLSearchParams(search).get("file") || DEFAULT_SPECTRUM;
 }
 
-export type ShellWorkspace =
-  | "nmrDraw"
-  | "conversion"
-  | "overlay"
-  | "strips"
-  | "plotTab"
-  | "seriesFit"
-  | "coupling"
-  | "imageStack";
-
 /** `?workspace=conversion|overlay|strips|plotTab|seriesFit|coupling|imageStack` starts in that workspace; nmrDraw otherwise. */
-export function initialWorkspace(search: string): ShellWorkspace {
+export function initialWorkspace(search: string): SpexWorkspaceId {
   const ws = new URLSearchParams(search).get("workspace");
-  if (
-    ws === "conversion" ||
-    ws === "overlay" ||
-    ws === "strips" ||
-    ws === "plotTab" ||
-    ws === "seriesFit" ||
-    ws === "coupling" ||
-    ws === "imageStack"
-  ) {
-    return ws;
-  }
-  return "nmrDraw";
+  return isWorkspaceId(ws) ? ws : "nmrDraw";
 }
 
 /** Spectrometer directory scanned when the conversion workspace opens (`?dir=`). */

@@ -92,6 +92,7 @@ import { dropDraft, hasScriptEdits, keepDraft, keptDraft, useKeptState } from ".
 import { baseName, dirname, joinPath, relativePath } from "../../state/paths";
 import { useSpexStore } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
+import { unless, useLimits } from "../../state/limits";
 import { type DiffLine, diffLines } from "../conversion/line-diff";
 import { AUTOPHASE_DEFAULTS, AUTOPHASE_MODES, autoP0Text, autoPhaseRegion } from "./autophase";
 import {
@@ -264,6 +265,7 @@ const AUX_TOOLTIP = "Other Options: extra basicFT arguments, which spex does not
 const RESAMPLE_SETTLE_MS = 400;
 
 export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips }: ProcPanelProps) {
+  const limits = useLimits();
   const { store, provider } = tools;
   const meta = useSpexStore(activeSpectrum);
   const comPath = useSpexStore((s) => s.nmrdraw.comPath);
@@ -1367,8 +1369,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
             <button
               type="button"
               style={styles.button}
-              title={`Update: write ${baseName(doc.path)} and ${baseName(nusDoc.path)} from this form`}
-              disabled={!params || busy !== null}
+              {...unless(limits.edit, !params || busy !== null, `Update: write ${baseName(doc.path)} and ${baseName(nusDoc.path)} from this form`)}
               onClick={() => void update()}
             >
               Update{dirty ? " *" : ""}
@@ -1384,8 +1385,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
             <button
               type="button"
               style={styles.small}
-              title={`Execute FT: run ${doc.path} (plain FT of the zero-filled data)`}
-              disabled={busy !== null}
+              {...unless(limits.jobs, busy !== null, `Execute FT: run ${doc.path} (plain FT of the zero-filled data)`)}
               onClick={() => void execute()}
             >
               Execute FT
@@ -1393,8 +1393,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
             <button
               type="button"
               style={styles.small}
-              title={`Execute NUS: run ${nusDoc.path} (the reconstruction)`}
-              disabled={busy !== null}
+              {...unless(limits.jobs, busy !== null, `Execute NUS: run ${nusDoc.path} (the reconstruction)`)}
               onClick={() => setConfirmNus(true)}
             >
               Execute NUS
@@ -1413,8 +1412,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
             <button
               type="button"
               style={styles.button}
-              title="Update Script: write nmrproc.com from this form"
-              disabled={!params || !doc || busy !== null}
+              {...unless(limits.edit, !params || !doc || busy !== null, "Update Script: write nmrproc.com from this form")}
               onClick={() => void update()}
             >
               Update Script{dirty ? " *" : ""}
@@ -1430,8 +1428,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
             <button
               type="button"
               style={styles.button}
-              title="Execute Script: run the script on disk (Proc ▸ Execute script)"
-              disabled={!doc || busy !== null}
+              {...unless(limits.jobs, !doc || busy !== null, "Execute Script: run the script on disk (Proc ▸ Execute script)")}
               onClick={() => void execute()}
             >
               Execute Script
@@ -1474,14 +1471,13 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
               Show {f.pair}
             </button>
           ))}
-          {!nusMode && (
+          {!nusMode && onOpenStrips && (
             <button
               type="button"
               style={styles.small}
               title={STRIPS_TOOLTIP}
-              disabled={!onOpenStrips}
               onClick={() =>
-                onOpenStrips?.({
+                onOpenStrips({
                   ...(meta?.path ? { spectrumPath: meta.path } : {}),
                   stripArgs,
                 })
@@ -1528,20 +1524,21 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
               {showButton(`Show NUS ${f.pair}`, f.path, `the reconstruction's ${f.pair} projection`)}
             </span>
           ))}
-          <button
-            type="button"
-            style={styles.small}
-            title={STRIPS_TOOLTIP}
-            disabled={!onOpenStrips}
-            onClick={() =>
-              onOpenStrips?.({
-                ...(meta?.path ? { spectrumPath: meta.path } : {}),
-                stripArgs,
-              })
-            }
-          >
-            Strips
-          </button>
+          {onOpenStrips && (
+            <button
+              type="button"
+              style={styles.small}
+              title={STRIPS_TOOLTIP}
+              onClick={() =>
+                onOpenStrips({
+                  ...(meta?.path ? { spectrumPath: meta.path } : {}),
+                  stripArgs,
+                })
+              }
+            >
+              Strips
+            </button>
+          )}
         </div>
       )}
 
@@ -1899,6 +1896,7 @@ interface ResampleSectionProps {
 
 /** nmrDraw's NUS Resampling section (its four files) and spex's schedule editor. */
 function ResampleSection({ form: f, busy, chooser, dir, onFiles, onChosen, onPattern, onChoice, onResample }: ResampleSectionProps) {
+  const limits = useLimits();
   const num = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text.trim()) : Number.NaN);
   const file = (key: "schedule" | "fid" | "resampled" | "mask", label: string, short: string, title: string) => (
     <Field label={short} title={title}>
@@ -1974,7 +1972,7 @@ function ResampleSection({ form: f, busy, chooser, dir, onFiles, onChosen, onPat
         <span style={styles.info} data-testid="spex-proc-resample-count">
           {f.increments > 0 ? `${f.sampled} of ${f.increments} sampled` : "Not resampled yet"}
         </span>
-        <button type="button" style={styles.small} title="Resample: write the schedule, the resampled FID and the mask now" disabled={busy} onClick={onResample}>
+        <button type="button" style={styles.small} {...unless(limits.edit, busy, "Resample: write the schedule, the resampled FID and the mask now")} onClick={onResample}>
           Resample
         </button>
       </div>
@@ -2599,6 +2597,7 @@ function SettingsDialog({
   onSave(path: string): void;
   onDone(): void;
 }) {
+  const limits = useLimits();
   const [name, setName] = useState(baseName(doc.path));
   const [parm, setParm] = useState(parmPath);
   const [mask, setMask] = useState(nus?.form.mask ?? "");
@@ -2689,7 +2688,7 @@ function SettingsDialog({
         </button>
         <button
           type="button"
-          disabled={busy || !parm.trim() || !!problem}
+          {...unless(limits.edit, busy || !parm.trim() || !!problem)}
           onClick={() => void applyName().then((ok) => ok && onSave(parm.trim()))}
         >
           Save Parameters…

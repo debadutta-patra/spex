@@ -25,6 +25,7 @@ import { color, font, space } from "../../shell/tokens";
 import { dropDraft, keepDraft, keptDraft, type ScriptDraft, scriptDraftKey } from "../../state/drafts";
 import { useSpexStore } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
+import { unless, useLimits } from "../../state/limits";
 import { comLanguage } from "./com-language";
 import { psForDim } from "./com-script";
 import { drawerStyles } from "./drawer-styles";
@@ -61,6 +62,7 @@ const theme = EditorView.theme(
 );
 
 export function MacroEditor({ tools, onClose }: MacroEditorProps) {
+  const limits = useLimits();
   const { store, provider } = tools;
   // The Script tab's file: Edit NUS's nmr_nus.com, else the processing script.
   const comPath = useSpexStore((s) => s.nmrdraw.editPath ?? s.nmrdraw.comPath);
@@ -346,10 +348,10 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
         <button type="submit" disabled={!pathField}>
           Load
         </button>
-        <button type="button" onClick={() => void save()} disabled={!dirty} data-testid="spex-com-save">
+        <button type="button" onClick={() => void save()} {...unless(limits.edit, !dirty)} data-testid="spex-com-save">
           Save{dirty ? " *" : ""}
         </button>
-        <button type="button" onClick={() => void run()} disabled={busy || !comPath || missing !== null} data-testid="spex-com-run">
+        <button type="button" onClick={() => void run()} {...unless(limits.jobs, busy || !comPath || missing !== null)} data-testid="spex-com-run">
           Run
         </button>
         <button type="button" onClick={onClose} aria-label="Close macro editor" style={drawerStyles.close}>
