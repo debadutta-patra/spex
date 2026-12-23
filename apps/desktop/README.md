@@ -35,6 +35,24 @@ pnpm build:wasm
 pnpm bundle:desktop
 ```
 
+### Let GitHub build them
+
+This builds the packages of all three systems, and tests them there. It is free while the repository is public and takes about 25 minutes. On the website: Actions ▸ **Desktop bundle** ▸ **Run workflow**; the packages are under **Artifacts** of the finished run, for 14 days. From a terminal:
+
+```bash
+gh workflow run desktop.yml --ref main
+```
+
+```bash
+gh run download "$(gh run list --workflow desktop.yml --event workflow_dispatch --status success --limit 1 --json databaseId -q '.[0].databaseId')" --dir ~/spex-packages
+```
+
+The second command takes the newest run that has finished. If the run failed only because GitHub had no free Mac, **Re-run failed jobs** is enough.
+
+A tag `v<version>` that matches `tauri.conf.json` builds the same packages and puts them, `@spex/viewer` and a `SHA256SUMS` file into a draft release.
+
+### What comes out
+
 | System | Config | Output under `target/release/bundle/` | Signed |
 | :--- | :--- | :--- | :--- |
 | Linux | `tauri.linux.conf.json` | `appimage/spex_<version>_amd64.AppImage`, `deb/spex_<version>_amd64.deb`, `rpm/spex-<version>-1.x86_64.rpm` | no |

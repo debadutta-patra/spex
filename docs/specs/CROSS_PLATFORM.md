@@ -16,7 +16,7 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 
 | Part | macOS | Windows |
 | :--- | :--- | :--- |
-| Rust tests | 401 pass, 43 skip themselves (no NMRPipe or reference data), on ARM and on Intel | 354 pass, 35 skip themselves; the desktop crate is only compiled |
+| Rust tests | 401 pass, 43 skip themselves (no NMRPipe or reference data), on ARM and on Intel; run before the pseudo-3D conversion and the embedded viewer were added, not since | 415 pass, 36 skip themselves, with both added; the desktop crate is only compiled |
 | TypeScript tests | pass | pass |
 | File access | `read_exact_at` | `seek_read` in a loop; a shortened file is an error |
 | Jobs | as on Linux: pass with a stand-in for `nmrPipe`, **untested with NMRPipe**; clean-up after a power cut uses the Mac's boot and host identity | refused with a reason (`spex_runner::sys::JOBS_UNSUPPORTED`); the interface greys the commands out |
@@ -37,7 +37,7 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 ## 2. Common steps
 
 - **X-1 Default bin type by platform. Done.** `DEFAULT_BINTYPE` is a choice by operating system and processor: `linux239_64`, `linux235_arm64`, `mac_arm64`, `mac11_64`. `spex.toml` still wins. When the folder is missing, the message names the ones that are there. This also opens ARM Linux, untested.
-- **X-2 Build and test in CI. Done.** Every pull request compiles the backend for both systems on Linux (`ci.yml`). `desktop.yml` runs the Rust and TypeScript tests on `macos-15` (ARM) and `windows-2025` after a merge to `main`, and builds and checks every package, Intel Macs included, when started by hand or by a version tag. Without NMRPipe they skip the same tests as Linux does.
+- **X-2 Build and test in CI. Done.** Every pull request compiles the backend for both systems on Linux (`ci.yml`). `desktop.yml` runs the Rust and TypeScript tests on `macos-15` (ARM) and `windows-2025` after a merge to `main`, and builds and checks every package, Intel Macs included, when started by hand or by a version tag. Without NMRPipe they skip the same tests as Linux does. GitHub sometimes has no free ARM Mac: the job then ends as "cancelled" after 15 minutes without having run, and the whole run counts as failed. Start it again with **Re-run failed jobs**.
 - **X-3 Say what is supported. Done:** the table in the README. Change its last column as the hand checks pass.
 
 ## 3. macOS
@@ -69,10 +69,11 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 
 ## 5. What is left
 
-1. **Windows 11 PC:** install the `.exe` from a "Desktop bundle" run and go through the viewer parts of `docs/MANUAL_TEST_PROCESSING.md` (W-4).
-2. **ARM Mac with NMRPipe:** install the `.dmg` from the same run; M-2 to M-5, then the whole walkthrough.
-3. **WSL 2** (W-6, W-7), independent of the rest.
-4. Change the README's table and this status, and tag a version.
+1. **New packages:** start "Desktop bundle" by hand ([`apps/desktop/README.md`](../../apps/desktop/README.md)). The last complete set (2026-12-23, commit `13541f8`) has neither the pseudo-3D conversion nor the changes for the embedded viewer. The same run tests both on a Mac for the first time.
+2. **Windows 11 PC:** `docs/MANUAL_TEST_PROCESSING.md` §13 (W-4).
+3. **ARM Mac with NMRPipe:** §13 there; M-2 to M-5.
+4. **WSL 2** (W-6, W-7), independent of the rest.
+5. Change the README's table and this status, and tag a version: `v0.1.0`, the version in `tauri.conf.json`. That makes a draft release with every package, `@spex/viewer` and the checksums; the release job has never run.
 
 ## 6. Releases without a signing budget
 

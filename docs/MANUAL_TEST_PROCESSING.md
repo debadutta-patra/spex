@@ -36,7 +36,7 @@ Conversion, processing, calibration, and `.tab` editing write files beside the
 data, so always work on copies in `~/spex-try` and leave `test-data/` untouched:
 
 ```bash
-mkdir -p ~/spex-try/hsqc ~/spex-try/hnco ~/spex-try/hncaco ~/spex-try/nus
+mkdir -p ~/spex-try/hsqc ~/spex-try/hnco ~/spex-try/hncaco ~/spex-try/nus ~/spex-try/t1
 ```
 
 ```bash
@@ -45,6 +45,7 @@ cp drb2d1/N-HSQC/{acqus,acqu2s,ser} ~/spex-try/hsqc/
 cp drb2d1/HNCO/{acqus,acqu2s,acqu3s,ser} ~/spex-try/hnco/
 cp -r drb2d1/HNcaCO/{acqus,acqu2s,acqu3s,ser,ft,ftproj} ~/spex-try/hncaco/
 cp NUS/HNcocaCB/{acqus,acqu2s,acqu3s,ser,nuslist} ~/spex-try/nus/
+cp t1/{acqus,acqu2s,acqu3s,ser,vdlist,pulseprogram} ~/spex-try/t1/
 cp -r titr ~/spex-try/
 cp -r hsqc ~/spex-try/varian-hsqc
 ```
@@ -149,6 +150,24 @@ relative to `~/spex-try`.
 
 ---
 
+### 2a. Pseudo-3D series: T1 relaxation (`P1_FOLLOWUPS.md`)
+
+`t1` is a series of ten 2D planes recorded as a 3D, with the delay as the inner loop.
+
+1. `File ▸ Convert spectrometer data…`, Directory: `t1`, then **Scan**.
+   - The form says `bruker → bruk2pipe, pseudo-3D`.
+   - X `HN` `1024 / 512`, Y `Tau` Real `10 / 10`, Z `15N` Echo-AntiEcho `128 / 64`; CAR `4.773 / 0.000 / 120.102`.
+   - **Pseudo-3D series** is `Y (inner loop)`, and **Tau list** has the ten delays of `vdlist` in ms: `20 60 100 200 600 800 1200 20 60 600`.
+   - The preview exchanges the axes (`TP`, `ZTP`, `TP`) and ends with the loop that puts the planes in order.
+2. Click **Write and run**, then **Open result**.
+   - `fid/test001.fid` … `fid/test010.fid` are in order of delay: 20, 20, 60, 60, 100, 200, 600, 600, 800, 1200 ms.
+   - The processing panel has **Pseudo-3D** ticked.
+3. Click **Update** and **Execute**, then **FT**. `ft/test%03d.ft2` opens: ten ¹H–¹⁵N planes. Phase X as in §1.
+4. Do the same with a relaxation or CEST series of your own. Without a delay list the planes are numbered `1 … N`; type the values into **Tau list**, one for each plane.
+5. Optional: run the `fid.com` that NMRPipe's `bruker` writes for the same data from the `Script` tab. It ends with `sortPlanes.com` and gives the same planes.
+
+---
+
 ## 3. 3D NUS HN(CO)CACB: expansion and IST / SMILE reconstruction (`P1-28`–`P1-33`)
 
 1. `File ▸ Convert spectrometer data…`, Directory: `nus`, then **Scan**.
@@ -238,6 +257,8 @@ relative to `~/spex-try`.
 ---
 
 ## 8. Table & XY Plot inspector (`P3-01`, `plotTab.tcl`)
+
+*(§8 to §11 say which example each workspace opens by itself. That is so only in development, with `pnpm dev:web` or `tauri dev`. An installed app starts these workspaces empty: choose the files yourself.)*
 
 *(To test Phase 3 workspaces on the committed golden datasets, you can either copy `fixtures/golden/{relaxation.tab,series_fit,ipap,imagestack}` into `~/spex-try/` or point `SPEX_DATA_ROOT=$PWD/fixtures/golden`.)*
 
@@ -349,11 +370,31 @@ relative to `~/spex-try`.
    - Terminal startup prints `spex-nus stand-in: /tmp/.mount_…/usr/bin/spex-nus` (from AppImage) or `/usr/bin/spex-nus` (from `.deb`).
    - Native OS file chooser dialogs open from `File ▸ Open…`, `Settings ▸ …`, Peaks `.tab` load/save, and Overlay/Strips path pickers.
    - Run one quick NUS IST job (§1b or §3) from the AppImage window to confirm the bundled `spex-nus` sidecar executes end to end.
-   - Spot-check `Spectrum` (peaks + calibration + vector export), `Overlay`, `Strips`, `Table`, `Series`, `Coupling`, and `Stack` over Tauri binary IPC.
+   - Spot-check `Spectrum` (peaks + calibration + vector export), `Overlay`, `Strips`, `Table`, `Series`, `Coupling`, and `Stack` over Tauri binary IPC. `Table`, `Series`, `Coupling` and `Stack` start empty in an installed app.
+
+---
+
+## 13. macOS and Windows
+
+Install the package from a run of the "Desktop bundle" workflow ([`apps/desktop/README.md`](../apps/desktop/README.md)). Nobody has used spex by hand on these systems yet; [`CROSS_PLATFORM.md`](specs/CROSS_PLATFORM.md) §5 has the background.
+
+**Windows 11 (viewer only).** Take `~/spex-try` with its processed spectra along.
+
+1. Install it, going past SmartScreen (**More info**, **Run anyway**), and start it.
+2. §4 to §11 without the steps that run NMRPipe. Paths may have `/` or `\`.
+3. The menu commands that run jobs are greyed out, and buttons such as **Write and run** and **Execute** answer with the reason.
+4. Save a table over one that is open, and calibrate an open spectrum: both replace a file that spex holds open.
+
+**ARM Mac with NMRPipe.**
+
+1. Install it and go through **Open Anyway** (README). Put the NMRPipe folder into `spex.toml`: an app started from the Finder sees no shell variables.
+2. §1 to §3 with §2a: conversion, processing, IST or SMILE. Compare the phases and peak positions with those given here.
+3. Cancel a running job, and quit with Cmd+Q during another: spex asks first, no `nmrPipe` is left running, and no `.spex-*` file stays in the folder.
+4. §4 to §11, looking for anything the window draws differently from Linux: contours, live phasing, exports.
 
 ## What to report
 
 - Any step where observed behavior, axis orientation, or chemical-shift math differs from `nmrDraw` or the expectations above.
 - The `Job log` output of any conversion, FT, or NUS job that exits non-zero.
 - Exported PDF/SVG inspection notes (tick density, label clipping, or contour fidelity).
-- Any desktop window / native file-dialog rough edges on Linux.
+- Any desktop window / native file-dialog rough edges, with the system and its version.
