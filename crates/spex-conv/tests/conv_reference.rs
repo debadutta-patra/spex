@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use spex_conv::parsers::bruker::BrukerDataset;
-use spex_conv::{ConvOptions, emit_fid_com, spec_from_path, spec_from_path_with};
+use spex_conv::{ConvOptions, spec_from_path, spec_from_path_with};
 use spex_core::FdataHeader;
 use spex_core::fdata::PhysicalAxis;
 use spex_core::reader::{PlaneRequest, SpectrumReader};
@@ -22,6 +22,10 @@ fn data(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data")
         .join(name)
+}
+
+fn emit_fid_com(spec: &spex_conv::ConversionSpec) -> String {
+    spex_conv::emit_fid_com(spec).unwrap()
 }
 
 fn golden() -> PathBuf {

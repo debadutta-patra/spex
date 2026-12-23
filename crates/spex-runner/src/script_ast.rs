@@ -5,6 +5,8 @@
 //! comments, indentation, continuation backslashes and untouched commands
 //! survive byte-for-byte.
 
+pub use spex_core::csh::csh_quote;
+
 use crate::RunnerError;
 use crate::env::{FORBIDDEN_TOOLS, SCRIPT_TOOLS};
 
@@ -242,18 +244,6 @@ pub fn fmt_phase(v: f64) -> String {
         s
     } else {
         format!("{s}.0")
-    }
-}
-
-/// Quotes a path for csh when it has special characters.
-pub fn csh_quote(s: &str) -> String {
-    if !s.is_empty()
-        && s.bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"/._-+%,:=@".contains(&c))
-    {
-        s.to_string()
-    } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
     }
 }
 
@@ -946,6 +936,24 @@ nmrPipe -in test.fid \\\n\
         assert_eq!(s.pipelines()[0].stages[0].args[1].value, "a b");
         assert_eq!(s.pipelines()[0].stages[1].program.value, "bar");
         assert_eq!(s.to_string(), "# a | b\nfoo -x 'a b' | bar ; baz\n");
+    }
+
+    #[test]
+    fn quoted_names_are_read_back_as_they_were() {
+        for name in [
+            "my data.jdf",
+            "it's",
+            "a!b",
+            "!!",
+            "a;b|c`d`$e",
+            "a\\",
+            "#1",
+        ] {
+            let s = ComScript::parse(&format!("nmrPipe -in {} -ov\n", csh_quote(name)));
+            let args = &s.pipelines()[0].stages[0].args;
+            let values: Vec<&str> = args.iter().map(|a| a.value.as_str()).collect();
+            assert_eq!(values, ["-in", name, "-ov"]);
+        }
     }
 
     #[test]

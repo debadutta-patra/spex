@@ -9,10 +9,18 @@
 //! script with `sortPlanes.com`, which needs `nmrWish` (`sortRList.tcl`; in
 //! spex a stand-in). spex's script does that step itself, with `sethdr`, and
 //! so runs without either.
+//!
+//! `fid.com` is a C shell script, and the text in a spec comes from data
+//! files other people made, from a form or from the API. Every text value is
+//! therefore checked or quoted here, where all of them pass; the parsers
+//! check nothing. A value that does not fit is refused, never changed.
 
 use std::fmt::Write as _;
 
-use crate::model::{ConversionSpec, VendorOptions};
+use spex_core::csh::csh_quote;
+
+use crate::ConvError;
+use crate::model::{ConversionSpec, DigitalFilter, VendorOptions};
 
 const AXES: [char; 4] = ['x', 'y', 'z', 'a'];
 
@@ -26,9 +34,104 @@ fn row(out: &mut String, cells: &[String]) {
     out.push_str("  \\\n");
 }
 
+/// An axis label: one plain word.
+fn check_label(axis: usize, label: &str) -> Result<(), ConvError> {
+    let reason = if label.is_empty() {
+        "a label must not be empty"
+    } else if label.starts_with('-') {
+        "a label must not start with -"
+    } else if !label
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b"_-+.".contains(&c))
+    {
+        "a label may have only letters, digits and _ - + . (for example 15N)"
+    } else {
+        return Ok(());
+    };
+    let axis = AXES[axis].to_ascii_uppercase();
+    Err(ConvError::refused(
+        format!("{axis} axis label"),
+        label,
+        reason,
+    ))
+}
+
+/// The digital filter values are kept as text, so that the script has the
+/// digits of `acqus`; what is read as a finite number has no other character.
+fn check_filter(df: &DigitalFilter) -> Result<(), ConvError> {
+    for (field, value) in [
+        ("DECIM", &df.decim),
+        ("DSPFVS", &df.dspfvs),
+        ("GRPDLY", &df.grpdly),
+    ] {
+        if !value.parse::<f64>().is_ok_and(f64::is_finite) {
+            return Err(ConvError::refused(field, value, "it must be a number"));
+        }
+    }
+    Ok(())
+}
+
+/// The input name as a word of the script. Any file name will do, as long as
+/// it can be quoted and is not taken for an option.
+fn input_word(input: &str) -> Result<String, ConvError> {
+    let reason = if input.is_empty() {
+        "the name must not be empty"
+    } else if input.starts_with('-') {
+        "the name must not start with - (write ./ before it)"
+    } else if input.contains(char::is_control) {
+        "the name must not have line breaks or other control characters"
+    } else {
+        return Ok(csh_quote(input));
+    };
+    Err(ConvError::refused("Input name", input, reason))
+}
+
+/// Characters csh takes as they are, inside backticks too.
+fn is_plain_path(s: &str) -> bool {
+    s.chars()
+        .all(|c| c.is_alphanumeric() || "/._-+,:=@".contains(c))
+}
+
+/// What follows the number field that `s`, the text after a `%`, starts
+/// with: `%d`, or a width padded with zeros (spaces would split the name).
+fn after_number_field(s: &str) -> Option<&str> {
+    let (width, rest) = s.split_once('d')?;
+    let zeros = width.starts_with('0') && width.len() <= 3;
+    ((width.is_empty() || zeros) && width.bytes().all(|c| c.is_ascii_digit())).then_some(rest)
+}
+
+/// The output name: a plain path, or one with `%03d` fields. It is not only
+/// an argument but also part of commands in backticks, whose result csh
+/// splits into words again, so quotes would not be enough.
+fn check_output(output: &str) -> Result<(), ConvError> {
+    let mut parts = output.split('%');
+    let first = parts.next().unwrap_or_default();
+    let reason = if output.is_empty() {
+        "the name must not be empty"
+    } else if output.starts_with('-') {
+        "the name must not start with - (write ./ before it)"
+    } else if !is_plain_path(first)
+        || !parts.all(|p| after_number_field(p).is_some_and(is_plain_path))
+    {
+        "the name may have only letters, digits, / . _ - + , : = @ and number fields such as %03d"
+    } else {
+        return Ok(());
+    };
+    Err(ConvError::refused("Output name", output, reason))
+}
+
 /// Renders `spec` as a `fid.com` script. The same spec always yields the
 /// same bytes.
-pub fn emit_fid_com(spec: &ConversionSpec) -> String {
+///
+/// Fails with [`ConvError::Refused`] when a text value of the spec could be
+/// anything but one plain argument in the script.
+pub fn emit_fid_com(spec: &ConversionSpec) -> Result<String, ConvError> {
+    let input = input_word(&spec.input)?;
+    check_output(&spec.output)?;
+    for (i, d) in spec.dims.iter().enumerate() {
+        check_label(i, &d.label)?;
+    }
+
     let mut out = String::from("#!/bin/csh\n\n");
 
     let words = |values: &[String]| values.join(" ");
@@ -54,13 +157,14 @@ pub fn emit_fid_com(spec: &ConversionSpec) -> String {
         );
     }
 
-    let _ = writeln!(out, "{} -verb -in {} \\", spec.vendor.program(), spec.input);
+    let _ = writeln!(out, "{} -verb -in {} \\", spec.vendor.program(), input);
 
     match &spec.options {
         VendorOptions::Bruker(b) => {
             out.push_str("  -bad 0.0 -ext ");
             out.push_str(if b.big_endian { "-noaswap" } else { "-aswap" });
             if let Some(df) = &b.digital_filter {
+                check_filter(df)?;
                 let _ = write!(
                     out,
                     " -AMX -decim {} -dspfvs {} -grpdly {}",
@@ -139,7 +243,7 @@ pub fn emit_fid_com(spec: &ConversionSpec) -> String {
     if let Some(tau) = &spec.tau_list {
         emit_plane_order(&mut out, &spec.output, tau);
     }
-    out
+    Ok(out)
 }
 
 /// What `sortPlanes.com -in T -out T -tau $tauList -title` does to the
@@ -234,7 +338,8 @@ mod tests {
             tau_list: None,
             notes: vec![],
         };
-        assert_eq!(emit_fid_com(&spec), emit_fid_com(&spec.clone()));
-        assert!(emit_fid_com(&spec).contains("  -ndim               1  \\\n"));
+        let script = emit_fid_com(&spec).unwrap();
+        assert_eq!(script, emit_fid_com(&spec.clone()).unwrap());
+        assert!(script.contains("  -ndim               1  \\\n"));
     }
 }

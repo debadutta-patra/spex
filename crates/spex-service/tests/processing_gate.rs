@@ -95,7 +95,7 @@ fn hnco_cut_processes_with_the_emitted_3d_script() {
     // The cut keeps Y records 0-7 of Z increments 0-3.
     (spec.dims[1].n, spec.dims[1].t) = (8, 4);
     (spec.dims[2].n, spec.dims[2].t) = (4, 2);
-    run(&t.0, &spex_conv::emit_fid_com(&spec));
+    run(&t.0, &spex_conv::emit_fid_com(&spec).unwrap());
     assert!(t.0.join("fid/test004.fid").is_file());
 
     let text = process(&t.0, "fid/test%03d.fid");
@@ -163,7 +163,7 @@ fn t1_cut_converts_as_nmrpipes_script_does() {
     let acqu2s = std::fs::read_to_string(src.join("acqu2s")).unwrap();
     std::fs::write(t.0.join("acqu2s"), acqu2s.replace("##$TD= 128", "##$TD= 4")).unwrap();
     let spec = spex_conv::spec_from_path(&t.0).unwrap();
-    let ours = spex_conv::emit_fid_com(&spec);
+    let ours = spex_conv::emit_fid_com(&spec).unwrap();
     let theirs = std::fs::read_to_string(src.join("fid.com"))
         .unwrap()
         .replace("-zN               128", "-zN                 4")
@@ -189,7 +189,7 @@ fn t1_cut_converts_as_nmrpipes_script_does() {
         }
         std::fs::remove_dir_all(t.0.join("fid")).unwrap();
     }
-    run(&t.0, &spex_conv::emit_fid_com(&spec));
+    run(&t.0, &spex_conv::emit_fid_com(&spec).unwrap());
 
     let req = ProcessingDefaultsRequest {
         fid: "fid/test%03d.fid".into(),
@@ -394,7 +394,7 @@ fn hnco_cut(t: &TempDir) {
     let mut spec = spex_conv::spec_from_path(&t.0).unwrap();
     (spec.dims[1].n, spec.dims[1].t) = (8, 4);
     (spec.dims[2].n, spec.dims[2].t) = (4, 2);
-    run(&t.0, &spex_conv::emit_fid_com(&spec));
+    run(&t.0, &spex_conv::emit_fid_com(&spec).unwrap());
     assert!(t.0.join("fid/test004.fid").is_file());
 }
 

@@ -376,7 +376,8 @@ pub fn write_nus_mask(dir: &Path, spec: &ConversionSpec) -> Result<NusMask, Serv
     Ok(NusMask { file })
 }
 
-/// Renders `fid.com` for an (edited) spec.
+/// Renders `fid.com` for an (edited) spec. A text value that is not safe in
+/// a shell script is refused by name (`spex_conv::ConvError::Refused`).
 pub fn emit(spec: &ConversionSpec) -> Result<FidComText, ServiceError> {
     if spec.dims.is_empty() || spec.dims.len() > 4 {
         return Err(ServiceError::BadRequest(format!(
@@ -411,7 +412,8 @@ pub fn emit(spec: &ConversionSpec) -> Result<FidComText, ServiceError> {
         }
     }
     Ok(FidComText {
-        text: spex_conv::emit_fid_com(&spec),
+        text: spex_conv::emit_fid_com(&spec)
+            .map_err(|e| ServiceError::BadRequest(e.to_string()))?,
     })
 }
 
@@ -507,6 +509,36 @@ mod tests {
         assert!(e.contains("Real mode on Y or Z"), "{e}");
     }
 
+    /// What the form or the API sends is checked like what a file holds.
+    #[test]
+    fn text_that_is_not_safe_in_a_script_is_a_bad_request() {
+        let spec = inspect(&golden("bruker_2d")).unwrap();
+        let refusal = |edit: &dyn Fn(&mut ConversionSpec)| {
+            let mut spec = spec.clone();
+            edit(&mut spec);
+            match emit(&spec) {
+                Err(ServiceError::BadRequest(message)) => message,
+                other => panic!("{other:?}"),
+            }
+        };
+        let label = refusal(&|s| s.dims[1].label = "15N;date".into());
+        assert!(label.starts_with(r#"Y axis label "15N;date" "#), "{label}");
+        let output = refusal(&|s| s.output = "./`date`.fid".into());
+        assert!(
+            output.starts_with(r#"Output name "./`date`.fid" "#),
+            "{output}"
+        );
+        let input = refusal(&|s| s.input = "./ser\ndate".into());
+        assert!(input.starts_with(r#"Input name "./ser\ndate" "#), "{input}");
+        let filter = refusal(&|s| {
+            let ConversionOptions::Bruker(o) = &mut s.options else {
+                unreachable!()
+            };
+            o.digital_filter.as_mut().unwrap().decim = "$x".into();
+        });
+        assert!(filter.starts_with(r#"DECIM "$x" "#), "{filter}");
+    }
+
     #[test]
     fn inspects_bruker_and_emits_what_spex_conv_emits() {
         let dir = golden("bruker_2d");
@@ -515,7 +547,10 @@ mod tests {
         assert_eq!(spec.dims.len(), 2);
         let raw = spex_conv::spec_from_path(&dir).unwrap();
         assert_eq!(conv::ConversionSpec::from(spec.clone()), raw);
-        assert_eq!(emit(&spec).unwrap().text, spex_conv::emit_fid_com(&raw));
+        assert_eq!(
+            emit(&spec).unwrap().text,
+            spex_conv::emit_fid_com(&raw).unwrap()
+        );
 
         let json = serde_json::to_value(&spec).unwrap();
         assert_eq!(json["options"]["vendor"], "bruker");
