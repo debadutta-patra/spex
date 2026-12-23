@@ -13,7 +13,7 @@
 // through the KeymapEngine in a native listener and call the controller
 // directly.
 
-import { CANVAS_THEMES, type ContourLevels, type ContourStyle, type VectorExportProjections, type VectorExportScene } from "@spex/canvas";
+import { CANVAS_THEMES, type ContourLevels, type ContourStyle, type VectorExportProjections } from "@spex/canvas";
 import { type Dsp, loadDsp } from "@spex/dsp-wasm";
 import type { SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
 import { type CSSProperties, type PointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -58,7 +58,7 @@ import { PLOT_MARGINS, PlaneController } from "./plane-controller";
 import { clampSelection, PlaneStepper } from "./plane-stepper";
 import type { Slice } from "./slice-overlay";
 import { errorText, LatestQueue, type NmrDrawTools, phaseDim, Slot } from "./tools";
-import { ExportDialog } from "./ExportDialog";
+import { ExportDialog, type PlaneExportBase, type TraceExportBase } from "./ExportDialog";
 import { TrialPanel } from "./TrialPanel";
 import { isVector, NEEDS_PLANE, vectorCommandLimit } from "./vector-view";
 import { CalibrateDialog } from "./peaks/CalibrateDialog";
@@ -309,10 +309,7 @@ function Shell({
   const edgeProjDataRef = useRef<VectorExportProjections | undefined>(undefined);
   const [exportProjSnapshot, setExportProjSnapshot] = useState<VectorExportProjections | undefined>(undefined);
   const edgeProjReqSeqRef = useRef(0);
-  const [exportScene, setExportScene] = useState<Omit<
-    VectorExportScene,
-    "widthPt" | "heightPt" | "lineWidth" | "fontSize" | "background" | "foreground" | "includePeaks" | "includeLabels" | "projections"
-  > | null>(null);
+  const [exportScene, setExportScene] = useState<PlaneExportBase | TraceExportBase | null>(null);
   const [peakSession, setPeakSession] = useKeptState<PeakSession>(store, PEAKS_DRAFT, initialPeakSession, peaksUnsaved);
   const peakSessionRef = useRef<PeakSession>(peakSession);
   peakSessionRef.current = peakSession;
@@ -1398,10 +1395,16 @@ function Shell({
       calibrateAxis: () => setCalibrateOpen(true),
       hardCopyPlot: () => {
         const controller = controllerRef.current;
+        const plot = controller?.vectorExport();
+        if (plot) {
+          setExportProjSnapshot(undefined);
+          setExportScene(plot);
+          return;
+        }
         const m = activeSpectrum(store.getState());
         const frame = controller?.currentFrame;
         if (!controller || !m || !frame || !controller.camera.calibration) {
-          flash("Print/Export: open a 2D spectrum first");
+          flash("Print/Export: open a spectrum first");
           return;
         }
         const style = controller.pane.contour.getStyle();

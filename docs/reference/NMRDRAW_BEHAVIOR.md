@@ -40,7 +40,7 @@ Seen with `fixtures/golden/1d_real.ft1` and with a complex 1D FID and its comple
 
 spex does the same, with these differences:
 
-- Commands that need a plane, and Print/Export, are greyed out and say why (`vectorCommandLimit` in `vector-view.ts`). The wheel over an axis does nothing.
+- Commands that need a plane are greyed out and say why (`vectorCommandLimit` in `vector-view.ts`). The wheel over an axis does nothing.
 - `f` (2D Full) also resets the 1D Scale and Offset; nmrDraw keeps the Scale. After Auto-Process 1D the FID comes back with `#` (Delete 1D) or a click of Select, not with `f`.
 - Offset moves the zero line. Ctrl+wheel zooms along X only.
 - A processed trace is scaled like a file: the largest |value| over 65 % of the height.

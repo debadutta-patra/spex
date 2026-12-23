@@ -1,10 +1,11 @@
 // VectorExporter: pure-TS publication vector export (SVG, PDF 1.4, EPS Level 2)
 // preserving exact active contour levels, HSV ramps, axis ticks/labels, peaks,
 // edge 1D projections, and multi-spectrum overlays (P2-04, decision D2-1).
+// A 1D file's plot (`TraceVectorExportScene`) goes through the same writers.
 
 import { type AxisCalibration, type AxisUnit, axisTicksInRange, niceTickStep, unitText } from "../axis";
 import type { ViewRect } from "../camera";
-import type { HsvRamp, Rgb } from "../color";
+import type { HsvRamp, Rgb, Rgba } from "../color";
 import { formatTick } from "../hud";
 import type { ContourLevels } from "../levels";
 import { mapPpmViewToLayer } from "../overlay-compositor";
@@ -13,6 +14,7 @@ import type { PlaneSource } from "../texture-pool";
 import { dataToNorm, type XyDomain, type XyScaleMode, xyTicks } from "../xy/scales";
 import type { XyPlotMode } from "../xy/xy-pane";
 import { type ContourLevelPolylines, extractContours, type Polyline } from "./marching-squares";
+import { type TraceGeometry, traceLines } from "./trace-lines";
 
 export type VectorExportFormat = "svg" | "pdf" | "eps";
 
@@ -63,6 +65,32 @@ export interface VectorExportScene {
   projections?: VectorExportProjections;
 }
 
+/** A line of a 1D plot: a trace, or its zero line (two zeros over the whole width). */
+export interface VectorExportTrace extends TraceGeometry {
+  id: string;
+  color: Rgba;
+}
+
+/** The plot of a 1D file: traces over one X axis, without a Y axis. */
+export interface TraceVectorExportScene {
+  kind: "trace1d";
+  widthPt: number;
+  heightPt: number;
+  margins?: Partial<VectorExportMargins>;
+  lineWidth?: number;
+  fontSize?: number;
+  fontFamily?: string;
+  background?: string;
+  foreground?: string;
+  /** Point range of the X axis at the plot's edges. */
+  view: Pick<ViewRect, "x0" | "x1">;
+  calibration: AxisCalibration;
+  axisLabel: string;
+  axisUnit?: AxisUnit;
+  /** In drawing order: the last one lies on top. */
+  traces: readonly VectorExportTrace[];
+}
+
 export interface XyVectorExportSeries {
   id: string;
   label: string;
@@ -95,7 +123,7 @@ export interface XyVectorExportScene {
   series: readonly XyVectorExportSeries[];
 }
 
-export type AnyVectorExportScene = VectorExportScene | XyVectorExportScene;
+export type AnyVectorExportScene = VectorExportScene | TraceVectorExportScene | XyVectorExportScene;
 
 function isXyScene(scene: AnyVectorExportScene): scene is XyVectorExportScene {
   return scene.kind === "xy";
@@ -127,6 +155,8 @@ interface PreparedScene {
   yTicks: ResolvedTick[];
   xTitle: string;
   yTitle: string;
+  /** What the polylines are: a plane's contours, or a 1D file's traces. */
+  content: "contours" | "traces";
   contourGroups: Array<{ layerId: string; levels: ContourLevelPolylines[]; polylines: ResolvedPolyline[] }>;
   totalPolylines: number;
   topProjLine: Array<[number, number]> | null;
@@ -213,8 +243,66 @@ function build1DProjLine(
   return pts;
 }
 
+/** Ticks along the plot's X axis over the points `x0` to `x1`. */
+function resolveXTicks(axis: AxisCalibration, { x0, x1 }: Pick<ViewRect, "x0" | "x1">, unit: AxisUnit, plot: { x: number; width: number }): ResolvedTick[] {
+  const ticks = axisTicksInRange(axis, x0, x1, 6, unit);
+  const step = ticks.length > 1 ? Math.abs(ticks[1]!.value - ticks[0]!.value) : niceTickStep(1, 1);
+  return ticks.map((t) => ({ pos: plot.x + t.fraction * plot.width, label: formatTick(t.value, step) }));
+}
+
+/** `color` as it looks over `background`: PDF 1.4 and EPS lines are written without transparency. */
+function overBackground([r, g, b, a]: Rgba, background: Rgb): Rgb {
+  return [r * a + background[0] * (1 - a), g * a + background[1] * (1 - a), b * a + background[2] * (1 - a)];
+}
+
+function prepareTraceScene(scene: TraceVectorExportScene): PreparedScene {
+  const width = Math.max(100, scene.widthPt);
+  const height = Math.max(100, scene.heightPt);
+  // No Y axis: the left margin only holds half of the first tick label.
+  const margins: VectorExportMargins = { left: 24, right: 24, top: 18, bottom: 46, ...scene.margins };
+  const plot = {
+    x: margins.left,
+    y: margins.top,
+    width: Math.max(20, width - margins.left - margins.right),
+    height: Math.max(20, height - margins.top - margins.bottom),
+  };
+  const bg = scene.background ?? "#ffffff";
+  const unit = scene.axisUnit ?? "ppm";
+  const contourGroups = scene.traces.map((trace) => {
+    const rgb = overBackground(trace.color, hexToRgb(bg));
+    return { layerId: trace.id, levels: [], polylines: traceLines(trace, plot).map((points) => ({ rgb, opacity: 1, points })) };
+  });
+  return {
+    width,
+    height,
+    plot,
+    projTopRect: null,
+    projLeftRect: null,
+    lineWidth: scene.lineWidth ?? 0.9,
+    fontSize: scene.fontSize ?? 10,
+    fontFamily: scene.fontFamily ?? "Helvetica",
+    bg,
+    fg: scene.foreground ?? "#111827",
+    xTicks: resolveXTicks(scene.calibration, scene.view, unit, plot),
+    yTicks: [],
+    xTitle: `${scene.axisLabel} (${unitText(unit)})`,
+    yTitle: "",
+    content: "traces",
+    contourGroups,
+    totalPolylines: contourGroups.reduce((n, g) => n + g.polylines.length, 0),
+    topProjLine: null,
+    leftProjLine: null,
+    projColor: "#2563eb",
+    peaks: [],
+    includeLabels: false,
+  };
+}
+
 /** Computes all geometry once so SVG, PDF, and EPS emit bit-consistent vectors. */
-export function prepareVectorScene(scene: VectorExportScene): PreparedScene {
+export function prepareVectorScene(scene: VectorExportScene | TraceVectorExportScene): PreparedScene {
+  if (scene.kind === "trace1d") {
+    return prepareTraceScene(scene);
+  }
   const width = Math.max(100, scene.widthPt);
   const height = Math.max(100, scene.heightPt);
   const hasTopProj = !!scene.projections?.top && scene.projections.top.length > 0;
@@ -238,12 +326,7 @@ export function prepareVectorScene(scene: VectorExportScene): PreparedScene {
     : null;
 
   const units: [AxisUnit, AxisUnit] = scene.axisUnits ?? ["ppm", "ppm"];
-  const xRawTicks = axisTicksInRange(scene.calibration[0], scene.view.x0, scene.view.x1, 6, units[0]);
-  const xStep = xRawTicks.length > 1 ? Math.abs(xRawTicks[1]!.value - xRawTicks[0]!.value) : niceTickStep(1, 1);
-  const xTicks: ResolvedTick[] = xRawTicks.map((t) => ({
-    pos: plot.x + t.fraction * plot.width,
-    label: formatTick(t.value, xStep),
-  }));
+  const xTicks = resolveXTicks(scene.calibration[0], scene.view, units[0], plot);
 
   const yRawTicks = axisTicksInRange(scene.calibration[1], scene.view.y0, scene.view.y1, 6, units[1]);
   const yStep = yRawTicks.length > 1 ? Math.abs(yRawTicks[1]!.value - yRawTicks[0]!.value) : niceTickStep(1, 1);
@@ -313,6 +396,7 @@ export function prepareVectorScene(scene: VectorExportScene): PreparedScene {
     yTicks,
     xTitle: `${scene.axisLabels[0]} (${unitText(units[0])})`,
     yTitle: `${scene.axisLabels[1]} (${unitText(units[1])})`,
+    content: "contours",
     contourGroups,
     totalPolylines,
     topProjLine,
@@ -323,7 +407,7 @@ export function prepareVectorScene(scene: VectorExportScene): PreparedScene {
   };
 }
 
-/** Exports the scene (2D spectrum or XY plot) as clean, selectable-text publication SVG. */
+/** Exports the scene (2D spectrum, 1D plot or XY plot) as clean, selectable-text publication SVG. */
 export function exportSvg(scene: AnyVectorExportScene): string {
   if (isXyScene(scene)) {
     return exportXySvg(scene);
@@ -339,8 +423,8 @@ export function exportSvg(scene: AnyVectorExportScene): string {
     `  <rect x="0" y="0" width="${f(s.width)}" height="${f(s.height)}" fill="${s.bg}" />`,
   ];
 
-  // Contours
-  lines.push(`  <g id="contours" clip-path="url(#spex-plot-clip)" fill="none" stroke-width="${s.lineWidth}" stroke-linejoin="round" stroke-linecap="round">`);
+  // Contours, or a 1D file's traces
+  lines.push(`  <g id="${s.content}" clip-path="url(#spex-plot-clip)" fill="none" stroke-width="${s.lineWidth}" stroke-linejoin="round" stroke-linecap="round">`);
   for (const grp of s.contourGroups) {
     lines.push(`    <g data-layer="${escapeXml(grp.layerId)}">`);
     for (const pl of grp.polylines) {
@@ -394,16 +478,18 @@ export function exportSvg(scene: AnyVectorExportScene): string {
     lines.push(`    <text data-axis="y" x="${f(s.plot.x - 7)}" y="${f(t.pos + s.fontSize * 0.35)}" stroke="none" text-anchor="end">${escapeXml(t.label)}</text>`);
   }
   lines.push(`    <text x="${f(s.plot.x + s.plot.width / 2)}" y="${f(s.height - 6)}" stroke="none" text-anchor="middle">${escapeXml(s.xTitle)}</text>`);
-  lines.push(
-    `    <text transform="translate(14,${f(s.plot.y + s.plot.height / 2)}) rotate(-90)" stroke="none" text-anchor="middle">${escapeXml(s.yTitle)}</text>`,
-  );
+  if (s.yTitle) {
+    lines.push(
+      `    <text transform="translate(14,${f(s.plot.y + s.plot.height / 2)}) rotate(-90)" stroke="none" text-anchor="middle">${escapeXml(s.yTitle)}</text>`,
+    );
+  }
   lines.push(`  </g>`);
   lines.push(`</svg>`);
   return lines.join("\n") + "\n";
 }
 
 /**
- * Exports the scene (2D spectrum or XY plot) as a standalone PDF 1.4 document
+ * Exports the scene (2D spectrum, 1D plot or XY plot) as a standalone PDF 1.4 document
  * using vector paths and the standard Type1 Helvetica font (decision D2-1, zero dependencies).
  */
 export function exportPdf(scene: AnyVectorExportScene): Uint8Array {
@@ -486,9 +572,11 @@ export function exportPdf(scene: AnyVectorExportScene): Uint8Array {
   stream.push(
     `BT /F1 ${f(s.fontSize)} Tf ${f(s.plot.x + s.plot.width / 2 - s.xTitle.length * s.fontSize * 0.27)} 6.00 Td (${escapePsPdf(s.xTitle)}) Tj ET`,
   );
-  stream.push(
-    `BT /F1 ${f(s.fontSize)} Tf 0 1 -1 0 14.00 ${f(py(s.plot.y + s.plot.height / 2) - s.yTitle.length * s.fontSize * 0.27)} Tm (${escapePsPdf(s.yTitle)}) Tj ET`,
-  );
+  if (s.yTitle) {
+    stream.push(
+      `BT /F1 ${f(s.fontSize)} Tf 0 1 -1 0 14.00 ${f(py(s.plot.y + s.plot.height / 2) - s.yTitle.length * s.fontSize * 0.27)} Tm (${escapePsPdf(s.yTitle)}) Tj ET`,
+    );
+  }
 
   const content = stream.join("\n") + "\n";
   const enc = new TextEncoder();
@@ -532,7 +620,7 @@ export function exportPdf(scene: AnyVectorExportScene): Uint8Array {
   return out;
 }
 
-/** Exports the scene (2D spectrum or XY plot) as PostScript EPS Level 2 (`%%BoundingBox: 0 0 W H`). */
+/** Exports the scene (2D spectrum, 1D plot or XY plot) as PostScript EPS Level 2 (`%%BoundingBox: 0 0 W H`). */
 export function exportEps(scene: AnyVectorExportScene): string {
   if (isXyScene(scene)) {
     return exportXyEps(scene);
@@ -614,7 +702,9 @@ export function exportEps(scene: AnyVectorExportScene): string {
     lines.push(`${f(s.plot.x - 8 - t.label.length * s.fontSize * 0.55)} ${f(ty - s.fontSize * 0.35)} moveto (${escapePsPdf(t.label)}) show`);
   }
   lines.push(`${f(s.plot.x + s.plot.width / 2 - s.xTitle.length * s.fontSize * 0.27)} 6 moveto (${escapePsPdf(s.xTitle)}) show`);
-  lines.push(`gsave 14 ${f(py(s.plot.y + s.plot.height / 2) - s.yTitle.length * s.fontSize * 0.27)} translate 90 rotate 0 0 moveto (${escapePsPdf(s.yTitle)}) show grestore`);
+  if (s.yTitle) {
+    lines.push(`gsave 14 ${f(py(s.plot.y + s.plot.height / 2) - s.yTitle.length * s.fontSize * 0.27)} translate 90 rotate 0 0 moveto (${escapePsPdf(s.yTitle)}) show grestore`);
+  }
   lines.push("showpage");
   lines.push("%%EOF");
   return lines.join("\n") + "\n";

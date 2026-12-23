@@ -95,6 +95,7 @@ describe("vectorCommandLimit", () => {
       "autoProcess1D",
       "write",
       "calibrateAxis",
+      "hardCopyPlot",
     ] as const) {
       expect(allowed, c).toContain(c);
     }

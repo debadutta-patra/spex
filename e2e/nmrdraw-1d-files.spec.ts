@@ -1,11 +1,12 @@
 // 1D files in the Spectrum view: a spectrum (fixtures/golden/1d_real.ft1) and
 // a FID open as nmrDraw shows them, one trace over the whole plot with its X
 // axis only, and can be zoomed, scaled and phased without React commits.
-// Commands that need a plane are greyed out with a reason.
+// Commands that need a plane are greyed out with a reason; Print/Export writes
+// the plot as it is shown.
 //
 // There is no 1D FID among the fixtures: one row of 2d_hypercomplex.fid is
 // written into a scratch folder of the server's data root, removed afterwards.
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
@@ -289,6 +290,136 @@ test("a 1D FID opens in points with Phasing Off, and is phased when it is On", a
   await onOff.click();
   const largest = Math.max(...raw.map(Math.abs));
   await expect.poll(async () => (await traceData(page)).every((v, i) => Math.abs(v + raw[i]!) < 1e-4 * largest)).toBe(true);
+  expect(problems).toEqual([]);
+});
+
+type Line = [number, number][];
+
+async function openExport(page: Page) {
+  await page.getByRole("menubar", { name: "Menu bar" }).getByRole("menuitem", { name: "File", exact: true }).click();
+  await page.getByRole("menuitem", { name: /Print\/Export/ }).click();
+  await expect(page.getByTestId("spex-export-dialog")).toBeVisible();
+}
+
+/** Downloads the plot from the open Print/Export dialog. */
+async function download(page: Page, format: "svg" | "pdf" | "eps"): Promise<string> {
+  const dialog = page.getByTestId("spex-export-dialog");
+  await dialog.getByLabel("Export format").selectOption(format);
+  const started = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: `Download .${format.toUpperCase()}` }).click();
+  const file = await started;
+  expect(file.suggestedFilename()).toBe(`spex-spectrum.${format}`);
+  await expect(page.getByTestId("spex-export-status")).toContainText(`spex-spectrum.${format}`);
+  return readFileSync(await file.path(), "latin1");
+}
+
+/** The lines of a downloaded file, as fractions of its plot (y from the bottom), the plot's own frame left out. */
+function linesOf(text: string, format: "svg" | "pdf" | "eps"): Line[] {
+  const numbers = (m: RegExpMatchArray | null) => m!.slice(1).map(Number) as [number, number, number, number];
+  if (format === "svg") {
+    const [x, y, w, h] = numbers(text.match(/<clipPath[^>]*><rect x="(\S+)" y="(\S+)" width="(\S+)" height="(\S+)"/));
+    return Array.from(text.matchAll(/<polyline [^>]*points="([^"]+)"/g)).map((m) =>
+      m[1]!.split(" ").map((p) => {
+        const [px, py] = p.split(",").map(Number) as [number, number];
+        return [(px - x) / w, (y + h - py) / h];
+      }),
+    );
+  }
+  const pdf = format === "pdf";
+  const [x, y, w, h] = numbers(text.match(pdf ? /^(\S+) (\S+) (\S+) (\S+) re W n$/m : /^(\S+) (\S+) (\S+) (\S+) rectclip$/m));
+  const clipped = pdf ? text.slice(text.indexOf(" re W n"), text.indexOf("\nQ\n")) : text.slice(text.indexOf(" rectclip"), text.indexOf("grestore"));
+  return clipped
+    .split("\n")
+    .filter((l) => l.endsWith(pdf ? " l S" : " lineto stroke"))
+    .map((l) =>
+      Array.from(l.matchAll(pdf ? /(\S+) (\S+) [ml]\b/g : /(\S+) (\S+) (?:moveto|lineto)/g)).map((m) => [
+        (Number(m[1]) - x) / w,
+        (Number(m[2]) - y) / h,
+      ]),
+    );
+}
+
+/** Where the plot draws the points of trace `id` that are in view, and one more at each end. */
+async function drawnLine(page: Page, id: string): Promise<Line> {
+  const { data, r, v } = await page.evaluate((id) => {
+    const h = (window as unknown as W).spexNmrDraw;
+    return { data: h.traceData(id)!, r: h.traceRange(id)!, v: h.view() };
+  }, id);
+  const first = Math.max(0, Math.floor(v.x0));
+  const last = Math.min(data.length - 1, Math.ceil(v.x1));
+  return data.slice(first, last + 1).map((value, k) => [(first + k - v.x0) / (v.x1 - v.x0), heightOf(value, r)]);
+}
+
+function expectSameLine(got: Line | undefined, want: Line, what: string) {
+  expect(got, what).toHaveLength(want.length);
+  // The files give a hundredth of a pt, on a plot 416 pt high.
+  const off = want.map(([x, y], i) => Math.max(Math.abs(x - got![i]![0]), Math.abs(y - got![i]![1])));
+  expect(Math.max(...off), what).toBeLessThan(1e-4);
+}
+
+test("Print/Export writes the plot as SVG, PDF and EPS: zoomed, phased, with an appended trace", async ({ page }) => {
+  const problems = await openWorkspace(page, SPECTRUM);
+  const dialog = page.getByTestId("spex-export-dialog");
+  const texts = (svg: string) => Array.from(svg.matchAll(/<text [^>]*>([^<]+)</g)).map((m) => m[1]!);
+  await page.mouse.move(...(await at(page, 0.5, 0.5)));
+
+  // The whole spectrum: its trace and the zero line at 15 %, with the ppm axis under them and nothing beside them.
+  await page.keyboard.press("P");
+  await expect(dialog.getByTestId("spex-export-preview").locator("img")).toBeVisible();
+  for (const name of ["Include peak markers", "Include peak labels", "Include 1D edge projections"]) {
+    await expect(dialog.getByLabel(name), name).toHaveCount(0);
+  }
+  const whole = await download(page, "svg");
+  const [trace, zero, ...more] = linesOf(whole, "svg");
+  expect(more).toEqual([]);
+  expectSameLine(trace, await drawnLine(page, "slice-x"), "whole trace");
+  expect(trace![PEAK.point]![1]).toBeCloseTo(0.8, 3);
+  expectSameLine(
+    zero,
+    [
+      [0, 0.15],
+      [1, 0.15],
+    ],
+    "zero line",
+  );
+  expect(texts(whole).at(-1)).toMatch(/ \(ppm\)$/);
+  expect(whole).not.toContain('data-axis="y"');
+  await dialog.getByRole("button", { name: "Done" }).click();
+
+  // Zoomed in X and in height, in Hz, with an appended trace, both phased.
+  await page.getByTestId("spex-x-unit").selectOption("hz");
+  await drag(page, await at(page, 0.2, 0.1), await at(page, 0.4, 0.6), "right");
+  await page.keyboard.press("a");
+  await page.keyboard.press("$");
+  await page.getByLabel("P0 degrees").fill("40");
+  await page.getByLabel("P0 degrees").press("Enter");
+  await openExport(page);
+  const ids = await traces(page);
+  expect([...ids].sort()).toEqual(["slice-appended-1", "slice-x", "zero-x"]);
+  const svg = await download(page, "svg");
+  for (const format of ["svg", "pdf", "eps"] as const) {
+    const lines = linesOf(format === "svg" ? svg : await download(page, format), format);
+    expect(lines, format).toHaveLength(3);
+    for (const id of ["slice-appended-1", "slice-x"]) {
+      expectSameLine(lines[ids.indexOf(id)], await drawnLine(page, id), `${format} ${id}`);
+    }
+  }
+  expect(texts(svg).at(-1)).toMatch(/ \(Hz\)$/);
+
+  // The colours of the page: nmrDraw's yellow on a dark one only.
+  expect(svg).not.toContain("#ffff00");
+  await dialog.getByLabel("White publication background").uncheck();
+  expect(await download(page, "svg")).toContain('stroke="#ffff00"');
+  expect(problems).toEqual([]);
+});
+
+test("Print/Export writes a FID over its points", async ({ page, request }) => {
+  await writeFid(request);
+  const problems = await openWorkspace(page, FID);
+  await openExport(page);
+  const svg = await download(page, "svg");
+  expectSameLine(linesOf(svg, "svg")[0], await drawnLine(page, "slice-x"), "FID");
+  expect(svg).toMatch(/ \(pts\)<\/text>/);
   expect(problems).toEqual([]);
 });
 
