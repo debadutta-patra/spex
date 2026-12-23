@@ -9,6 +9,7 @@
 //! Paths given to this crate are already resolved: adapters apply their own
 //! rules (the server's `PathSandbox`, the desktop's data root) first.
 
+pub mod access;
 pub mod config;
 pub mod conversion;
 pub mod events;
@@ -33,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use spex_core::CoreError;
 use tokio::sync::broadcast;
 
+pub use access::Access;
 pub use config::NmrPipeConfig;
 pub use conversion::{
     ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, InspectConversionRequest, NusMask,
@@ -92,15 +94,18 @@ pub struct HealthResponse {
     /// it does, whether or not NMRPipe is configured.
     #[cfg_attr(feature = "openapi", schema(required = true))]
     pub jobs_unsupported: Option<String>,
+    /// What the users of this backend may do.
+    pub access: Access,
 }
 
 impl HealthResponse {
     /// `ok` with the given crate version (pass `env!("CARGO_PKG_VERSION")`).
-    pub fn ok(version: &str) -> Self {
+    pub fn ok(version: &str, access: Access) -> Self {
         Self {
             status: "ok".to_owned(),
             version: version.to_owned(),
             jobs_unsupported: spex_runner::JOBS_UNSUPPORTED.map(str::to_owned),
+            access,
         }
     }
 }

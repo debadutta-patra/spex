@@ -17,6 +17,7 @@ fn app(allowed: &str) -> Router {
         data_roots: vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/golden")],
         nmrpipe: None,
         allowed_origins: AllowedOrigins::parse(allowed).unwrap(),
+        ..ServerConfig::default()
     })
     .unwrap()
 }

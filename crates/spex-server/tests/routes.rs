@@ -54,6 +54,7 @@ impl Fixture {
             data_roots: vec![root.clone()],
             nmrpipe: None,
             allowed_origins: Default::default(),
+            ..ServerConfig::default()
         })
         .unwrap();
         Self { root, app }
@@ -926,6 +927,7 @@ async fn an_outside_rewrite_reloads_an_open_spectrum() {
         data_roots: vec![root.clone()],
         nmrpipe: None,
         allowed_origins: Default::default(),
+        ..ServerConfig::default()
     })
     .unwrap();
     let fx = Fixture {
