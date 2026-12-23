@@ -91,6 +91,14 @@ describe("P1-26 store defaults", () => {
     expect(initialPlane(axes(64, 32))).toMatchObject({ z: 0, a: 0 });
   });
 
+  it("opens a 3D FID and a pseudo-3D series at the first plane, as nmrDraw does", () => {
+    const axes = (...domains: ("time" | "freq")[]) => ({ axes: domains.map((domain) => ({ size: 11, domain })) }) as never;
+    expect(initialPlane(axes("time", "time", "time"))).toMatchObject({ z: 0, a: 0 });
+    // Processed planes of a series: the delays are still in the time domain.
+    expect(initialPlane(axes("freq", "freq", "time"))).toMatchObject({ z: 0 });
+    expect(initialPlane(axes("freq", "freq", "freq", "time"))).toMatchObject({ z: 5, a: 0 });
+  });
+
   it("starts with nmrDraw's 2D colours and display settings", () => {
     const s = initialSpexData();
     expect(s.contour.positiveRamp).toMatchObject({ hueStart: 0.5, hueEnd: 0.69, saturation: 1, value: 0.8, valueEnd: 1 });

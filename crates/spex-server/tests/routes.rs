@@ -957,8 +957,14 @@ async fn an_outside_rewrite_reloads_an_open_spectrum() {
             .ok()
     };
 
-    // In place, as `nmrPipe -ov -out` in a terminal does it.
-    std::fs::copy(golden().join("2d_real_be.ft2"), root.join("a.ft2")).unwrap();
+    // In place, as `nmrPipe -ov -out` in a terminal does it. Not `fs::copy`:
+    // on Windows that keeps the source's date, and both sources can have the
+    // same one, so the file would look unchanged.
+    let rewrite = |name: &str| {
+        let bytes = std::fs::read(golden().join(name)).unwrap();
+        std::fs::write(root.join("a.ft2"), bytes).unwrap();
+    };
+    rewrite("2d_real_be.ft2");
     let f = update(10_000).await.expect("no fileUpdated");
     assert_eq!(f.spectrum_ids, std::slice::from_ref(&id));
 
@@ -966,6 +972,6 @@ async fn an_outside_rewrite_reloads_an_open_spectrum() {
         .json(Method::DELETE, &format!("/api/v1/spectra/{id}"), None)
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
-    std::fs::copy(golden().join("2d_real.ft2"), root.join("a.ft2")).unwrap();
+    rewrite("2d_real.ft2");
     assert!(update(1_000).await.is_none(), "a closed spectrum reloaded");
 }

@@ -114,12 +114,17 @@ export const MAX_RECENT_FILES = 10;
 export const DEFAULT_PLANE: PlaneSelection = { xAxis: 0, yAxis: 1, z: 0, a: 0 };
 
 /**
- * The plane a spectrum opens at: nmrDraw shows a 3D/4D series at its middle
- * plane (Z = 4 of 8), so Z and A start at `floor((n - 1) / 2)`.
+ * The plane a spectrum opens at, as in nmrDraw. Along a transformed Z or A it
+ * is the middle one (Z = 4 of 8: `floor((n - 1) / 2)`). Along one in the time
+ * domain it is the first, where the signal is strongest: a 3D FID, or the
+ * delays of a pseudo-3D series, processed or not.
  */
 export function initialPlane(meta: Pick<SpectrumMetadata, "axes"> | null | undefined): PlaneSelection {
-  const middle = (axis: number) => Math.max(0, Math.floor(((meta?.axes[axis]?.size ?? 1) - 1) / 2));
-  return { ...DEFAULT_PLANE, z: middle(2), a: middle(3) };
+  const start = (i: number) => {
+    const axis = meta?.axes[i];
+    return axis && axis.domain !== "time" ? Math.max(0, Math.floor((axis.size - 1) / 2)) : 0;
+  };
+  return { ...DEFAULT_PLANE, z: start(2), a: start(3) };
 }
 
 export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
@@ -155,7 +160,7 @@ export function spectrumOpened(state: SpexData, meta: SpectrumMetadata): Partial
     spectra: { ...state.spectra, [meta.id]: meta },
     spectrumOrder: known ? state.spectrumOrder : [...state.spectrumOrder, meta.id],
     activeId: meta.id,
-    // A new spectrum starts at its middle plane, full view, with fresh levels.
+    // A new spectrum starts at its opening plane, full view, with fresh levels.
     ...(switching
       ? {
           plane: initialPlane(meta),

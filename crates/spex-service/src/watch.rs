@@ -126,7 +126,7 @@ mod tests {
         assert_eq!(watcher.watched(), vec![dir.clone()]);
         let mut rx = service.subscribe();
 
-        std::fs::copy(golden.join("2d_real_be.ft2"), dir.join(".a.tmp")).unwrap();
+        crate::tests::rewrite(&golden.join("2d_real_be.ft2"), &dir.join(".a.tmp"));
         std::fs::rename(dir.join(".a.tmp"), &path).unwrap();
         let start = Instant::now();
         let update = loop {

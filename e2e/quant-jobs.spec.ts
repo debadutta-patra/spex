@@ -61,7 +61,8 @@ test("coupling picks peaks when no table is given, and ACME takes a region", asy
   await fill(page, "coupling-sum-tab", "");
   await fill(page, "coupling-dif-tab", "");
   await page.getByTestId("coupling-load").click();
-  await expect(page.getByTestId("coupling-status")).toContainText("Paired 5");
+  // "0 RDCs" is the new result: the tables shown before give 5.
+  await expect(page.getByTestId("coupling-status")).toContainText(/Paired 5 .*, 0 RDCs/);
   // Picked peaks have no assignments, so nothing can be matched for an RDC.
   const pairs = await page.evaluate(() => (window as unknown as W).spexCoupling!.pairs());
   expect(pairs.every((p) => Math.abs(p.jHz) > 60 && (p.rdcHz ?? null) === null)).toBe(true);

@@ -11,7 +11,7 @@ import {
   type SimPeakSpec,
 } from "@spex/dsp-wasm";
 import type { GdbTable, SeriesMethod, SpectrumDataProvider } from "@spex/protocol";
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
@@ -413,9 +413,10 @@ export function SeriesFitWorkspace({
     return () => root.removeEventListener("keydown", onKey);
   }, [mode, pageCount]);
 
-  // Debug handle for Playwright E2E.
+  // Debug handle for Playwright E2E. Its state is set with the commit itself: a
+  // plain effect may run after the new status is already on screen.
   const stateRef = useRef({ mode, cards: sortedCards, page: clampedPage, pageCount, dosyResult, simResult });
-  useEffect(() => {
+  useLayoutEffect(() => {
     stateRef.current = { mode, cards: sortedCards, page: clampedPage, pageCount, dosyResult, simResult };
   }, [mode, sortedCards, clampedPage, pageCount, dosyResult, simResult]);
 
