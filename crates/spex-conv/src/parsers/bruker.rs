@@ -8,9 +8,11 @@
 //! [`ConvOptions::topspin`] switches to `-topspin` carriers (`O1/BF1`).
 //!
 //! `acqu2s` and `acqu3s` say nothing about which of them was the inner loop,
-//! so which one goes on Y: the pulse program's `aqseq` does. The rules are
-//! `nih.tcl`'s, checked against scripts of NMRPipe's `bruker` for each case
-//! (`docs/specs/P1_FOLLOWUPS.md`, pseudo-3D).
+//! so which one goes on Y: the pulse program's `aqseq` does, or `AQSEQ` in
+//! `acqus` when the program is missing or does not say. The rules are
+//! `nih.tcl`'s, checked against scripts of NMRPipe's `bruker` for each case,
+//! except where recorded data show them wrong (`docs/specs/P1_FOLLOWUPS.md`,
+//! pseudo-3D).
 
 use std::path::{Path, PathBuf};
 
@@ -130,7 +132,8 @@ pub struct BrukerDataset {
     /// Major TopSpin version (of `acqus`' title); 0 for XWIN-NMR.
     pub topspin: u32,
     pub pulprog: Option<String>,
-    /// `aqseq` of the pulse program: the order the loops ran in (`312`).
+    /// `aqseq` of the pulse program, the order the loops ran in (`312`);
+    /// when it has none, `312` if `acqus` has `AQSEQ 1`.
     pub aqseq: Option<String>,
     /// The delay (or offset, or counter) list of an arrayed dimension.
     pub tau: Option<TauFile>,
@@ -355,13 +358,14 @@ impl BrukerDataset {
                 .iter()
                 .map(|n| dir.join(n))
                 .find(|p| p.is_file())
-                .and_then(|p| aqseq(&read_text(&p).ok()?)),
+                .and_then(|p| aqseq(&read_text(&p).ok()?))
+                .or_else(|| (acqus.i64("AQSEQ") == Some(1)).then(|| "312".into())),
             tau: find_tau_file(dir, &acqus),
         })
     }
 
-    /// Whether `acqu3s`, not `acqu2s`, belongs on Y in a 3D, as `nih.tcl`
-    /// decides: with `aqseq 312` the `acqu3s` loop ran inside the `acqu2s`
+    /// Whether `acqu3s`, not `acqu2s`, belongs on Y in a 3D, as in
+    /// `nih.tcl`: with `aqseq 312` the `acqu3s` loop ran inside the `acqu2s`
     /// one. With `aqseq 321` NMRPipe takes a series in `acqu2s` for the
     /// outer loop.
     fn swaps_y_and_z(&self) -> bool {
@@ -466,10 +470,12 @@ impl BrukerDataset {
         let expanded = |nus: &NusSchedule| ndim >= 2 && nus.dim_count() == ndim - 1;
         if self.swaps_y_and_z() {
             out_dims.swap(1, 2);
-            // The sizes stay where the parameter files (TopSpin 2) or the
-            // schedule's columns (NUS) already have them in loop order.
-            let sized = self.aqseq.as_deref() == Some("312") && self.topspin == 2;
-            if sized || self.nuslist.as_ref().is_some_and(expanded) {
+            // The sizes go with their axes: `TD` of `acqu3s` counts the loop
+            // that `acqu3s` describes. `nih.tcl` leaves the sizes of TopSpin 2
+            // data in place, which exchanges them: 200 delays of 11 rows for
+            // 11 delays of 200. Only the columns of a NUS schedule are in
+            // loop order already.
+            if self.nuslist.as_ref().is_some_and(expanded) {
                 let y = out_dims[1].n;
                 out_dims[1].n = out_dims[2].n;
                 out_dims[2].n = y;

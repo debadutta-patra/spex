@@ -265,9 +265,10 @@ fn bruker_pseudo3d_matches_demo_script() {
 }
 
 /// `t1` with its parameters changed: which loop goes on Y, and how each axis
-/// is described, as NMRPipe 12.6's `bruker` writes them for the same files.
+/// is described, as NMRPipe 12.6's `bruker` writes them for the same files,
+/// except in the two cases marked "not as NMRPipe".
 #[test]
-fn bruker_loop_order_matches_conv_tcl() {
+fn bruker_loop_order() {
     const N15: &str = "128 64 Echo-AntiEcho 2311.604 60.818 120.102 15N";
     const TAU: &str = "10 10 Real 10.000 1.000 0.000 Tau";
     const H1: &str = "10 5 Complex 8196.721 600.133 4.773 1H";
@@ -277,6 +278,7 @@ fn bruker_loop_order_matches_conv_tcl() {
     const STATES: Edit = ("acqu3s", "##$FnMODE= 1", "##$FnMODE= 5");
     const TOPSPIN2: Edit = ("acqus", "TopSpin 4.0.3", "TOPSPIN\t\tVersion 2.1");
     const XWINNMR: Edit = ("acqus", "TopSpin 4.0.3", "Version xwinnmr3.5");
+    const AQSEQ0: Edit = ("acqus", "##$AQSEQ= 1", "##$AQSEQ= 0");
     const CEST: Edit = ("acqus", "trt1etf3gpsitc3d.3", "hsqc_CEST_etf3gpsitc3d");
     // `aqseq`, edits, the Y and Z rows of the script, and the series' axis.
     type Case = (
@@ -290,7 +292,10 @@ fn bruker_loop_order_matches_conv_tcl() {
         ("312", &[], TAU, N15, Some(1)),
         ("312", &[REAL], TAU, N15, Some(1)),
         ("321", &[], N15, TAU, Some(2)),
-        ("", &[], N15, TAU, Some(2)),
+        // The pulse program says nothing, `AQSEQ` of acqus says 312. Not as
+        // NMRPipe, which takes 321 then.
+        ("", &[], TAU, N15, Some(1)),
+        ("", &[AQSEQ0], N15, TAU, Some(2)),
         // The offsets of a CEST series are a frequency axis.
         (
             "312",
@@ -320,14 +325,11 @@ fn bruker_loop_order_matches_conv_tcl() {
         // Ordinary 3D data follow the loop order too.
         ("312", &[STATES], H1, N15, None),
         ("321", &[STATES], N15, H1, None),
-        // TopSpin 2 already lists the sizes in loop order; XWIN-NMR everything.
-        (
-            "312",
-            &[STATES, TOPSPIN2],
-            "128 64 Complex 8196.721 600.133 4.773 1H",
-            "10 5 Echo-AntiEcho 2311.604 60.818 120.102 15N",
-            None,
-        ),
+        // TopSpin 2 too: `TD` belongs to the axis of its own file. Not as
+        // NMRPipe, which leaves the sizes in place (128 delays of 10 rows).
+        ("312", &[TOPSPIN2], TAU, N15, Some(1)),
+        ("312", &[STATES, TOPSPIN2], H1, N15, None),
+        // XWIN-NMR data stay as they are.
         ("312", &[STATES, XWINNMR], N15, H1, None),
     ];
     for (aqseq, edits, y, z, series) in cases {
