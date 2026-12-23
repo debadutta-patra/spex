@@ -24,7 +24,6 @@ export {
   buildLut,
   classicLut,
   type ColorLut,
-  DEFAULT_BACKGROUND,
   DEFAULT_NEGATIVE_RAMP,
   DEFAULT_POSITIVE_RAMP,
   divergingLut,
@@ -142,6 +141,7 @@ export {
   Contour2DShader,
   type ContourStyle,
   DEFAULT_CONTOUR_STYLE,
+  Dot2DShader,
   Pixmap2DShader,
   type PixmapScale,
 } from "./plane-shaders";
@@ -172,6 +172,7 @@ export {
   TILE_OVERLAP,
   type TileSpan,
 } from "./texture-pool";
+export { CANVAS_THEMES, type CanvasTheme, type ThemeName } from "./theme";
 export {
   resolveAlong,
   type TraceAlong,

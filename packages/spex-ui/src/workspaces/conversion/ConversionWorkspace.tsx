@@ -22,6 +22,7 @@ import {
 } from "react";
 
 import { FileBrowser } from "../../shell/FileChooser";
+import { color } from "../../shell/tokens";
 import { useKeptState } from "../../state/drafts";
 import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
 import type { SpexStore } from "../../state/store";
@@ -776,15 +777,15 @@ function changedStyle(isChanged: boolean, base: CSSProperties): CSSProperties {
 }
 
 const LEVEL_STYLE: Record<"error" | "warning" | "info", CSSProperties> = {
-  error: { color: "#f85149" },
-  warning: { color: "#d29922" },
+  error: { color: color.danger },
+  warning: { color: color.warning },
   info: { opacity: 0.8 },
 };
 
 const DIFF_STYLE: Record<"same" | "add" | "del", CSSProperties> = {
   same: { opacity: 0.75 },
-  add: { color: "#3fb950", background: "rgba(63,185,80,0.12)" },
-  del: { color: "#f85149", background: "rgba(248,81,73,0.12)" },
+  add: { color: color.success, background: color.addedBg },
+  del: { color: color.danger, background: color.removedBg },
 };
 
 const styles = {
@@ -797,7 +798,7 @@ const styles = {
   shortInput: { width: "8rem", fontFamily: "monospace" },
   cellInput: { width: "8.5rem", fontFamily: "monospace", boxSizing: "border-box" },
   vendor: { opacity: 0.85, fontFamily: "monospace" },
-  error: { color: "#f85149" },
+  error: { color: color.danger },
   messages: { margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 2, fontSize: 13 },
   message: {},
   body: { display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-start", minHeight: 0 },
@@ -812,8 +813,8 @@ const styles = {
     minHeight: "4rem",
     maxHeight: "12rem",
     overflow: "auto",
-    background: "#0b0e13",
-    border: "1px solid #2d333b",
+    background: color.inset,
+    border: `1px solid ${color.border}`,
     padding: 6,
     fontSize: 12,
   },
@@ -821,14 +822,14 @@ const styles = {
   preview: {
     margin: 0,
     padding: 8,
-    background: "#0b0e13",
-    border: "1px solid #2d333b",
+    background: color.inset,
+    border: `1px solid ${color.border}`,
     fontSize: 12,
     overflow: "auto",
     whiteSpace: "pre",
   },
   dim: { opacity: 0.7 },
-  changed: { outline: "1px solid #d29922" },
-  invalid: { outline: "1px solid #f85149" },
+  changed: { outline: `1px solid ${color.warning}` },
+  invalid: { outline: `1px solid ${color.danger}` },
   embedded: { flex: "1 0 24rem", minHeight: "24rem", display: "flex", flexDirection: "column" },
 } satisfies Record<string, CSSProperties>;

@@ -1,7 +1,7 @@
 // Pure strip-browser model: .tab sorting, filtering, axis permutations, and
 // `-pair` backbone-walk interleaving (`scroll.tcl` / `stripPlot.tcl`, P2-03).
 
-import { NMRDRAW_NEGATIVE_RAMP, NMRDRAW_POSITIVE_RAMP, type StripSlotMeta } from "@spex/canvas";
+import type { StripSlotMeta } from "@spex/canvas";
 import type { GdbCell, GdbTable } from "@spex/protocol";
 
 export type AxisPermutation = "XY" | "XZ" | "YZ" | "XA" | "YA" | "ZA";
@@ -136,9 +136,6 @@ export interface StripSlotEntry {
   source: "primary" | "pair";
 }
 
-const PAIR_POS_RAMP = { hueStart: 120, hueEnd: 145, saturation: 0.85, value: 0.95 };
-const PAIR_NEG_RAMP = { hueStart: 30, hueEnd: 45, saturation: 0.9, value: 0.95 };
-
 /** Builds strip slots, interleaving `[primary, pair]` per peak row in `-pair` mode. */
 export function buildStripSlots(
   rows: readonly StripTableRow[],
@@ -167,8 +164,6 @@ export function buildStripSlots(
         label,
         subLabel: opts.pairMode ? `${opts.primaryTag} ${zText}` : zText,
         pairSlot: 0,
-        positiveRamp: NMRDRAW_POSITIVE_RAMP,
-        negativeRamp: NMRDRAW_NEGATIVE_RAMP,
       },
     });
     if (opts.pairMode) {
@@ -180,8 +175,6 @@ export function buildStripSlots(
           label,
           subLabel: `${opts.pairTag} ${zText}`,
           pairSlot: 1,
-          positiveRamp: PAIR_POS_RAMP,
-          negativeRamp: PAIR_NEG_RAMP,
         },
       });
     }

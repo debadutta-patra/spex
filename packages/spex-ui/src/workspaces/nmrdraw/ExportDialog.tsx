@@ -262,7 +262,7 @@ export function ExportDialog({
 }
 
 const styles = {
-  backdrop: { position: "fixed", inset: 0, zIndex: 85, background: "rgba(0,0,0,0.55)", display: "flex", alignItems: "center", justifyContent: "center" },
+  backdrop: { position: "fixed", inset: 0, zIndex: 85, background: color.backdrop, display: "flex", alignItems: "center", justifyContent: "center" },
   dialog: { width: 820, maxWidth: "95vw", maxHeight: "90vh", background: color.surface, border: `1px solid ${color.border}`, borderRadius: radius.md, display: "flex", flexDirection: "column", color: color.text, fontFamily: font.ui, fontSize: font.size.md },
   header: { display: "flex", justifyContent: "space-between", alignItems: "center", padding: `${space.sm}px ${space.md}px`, background: color.chrome, borderBottom: `1px solid ${color.border}` },
   content: { display: "flex", gap: space.md, padding: space.md, minHeight: 0, flex: 1, overflow: "auto" },
@@ -274,9 +274,9 @@ const styles = {
   numInput: { width: "100%", boxSizing: "border-box", padding: "3px 6px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, fontFamily: font.mono },
   check: { display: "flex", alignItems: "center", gap: 6, fontSize: font.size.sm, cursor: "pointer" },
   meta: { color: color.textMuted, fontFamily: font.mono, fontSize: font.size.sm },
-  status: { color: "#7ee787", fontFamily: font.mono, fontSize: font.size.sm },
+  status: { color: color.code, fontFamily: font.mono, fontSize: font.size.sm },
   btn: { padding: "3px 10px", background: color.chrome, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, cursor: "pointer" },
-  btnPrimary: { padding: "6px 12px", background: color.accent, color: "#0b0f14", border: `1px solid ${color.accent}`, borderRadius: radius.sm, cursor: "pointer", fontWeight: 600 },
-  previewBox: { flex: 1, minHeight: 340, background: "#1b222c", border: `1px solid ${color.border}`, borderRadius: radius.sm, display: "flex", alignItems: "center", justifyContent: "center", padding: space.sm, overflow: "hidden" },
-  previewImg: { maxWidth: "100%", maxHeight: "100%", objectFit: "contain", boxShadow: "0 4px 16px rgba(0,0,0,0.4)" },
+  btnPrimary: { padding: "6px 12px", background: color.accent, color: color.onAccent, border: `1px solid ${color.accent}`, borderRadius: radius.sm, cursor: "pointer", fontWeight: 600 },
+  previewBox: { flex: 1, minHeight: 340, background: color.inset, border: `1px solid ${color.border}`, borderRadius: radius.sm, display: "flex", alignItems: "center", justifyContent: "center", padding: space.sm, overflow: "hidden" },
+  previewImg: { maxWidth: "100%", maxHeight: "100%", objectFit: "contain", boxShadow: `0 4px 16px ${color.shadow}` },
 } satisfies Record<string, CSSProperties>;

@@ -6,7 +6,7 @@
 import { type AxisUnit, hasCalibration } from "@spex/canvas";
 import type { AxisMetadata, SpectrumMetadata } from "@spex/protocol";
 
-import type { PlaneSelection, SpexData } from "./store";
+import type { DrawMode, PlaneSelection, SpexData } from "./store";
 
 /** Per physical axis (0 = X): the chosen unit, or null for the default. */
 export type AxisUnitOverrides = readonly (AxisUnit | null)[];
@@ -50,9 +50,18 @@ export function isTimeDomainPlane(meta: SpectrumMetadata | null | undefined, pla
   return !!meta && (meta.axes[plane.xAxis]?.domain === "time" || meta.axes[plane.yAxis]?.domain === "time");
 }
 
-/** PixMap settings of a time-domain plane: |v| in grey, down to far below First (`PIXMAP_FID_FLOOR`). */
+/**
+ * How nmrDraw opens a plane: a FID as a Dot Plot, a half-processed one (one
+ * axis transformed, the other not) as a PixMap, a spectrum as contours.
+ */
+export function openingDrawMode(meta: SpectrumMetadata | null | undefined, plane: Pick<PlaneSelection, "xAxis" | "yAxis">): DrawMode {
+  const time = [plane.xAxis, plane.yAxis].flatMap((i) => (meta?.axes[i] ? [meta.axes[i].domain === "time"] : []));
+  return !time.includes(true) ? "contour" : time.includes(false) ? "pixmap" : "dot";
+}
+
+/** PixMap settings of a FID: |v| in grey, down to far below First (`PIXMAP_FID_FLOOR`). */
 export const TIME_DOMAIN_PIXMAP = { lut: "grayscale", log: true, abs: true } as const;
-/** What a frequency-domain plane after a time-domain one goes back to. */
+/** What any other plane after a FID goes back to: the contours' colours. */
 export const FREQUENCY_DOMAIN_PIXMAP = { lut: "hsv", log: true, abs: false } as const;
 
 /** Draw ▸ Units: sets (or, with null, resets) the unit of physical axis `axis`. */
@@ -69,20 +78,18 @@ export function axisUnitSet(state: SpexData, axis: number, unit: AxisUnit | null
 }
 
 /**
- * Display defaults when `meta` replaces the active spectrum. A FID opens as
- * contours, as a spectrum does (nmrDraw opens it as a Dot Plot at the same
- * levels, which spex does not have). Going from one kind of data to the other
- * changes the PixMap's colours: |v| in grey on a log scale for a FID. Units
- * return to each axis's default.
+ * Display defaults when `meta` replaces the active spectrum. Going from one
+ * kind of data to another takes the kind's draw mode (`openingDrawMode`) and
+ * PixMap colours: |v| in grey on a log scale for a FID. Between two of a kind
+ * the user's choice stays. Units return to each axis's default.
  */
 export function domainDefaults(state: SpexData, meta: SpectrumMetadata, plane: PlaneSelection): Partial<SpexData> {
   const prev = state.activeId ? state.spectra[state.activeId] : undefined;
-  const wasTime = isTimeDomainPlane(prev, state.plane);
-  const isTime = isTimeDomainPlane(meta, plane);
+  const mode = openingDrawMode(meta, plane);
   const out: Partial<SpexData> = { axisUnits: [] };
-  if (isTime !== wasTime) {
-    out.drawMode = "contour";
-    out.pixmap = { ...state.pixmap, ...(isTime ? TIME_DOMAIN_PIXMAP : FREQUENCY_DOMAIN_PIXMAP) };
+  if (mode !== openingDrawMode(prev, state.plane)) {
+    out.drawMode = mode;
+    out.pixmap = { ...state.pixmap, ...(mode === "dot" ? TIME_DOMAIN_PIXMAP : FREQUENCY_DOMAIN_PIXMAP) };
   }
   return out;
 }

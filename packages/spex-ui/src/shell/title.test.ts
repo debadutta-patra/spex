@@ -13,11 +13,14 @@ const axis = (label: string, size: number, complex: boolean, domain: "time" | "f
   domain,
 });
 
+const rows = (label: string, size: number): AxisMetadata => ({ ...axis(label, size, false), interleaved: true });
+
 const fid3d: SpectrumMetadata = {
   id: "s1",
   path: "fid/test%03d.fid",
   dims: 3,
-  axes: [axis("HN", 512, true), axis("15N", 22, true), axis("13C", 80, true)],
+  // The rows of 22 and the planes of 80 complex points, each a point of its own.
+  axes: [axis("HN", 512, true), rows("15N", 44), rows("13C", 160)],
   fileTemplate: "test%03d.fid",
   dataRange: null,
   noiseMad: null,
@@ -28,8 +31,14 @@ describe("nmrDrawTitle", () => {
     expect(nmrDrawTitle(fid3d, { z: 0, a: 0 })).toBe("3D, Plane Series: ./fid/test001.fid (512x2)(22x2)(80x2) 13C=1");
   });
 
-  it("names the file of the shown plane (two files per complex point)", () => {
-    expect(nmrDrawTitle(fid3d, { z: 2, a: 0 })).toBe("3D, Plane Series: ./fid/test005.fid (512x2)(22x2)(80x2) 13C=3");
+  it("names the file of the shown plane: every file of a FID is a plane", () => {
+    expect(nmrDrawTitle(fid3d, { z: 2, a: 0 })).toBe("3D, Plane Series: ./fid/test003.fid (512x2)(22x2)(80x2) 13C=3");
+  });
+
+  it("counts two files per complex point of a transformed axis", () => {
+    const [x, y] = fid3d.axes;
+    const half = { ...fid3d, axes: [x!, y!, axis("13C", 80, true, "freq")] };
+    expect(nmrDrawTitle(half, { z: 2, a: 0 })).toBe("3D, Plane Series: ./fid/test005.fid (512x2)(22x2)(80x2) 13C=3");
   });
 
   it("writes a real 2D spectrum without plane numbers", () => {

@@ -32,6 +32,11 @@ float fetchClamped(ivec2 p, ivec2 size) {
   return texelFetch(u_plane, clamp(p, ivec2(0), size - 1), 0).r;
 }
 
+// The value of the point whose cell holds this position.
+float nearestPoint(vec2 point) {
+  return fetchClamped(ivec2(floor(point - u_origin + 0.5)), textureSize(u_plane, 0));
+}
+
 // Bilinear interpolation between point centres; edges clamp.
 float samplePlane(vec2 point) {
   ivec2 size = textureSize(u_plane, 0);
@@ -119,13 +124,14 @@ uniform float u_threshold;  // |v| below this is background
 uniform float u_maxAbs;     // |v| at the LUT's end
 uniform int u_logScale;     // 1: log between threshold and max; 0: linear
 uniform int u_abs;          // 1: absolute-value scale, both signs use the positive row
+uniform int u_flat;         // 1: each point is one flat cell, not interpolated
 uniform vec4 u_background;
 
 in vec2 v_point;
 out vec4 outColor;
 
 void main() {
-  float v = samplePlane(v_point);
+  float v = u_flat == 1 ? nearestPoint(v_point) : samplePlane(v_point);
   float a = abs(v);
   if (!(a >= u_threshold) || u_maxAbs <= u_threshold) {
     outColor = u_background;
@@ -138,6 +144,51 @@ void main() {
   float n = float(textureSize(u_lut, 0).x);
   vec2 uv = vec2((t * (n - 1.0) + 0.5) / n, v >= 0.0 || u_abs == 1 ? 0.25 : 0.75);
   outColor = vec4(textureLod(u_lut, uv, 0.0).rgb, 1.0);
+}
+`;
+
+/**
+ * nmrDraw's Dot Plot, its display of a FID: intensity as the density of dots.
+ * A dot of u_dotSize device pixels is drawn with probability 1 - fhi / |v|,
+ * so there are none up to the lowest level and nearly every one is drawn at
+ * the highest. The random number belongs to the place on the screen: drawing
+ * again gives the same dots.
+ */
+export const DOT_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+${PLANE_SAMPLING}
+uniform float u_fhi;       // lowest level height (> 0)
+uniform bvec2 u_signs;     // whether positive and negative values are drawn
+uniform float u_dotSize;   // device pixels
+uniform vec4 u_positive;
+uniform vec4 u_negative;
+
+in vec2 v_point;
+out vec4 outColor;
+
+// PCG2D hash, integers only: every GPU draws the same dots.
+float random(uvec2 v) {
+  v = v * 1664525u + 1013904223u;
+  v.x += v.y * 1664525u;
+  v.y += v.x * 1664525u;
+  v ^= v >> 16u;
+  v.x += v.y * 1664525u;
+  v.y += v.x * 1664525u;
+  v ^= v >> 16u;
+  return float(v.x >> 8u) / 16777216.0;
+}
+
+void main() {
+  float v = nearestPoint(v_point);
+  if (!(abs(v) * random(uvec2(gl_FragCoord.xy / u_dotSize)) > u_fhi)) {
+    discard;
+  }
+  if (v > 0.0 ? !u_signs.x : !u_signs.y) {
+    discard;
+  }
+  outColor = v > 0.0 ? u_positive : u_negative;
 }
 `;
 

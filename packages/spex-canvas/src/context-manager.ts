@@ -6,8 +6,9 @@
 // number of requestRender() calls within a frame produce one draw on the next
 // requestAnimationFrame (AGENTS.md invariant 5).
 
-import { DEFAULT_BACKGROUND, type Rgba } from "./color";
+import type { Rgba } from "./color";
 import { TexturePool, type TexturePoolOptions } from "./texture-pool";
+import { CANVAS_THEMES, type CanvasTheme } from "./theme";
 
 export class WebGLUnavailableError extends Error {
   override name = "WebGLUnavailableError";
@@ -42,15 +43,13 @@ export interface PaneRenderContext {
 export interface Pane {
   readonly id: string;
   rect: PaneRect;
-  /** Cleared inside the pane's scissor before render(); null leaves the canvas background. */
+  /** Cleared inside the pane's scissor before render(); the canvas background shows without one. */
   background?: Rgba | null;
   visible?: boolean;
   render(ctx: PaneRenderContext): void;
 }
 
 export interface ContextManagerOptions extends TexturePoolOptions {
-  /** Colour of the canvas outside every pane. */
-  background?: Rgba;
   /** Keep the drawing buffer after compositing (for readPixels/screenshots). Default false. */
   preserveDrawingBuffer?: boolean;
 }
@@ -80,7 +79,7 @@ export class ContextManager {
   private readonly panes: Pane[] = [];
   private readonly programs = new Map<string, WebGLProgram>();
   private readonly afterRender = new Set<() => void>();
-  private background: Rgba;
+  private currentTheme: CanvasTheme = CANVAS_THEMES.dark;
   private dpr = 1;
   private frameRequest: number | null = null;
   private disposed = false;
@@ -104,7 +103,6 @@ export class ContextManager {
       throw new WebGLUnavailableError("WebGL2 is not available in this browser");
     }
     this.gl = gl;
-    this.background = options.background ?? DEFAULT_BACKGROUND;
     this.textures = new TexturePool(gl, options);
     this.emptyVao = gl.createVertexArray();
     canvas.addEventListener("webglcontextlost", this.onContextLost);
@@ -157,8 +155,13 @@ export class ContextManager {
     }
   }
 
-  setBackground(background: Rgba): void {
-    this.background = background;
+  /** The colours the panes draw with; dark until {@link setTheme}. */
+  get theme(): CanvasTheme {
+    return this.currentTheme;
+  }
+
+  setTheme(theme: CanvasTheme): void {
+    this.currentTheme = theme;
     this.requestRender();
   }
 
@@ -215,7 +218,7 @@ export class ContextManager {
       this.frameRequest = null;
     }
     const { gl } = this;
-    const [r, g, b, a] = this.background;
+    const [r, g, b, a] = this.currentTheme.background;
     gl.disable(gl.SCISSOR_TEST);
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.clearColor(r, g, b, a);

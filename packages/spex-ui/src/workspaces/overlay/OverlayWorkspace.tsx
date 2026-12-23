@@ -7,6 +7,7 @@
 import {
   type AxisCalibration,
   Camera2D,
+  CANVAS_THEMES,
   checkNucleiCompatibility,
   ContextManager,
   CrosshairBus,
@@ -25,7 +26,7 @@ import { type CSSProperties, useCallback, useEffect, useId, useRef, useState } f
 
 import { FileChooserButton } from "../../shell/FileChooser";
 import { color, font, radius, space } from "../../shell/tokens";
-import { useSpexStore } from "../../state/react";
+import { useSpexStore, useTheme } from "../../state/react";
 import type { SpexStore } from "../../state/store";
 import { ExportDialog } from "../nmrdraw/ExportDialog";
 import {
@@ -36,6 +37,7 @@ import {
   parseOverlaySession,
   reorderList,
   serializeOverlaySession,
+  shownColor,
   stepLayerLevels,
 } from "./model";
 
@@ -89,6 +91,7 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
   const spectraMap = useSpexStore((s) => s.spectra);
   const openSpectra = Object.values(spectraMap);
   const zoomGroup = useId();
+  const theme = useTheme();
   const [layers, setLayers] = useState<OverlayLayerConfig[]>([]);
   const [zoomMode, setZoomMode] = useState<OverlayZoomMode>("linked");
   const [linkCrosshair, setLinkCrosshair] = useState(true);
@@ -115,6 +118,7 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
   const layersRef = useRef<OverlayLayerConfig[]>(layers);
   const zoomModeRef = useRef<OverlayZoomMode>(zoomMode);
   const linkCrosshairRef = useRef(linkCrosshair);
+  const themeRef = useRef(theme);
   const [baseSummary, setBaseSummary] = useState("");
   const crosshairBusRef = useRef<CrosshairBus>(new CrosshairBus());
   const lastFrameMsRef = useRef<number>(0);
@@ -157,6 +161,8 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
     glCanvas.style.height = `${h}px`;
     hudCanvas.style.width = `${w}px`;
     hudCanvas.style.height = `${h}px`;
+    manager.setTheme(CANVAS_THEMES[themeRef.current]);
+    hud.setTheme(CANVAS_THEMES[themeRef.current]);
     manager.resize();
     hud.resize();
 
@@ -193,8 +199,8 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
             nuclei: loaded.nuclei,
             levels: cfg.levels,
             thresholdMultiplier: cfg.thresholdMultiplier,
-            positiveRamp: hexToHsvRamp(cfg.color),
-            negativeRamp: hexToHsvRamp(cfg.negColor),
+            positiveRamp: hexToHsvRamp(shownColor(cfg.color, themeRef.current)),
+            negativeRamp: hexToHsvRamp(shownColor(cfg.negColor, themeRef.current)),
             opacity: cfg.opacity,
             visible: cfg.visible,
             drawMode: cfg.drawMode,
@@ -234,8 +240,8 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
           pane.setContourLevels({ ...cfg.levels, fhi: cfg.levels.fhi * cfg.thresholdMultiplier });
         }
         pane.contour.setStyle({
-          positiveRamp: hexToHsvRamp(cfg.color),
-          negativeRamp: hexToHsvRamp(cfg.negColor),
+          positiveRamp: hexToHsvRamp(shownColor(cfg.color, themeRef.current)),
+          negativeRamp: hexToHsvRamp(shownColor(cfg.negColor, themeRef.current)),
           opacity: cfg.opacity,
         });
         manager.addPane(pane);
@@ -483,8 +489,9 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
   }, [syncCanvas, debugHandle, addLayerByPath]);
 
   useEffect(() => {
+    themeRef.current = theme;
     syncCanvas();
-  }, [layers, zoomMode, syncCanvas]);
+  }, [layers, zoomMode, theme, syncCanvas]);
 
   // Seed initial layers from props or currently active spectrum in the store.
   const seededRef = useRef(false);
@@ -583,8 +590,8 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
                     plane: ld.frame,
                     calibration: ld.cal,
                     levels: { ...cfg.levels, fhi: cfg.levels.fhi * cfg.thresholdMultiplier },
-                    positiveRamp: hexToHsvRamp(cfg.color),
-                    negativeRamp: hexToHsvRamp(cfg.negColor),
+                    positiveRamp: hexToHsvRamp(shownColor(cfg.color, theme)),
+                    negativeRamp: hexToHsvRamp(shownColor(cfg.negColor, theme)),
                     opacity: cfg.opacity,
                   });
                 }
@@ -748,7 +755,7 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
                   <input
                     type="color"
                     aria-label={`Positive color ${layer.path}`}
-                    value={layer.color}
+                    value={shownColor(layer.color, theme)}
                     onChange={(e) => updateLayer(layer.id, { color: e.target.value })}
                   />
                 </label>
@@ -757,7 +764,7 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
                   <input
                     type="color"
                     aria-label={`Negative color ${layer.path}`}
-                    value={layer.negColor}
+                    value={shownColor(layer.negColor, theme)}
                     onChange={(e) => updateLayer(layer.id, { negColor: e.target.value })}
                   />
                 </label>
@@ -873,15 +880,15 @@ const styles = {
   cardRow: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" },
   miniLabel: { display: "flex", alignItems: "center", gap: 2, fontSize: font.size.sm },
   btn: { padding: "2px 6px", background: color.chrome, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, cursor: "pointer", fontSize: font.size.sm },
-  btnPrimary: { padding: "2px 10px", background: color.accent, color: "#0b0f14", border: `1px solid ${color.accent}`, borderRadius: radius.sm, cursor: "pointer", fontWeight: 600 },
-  btnDanger: { padding: "2px 6px", background: "#5c2026", color: "#ffd8dc", border: "1px solid #963740", borderRadius: radius.sm, cursor: "pointer", fontSize: font.size.sm },
-  err: { color: "#ff9b9b", fontSize: font.size.sm },
+  btnPrimary: { padding: "2px 10px", background: color.accent, color: color.onAccent, border: `1px solid ${color.accent}`, borderRadius: radius.sm, cursor: "pointer", fontWeight: 600 },
+  btnDanger: { padding: "2px 6px", background: color.dangerBg, color: color.onDanger, border: `1px solid ${color.dangerBorder}`, borderRadius: radius.sm, cursor: "pointer", fontSize: font.size.sm },
+  err: { color: color.danger, fontSize: font.size.sm },
   footerInfo: { padding: `${space.xs}px ${space.md}px`, borderTop: `1px solid ${color.border}`, color: color.textMuted, fontFamily: font.mono, fontSize: font.size.sm },
   main: { flex: 1, minWidth: 0, display: "flex", flexDirection: "column" },
   stage: { position: "relative", flex: 1, minHeight: 0, overflow: "hidden" },
   canvas: { position: "absolute", inset: 0, display: "block" },
   readout: { height: 24, flexShrink: 0, display: "flex", alignItems: "center", padding: `0 ${space.md}px`, background: color.chrome, borderTop: `1px solid ${color.border}`, fontFamily: font.mono, fontSize: font.size.sm, color: color.textMuted, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" },
-  backdrop: { position: "fixed", inset: 0, zIndex: 90, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center" },
+  backdrop: { position: "fixed", inset: 0, zIndex: 90, background: color.backdrop, display: "flex", alignItems: "center", justifyContent: "center" },
   modal: { width: 520, background: color.surface, border: `1px solid ${color.border}`, borderRadius: radius.md, display: "flex", flexDirection: "column" },
   textarea: { height: 260, margin: space.md, padding: space.sm, background: color.bg, color: color.text, border: `1px solid ${color.border}`, fontFamily: font.mono, fontSize: font.size.sm },
   modalFoot: { display: "flex", justifyContent: "flex-end", padding: `0 ${space.md}px ${space.md}px` },

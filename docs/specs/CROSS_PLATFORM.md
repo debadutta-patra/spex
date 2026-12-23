@@ -16,7 +16,7 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 
 | Part | macOS | Windows |
 | :--- | :--- | :--- |
-| Rust tests | 401 pass, 43 skip themselves (no NMRPipe or reference data), on ARM and on Intel; run before the pseudo-3D conversion and the embedded viewer were added, not since | 415 pass, 36 skip themselves, with both added; the desktop crate is only compiled |
+| Rust tests | 429 pass, 44 skip themselves (no NMRPipe or reference data) on ARM, with the pseudo-3D conversion and the embedded viewer (commit `8fe9335`); on Intel last run before those two were added | 380 pass, 36 skip themselves, with both added (commit `c2c5b57`); the desktop crate is only compiled |
 | TypeScript tests | pass | pass |
 | File access | `read_exact_at` | `seek_read` in a loop; a shortened file is an error |
 | Jobs | as on Linux: pass with a stand-in for `nmrPipe`, **untested with NMRPipe**; clean-up after a power cut uses the Mac's boot and host identity | refused with a reason (`spex_runner::sys::JOBS_UNSUPPORTED`); the interface greys the commands out |
@@ -69,7 +69,7 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 
 ## 5. What is left
 
-1. **New packages:** start "Desktop bundle" by hand ([`apps/desktop/README.md`](../../apps/desktop/README.md)). The last complete set (2026-12-23, commit `13541f8`) has neither the pseudo-3D conversion nor the changes for the embedded viewer. The same run tests both on a Mac for the first time.
+1. **New packages:** start "Desktop bundle" by hand ([`apps/desktop/README.md`](../../apps/desktop/README.md)). The last complete set (2026-12-23, commit `13541f8`) has neither the pseudo-3D conversion nor the changes for the embedded viewer.
 2. **Windows 11 PC:** `docs/MANUAL_TEST_PROCESSING.md` §13 (W-4).
 3. **ARM Mac with NMRPipe:** §13 there; M-2 to M-5.
 4. **WSL 2** (W-6, W-7), independent of the rest.

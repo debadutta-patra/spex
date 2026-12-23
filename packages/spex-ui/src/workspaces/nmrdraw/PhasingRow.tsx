@@ -24,14 +24,14 @@
 // frequency-domain data only. The press and the result are the only store
 // and React writes; the metric curve is drawn on a canvas imperatively.
 
-import { pointToPpm, ppmToPoint } from "@spex/canvas";
+import { pointToPpm, ppmToPoint, type ThemeName } from "@spex/canvas";
 import type { PatchPsResponse } from "@spex/protocol";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { color, font, radius, size, space } from "../../shell/tokens";
+import { color, font, PALETTE, radius, size, space } from "../../shell/tokens";
 import type { PhaseAxis, PhaseSettings } from "../../state/nmrdraw";
 import { dirname } from "../../state/paths";
-import { useSpexStore } from "../../state/react";
+import { useSpexStore, useTheme } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
 import { unless, useLimits } from "../../state/limits";
 import { autoP0Text, autoPhaseBlock, nativeAutoPhase, zeroBand } from "./autophase";
@@ -108,6 +108,7 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
   const autoDataRef = useRef(autoData);
   const noJobsRef = useRef(limits.jobs);
   const syncAutoRef = useRef<() => void>(() => undefined);
+  const theme = useTheme();
   const curveRef = useRef<HTMLCanvasElement>(null);
   /** The last native search's metric curve, drawn by an effect, never rendered. */
   const curveData = useRef<{ p0: number[]; score: number[]; best: number } | null>(null);
@@ -122,9 +123,9 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
   useLayoutEffect(() => {
     const canvas = curveRef.current;
     if (canvas && outcome?.source === "native") {
-      drawCurve(canvas, curveData.current);
+      drawCurve(canvas, curveData.current, theme);
     }
-  }, [outcome]);
+  }, [outcome, theme]);
 
   useEffect(() => {
     const els = {
@@ -660,7 +661,7 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
 }
 
 /** Draws the metric by trial P0 (higher is better), with the chosen P0 marked. */
-function drawCurve(canvas: HTMLCanvasElement, data: { p0: number[]; score: number[]; best: number } | null): void {
+function drawCurve(canvas: HTMLCanvasElement, data: { p0: number[]; score: number[]; best: number } | null, theme: ThemeName): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     return;
@@ -685,7 +686,7 @@ function drawCurve(canvas: HTMLCanvasElement, data: { p0: number[]; score: numbe
   }
   const px = (p: number) => ((p - x0) / (x1 - x0 || 1)) * (w - 4) + 2;
   const py = (v: number) => h - 2 - ((v - lo) / (hi - lo)) * (h - 4);
-  ctx.strokeStyle = color.accent;
+  ctx.strokeStyle = PALETTE[theme].accent;
   ctx.lineWidth = 1;
   ctx.beginPath();
   data.p0.forEach((p, i) => {
@@ -698,7 +699,7 @@ function drawCurve(canvas: HTMLCanvasElement, data: { p0: number[]; score: numbe
   let best = data.best;
   while (best > x1 && best - 360 >= x0) best -= 360;
   while (best < x0 && best + 360 <= x1) best += 360;
-  ctx.strokeStyle = color.warning;
+  ctx.strokeStyle = PALETTE[theme].warning;
   ctx.beginPath();
   ctx.moveTo(px(best), 0);
   ctx.lineTo(px(best), h);
@@ -772,7 +773,7 @@ const styles = {
     background: color.chrome,
     border: `1px solid ${color.border}`,
     borderRadius: radius.md,
-    boxShadow: "0 4px 12px rgba(0,0,0,0.4)",
+    boxShadow: `0 4px 12px ${color.shadow}`,
   },
   popoverHead: { display: "flex", alignItems: "center", gap: space.md },
   popoverClose: { marginLeft: "auto", padding: "0 4px" },

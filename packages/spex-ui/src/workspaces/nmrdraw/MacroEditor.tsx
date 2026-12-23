@@ -16,14 +16,15 @@
 // editor is shown again after its tab, the workspace or the script changed.
 
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
+import type { ThemeName } from "@spex/canvas";
 import { type CSSProperties, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { color, font, space } from "../../shell/tokens";
 import { dropDraft, keepDraft, keptDraft, type ScriptDraft, scriptDraftKey } from "../../state/drafts";
-import { useSpexStore } from "../../state/react";
+import { useSpexStore, useTheme } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
 import { unless, useLimits } from "../../state/limits";
 import { comLanguage } from "./com-language";
@@ -51,15 +52,28 @@ export function isNotFound(e: unknown): boolean {
   return /^not found:/i.test(errorText(e));
 }
 
-const theme = EditorView.theme(
-  {
-    "&": { height: "100%", fontSize: "12px", backgroundColor: "#0d1117", color: "#e6edf3" },
-    ".cm-scroller": { fontFamily: "monospace" },
-    ".cm-gutters": { backgroundColor: "#161b22", color: "#7d8590", border: "none" },
-    "&.cm-focused .cm-cursor": { borderLeftColor: "#e6edf3" },
-  },
-  { dark: true },
+const EDITOR_RULES = {
+  "&": { height: "100%", fontSize: "12px", backgroundColor: color.inset, color: color.text },
+  ".cm-scroller": { fontFamily: "monospace" },
+  ".cm-gutters": { backgroundColor: color.chrome, color: color.textMuted, border: "none" },
+  "&.cm-focused .cm-cursor": { borderLeftColor: color.text },
+};
+/** CodeMirror's highlighting is made for a white page: its colours for what `com-language.ts` marks, from the theme. */
+const HIGHLIGHT_COLORS: Readonly<Record<string, string>> = {
+  "#940": color.stderr, // comments
+  "#708": color.series3, // -fn and its function
+  "#a11": color.danger, // strings
+  "#164": color.success, // numbers
+  "#256": color.accent, // programs
+};
+const HIGHLIGHT = HighlightStyle.define(
+  defaultHighlightStyle.specs.map((spec) => ({ ...spec, ...(spec.color ? { color: HIGHLIGHT_COLORS[String(spec.color)] ?? spec.color } : {}) })),
 );
+/** `dark` picks the editor's own colours (selection, active line). */
+const EDITOR_THEME: Record<ThemeName, Extension> = {
+  dark: EditorView.theme(EDITOR_RULES, { dark: true }),
+  light: EditorView.theme(EDITOR_RULES, { dark: false }),
+};
 
 export function MacroEditor({ tools, onClose }: MacroEditorProps) {
   const limits = useLimits();
@@ -88,6 +102,10 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
     const meta = activeSpectrum(s);
     return meta && meta.axes[0]?.domain === "time" ? meta.path : null;
   });
+
+  const theme = useTheme();
+  const [themeSlot] = useState(() => new Compartment());
+  useEffect(() => viewRef.current?.dispatch({ effects: themeSlot.reconfigure(EDITOR_THEME[theme]) }), [theme, themeSlot]);
 
   // The editor view, the bridge and both sync directions.
   useEffect(() => {
@@ -136,8 +154,8 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
           history(),
           keymap.of([...defaultKeymap, ...historyKeymap]),
           comLanguage,
-          syntaxHighlighting(defaultHighlightStyle),
-          theme,
+          syntaxHighlighting(HIGHLIGHT),
+          themeSlot.of(EDITOR_THEME[store.getState().theme]),
           EditorView.lineWrapping,
           EditorView.updateListener.of((u) => {
             if (!u.docChanged) {
@@ -213,7 +231,7 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
       view.destroy();
       viewRef.current = null;
     };
-  }, [store, provider, tools]);
+  }, [store, provider, tools, themeSlot]);
 
   /** Reads `path` into the editor; a missing file shows the create prompt. */
   const load = useCallback(

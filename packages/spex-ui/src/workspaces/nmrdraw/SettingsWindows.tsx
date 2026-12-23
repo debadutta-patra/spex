@@ -6,7 +6,7 @@
 // All of this is cold state. The colour sliders preview through the
 // controller (uniforms) while dragged and commit to the store on release.
 
-import { type AxisUnit, type HsvRamp, NMRDRAW_NEGATIVE_RAMP, NMRDRAW_POSITIVE_RAMP, pointToUnit, unitText, unitToPoint } from "@spex/canvas";
+import { type AxisUnit, type HsvRamp, pointToUnit, unitText, unitToPoint } from "@spex/canvas";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { color, font, space } from "../../shell/tokens";
@@ -17,10 +17,11 @@ import {
   type FreezeMode,
   type Settings1D,
   type Settings2D,
+  x11Color,
   X11_COLORS,
 } from "../../state/display";
-import { useSpexStore } from "../../state/react";
-import { activeSpectrum, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
+import { useSpexStore, useTheme } from "../../state/react";
+import { activeSpectrum, defaultRamps, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
 import { availableUnits, resolveAxisUnit } from "../../state/units";
 import { formatLevel } from "./ContourPanel";
 import { Frame } from "./MenuWindows";
@@ -131,6 +132,7 @@ const COLOR_DISABLED: Partial<Record<Color1D, string>> = {
 /** 1D Settings (`s`): nmrDraw's "1D Drawing", with its twelve colours. */
 export function Settings1DWindow({ store, onClose }: WindowProps) {
   const d = useSpexStore((s) => s.display.settings1D);
+  const theme = useTheme();
   const set = (patch: Partial<Omit<Settings1D, "colors">> & { colors?: Partial<Record<Color1D, string>> }) =>
     store.getState().actions.setSettings1D(patch);
   return (
@@ -150,7 +152,7 @@ export function Settings1DWindow({ store, onClose }: WindowProps) {
               value={d.colors[key]}
               disabled={!!COLOR_DISABLED[key]}
               onChange={(e) => set({ colors: { [key]: e.target.value } })}
-              style={{ ...styles.swatch, borderColor: X11_COLORS[d.colors[key]] ?? d.colors[key] }}
+              style={{ ...styles.swatch, borderColor: x11Color(d.colors[key], theme) }}
             >
               {Object.keys(X11_COLORS).map((name) => (
                 <option key={name} value={name}>
@@ -285,7 +287,7 @@ export function Colors2DWindow({ store, controller, onClose }: Colors2DWindowPro
   }, [store, controller]);
 
   const reset = () =>
-    store.getState().actions.setContourRamps({ positiveRamp: NMRDRAW_POSITIVE_RAMP, negativeRamp: NMRDRAW_NEGATIVE_RAMP });
+    store.getState().actions.setContourRamps(defaultRamps(store.getState().theme));
 
   return (
     <Frame label="2D Colors" testId="spex-colours" onClose={onClose} style={styles.window}>

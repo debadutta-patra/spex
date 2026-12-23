@@ -73,7 +73,6 @@ export interface XyPlotPaneOptions {
   yLabel?: string | undefined;
   title?: string | undefined;
   showLegend?: boolean | undefined;
-  background?: Rgba | null | undefined;
 }
 
 export const DEFAULT_XY_MARGINS: XyPlotMargins = {
@@ -82,9 +81,6 @@ export const DEFAULT_XY_MARGINS: XyPlotMargins = {
   top: 24,
   bottom: 44,
 };
-
-const SELECTED_COLOR: Rgba = [0.25, 0.92, 0.48, 1.0];
-const HOVER_COLOR: Rgba = [1.0, 1.0, 1.0, 0.95];
 
 function rgbaToHex([r, g, b]: Rgba): string {
   const c = (v: number) =>
@@ -187,7 +183,6 @@ export function hitTestSeries(
 export class XYPlotPane implements Pane {
   readonly id: string;
   rect: PaneRect;
-  background?: Rgba | null;
   visible?: boolean;
 
   private readonly segProgram: WebGLProgram;
@@ -228,7 +223,6 @@ export class XYPlotPane implements Pane {
   ) {
     this.id = options.id ?? "xy-plot";
     this.rect = options.rect ?? { x: 0, y: 0, width: 640, height: 360 };
-    this.background = options.background ?? [0.067, 0.082, 0.11, 1.0];
     this.margins = { ...DEFAULT_XY_MARGINS, ...options.margins };
     this.xScale = options.xScale ?? "linear";
     this.yScale = options.yScale ?? "linear";
@@ -508,8 +502,13 @@ export class XYPlotPane implements Pane {
     gl.disable(gl.BLEND);
   }
 
+  get background(): Rgba {
+    return this.manager.theme.plotBackground;
+  }
+
   /** Draws axes, ticks, gridlines, legend, brush box, and hover badge on a 2D HUD canvas. */
   drawHud(ctx: CanvasRenderingContext2D): void {
+    const { theme } = this.manager;
     const plot = this.plotRect();
     const xTicks = xyTicks(this.domain.xMin, this.domain.xMax, this.xScale, 6);
     const yTicks = xyTicks(this.domain.yMin, this.domain.yMax, this.yScale, 5);
@@ -518,7 +517,7 @@ export class XYPlotPane implements Pane {
     ctx.font = "11px system-ui, sans-serif";
 
     // Subtle gridlines inside plot rect
-    ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
+    ctx.strokeStyle = theme.gridLine;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (const t of xTicks) {
@@ -534,13 +533,13 @@ export class XYPlotPane implements Pane {
     ctx.stroke();
 
     // Plot border
-    ctx.strokeStyle = "#484f58";
+    ctx.strokeStyle = theme.frame;
     ctx.lineWidth = 1;
     ctx.strokeRect(Math.round(plot.x) + 0.5, Math.round(plot.y) + 0.5, Math.round(plot.width), Math.round(plot.height));
 
     // X ticks & labels
-    ctx.fillStyle = "#c9d1d9";
-    ctx.strokeStyle = "#8b949e";
+    ctx.fillStyle = theme.text;
+    ctx.strokeStyle = theme.muted;
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
     for (const t of xTicks) {
@@ -565,7 +564,7 @@ export class XYPlotPane implements Pane {
     }
 
     // Axis titles
-    ctx.fillStyle = "#d8dee9";
+    ctx.fillStyle = theme.text;
     ctx.font = "12px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
@@ -582,7 +581,7 @@ export class XYPlotPane implements Pane {
     ctx.restore();
 
     if (this.title) {
-      ctx.fillStyle = "#d8dee9";
+      ctx.fillStyle = theme.text;
       ctx.font = "600 12px system-ui, sans-serif";
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
@@ -602,8 +601,8 @@ export class XYPlotPane implements Pane {
       const boxH = visibleSeries.length * rowH + 8;
       const bx = plot.x + plot.width - boxW - 8;
       const by = plot.y + 8;
-      ctx.fillStyle = "rgba(17, 21, 28, 0.84)";
-      ctx.strokeStyle = "#30363d";
+      ctx.fillStyle = theme.panel;
+      ctx.strokeStyle = theme.panelBorder;
       ctx.fillRect(bx, by, boxW, boxH);
       ctx.strokeRect(bx + 0.5, by + 0.5, boxW, boxH);
       ctx.textAlign = "left";
@@ -619,7 +618,7 @@ export class XYPlotPane implements Pane {
           ctx.arc(bx + 12, cy, 3.5, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.fillStyle = "#d8dee9";
+        ctx.fillStyle = theme.text;
         ctx.fillText(s.label, bx + 22, cy);
       }
     }
@@ -630,8 +629,8 @@ export class XYPlotPane implements Pane {
       const by = Math.min(this.brushRect.y0, this.brushRect.y1);
       const bw = Math.abs(this.brushRect.x1 - this.brushRect.x0);
       const bh = Math.abs(this.brushRect.y1 - this.brushRect.y0);
-      ctx.fillStyle = "rgba(88, 166, 255, 0.18)";
-      ctx.strokeStyle = "#58a6ff";
+      ctx.fillStyle = theme.accentFill;
+      ctx.strokeStyle = theme.accent;
       ctx.lineWidth = 1;
       ctx.fillRect(bx, by, bw, bh);
       ctx.strokeRect(bx + 0.5, by + 0.5, bw, bh);
@@ -647,11 +646,11 @@ export class XYPlotPane implements Pane {
       const th = 20;
       const tx = Math.min(plot.x + plot.width - tw - 4, Math.max(plot.x + 4, h.screenX + 10));
       const ty = Math.max(plot.y + 4, h.screenY - th - 8);
-      ctx.fillStyle = "rgba(22, 27, 34, 0.92)";
-      ctx.strokeStyle = "#58a6ff";
+      ctx.fillStyle = theme.panel;
+      ctx.strokeStyle = theme.accent;
       ctx.fillRect(tx, ty, tw, th);
       ctx.strokeRect(tx + 0.5, ty + 0.5, tw, th);
-      ctx.fillStyle = "#f0f6fc";
+      ctx.fillStyle = theme.strong;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillText(txt, tx + 6, ty + th / 2);
@@ -740,8 +739,8 @@ export class XYPlotPane implements Pane {
     gl.uniform2f(this.uPtPlotSize, plot.width, plot.height);
     gl.uniform1f(this.uPtRadius, radiusPx);
     gl.uniform4fv(this.uPtColor, color);
-    gl.uniform4fv(this.uPtSelColor, SELECTED_COLOR);
-    gl.uniform4fv(this.uPtHovColor, HOVER_COLOR);
+    gl.uniform4fv(this.uPtSelColor, this.manager.theme.peaks.selectedColor);
+    gl.uniform4fv(this.uPtHovColor, this.manager.theme.peaks.hoveredColor);
     gl.bindVertexArray(this.ptVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.ptPosBuf);
     gl.bufferData(gl.ARRAY_BUFFER, positions, gl.DYNAMIC_DRAW);

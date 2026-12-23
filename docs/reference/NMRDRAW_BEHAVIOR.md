@@ -15,10 +15,12 @@ Processing-panel and auto-phase findings are in [`P1_PROC_PARITY.md` §0.1](../s
 - A FID opens with axes in points (`HN Pts X`, `15N Pts Y`) and a 2D draw; a spectrum opens in ppm.
 - **How a FID opens** (2026-12-23, nmrDraw 13.0, Rev 2026.072.12.03, on five files):
   - *Levels:* Plus 10, Minus 10, Factor 1.30, and **First = the largest |value| of the shown plane / Factor^10** (real part along X). A T1 series gave 9676.08, the HSQC FID 62190.1, a 3D FID 5559.16. Processed data follow the same rule (HSQC 1.67032e+07); spex takes those levels from the noise.
-  - *Drawing:* a **Dot Plot**, dark grey for positive and blue for negative points. The keys `d`, `i` and `D` show contours, a PixMap in the contour colours, and the Dot Plot again.
+  - *Drawing:* a **Dot Plot**, blue for positive and dark grey for negative points. Every stored point is a flat cell, filled with dots at random: a pixel gets one with the probability 1 − First/|value| (measured on a 3D FID, correlation 0.99). The keys `d`, `i` and `D` show contours, a PixMap in the contour colours, and the Dot Plot again.
   - *Plane:* **the first** for a 3D FID, and for a pseudo-3D series before and after processing. Only a transformed third axis opens at its middle plane (Z = 64 of 128).
   - *Rows:* every stored row, so a complex Y of 100 points has 200 rows and Y counts to 200.
-  - spex does the same but for three things: it draws contours, as it has no Dot Plot; it shows one row for each complex Y point, the real one; and it takes First from the rows it shows. On echo/anti-echo data the two rows of a pair differ, so First can be lower than nmrDraw's (3557 for the T1 series).
+  - *Partly processed* (X transformed, Y not): a PixMap in the contour colours, also of flat cells.
+  - *Hidden axes:* a complex Z that is not transformed counts every stored plane too, in the title as `(64x2)`. A column of a FID picked for the 1D trial keeps its complex points.
+  - spex does the same. Its dots are lighter shades of the two colours on its dark background, where nmrDraw's grey (51,51,51) cannot be seen.
 - Extra windows exist from start-up but stay hidden until used: "NMRDraw Information", "Help Text", "Auxillary Frame".
 
 ## 2. Command rows
@@ -157,4 +159,4 @@ Fixtures are in `fixtures/nmrdraw-probes-2026-12-19/` (README there). spex write
 
 ## 8. Not checked
 
-1D Location and 2D Location output, P1 with a pivot on a vertical slice, `#` Delete 1D with appended slices, 1D/2D Toggle, Axis Toggle, Dot Plot, Draw All Planes, Write with a 1D shown, Close Pipe, Shell Command, Calibrate Apply/Save, Hard Copy Execute, Peak Edit, Read Only, Previous Data, Raise Panel, mouse buttons on the border in 1D modes (scale, offset, pivot), and 4D data (the 4D processing panel included: spex's 4D form follows `basicFT4.com` itself).
+1D Location and 2D Location output, P1 with a pivot on a vertical slice, `#` Delete 1D with appended slices, 1D/2D Toggle, Axis Toggle, Draw All Planes, Write with a 1D shown, Close Pipe, Shell Command, Calibrate Apply/Save, Hard Copy Execute, Peak Edit, Read Only, Previous Data, Raise Panel, mouse buttons on the border in 1D modes (scale, offset, pivot), and 4D data (the 4D processing panel included: spex's 4D form follows `basicFT4.com` itself).

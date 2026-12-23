@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { initialLayout, LAYOUT_LIMITS, mergeLayout } from "./layout";
 import { loadPersistedState, persistSpexStore, SPEX_STORAGE_KEY } from "./persist";
-import { createSpexStore } from "./store";
+import { createSpexStore, defaultRamps } from "./store";
 
 class MemoryStorage {
   readonly data = new Map<string, string>();
@@ -40,13 +40,29 @@ describe("store layout", () => {
   });
 });
 
+describe("setTheme", () => {
+  it("changes the contour colours the user has not chosen, and no others", () => {
+    const store = createSpexStore();
+    const { actions } = store.getState();
+    const mine = { hueStart: 0.1, hueEnd: 0.2, saturation: 0.5, value: 0.5 };
+    actions.setContourRamps({ negativeRamp: mine });
+    actions.setTheme("light");
+    expect(store.getState().contour.positiveRamp).toEqual(defaultRamps("light").positiveRamp);
+    expect(store.getState().contour.negativeRamp).toEqual(mine);
+    actions.setTheme("dark");
+    expect(store.getState().contour.positiveRamp).toEqual(defaultRamps("dark").positiveRamp);
+    expect(store.getState().contour.negativeRamp).toEqual(mine);
+  });
+});
+
 describe("persistSpexStore", () => {
-  it("saves recent files and layout, and loads them into a new store", () => {
+  it("saves recent files, layout and theme, and loads them into a new store", () => {
     const storage = new MemoryStorage();
     const a = createSpexStore();
     const stop = persistSpexStore(a, storage);
     a.getState().actions.addRecentFile("a.ft2");
     a.getState().actions.setLayout({ leftPanel: { width: 300, open: false }, dock: { height: 180 } });
+    a.getState().actions.setTheme("light");
     stop();
     a.getState().actions.addRecentFile("not-saved.ft2");
 
@@ -55,16 +71,20 @@ describe("persistSpexStore", () => {
     expect(b.getState().recentFiles).toEqual(["a.ft2"]);
     expect(b.getState().layout.leftPanel).toEqual({ open: false, width: 300 });
     expect(b.getState().layout.dock.height).toBe(180);
+    // With the theme come its contour colours.
+    expect(b.getState().theme).toBe("light");
+    expect(b.getState().contour).toMatchObject(defaultRamps("light"));
   });
 
   it("ignores malformed data", () => {
     const storage = new MemoryStorage();
     storage.setItem(SPEX_STORAGE_KEY, "{not json");
     expect(loadPersistedState(storage)).toEqual({});
-    storage.setItem(SPEX_STORAGE_KEY, JSON.stringify({ recentFiles: ["x", 3, ""], layout: { dock: { height: -1 } } }));
+    storage.setItem(SPEX_STORAGE_KEY, JSON.stringify({ recentFiles: ["x", 3, ""], layout: { dock: { height: -1 } }, theme: "pink" }));
     const store = createSpexStore();
     persistSpexStore(store, storage);
     expect(store.getState().recentFiles).toEqual(["x"]);
     expect(store.getState().layout.dock.height).toBe(LAYOUT_LIMITS.dock.min);
+    expect(store.getState().theme).toBe("dark");
   });
 });

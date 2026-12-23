@@ -1,22 +1,21 @@
-// Contour2DShader and Pixmap2DShader: draw a PlaneTexture through a Camera2D.
+// Contour2DShader, Pixmap2DShader and Dot2DShader: draw a PlaneTexture through
+// a Camera2D.
 //
-// Both keep their parameters as plain fields and push them as uniforms at draw
+// They keep their parameters as plain fields and push them as uniforms at draw
 // time. Setters only store values and request a frame: changing levels, ramps
 // or LUT scaling never re-uploads plane data or recomputes anything on the CPU.
 
 import type { Camera2D } from "./camera";
 import {
   type ColorLut,
-  DEFAULT_BACKGROUND,
   DEFAULT_NEGATIVE_RAMP,
   DEFAULT_POSITIVE_RAMP,
   type HsvRamp,
-  type Rgba,
   hsvLut,
 } from "./color";
 import type { ContextManager, PaneRenderContext } from "./context-manager";
 import { type ContourLevels, type PlaneLevels, validContourLevels } from "./levels";
-import { CONTOUR_FRAGMENT_SHADER, PIXMAP_FRAGMENT_SHADER, TILE_VERTEX_SHADER } from "./shaders";
+import { CONTOUR_FRAGMENT_SHADER, DOT_FRAGMENT_SHADER, PIXMAP_FRAGMENT_SHADER, TILE_VERTEX_SHADER } from "./shaders";
 import type { PlaneTexture } from "./texture-pool";
 
 type Uniforms<K extends string> = Record<K, WebGLUniformLocation | null>;
@@ -156,9 +155,20 @@ export interface PixmapScale extends PlaneLevels {
   log: boolean;
   /** Absolute-value scale: negative values take the positive colours (a FID). */
   abs?: boolean;
+  /** Draw each point as one flat cell. The rows of a FID are not points of one curve. */
+  flat?: boolean;
 }
 
-const PIXMAP_UNIFORMS = [...TILE_UNIFORMS, "u_lut", "u_threshold", "u_maxAbs", "u_logScale", "u_abs", "u_background"] as const;
+const PIXMAP_UNIFORMS = [
+  ...TILE_UNIFORMS,
+  "u_lut",
+  "u_threshold",
+  "u_maxAbs",
+  "u_logScale",
+  "u_abs",
+  "u_flat",
+  "u_background",
+] as const;
 
 /** Continuous raster (`-pix`) rendering through a two-row colour LUT texture. */
 export class Pixmap2DShader {
@@ -166,7 +176,6 @@ export class Pixmap2DShader {
   private readonly u: Uniforms<(typeof PIXMAP_UNIFORMS)[number]>;
   private readonly lutTexture: WebGLTexture;
   private scale: PixmapScale = { threshold: 0, maxAbs: 0, log: true };
-  private background: Rgba = DEFAULT_BACKGROUND;
 
   constructor(
     private readonly manager: ContextManager,
@@ -207,11 +216,6 @@ export class Pixmap2DShader {
     this.manager.requestRender();
   }
 
-  /** Colour below the threshold. */
-  setBackground(background: Rgba): void {
-    this.background = background;
-    this.manager.requestRender();
-  }
 
   draw(ctx: PaneRenderContext, plane: PlaneTexture, camera: Camera2D, viewOverride?: Float32Array): void {
     const { gl } = ctx;
@@ -221,7 +225,8 @@ export class Pixmap2DShader {
     gl.uniform1f(u.u_maxAbs, this.scale.maxAbs);
     gl.uniform1i(u.u_logScale, this.scale.log ? 1 : 0);
     gl.uniform1i(u.u_abs, this.scale.abs ? 1 : 0);
-    gl.uniform4fv(u.u_background, this.background);
+    gl.uniform1i(u.u_flat, this.scale.flat ? 1 : 0);
+    gl.uniform4fv(u.u_background, this.manager.theme.background);
     gl.uniform1i(u.u_lut, 1);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.lutTexture);
@@ -233,5 +238,41 @@ export class Pixmap2DShader {
 
   dispose(): void {
     this.manager.gl.deleteTexture(this.lutTexture);
+  }
+}
+
+const DOT_UNIFORMS = [...TILE_UNIFORMS, "u_fhi", "u_signs", "u_dotSize", "u_positive", "u_negative"] as const;
+
+/** nmrDraw's Dot Plot: the density of dots shows the intensity (see the shader). */
+export class Dot2DShader {
+  private readonly program: WebGLProgram;
+  private readonly u: Uniforms<(typeof DOT_UNIFORMS)[number]>;
+  private levels: ContourLevels = { fhi: 1, mult: 1.4, plev: 0, nlev: 0 };
+
+  constructor(private readonly manager: ContextManager) {
+    this.program = manager.program("spex.dot2d", TILE_VERTEX_SHADER, DOT_FRAGMENT_SHADER);
+    this.u = locations(manager.gl, this.program, DOT_UNIFORMS);
+  }
+
+  /** The contour levels: the lowest is where dots begin, and a sign without levels is not drawn. */
+  setLevels(levels: ContourLevels): void {
+    this.levels = { ...levels };
+    this.manager.requestRender();
+  }
+
+  draw(ctx: PaneRenderContext, plane: PlaneTexture, camera: Camera2D, viewOverride?: Float32Array): void {
+    const { levels } = this;
+    if (!validContourLevels(levels) || (levels.plev < 1 && levels.nlev < 1)) {
+      return;
+    }
+    const { gl } = ctx;
+    gl.useProgram(this.program);
+    const u = this.u;
+    gl.uniform1f(u.u_fhi, levels.fhi);
+    gl.uniform2i(u.u_signs, levels.plev >= 1 ? 1 : 0, levels.nlev >= 1 ? 1 : 0);
+    gl.uniform1f(u.u_dotSize, Math.max(1, Math.round(ctx.devicePixelRatio)));
+    gl.uniform4fv(u.u_positive, this.manager.theme.dots.positive);
+    gl.uniform4fv(u.u_negative, this.manager.theme.dots.negative);
+    drawTiles(gl, this.manager, u, plane, camera, viewOverride);
   }
 }

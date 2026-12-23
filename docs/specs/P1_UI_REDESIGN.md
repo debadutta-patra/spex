@@ -64,7 +64,7 @@ Observed on the desktop app with `hsqc/test.fid` open (screenshot of 2026-12-15)
 ```
 
 - **Panels:** the left panel and the bottom dock can be resized and collapsed. Their sizes and open state are cold state in the store, and are kept between sessions.
-- **Look:** keep the current dark theme, as one set of design tokens (colour, spacing, font sizes) in `@spex/ui`. Every control gets a tooltip that names its nmrDraw command and key.
+- **Look:** keep the current dark theme, as one set of design tokens (colour, spacing, font sizes) in `@spex/ui`. *(2026-12-23: a light one beside it, Draw ▸ Light theme.)* Every control gets a tooltip that names its nmrDraw command and key.
 - **Narrow windows:** below 1100 px the left panel collapses to a rail of icons.
 
 ### Menus (nmrDraw names and key letters)
@@ -74,7 +74,7 @@ Each item shows its key as nmrDraw does (`d) Contours`). Items that belong to la
 | Menu | Items now | Later (disabled) |
 |---|---|---|
 | File | Open…, Recent, Convert spectrometer data…, Read/Edit script, Quit (desktop) | Print/Export (P2) |
-| Draw | Contours, PixMap, Both, 2D Full, Back, Aspect lock, Colours…, Limits…, Estimate noise, Units (pts/Hz/ppm) | Dot plot |
+| Draw | Contours, PixMap, Dot Plot (2026-12-23), Both, 2D Full, Back, Aspect lock, Colours…, Limits…, Estimate noise, Units (pts/Hz/ppm) | |
 | 1D | Show X/Y slice, 1D Full, Hide slices | 1D peak marks |
 | Mouse | 2D Zoom, Pan, Phase pivot, Crosshair | Peak pick |
 | Peak | — | everything (P2) |

@@ -1,6 +1,7 @@
 // React bindings for the cold-state store.
 
-import { createContext, createElement, type ReactNode, useContext, useState } from "react";
+import type { ThemeName } from "@spex/canvas";
+import { createContext, createElement, type ReactNode, useCallback, useContext, useState, useSyncExternalStore } from "react";
 import { useStore } from "zustand";
 
 import { createSpexStore, type SpexData, type SpexState, type SpexStore } from "./store";
@@ -36,4 +37,11 @@ export function useSpexStoreApi(): SpexStore {
 /** Subscribes a component to one slice. Return primitives or stable objects from `selector`. */
 export function useSpexStore<T>(selector: (state: SpexState) => T): T {
   return useStore(useSpexStoreApi(), selector);
+}
+
+/** The theme, for components that draw on a canvas. Dark outside a provider. */
+export function useTheme(): ThemeName {
+  const store = useOptionalSpexStoreApi();
+  const subscribe = useCallback((listener: () => void) => store?.subscribe(listener) ?? (() => undefined), [store]);
+  return useSyncExternalStore(subscribe, () => store?.getState().theme ?? "dark");
 }

@@ -253,7 +253,7 @@ const styles = {
     color: color.text,
     border: `1px solid ${color.border}`,
     borderRadius: radius.md,
-    boxShadow: "0 8px 24px rgba(0, 0, 0, 0.45)",
+    boxShadow: `0 8px 24px ${color.shadow}`,
     fontSize: font.size.md,
   },
   where: { display: "flex", alignItems: "center", gap: space.sm },

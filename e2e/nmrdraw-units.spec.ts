@@ -1,5 +1,5 @@
 // P1-14: the command row's X/Y/Z/A fields and axis units. A time-domain file
-// reads in points and opens as contours at nmrDraw's levels, a processed one in
+// reads in points and opens as nmrDraw's Dot Plot at its levels, a processed one in
 // ppm; the unit menus and Draw ▸ Units change the ticks and the
 // cursor readout. With SPEX_NMRPIPE=1, the FID is processed with
 // fixtures/golden/nmrproc.com (on a scratch copy) and the output is in ppm.
@@ -50,18 +50,57 @@ async function hoverPlot(page: Page, fx: number, fy: number) {
   await page.mouse.move(box.x + box.width * fx, box.y + box.height * fy);
 }
 
-/** Largest |value| of the rows spex shows of a 2D FID that is complex in X and Y: every fourth vector, real in both. */
+/** Largest |value| of the rows spex shows of a 2D FID that is complex in X: the real vector of every stored row. */
 function largestShown(file: string): number {
   const bytes = readFileSync(file);
   const floats = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
   const nx = floats[99]!; // FDSIZE
   let largest = 0;
-  for (let at = 512; at < floats.length; at += 4 * nx) {
+  for (let at = 512; at < floats.length; at += 2 * nx) {
     for (const v of floats.subarray(at, at + nx)) {
       largest = Math.max(largest, Math.abs(v));
     }
   }
   return largest;
+}
+
+/** The values spex shows of that FID, and the share of dots nmrDraw's rule gives them: 1 − First/|v| of each. */
+function dotShare(file: string, first: number): number {
+  const bytes = readFileSync(file);
+  const floats = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+  const nx = floats[99]!;
+  let [sum, n] = [0, 0];
+  for (let at = 512; at < floats.length; at += 2 * nx) {
+    for (const v of floats.subarray(at, at + nx)) {
+      sum += Math.max(0, 1 - first / Math.abs(v));
+      n++;
+    }
+  }
+  return sum / n;
+}
+
+/** The share of a plot's pixels that are blue (positive dots) or grey (negative ones). */
+async function dotsDrawn(page: Page): Promise<number> {
+  const png = (await page.getByTestId("spex-plane-canvas").screenshot()).toString("base64");
+  return page.evaluate(async (data) => {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+    ctx.drawImage(image, 0, 0);
+    // The data fill the plot up to its frame; what lies outside is background.
+    const { data: rgba, width, height } = ctx.getImageData(0, 0, image.width, image.height);
+    const lit = (x: number, y: number) => Math.max(...rgba.subarray(4 * (y * width + x), 4 * (y * width + x) + 3)) > 90;
+    const cols = Array.from({ length: width }, (_, x) => x).filter((x) => Array.from({ length: height }, (_, y) => lit(x, y)).filter(Boolean).length > 5);
+    const rows = Array.from({ length: height }, (_, y) => y).filter((y) => Array.from({ length: width }, (_, x) => lit(x, y)).filter(Boolean).length > 5);
+    const [x0, x1, y0, y1] = [cols[0]!, cols.at(-1)!, rows[0]!, rows.at(-1)!];
+    let n = 0;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        n += lit(x, y) ? 1 : 0;
+      }
+    }
+    return n / ((x1 - x0 + 1) * (y1 - y0 + 1));
+  }, png);
 }
 
 const viewer = (page: Page) => page.getByTestId("spex-viewer");
@@ -72,15 +111,17 @@ test("a FID opens in points with nmrDraw's levels; units switch per axis and fro
   const problems = await openWorkspace(page, "2d_hypercomplex.fid");
   const root = page.getByTestId("spex-nmrdraw");
 
-  // Time-domain defaults: points on both axes, ten contours of each sign up to
-  // the largest point, in the colours of a spectrum.
+  // Time-domain defaults: points on both axes, and a Dot Plot from the lowest
+  // of ten levels of each sign, the highest at the largest point.
   await expect(viewer(page)).toHaveAttribute("data-units", "pts,pts");
-  await expect(root).toHaveAttribute("data-draw-mode", "contour");
+  await expect(root).toHaveAttribute("data-draw-mode", "dot");
   const levels = await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().contour.levels!);
   expect(levels).toMatchObject({ mult: 1.3, plev: 10, nlev: 10 });
   expect((levels.fhi * 1.3 ** 10) / largestShown(path.join(golden, "2d_hypercomplex.fid"))).toBeCloseTo(1, 6);
   await expect(page.getByLabel("Positive levels")).toHaveValue("10");
   await expect(page.getByLabel("Negative levels")).toHaveValue("10");
+  // As many dots as nmrDraw's rule gives.
+  expect(Math.abs((await dotsDrawn(page)) - dotShare(path.join(golden, "2d_hypercomplex.fid"), levels.fhi))).toBeLessThan(0.02);
   // Draw ▸ PixMap is the grey image of |v|.
   await hoverPlot(page, 0.5, 0.5);
   await page.keyboard.press("i");

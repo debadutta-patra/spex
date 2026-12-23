@@ -211,6 +211,32 @@ test.describe("the component", () => {
     expect(complaints).toEqual([]);
   });
 
+  test("follows the system's theme where the host asks for it, and the user's elsewhere", async ({ page }) => {
+    await page.emulateMedia({ colorScheme: "light" });
+    await open(page, "edit");
+    await page.getByRole("button", { name: "Two spectra" }).click();
+    const [left, right] = [page.getByTestId("left"), page.getByTestId("right")];
+    await ready(right);
+    const theme = (viewer: Locator) => viewer.locator("[data-spex-root]");
+    await expect(theme(left)).toHaveAttribute("data-theme", "dark");
+    await expect(theme(right)).toHaveAttribute("data-theme", "light");
+    await expect(theme(right)).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    // The host decided, so its viewer has no menu item for it.
+    await expect(await menu(right, "Draw", /Contours/)).toBeVisible();
+    await expect(right.getByText("Light theme")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    const light = await canvas(right).screenshot();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(theme(right)).toHaveAttribute("data-theme", "dark");
+    await expect.poll(async () => (await canvas(right).screenshot()).equals(light)).toBe(false);
+
+    await (await menu(left, "Draw", /Light theme/)).click();
+    await expect(theme(left)).toHaveAttribute("data-theme", "light");
+    await expect(theme(right)).toHaveAttribute("data-theme", "dark");
+    expect(complaints).toEqual([]);
+  });
+
   test("keeps unsaved peaks while the host shows another page", async ({ page }) => {
     await open(page, "edit");
     const viewer = page.getByTestId("left");

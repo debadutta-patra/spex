@@ -2,9 +2,6 @@
 // mapped onto the same `KeyAction`s the keymap dispatches, so a menu item and
 // its key cannot disagree. The key letter an item shows comes from the active
 // keymap ("d) Contours" in Classic, "1) Contours" in Modern).
-//
-// Items of later phases stay in the table, disabled with a "Phase 2" tooltip,
-// so the menus keep their layout when the commands arrive.
 
 import { type KeyAction, type KeymapMode, KEYMAPS } from "../keymap/bindings";
 
@@ -21,7 +18,8 @@ export type ShellCommand =
   | "planeXY"
   | "planeXZ"
   | "planeYZ"
-  | "edgeProjections";
+  | "edgeProjections"
+  | "lightTheme";
 
 /** What a menu item dispatches: a keymap action or a menu-only command. */
 export type MenuCommand = KeyAction | ShellCommand;
@@ -31,8 +29,6 @@ export type MenuId = "file" | "draw" | "1d" | "mouse" | "peak" | "proc";
 export interface MenuItemSpec {
   command: MenuCommand;
   label: string;
-  /** Belongs to a later phase: shown, disabled, tooltip "Phase 2". */
-  phase2?: boolean;
   /** Shown, always disabled, with this reason as the tooltip. */
   disabled?: string;
   /** Hidden where the host cannot do it (Quit on the web). */
@@ -85,6 +81,7 @@ export const MENUS: readonly MenuSpec[] = [
     items: [
       { command: "drawContours", label: "Contours", check: "radio" },
       { command: "drawPixmap", label: "PixMap", check: "radio" },
+      { command: "dotPlot", label: "Dot Plot", check: "radio" },
       { command: "drawBoth", label: "Both", check: "radio" },
       { command: "fullView", label: "2D Full", separator: true },
       { command: "zoomBack", label: "Back" },
@@ -99,7 +96,7 @@ export const MENUS: readonly MenuSpec[] = [
       { command: "planeXZ", label: "Plane XZ", check: "radio" },
       { command: "planeYZ", label: "Plane YZ", check: "radio" },
       { command: "edgeProjections", label: "Edge projections", check: "checkbox", separator: true },
-      { command: "dotPlot", label: "Dot plot", phase2: true },
+      { command: "lightTheme", label: "Light theme", check: "checkbox", separator: true },
     ],
   },
   {
@@ -181,7 +178,6 @@ export function keyText(key: string, mac = false): string {
   return mac ? [...mods, main].join("") : [...mods, main].join("+");
 }
 
-export const PHASE2_TOOLTIP = "Phase 2";
 export const NOT_YET_TOOLTIP = "Not available yet";
 
 /** Whether a command can run now; `reason` says why it cannot. */
@@ -193,16 +189,10 @@ export interface MenuItemState {
   tooltip: string;
 }
 
-/**
- * Whether an item can run: later-phase items never; others when the
- * workspace implements the command (`available`).
- */
+/** Whether an item can run: when the workspace implements the command (`available`). */
 export function menuItemState(item: MenuItemSpec, available: (c: MenuCommand) => Availability, key: string | null): MenuItemState {
   if (item.disabled) {
     return { enabled: false, tooltip: item.disabled };
-  }
-  if (item.phase2) {
-    return { enabled: false, tooltip: PHASE2_TOOLTIP };
   }
   const can = available(item.command);
   if (can !== true) {

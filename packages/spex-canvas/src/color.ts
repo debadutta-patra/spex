@@ -45,9 +45,6 @@ export const DEFAULT_POSITIVE_RAMP: HsvRamp = { hueStart: 0.0, hueEnd: 0.16, sat
 /** Cool ramp for negative levels: blue through cyan. */
 export const DEFAULT_NEGATIVE_RAMP: HsvRamp = { hueStart: 0.66, hueEnd: 0.5, saturation: 0.85, value: 1 };
 
-/** Default pane background (matches the Phase 0 plane view). */
-export const DEFAULT_BACKGROUND: Rgba = [0.043, 0.055, 0.078, 1];
-
 /** HSV to RGB; hue wraps, so 1.0 is red again. */
 export function hsvToRgb(h: number, s: number, v: number): Rgb {
   const hue = h - Math.floor(h);
@@ -118,18 +115,14 @@ export function gradientLut(posLo: Rgb, posHi: Rgb, negLo: Rgb, negHi: Rgb, size
 }
 
 /** Diverging map: both signs fade from the background to a saturated end colour. */
-export function divergingLut(
-  posEnd: Rgb = [0.85, 0.2, 0.15],
-  negEnd: Rgb = [0.15, 0.4, 0.9],
-  background: Rgb = [DEFAULT_BACKGROUND[0], DEFAULT_BACKGROUND[1], DEFAULT_BACKGROUND[2]],
-  size = 256,
-): ColorLut {
-  return gradientLut(background, posEnd, background, negEnd, size);
+export function divergingLut([r, g, b]: Rgba, posEnd: Rgb = [0.85, 0.2, 0.15], negEnd: Rgb = [0.15, 0.4, 0.9], size = 256): ColorLut {
+  return gradientLut([r, g, b], posEnd, [r, g, b], negEnd, size);
 }
 
-/** Grey ramp for both signs. */
-export function grayscaleLut(size = 256): ColorLut {
-  return gradientLut([0.15, 0.15, 0.15], [1, 1, 1], [0.15, 0.15, 0.15], [1, 1, 1], size);
+/** Grey ramp for both signs, away from the background: to white on a dark one, to black on a light one. */
+export function grayscaleLut([r]: Rgba, size = 256): ColorLut {
+  const [lo, hi]: [Rgb, Rgb] = r < 0.5 ? [[0.15, 0.15, 0.15], [1, 1, 1]] : [[0.85, 0.85, 0.85], [0, 0, 0]];
+  return gradientLut(lo, hi, lo, hi, size);
 }
 
 /** The Phase 0 two-colour pixmap: dark red to gold positive, navy to cyan negative. */

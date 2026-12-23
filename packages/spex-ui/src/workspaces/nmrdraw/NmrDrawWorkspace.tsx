@@ -13,7 +13,7 @@
 // through the KeymapEngine in a native listener and call the controller
 // directly.
 
-import type { ContourLevels, ContourStyle, VectorExportProjections, VectorExportScene } from "@spex/canvas";
+import { CANVAS_THEMES, type ContourLevels, type ContourStyle, type VectorExportProjections, type VectorExportScene } from "@spex/canvas";
 import { type Dsp, loadDsp } from "@spex/dsp-wasm";
 import type { SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
 import { type CSSProperties, type PointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -29,6 +29,7 @@ import { OpenDialog } from "../../shell/OpenDialog";
 import { focusIsElsewhere } from "../../shell/page";
 import { SpectrumTitle } from "../../shell/SpectrumTitle";
 import { StatusBar } from "../../shell/StatusBar";
+import { axisPoints } from "../../shell/title";
 import { color, font, SHELL_CSS } from "../../shell/tokens";
 import { hasScriptEdits, keptDraft, useKeptState } from "../../state/drafts";
 import type { DockTab } from "../../state/layout";
@@ -274,6 +275,7 @@ function Shell({
   );
 
   const drawMode = useSpexStore((s) => s.drawMode);
+  const theme = useSpexStore((s) => s.theme);
   const keymapMode = useSpexStore((s) => s.keymapMode);
   const aspectLock = useSpexStore((s) => s.aspectLock);
   const recentFiles = useSpexStore((s) => s.recentFiles);
@@ -809,7 +811,7 @@ function Shell({
           controllerRef.current.traces.setTrace("proj-x", {
             axis: "x",
             data: px.data,
-            color: [0.38, 0.72, 0.98, 0.9],
+            color: CANVAS_THEMES[store.getState().theme].projection,
             orientation: "horizontal",
             along: "camera-x",
             valueRange: [-mx * 6.0, mx * 1.15],
@@ -818,7 +820,7 @@ function Shell({
           controllerRef.current.traces.setTrace("proj-y", {
             axis: "y",
             data: py.data,
-            color: [0.38, 0.72, 0.98, 0.9],
+            color: CANVAS_THEMES[store.getState().theme].projection,
             orientation: "vertical",
             along: "camera-y",
             valueRange: [-my * 0.15, my * 6.5],
@@ -832,7 +834,7 @@ function Shell({
           }
         });
     },
-    [provider, flash],
+    [provider, flash, store],
   );
 
   // Plane selection changes from keys or other store writers: show them (and keep
@@ -881,7 +883,7 @@ function Shell({
   useEffect(() => {
     edgeProjectionsOnRef.current = edgeProjectionsOn;
     syncEdgeProjections(edgeProjectionsOn, store.getState().plane, activeMeta);
-  }, [edgeProjectionsOn, activeMeta, store, syncEdgeProjections]);
+  }, [edgeProjectionsOn, activeMeta, store, syncEdgeProjections, theme]);
 
   // Keep PeakLayer synchronized with the cold PeakSession and active spectrum.
   useEffect(() => {
@@ -1265,6 +1267,7 @@ function Shell({
     const table: Partial<Record<MenuCommand, () => void>> = {
       drawContours: () => store.getState().actions.setDrawMode("contour"),
       drawPixmap: () => store.getState().actions.setDrawMode("pixmap"),
+      dotPlot: () => store.getState().actions.setDrawMode("dot"),
       drawBoth: () => store.getState().actions.setDrawMode("both"),
       fullView: () => controllerRef.current?.fullView(),
       zoomBack: () => controllerRef.current?.back(),
@@ -1272,6 +1275,7 @@ function Shell({
       contourDown: () => controllerRef.current?.stepContour(-1),
       estimateNoise,
       units: () => store.getState().actions.cycleAxisUnits(),
+      lightTheme: () => store.getState().actions.setTheme(store.getState().theme === "light" ? "dark" : "light"),
       updateDisplay: () => controllerRef.current?.requestRender(),
       toggleAspectLock: () => store.getState().actions.setAspectLock(!store.getState().aspectLock),
       panLeft: () => controllerRef.current?.panByFraction(-0.1, 0),
@@ -1502,10 +1506,14 @@ function Shell({
         return drawMode === "contour";
       case "drawPixmap":
         return drawMode === "pixmap";
+      case "dotPlot":
+        return drawMode === "dot";
       case "drawBoth":
         return drawMode === "both";
       case "toggleAspectLock":
         return aspectLock;
+      case "lightTheme":
+        return theme === "light";
       case "edgeProjections":
         return edgeProjectionsOn;
       case "phaseSettings":
@@ -1564,7 +1572,7 @@ function Shell({
   };
 
   const meta = status.kind === "ready" ? status.meta : null;
-  const describe = (m: SpectrumMetadata) => `${m.path}: ${m.axes.map((a) => `${a.label} ${a.size}`).join(" × ")}`;
+  const describe = (m: SpectrumMetadata) => `${m.path}: ${m.axes.map((a) => `${a.label} ${axisPoints(a)}`).join(" × ")}`;
 
   return (
     <section

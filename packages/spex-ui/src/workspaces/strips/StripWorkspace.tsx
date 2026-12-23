@@ -6,6 +6,7 @@
 // back to NmrDrawWorkspace.
 
 import {
+  CANVAS_THEMES,
   ContextManager,
   defaultContourLevels,
   STRIP_MARGINS,
@@ -17,6 +18,7 @@ import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState }
 import { FileChooserButton } from "../../shell/FileChooser";
 import { color, font, radius, space } from "../../shell/tokens";
 import { baseName } from "../../state/paths";
+import { useTheme } from "../../state/react";
 import {
   availablePermutations,
   type AxisPermutation,
@@ -284,6 +286,14 @@ export function StripWorkspace({
     [provider, pairMode, pairPath],
   );
 
+  const theme = useTheme();
+  const themeRef = useRef(theme);
+  useEffect(() => {
+    themeRef.current = theme;
+    managerRef.current?.setTheme(CANVAS_THEMES[theme]);
+    drawHudNow();
+  }, [theme, drawHudNow]);
+
   // Mount WebGL2 ContextManager + StripGridPane once.
   useEffect(() => {
     const stage = stageRef.current;
@@ -293,6 +303,7 @@ export function StripWorkspace({
       return;
     }
     const manager = new ContextManager(glCanvas);
+    manager.setTheme(CANVAS_THEMES[themeRef.current]);
     const grid = new StripGridPane(manager, { id: "strips-main", stripWidthPx: 92, gapPx: 4 });
     manager.addPane(grid);
     managerRef.current = manager;
@@ -624,9 +635,9 @@ const styles = {
   numInput: { width: 52, padding: "2px 4px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, fontFamily: font.mono, fontSize: font.size.sm },
   select: { padding: "2px 4px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, fontSize: font.size.sm },
   btn: { padding: "2px 8px", background: color.chrome, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, cursor: "pointer", fontSize: font.size.sm },
-  btnPrimary: { padding: "2px 10px", background: color.accent, color: "#0b0f14", border: `1px solid ${color.accent}`, borderRadius: radius.sm, cursor: "pointer", fontWeight: 600, fontSize: font.size.sm },
+  btnPrimary: { padding: "2px 10px", background: color.accent, color: color.onAccent, border: `1px solid ${color.accent}`, borderRadius: radius.sm, cursor: "pointer", fontWeight: 600, fontSize: font.size.sm },
   metaText: { marginLeft: "auto", color: color.textMuted, fontFamily: font.mono, fontSize: font.size.sm },
-  err: { color: "#ff9b9b", fontSize: font.size.sm },
+  err: { color: color.danger, fontSize: font.size.sm },
   stage: { position: "relative", flex: 1, minHeight: 0, overflow: "hidden", cursor: "crosshair" },
   canvas: { position: "absolute", inset: 0, display: "block" },
   scroller: { height: 18, flexShrink: 0, overflowX: "auto", overflowY: "hidden", background: color.chrome, borderTop: `1px solid ${color.border}` },

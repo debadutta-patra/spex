@@ -6,6 +6,7 @@ import {
   type HsvRamp,
   type PlaneDrawMode,
   stepContourLevels,
+  type ThemeName,
 } from "@spex/canvas";
 
 export type OverlayZoomMode = "linked" | "independent";
@@ -54,6 +55,27 @@ export const OVERLAY_PALETTE: readonly { pos: string; neg: string }[] = [
   { pos: "#fb7185", neg: "#facc15" },
 ];
 
+/** The same colours on a light page, where the palette's own are too pale. */
+const ON_LIGHT: Readonly<Record<string, string>> = {
+  "#38bdf8": "#0369a1",
+  "#f87171": "#b91c1c",
+  "#4ade80": "#15803d",
+  "#fb923c": "#c2410c",
+  "#fbbf24": "#a16207",
+  "#c084fc": "#7e22ce",
+  "#f472b6": "#be185d",
+  "#60a5fa": "#1d4ed8",
+  "#a78bfa": "#6d28d9",
+  "#34d399": "#047857",
+  "#fb7185": "#be123c",
+  "#facc15": "#854d0e",
+};
+
+/** A layer's colour as drawn: the palette's follow the theme, any other is the user's choice. */
+export function shownColor(hex: string, theme: ThemeName): string {
+  return theme === "light" ? (ON_LIGHT[hex.toLowerCase()] ?? hex) : hex;
+}
+
 export function defaultPaletteForIndex(index: number): { pos: string; neg: string } {
   return OVERLAY_PALETTE[index % OVERLAY_PALETTE.length]!;
 }
@@ -65,7 +87,7 @@ export function hexToHsvRamp(hex: string): HsvRamp {
   const g = parseInt(clean.slice(2, 4), 16) / 255;
   const b = parseInt(clean.slice(4, 6), 16) / 255;
   if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) {
-    return { hueStart: 200, hueEnd: 215, saturation: 0.85, value: 0.95 };
+    return { hueStart: 200 / 360, hueEnd: 215 / 360, saturation: 0.85, value: 0.95 };
   }
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
@@ -82,8 +104,8 @@ export function hexToHsvRamp(hex: string): HsvRamp {
   }
   const s = max > 1e-6 ? d / max : 0;
   return {
-    hueStart: h,
-    hueEnd: (h + 14) % 360,
+    hueStart: h / 360,
+    hueEnd: (h + 14) / 360,
     saturation: Math.max(0.2, s),
     value: Math.max(0.35, max),
     saturationEnd: Math.min(1, s + 0.1),

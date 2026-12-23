@@ -13,11 +13,11 @@
 
 import {
   type AxisUnit,
+  CANVAS_THEMES,
   type ContourLevels,
   type HsvRamp,
-  NMRDRAW_NEGATIVE_RAMP,
-  NMRDRAW_POSITIVE_RAMP,
   type PlaneDrawMode,
+  type ThemeName,
   type ViewRect,
 } from "@spex/canvas";
 import type { SpectrumMetadata } from "@spex/protocol";
@@ -82,6 +82,9 @@ export interface PixmapSettings {
   abs: boolean;
 }
 
+/** How the plane is drawn; `dot` is nmrDraw's Dot Plot. */
+export type DrawMode = PlaneDrawMode | "dot";
+
 export interface SpexData {
   spectra: Record<string, SpectrumMetadata>;
   /** Ids in the order they were opened. */
@@ -92,7 +95,7 @@ export interface SpexData {
   view: ViewRect | null;
   aspectLock: boolean;
   contour: ContourSettings;
-  drawMode: PlaneDrawMode;
+  drawMode: DrawMode;
   pixmap: PixmapSettings;
   /** Draw ▸ Units: per physical axis, null for the default (points in the time domain, ppm otherwise). */
   axisUnits: AxisUnitOverrides;
@@ -107,6 +110,8 @@ export interface SpexData {
   layout: LayoutSettings;
   /** nmrDraw's 2D and 1D Settings windows (`state/display.ts`). */
   display: DisplaySettings;
+  /** The colours of the interface and of the plots. */
+  theme: ThemeName;
 }
 
 export const MAX_RECENT_FILES = 10;
@@ -136,7 +141,7 @@ export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
     view: null,
     aspectLock: false,
     // nmrDraw's 2D Colors defaults: positive cyan to blue, negative red to yellow.
-    contour: { levels: null, positiveRamp: { ...NMRDRAW_POSITIVE_RAMP }, negativeRamp: { ...NMRDRAW_NEGATIVE_RAMP } },
+    contour: { levels: null, ...defaultRamps("dark") },
     drawMode: "contour",
     pixmap: { lut: "hsv", log: true, maxAbs: null, abs: false },
     axisUnits: [],
@@ -146,6 +151,7 @@ export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
     conversion: initialConversionState(),
     layout: initialLayout(),
     display: initialDisplaySettings(),
+    theme: "dark",
     ...overrides,
   };
 }
@@ -246,6 +252,28 @@ export function contourLevelsSet(state: SpexData, levels: ContourLevels): Partia
   return { contour: { ...state.contour, levels: { ...levels } } };
 }
 
+/** The contour colours a theme starts with: nmrDraw's, darker on a light page. */
+export function defaultRamps(theme: ThemeName): Pick<ContourSettings, "positiveRamp" | "negativeRamp"> {
+  const { positiveRamp, negativeRamp } = CANVAS_THEMES[theme];
+  return { positiveRamp: { ...positiveRamp }, negativeRamp: { ...negativeRamp } };
+}
+
+/** Changes the theme. Contour colours that are still the old theme's go to the new one's; the user's own stay. */
+export function themeSet(state: SpexData, theme: ThemeName): Partial<SpexData> {
+  if (theme === state.theme) {
+    return {};
+  }
+  const [was, now] = [defaultRamps(state.theme), defaultRamps(theme)];
+  const next = (key: "positiveRamp" | "negativeRamp") => (sameRamp(state.contour[key], was[key]) ? now[key] : state.contour[key]);
+  return { theme, contour: { ...state.contour, positiveRamp: next("positiveRamp"), negativeRamp: next("negativeRamp") } };
+}
+
+function sameRamp(a: HsvRamp, b: HsvRamp): boolean {
+  const values = (r: HsvRamp) => [r.hueStart, r.hueEnd, r.saturation, r.value, r.saturationEnd ?? r.saturation, r.valueEnd ?? r.value];
+  const other = values(b);
+  return values(a).every((v, i) => v === other[i]);
+}
+
 export function contourRampsSet(
   state: SpexData,
   ramps: { positiveRamp?: HsvRamp; negativeRamp?: HsvRamp },
@@ -281,8 +309,9 @@ export interface SpexActions {
   commitView(view: ViewRect | null): void;
   setAspectLock(locked: boolean): void;
   setContourLevels(levels: ContourLevels): void;
+  setTheme(theme: ThemeName): void;
   setContourRamps(ramps: { positiveRamp?: HsvRamp; negativeRamp?: HsvRamp }): void;
-  setDrawMode(mode: PlaneDrawMode): void;
+  setDrawMode(mode: DrawMode): void;
   setPixmap(pixmap: Partial<PixmapSettings>): void;
   /** Draw ▸ Units: the unit of physical axis `axis` (null: its default). */
   setAxisUnit(axis: number, unit: AxisUnit | null): void;
@@ -323,6 +352,7 @@ export function createSpexStore(initial: Partial<SpexData> = {}): SpexStore {
         commitView: apply(viewCommitted),
         setAspectLock: (aspectLock) => set({ aspectLock }),
         setContourLevels: apply(contourLevelsSet),
+        setTheme: apply(themeSet),
         setContourRamps: apply(contourRampsSet),
         setDrawMode: (drawMode) => set({ drawMode }),
         setPixmap: apply(pixmapSet),

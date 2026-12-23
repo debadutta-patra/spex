@@ -5,8 +5,10 @@ import { type HsqcTrosyResult, loadDsp, type PeakCoord } from "@spex/dsp-wasm";
 import type { AxisMetadata, PlaneFrame, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { inks } from "../../shell/inks";
 import { PathField } from "../../shell/PathField";
-import { color, font, radius, space } from "../../shell/tokens";
+import { color, font, PALETTE, radius, space } from "../../shell/tokens";
+import { useTheme } from "../../state/react";
 import { unless, useLimits } from "../../state/limits";
 import {
   choosePeak,
@@ -233,7 +235,8 @@ export function HsqcTrosyView({ provider, active, setStatus }: HsqcTrosyViewProp
     const { x, y } = hsqcLayer;
     return { left: ppmAt(x, 0), right: ppmAt(x, x.size - 1), bottom: ppmAt(y, 0), top: ppmAt(y, y.size - 1) };
   }, [hsqcLayer, centre]);
-  // Drawn again only for another view, not for every change in the table.
+  const theme = useTheme();
+  // Drawn again only for another view or theme, not for every change in the table.
   const picture = useMemo(() => {
     if (!active || !view || !hsqcLayer || !trosyLayer) return null;
     const blue = rasterize(hsqcLayer, view);
@@ -242,13 +245,12 @@ export function HsqcTrosyView({ provider, active, setStatus }: HsqcTrosyViewProp
     for (let i = 0; i < blue.length; i++) {
       const b = blue[i]! < 0.08 ? 0 : blue[i]!;
       const r = red[i]! < 0.08 ? 0 : red[i]!;
-      image.data[4 * i] = 13 + 242 * r;
-      image.data[4 * i + 1] = 17 + 130 * b + 70 * r * (1 - b);
-      image.data[4 * i + 2] = 23 + 232 * b;
+      const rgb = theme === "light" ? inks(r, b) : [13 + 242 * r, 17 + 130 * b + 70 * r * (1 - b), 23 + 232 * b];
+      image.data.set(rgb, 4 * i);
       image.data[4 * i + 3] = 255;
     }
     return image;
-  }, [active, view, hsqcLayer, trosyLayer]);
+  }, [active, view, hsqcLayer, trosyLayer, theme]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -270,7 +272,7 @@ export function HsqcTrosyView({ provider, active, setStatus }: HsqcTrosyViewProp
       return hsqc && trosy && inside(toPx(hsqc)) ? [{ row, from: toPx(hsqc), to: toPx(trosy), uncertain }] : [];
     });
     for (const { row, from, to, uncertain } of lines) {
-      ctx.strokeStyle = ctx.fillStyle = row.id === focus ? "#ffffff" : uncertain ? "#fb923c" : "#facc15";
+      ctx.strokeStyle = ctx.fillStyle = PALETTE[theme][row.id === focus ? "focus" : uncertain ? "doubt" : "mark"];
       ctx.beginPath();
       ctx.moveTo(...from);
       ctx.lineTo(...to);
@@ -279,7 +281,7 @@ export function HsqcTrosyView({ provider, active, setStatus }: HsqcTrosyViewProp
         ctx.fillText(row.assignment, to[0] + 5, to[1]);
       }
     }
-  }, [picture, view, rows, shown, focus]);
+  }, [picture, view, rows, shown, focus, theme]);
 
   const choose = useCallback(
     (id: number, sample: SampleName, spectrum: SpectrumName, value: string) => {
@@ -423,7 +425,7 @@ export function HsqcTrosyView({ provider, active, setStatus }: HsqcTrosyViewProp
         <div style={styles.canvasWrap}>
           <canvas ref={canvasRef} data-testid="hsqctrosy-canvas" style={styles.canvas} />
           <div style={styles.legend}>
-            <span style={{ color: "#60a5fa" }}>HSQC</span> <span style={{ color: "#f87171" }}>TROSY</span>
+            <span style={{ color: color.series1 }}>HSQC</span> <span style={{ color: color.danger }}>TROSY</span>
             {hasAligned && (
               <select value={shown} data-testid="hsqctrosy-shown" onChange={(e) => setShown(e.target.value as SampleName)} style={styles.select}>
                 <option value="isotropic">Isotropic sample</option>
@@ -504,7 +506,7 @@ const styles = {
   pair: { display: "inline-flex", gap: 6 },
   split: { flex: 1, minHeight: 0, display: "flex", gap: space.md, padding: space.md },
   canvasWrap: { display: "flex", flexDirection: "column", gap: 6 },
-  canvas: { width: WIDTH, height: HEIGHT, borderRadius: 6, border: `1px solid ${color.border}`, background: "#0d1117" },
+  canvas: { width: WIDTH, height: HEIGHT, borderRadius: 6, border: `1px solid ${color.border}`, background: color.inset },
   legend: { display: "flex", alignItems: "center", gap: space.md, fontSize: font.size.sm },
   tableWrap: {
     flex: 1,
@@ -516,9 +518,9 @@ const styles = {
     overflow: "auto",
   },
   table: { width: "100%", borderCollapse: "collapse", fontSize: font.size.sm },
-  doubt: { color: "#fb923c" },
+  doubt: { color: color.doubt },
   name: { background: "transparent", color: "inherit", border: "1px solid transparent", borderRadius: radius.sm, cursor: "pointer", padding: "1px 4px", font: "inherit" },
-  nameOn: { borderColor: "#38bdf8" },
+  nameOn: { border: `1px solid ${color.chosen}` },
   select: {
     background: color.bg,
     color: color.text,

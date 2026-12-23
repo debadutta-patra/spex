@@ -62,7 +62,7 @@ Hiding a workspace or a command only tidies the interface. What a user may do is
 
 **Two viewers on one page** then work, each with its own store. They may share a provider: `HttpDataProvider` opens a spectrum again when the other viewer closed it. Each needs a WebGL2 context, of which browsers allow about 16. Two viewers on one store are not supported.
 
-**Appearance.** spex is dark only. Its colours are constants, used in inline styles and on canvases, so a light theme is a piece of work of its own.
+**Appearance.** Dark, or light since 2026-12-23. Inline styles use CSS variables that the root element sets for the theme (`spex-ui/src/shell/tokens.ts`); canvases read the colours themselves (`PALETTE[theme]`, and `CANVAS_THEMES` in `@spex/canvas`). The host decides with the `theme` prop (`dark`, `light`, or `auto` for the system's setting); without it the user does, in Draw ▸ Light theme.
 
 **Why not Shadow DOM or an iframe.** Shadow DOM would keep out all host CSS, but focus handling (`document.activeElement`) and the styles of the script editor would need rework. An iframe needs no change to the interface at all, but it is a second page to serve, and files, unsaved work and login would have to be passed between the two pages. Both stay possible later behind the same props.
 
@@ -162,7 +162,7 @@ It checks that: a spectrum is drawn; `file` changes it; WASM loads; buttons and 
 | `D2` | **What may embedded users do at first?** (a) `view`; (b) `edit`; (c) `full`. This decides what the host has to build, not what spex can do: all three are in `EV-4`. | **(b)**: viewing, peaks, overlays, strips and fits in the browser need no container per user. Turn on `full` when the host can start one container or account per user. |
 | `D3` | **Token and access levels in `spex-server`?** They are new security code in the server. Without them, a host must keep the port private by other means, and jobs cannot be turned off. | **Yes.** |
 | `D4` | **Keep host CSS out with scoped styles, or Shadow DOM?** | **Scoped styles**: about ten lines, tried against the most common reset. |
-| `D5` | **Dark only for now?** | **Yes.** A light theme becomes its own ticket if wanted. |
+| `D5` | **Dark only for now?** | **Yes**, at first. The light theme followed on 2026-12-23. |
 | `D6` | **May `AGENTS.md` get a row for `packages/spex-viewer`?** Allowed: `@spex/ui`, `@spex/protocol` with `/http`, `@spex/dsp-wasm` (for `setWasmUrl`), `react`. Forbidden: `@tauri-apps/api`, direct `fetch`. | **Yes.** |
 
 ---

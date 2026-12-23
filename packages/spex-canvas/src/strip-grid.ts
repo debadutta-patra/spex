@@ -4,7 +4,6 @@
 
 import { type AxisCalibration, axisTicksInRange, niceTickStep, pointToPpm, ppmToPoint } from "./axis";
 import { Camera2D } from "./camera";
-import { DEFAULT_BACKGROUND, type HsvRamp, NMRDRAW_NEGATIVE_RAMP, NMRDRAW_POSITIVE_RAMP, type Rgba } from "./color";
 import { type ContextManager, type Pane, type PaneRect, type PaneRenderContext, paneToDevice } from "./context-manager";
 import { formatTick } from "./hud";
 import { type ContourLevels } from "./levels";
@@ -20,8 +19,6 @@ export interface StripSlotMeta {
   subLabel: string;
   /** Group index for `-pair` mode styling (0 = primary, 1 = partner). */
   pairSlot?: 0 | 1;
-  positiveRamp?: HsvRamp;
-  negativeRamp?: HsvRamp;
   levels?: ContourLevels;
 }
 
@@ -60,7 +57,6 @@ export const STRIP_MARGINS = { left: 58, right: 8, top: 34, bottom: 16 };
 export class StripGridPane implements Pane {
   readonly id: string;
   rect: PaneRect;
-  background: Rgba = DEFAULT_BACKGROUND;
   visible = true;
 
   private readonly shader: Contour2DShader;
@@ -255,6 +251,7 @@ export class StripGridPane implements Pane {
       if (!tex) {
         continue;
       }
+      const { theme } = this.manager;
       const sx = this.rect.x + i * this.pitchPx - this.scrollLeft;
       const sw = this.stripWidthPx;
       // Clip to outer pane bounds
@@ -275,8 +272,8 @@ export class StripGridPane implements Pane {
 
       this.shader.setLevels(slot.levels ?? this.defaultLevels);
       this.shader.setStyle({
-        positiveRamp: slot.positiveRamp ?? NMRDRAW_POSITIVE_RAMP,
-        negativeRamp: slot.negativeRamp ?? NMRDRAW_NEGATIVE_RAMP,
+        positiveRamp: slot.pairSlot === 1 ? theme.pairedPositiveRamp : theme.positiveRamp,
+        negativeRamp: slot.pairSlot === 1 ? theme.pairedNegativeRamp : theme.negativeRamp,
         opacity: 1,
       });
       this.viewBuf[0] = -0.5;
@@ -295,11 +292,12 @@ export class StripGridPane implements Pane {
   /** Draws shared Y ppm axis, per-strip labels, separators, and imperative match line on 2D HUD. */
   drawHud(ctx: CanvasRenderingContext2D, width: number, height: number): void {
     ctx.clearRect(0, 0, width, height);
+    const { theme } = this.manager;
     const { x: plotX, y: plotY, width: plotW, height: plotH } = this.rect;
     const bottom = plotY + plotH;
 
     // Frame
-    ctx.strokeStyle = "#5b6573";
+    ctx.strokeStyle = theme.frame;
     ctx.lineWidth = 1;
     ctx.strokeRect(plotX - 0.5, plotY - 0.5, plotW + 1, plotH + 1);
 
@@ -308,8 +306,8 @@ export class StripGridPane implements Pane {
       const yTicks = axisTicksInRange(this.yCal, this.yView[0], this.yView[1], 7, "ppm");
       const step = yTicks.length > 1 ? Math.abs(yTicks[1]!.value - yTicks[0]!.value) : niceTickStep(1, 1);
       ctx.font = "11px sans-serif";
-      ctx.fillStyle = "#c9d1d9";
-      ctx.strokeStyle = "#8b949e";
+      ctx.fillStyle = theme.text;
+      ctx.strokeStyle = theme.muted;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       ctx.beginPath();
@@ -339,27 +337,29 @@ export class StripGridPane implements Pane {
       const cx = sx + this.stripWidthPx / 2;
 
       // Divider
-      ctx.strokeStyle = slot.pairSlot === 1 ? "rgba(91, 101, 115, 0.35)" : "rgba(139, 148, 158, 0.55)";
+      ctx.strokeStyle = theme.muted;
+      ctx.globalAlpha = slot.pairSlot === 1 ? 0.25 : 0.55;
       ctx.beginPath();
       ctx.moveTo(Math.round(sx) + 0.5, plotY);
       ctx.lineTo(Math.round(sx) + 0.5, bottom);
       ctx.stroke();
+      ctx.globalAlpha = 1;
 
       // Header text
       ctx.textAlign = "center";
       ctx.font = "600 11px sans-serif";
-      ctx.fillStyle = slot.pairSlot === 1 ? "#4ade80" : "#e6edf3";
+      ctx.fillStyle = slot.pairSlot === 1 ? theme.paired : theme.strong;
       ctx.textBaseline = "top";
       ctx.fillText(slot.label, cx, 4, this.stripWidthPx - 4);
       ctx.font = "10px monospace";
-      ctx.fillStyle = "#8b949e";
+      ctx.fillStyle = theme.muted;
       ctx.fillText(slot.subLabel, cx, 18, this.stripWidthPx - 4);
     }
 
     // Imperative horizontal match line across all visible strips
     if (this.matchLineY !== null && this.matchLineY >= 0 && this.matchLineY <= plotH) {
       const my = Math.round(plotY + this.matchLineY) + 0.5;
-      ctx.strokeStyle = "rgba(251, 191, 36, 0.85)";
+      ctx.strokeStyle = theme.matchLine;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
       ctx.moveTo(plotX, my);
@@ -371,9 +371,9 @@ export class StripGridPane implements Pane {
         const yPt = this.yView[0] + frac * (this.yView[1] - this.yView[0]);
         const ppm = pointToPpm(yPt, this.yCal);
         const badge = `${ppm.toFixed(2)} ppm`;
-        ctx.fillStyle = "rgba(20, 26, 34, 0.85)";
+        ctx.fillStyle = theme.panel;
         ctx.fillRect(plotX + 4, my - 15, 68, 14);
-        ctx.fillStyle = "#fbbf24";
+        ctx.fillStyle = theme.matchLine;
         ctx.textAlign = "left";
         ctx.textBaseline = "top";
         ctx.font = "10px monospace";

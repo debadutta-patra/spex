@@ -272,7 +272,7 @@ export function GdbGrid({ table, selectedRows, onSelectionChange, onEditCell }: 
                             onBlur={commitEdit}
                             style={{
                               ...styles.editInput,
-                              ...(editing.error ? { borderColor: color.danger } : {}),
+                              ...(editing.error ? { border: `1px solid ${color.danger}` } : {}),
                             }}
                             title={editing.error ?? undefined}
                           />
@@ -386,7 +386,7 @@ const styles = {
     cursor: "pointer",
   },
   trSelected: {
-    background: "rgba(63, 185, 80, 0.22)",
+    background: color.selectedRow,
   },
   checkCell: {
     padding: `0 ${space.sm}px`,

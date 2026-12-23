@@ -67,14 +67,18 @@ export function TrialPanel({ tools, onClose }: TrialPanelProps) {
     }
   };
 
-  /** The trial input's Y size and X/Y quadrature (opened only to read its header). */
+  /** The trial input's Y points and X/Y quadrature (opened only to read its header). */
   const inputShape = async (path: string): Promise<{ rows: number; quad: TrialInputQuad } | null> => {
     const meta = await provider.openSpectrum(path);
     if (!(meta.id in store.getState().spectra)) {
       await provider.closeSpectrum(meta.id).catch(() => {});
     }
     const [x, y] = meta.axes;
-    return meta.dims >= 2 && x && y ? { rows: y.size, quad: { xComplex: x.complex, yComplex: y.complex } } : null;
+    if (meta.dims < 2 || !x || !y) {
+      return null;
+    }
+    const pairs = y.interleaved === true;
+    return { rows: pairs ? y.size / 2 : y.size, quad: { xComplex: x.complex, yComplex: y.complex || pairs } };
   };
 
   const run = async () => {

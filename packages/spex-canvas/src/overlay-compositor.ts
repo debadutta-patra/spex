@@ -8,7 +8,7 @@
 
 import { type AxisCalibration, pointToPpm, ppmToPoint } from "./axis";
 import { Camera2D, type ViewRect } from "./camera";
-import { type ColorLut, DEFAULT_BACKGROUND, type HsvRamp, type Rgba } from "./color";
+import type { ColorLut, HsvRamp } from "./color";
 import type { ContextManager, Pane, PaneRect, PaneRenderContext } from "./context-manager";
 import type { ContourLevels } from "./levels";
 import type { PlaneDrawMode } from "./plane-pane";
@@ -105,7 +105,6 @@ interface LayerRuntime {
 export class MultiOverlayCompositor implements Pane {
   readonly id: string;
   rect: PaneRect;
-  background: Rgba = DEFAULT_BACKGROUND;
   visible = true;
   readonly camera: Camera2D;
 

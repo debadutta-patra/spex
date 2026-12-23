@@ -14,14 +14,10 @@ export const PEAK_FLAG_NEGATIVE = 1 << 0;
 export const PEAK_FLAG_SELECTED = 1 << 1;
 export const PEAK_FLAG_HOVERED = 1 << 2;
 
+/** Sizes and fonts; the colours are the canvas theme's. */
 export interface PeakLayerStyle {
   /** Marker radius in CSS pixels. */
   radiusPx: number;
-  positiveColor: [number, number, number, number];
-  negativeColor: [number, number, number, number];
-  selectedColor: [number, number, number, number];
-  hoveredColor: [number, number, number, number];
-  labelColor: string;
   labelFont: string;
   labelOffsetX: number;
   labelOffsetY: number;
@@ -29,11 +25,6 @@ export interface PeakLayerStyle {
 
 export const DEFAULT_PEAK_STYLE: PeakLayerStyle = {
   radiusPx: 6,
-  positiveColor: [0.95, 0.84, 0.28, 0.95],
-  negativeColor: [0.98, 0.45, 0.55, 0.95],
-  selectedColor: [0.32, 0.95, 0.52, 1.0],
-  hoveredColor: [1.0, 1.0, 1.0, 1.0],
-  labelColor: "#f0f6fc",
   labelFont: "11px sans-serif",
   labelOffsetX: 7,
   labelOffsetY: -6,
@@ -372,10 +363,11 @@ export class PeakLayer {
     gl.uniform4fv(this.uView, camera.viewUniform());
     gl.uniform2f(this.uViewport, Math.max(1, ctx.rect.width), Math.max(1, ctx.rect.height));
     gl.uniform1f(this.uRadius, this.style.radiusPx);
-    gl.uniform4fv(this.uPosColor, this.style.positiveColor);
-    gl.uniform4fv(this.uNegColor, this.style.negativeColor);
-    gl.uniform4fv(this.uSelColor, this.style.selectedColor);
-    gl.uniform4fv(this.uHovColor, this.style.hoveredColor);
+    const { peaks } = this.manager.theme;
+    gl.uniform4fv(this.uPosColor, peaks.positiveColor);
+    gl.uniform4fv(this.uNegColor, peaks.negativeColor);
+    gl.uniform4fv(this.uSelColor, peaks.selectedColor);
+    gl.uniform4fv(this.uHovColor, peaks.hoveredColor);
 
     gl.bindVertexArray(this.vao);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.count);
@@ -396,8 +388,8 @@ export class PeakLayer {
       return;
     }
     ctx.save();
+    const { strong, selectedLabel } = this.manager.theme;
     ctx.font = this.style.labelFont;
-    ctx.fillStyle = this.style.labelColor;
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
     for (let i = 0; i < this.count; i++) {
@@ -412,11 +404,7 @@ export class PeakLayer {
         continue;
       }
       const selected = (this.flags[i]! & PEAK_FLAG_SELECTED) !== 0;
-      if (selected) {
-        ctx.fillStyle = "#52f285";
-      } else {
-        ctx.fillStyle = this.style.labelColor;
-      }
+      ctx.fillStyle = selected ? selectedLabel : strong;
       ctx.fillText(label, plot.x + sc.x + this.style.labelOffsetX, plot.y + sc.y + this.style.labelOffsetY);
     }
     ctx.restore();

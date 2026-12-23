@@ -542,7 +542,7 @@ export function ImageStackWorkspace({
         <div style={styles.sidePanel}>
           <h3 style={styles.panelTitle}>ROI Intensity Trace</h3>
           {analysis && (
-            <svg width={320} height={110} style={{ background: "#0d1117", borderRadius: 4 }}>
+            <svg width={320} height={110} style={{ background: color.inset, borderRadius: 4 }}>
               {(() => {
                 const ys = analysis.roiStats.map((s) => s.mean);
                 const maxY = Math.max(1e-6, ...ys);
@@ -555,11 +555,11 @@ export function ImageStackWorkspace({
                   .join(" ");
                 return (
                   <>
-                    <path d={pts} fill="none" stroke="#22d3ee" strokeWidth={2} />
+                    <path d={pts} fill="none" stroke={color.dataPoint} strokeWidth={2} />
                     {ys.map((y, i) => {
                       const x = 20 + (i / Math.max(1, ys.length - 1)) * 285;
                       const py = 95 - (y / maxY) * 80;
-                      return <circle key={i} cx={x} cy={py} r={3} fill="#38bdf8" />;
+                      return <circle key={i} cx={x} cy={py} r={3} fill={color.dataPoint} />;
                     })}
                   </>
                 );
@@ -669,7 +669,7 @@ const styles = {
   tabBtnActive: {
     background: color.chrome,
     color: color.text,
-    borderColor: "#38bdf8",
+    border: `1px solid ${color.chosen}`,
   },
   label: { display: "flex", alignItems: "center", gap: 6, fontSize: font.size.sm },
   select: {

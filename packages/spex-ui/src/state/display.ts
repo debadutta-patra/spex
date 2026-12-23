@@ -4,6 +4,8 @@
 // the windows write here on change, and the engine follows through
 // `store.subscribe`.
 
+import type { ThemeName } from "@spex/canvas";
+
 import type { SpexData } from "./store";
 
 /** nmrDraw's Freeze Zoom / Freeze Levels menus. */
@@ -133,14 +135,35 @@ export function initialDisplaySettings(): DisplaySettings {
   };
 }
 
-/** CSS colour of an X11 name (unknown names pass through, so `#rrggbb` works too). */
-export function x11Color(name: string): string {
-  return X11_COLORS[name] ?? name;
+/**
+ * The same names on a light page: shades of each colour that can be read on
+ * white, with black and white changing places.
+ */
+const X11_ON_LIGHT: Readonly<Record<string, string>> = {
+  black: "#ffffff",
+  white: "#1f2328",
+  red: "#cf222e",
+  orange: "#bc4c00",
+  yellow: "#7a5c00",
+  green: "#1a7f37",
+  cyan: "#0b7285",
+  blue: "#0000e0",
+  magenta: "#bf0fa8",
+  violet: "#8250df",
+  pink: "#c2255c",
+  gold: "#8f5f00",
+  dimGrey: "#c4cad1",
+  grey: "#6e7781",
+};
+
+/** CSS colour of an X11 name in `theme` (unknown names pass through, so `#rrggbb` works too). */
+export function x11Color(name: string, theme: ThemeName): string {
+  return (theme === "light" ? X11_ON_LIGHT : X11_COLORS)[name] ?? name;
 }
 
 /** An X11 name or `#rrggbb` as RGBA in [0, 1]. */
-export function colorRgba(name: string, alpha = 1): [number, number, number, number] {
-  const hex = x11Color(name);
+export function colorRgba(name: string, theme: ThemeName, alpha = 1): [number, number, number, number] {
+  const hex = x11Color(name, theme);
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
   if (!m) {
     return [1, 1, 1, alpha];

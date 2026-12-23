@@ -12,11 +12,12 @@ import {
 import type { AxisMetadata, GdbTable, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { inks } from "../../shell/inks";
 import { PathField } from "../../shell/PathField";
-import { color, font, radius, space } from "../../shell/tokens";
+import { color, font, PALETTE, radius, space } from "../../shell/tokens";
 import { useKeptState } from "../../state/drafts";
 import { besideFile } from "../../state/paths";
-import { useOptionalSpexStoreApi } from "../../state/react";
+import { useOptionalSpexStoreApi, useTheme } from "../../state/react";
 import { unless, useLimits } from "../../state/limits";
 import { useQuantRunner } from "../quant/quant-job";
 import { QuantNote } from "../quant/QuantNote";
@@ -285,6 +286,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
     });
   };
 
+  const theme = useTheme();
   // Draw 2-layer IP/AP overlay + doublet brackets on canvas.
   useEffect(() => {
     const canvas = overlayCanvasRef.current;
@@ -300,7 +302,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
     const h = 360;
     canvas.width = w;
     canvas.height = h;
-    ctx.fillStyle = "#0d1117";
+    ctx.fillStyle = PALETTE[theme].inset;
     ctx.fillRect(0, 0, w, h);
 
     const { nx, ny, sum, dif, xLeft, xRight, yBottom, yTop } = pl;
@@ -315,9 +317,8 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
         const s = Math.max(0, (sum[iy * nx + ix] ?? 0) / maxV);
         const d = Math.max(0, (dif[iy * nx + ix] ?? 0) / maxV);
         if (s < 0.08 && d < 0.08) continue;
-        const r = Math.min(255, Math.round(d * 255));
-        const g = Math.min(255, Math.round((s * 0.65 + d * 0.35) * 200));
-        const b = Math.min(255, Math.round(s * 255));
+        const [r, g, b] =
+          theme === "light" ? inks(d, s) : [d * 255, (s * 0.65 + d * 0.35) * 200, s * 255].map((v) => Math.min(255, Math.round(v)));
         ctx.fillStyle = `rgb(${r},${g},${b})`;
         ctx.fillRect(ix * cw, (ny - 1 - iy) * ch, Math.ceil(cw), Math.ceil(ch));
       }
@@ -329,10 +330,10 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
       const fy = (yPpm - yBottom) / (yTop - yBottom);
       return [fx * w, (1 - fy) * h];
     };
-    ctx.strokeStyle = "#facc15";
+    ctx.strokeStyle = PALETTE[theme].mark;
     ctx.lineWidth = 1.5;
     ctx.font = "11px monospace";
-    ctx.fillStyle = "#fef08a";
+    ctx.fillStyle = PALETTE[theme].mark;
     for (const p of pairs) {
       const [xs, ys] = toPx(p.xPpm, p.ySumPpm);
       const [xd, yd] = toPx(p.xPpm, p.yDifPpm);
@@ -342,7 +343,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
       ctx.stroke();
       ctx.fillText(`${p.assignment} (${p.jHz.toFixed(1)}Hz)`, xs + 6, 0.5 * (ys + yd));
     }
-  }, [pairs, mode]);
+  }, [pairs, mode, theme]);
 
   const handleRePair = useCallback(
     (pairId: number, newDifIndex: number) => {
@@ -510,14 +511,18 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
       for (let x = 0; x < nx; x++) {
         const v = (model2d[(ny - 1 - y) * nx + x] ?? 0) / maxV;
         const idx = (y * nx + x) * 4;
-        img.data[idx] = v < 0 ? Math.round(-v * 255) : 20;
-        img.data[idx + 1] = Math.round(Math.abs(v) * 140);
-        img.data[idx + 2] = v > 0 ? Math.round(v * 255) : 30;
+        const [r, g, b] =
+          theme === "light"
+            ? inks(Math.max(0, -v), Math.max(0, v))
+            : [v < 0 ? Math.round(-v * 255) : 20, Math.round(Math.abs(v) * 140), v > 0 ? Math.round(v * 255) : 30];
+        img.data[idx] = r;
+        img.data[idx + 1] = g;
+        img.data[idx + 2] = b;
         img.data[idx + 3] = 255;
       }
     }
     ctx.putImageData(img, 0, 0);
-  }, [acmeResult, mode]);
+  }, [acmeResult, mode, theme]);
 
   // Each row lists every partner: hundreds of picked pairs are slow to draw,
   // so typing in the fields must not draw them again.
@@ -706,7 +711,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
             <canvas
               ref={acmeCanvasRef}
               data-testid="coupling-acme-canvas"
-              style={{ width: 320, height: 320, imageRendering: "pixelated", borderRadius: 6, background: "#0d1117" }}
+              style={{ width: 320, height: 320, imageRendering: "pixelated", borderRadius: 6, border: `1px solid ${color.border}`, background: color.inset }}
             />
           </div>
           <div style={styles.tableWrap}>
@@ -784,7 +789,7 @@ const styles = {
   tabBtnActive: {
     background: color.chrome,
     color: color.text,
-    borderColor: "#38bdf8",
+    border: `1px solid ${color.chosen}`,
   },
   label: { display: "flex", alignItems: "center", gap: 4, fontSize: font.size.sm },
   input: {

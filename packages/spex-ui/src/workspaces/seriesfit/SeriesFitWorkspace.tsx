@@ -13,12 +13,13 @@ import {
 import type { GdbTable, SeriesMethod, SpectrumDataProvider } from "@spex/protocol";
 import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { inks } from "../../shell/inks";
 import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
 import { useKeptState } from "../../state/drafts";
 import { besideFile } from "../../state/paths";
 import { focusIsElsewhere } from "../../shell/page";
-import { useOptionalSpexStoreApi } from "../../state/react";
+import { useOptionalSpexStoreApi, useTheme } from "../../state/react";
 import { unless, useLimits } from "../../state/limits";
 import { cellNumber, parseNumbers, seriesColumnCount, useQuantRunner } from "../quant/quant-job";
 import { QuantNote } from "../quant/QuantNote";
@@ -123,10 +124,10 @@ function CardMiniPlot({ card }: { card: EvolutionCard }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <svg width={w} height={h} style={{ background: "#0d1117", borderRadius: 4, display: "block" }}>
-        <line x1={padL} y1={padT} x2={padL} y2={h - padB} stroke="#30363d" strokeWidth={1} />
-        <line x1={padL} y1={h - padB} x2={w - padR} y2={h - padB} stroke="#30363d" strokeWidth={1} />
-        <path d={fitPath} fill="none" stroke="#f59e0b" strokeWidth={1.6} />
+      <svg width={w} height={h} style={{ background: color.inset, borderRadius: 4, display: "block" }}>
+        <line x1={padL} y1={padT} x2={padL} y2={h - padB} stroke={color.border} strokeWidth={1} />
+        <line x1={padL} y1={h - padB} x2={w - padR} y2={h - padB} stroke={color.border} strokeWidth={1} />
+        <path d={fitPath} fill="none" stroke={color.fitCurve} strokeWidth={1.6} />
         {card.xs.map((x, i) => {
           const y = card.ys[i] ?? 0;
           const err = card.yErr[i] ?? 0;
@@ -136,30 +137,30 @@ function CardMiniPlot({ card }: { card: EvolutionCard }) {
           const yBot = sy(y - err);
           return (
             <g key={i}>
-              <line x1={cx} y1={yTop} x2={cx} y2={yBot} stroke="#60a5fa" strokeWidth={1} />
-              <circle cx={cx} cy={cy} r={2.6} fill="#38bdf8" />
+              <line x1={cx} y1={yTop} x2={cx} y2={yBot} stroke={color.errorBar} strokeWidth={1} />
+              <circle cx={cx} cy={cy} r={2.6} fill={color.dataPoint} />
             </g>
           );
         })}
-        <text x={4} y={padT + 8} fill="#8b949e" fontSize={9}>
+        <text x={4} y={padT + 8} fill={color.textMuted} fontSize={9}>
           {yMax.toFixed(1)}
         </text>
-        <text x={padL} y={h - 2} fill="#8b949e" fontSize={9}>
+        <text x={padL} y={h - 2} fill={color.textMuted} fontSize={9}>
           {xMin.toFixed(2)}
         </text>
-        <text x={w - padR - 22} y={h - 2} fill="#8b949e" fontSize={9}>
+        <text x={w - padR - 22} y={h - 2} fill={color.textMuted} fontSize={9}>
           {xMax.toFixed(2)}s
         </text>
       </svg>
-      <svg width={w} height={resH} style={{ background: "#0b0f14", borderRadius: 3, display: "block" }}>
-        <line x1={padL} y1={rMid} x2={w - padR} y2={rMid} stroke="#30363d" strokeDasharray="2,2" strokeWidth={1} />
+      <svg width={w} height={resH} style={{ background: color.inset, borderRadius: 3, display: "block" }}>
+        <line x1={padL} y1={rMid} x2={w - padR} y2={rMid} stroke={color.border} strokeDasharray="2,2" strokeWidth={1} />
         {card.xs.map((x, i) => {
           const r = card.residuals[i] ?? 0;
           const cx = sx(x);
           const cy = rMid - (r / maxRes) * (rMid - 3);
-          return <circle key={i} cx={cx} cy={cy} r={2} fill="#a78bfa" />;
+          return <circle key={i} cx={cx} cy={cy} r={2} fill={color.residual} />;
         })}
-        <text x={3} y={10} fill="#6e7681" fontSize={8}>
+        <text x={3} y={10} fill={color.textMuted} fontSize={8}>
           res
         </text>
       </svg>
@@ -351,6 +352,7 @@ export function SeriesFitWorkspace({
     };
   }, [mode, loadDosy]);
 
+  const theme = useTheme();
   // Render DOSY pseudo-2D heatmap when ready.
   useEffect(() => {
     const canvas = dosyCanvasRef.current;
@@ -369,14 +371,18 @@ export function SeriesFitWorkspace({
       for (let x = 0; x < nx; x++) {
         const v = Math.max(0, (map2d[(nd - 1 - y) * nx + x] ?? 0) / maxV);
         const idx = (y * nx + x) * 4;
-        img.data[idx] = Math.round(255 * Math.min(1, v * 2.2));
-        img.data[idx + 1] = Math.round(255 * Math.pow(v, 0.8) * 0.85);
-        img.data[idx + 2] = Math.round(255 * (0.12 + 0.88 * Math.pow(v, 0.4)));
+        const [r, g, b] =
+          theme === "light"
+            ? inks(0, Math.pow(v, 0.5))
+            : [255 * Math.min(1, v * 2.2), 255 * Math.pow(v, 0.8) * 0.85, 255 * (0.12 + 0.88 * Math.pow(v, 0.4))];
+        img.data[idx] = Math.round(r);
+        img.data[idx + 1] = Math.round(g);
+        img.data[idx + 2] = Math.round(b);
         img.data[idx + 3] = 255;
       }
     }
     ctx.putImageData(img, 0, 0);
-  }, [dosyResult]);
+  }, [dosyResult, theme]);
 
   const sortedCards = useMemo(() => {
     const copy = [...cards];
@@ -640,7 +646,7 @@ export function SeriesFitWorkspace({
           </div>
           <div style={styles.plotArea}>
             {simResult && (
-              <svg width="100%" height="320" viewBox="0 0 640 320" style={{ background: "#0d1117", borderRadius: 6 }}>
+              <svg width="100%" height="320" viewBox="0 0 640 320" style={{ background: color.inset, borderRadius: 6 }}>
                 {(() => {
                   const maxY = Math.max(1e-3, ...simResult.total.map((v) => Math.abs(v)));
                   const toPath = (arr: number[]) =>
@@ -651,7 +657,7 @@ export function SeriesFitWorkspace({
                         return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
                       })
                       .join(" ");
-                  const compColors = ["#60a5fa", "#34d399", "#c084fc", "#f472b6"];
+                  const compColors = [color.series1, color.series2, color.series3, color.series4];
                   return (
                     <>
                       {simResult.components.map((c, idx) => (
@@ -664,7 +670,7 @@ export function SeriesFitWorkspace({
                           strokeDasharray="4,3"
                         />
                       ))}
-                      <path d={toPath(simResult.total)} fill="none" stroke="#f59e0b" strokeWidth={2.2} />
+                      <path d={toPath(simResult.total)} fill="none" stroke={color.fitCurve} strokeWidth={2.2} />
                     </>
                   );
                 })()}
@@ -706,7 +712,7 @@ export function SeriesFitWorkspace({
             <canvas
               ref={dosyCanvasRef}
               data-testid="seriesfit-dosy-canvas"
-              style={{ width: "100%", height: 320, imageRendering: "pixelated", borderRadius: 6, background: "#0d1117" }}
+              style={{ width: "100%", height: 320, imageRendering: "pixelated", borderRadius: 6, border: `1px solid ${color.border}`, background: color.inset }}
             />
           </div>
         </div>
@@ -748,7 +754,7 @@ const styles = {
   tabBtnActive: {
     background: color.chrome,
     color: color.text,
-    borderColor: "#38bdf8",
+    border: `1px solid ${color.chosen}`,
   },
   label: { display: "flex", alignItems: "center", gap: 4, fontSize: font.size.sm },
   smallLabel: { display: "flex", alignItems: "center", gap: 4, fontSize: 11 },
@@ -805,8 +811,8 @@ const styles = {
     fontSize: 10,
     padding: "1px 5px",
     borderRadius: 4,
-    background: "#1e293b",
-    color: "#7dd3fc",
+    background: color.badgeBg,
+    color: color.onBadge,
   },
   splitPane: { flex: 1, minHeight: 0, display: "flex", gap: space.md, padding: space.md },
   sidePanel: {

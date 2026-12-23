@@ -13,6 +13,7 @@ import {
   type AxisCalibration,
   Camera2D,
   type ContourLevels,
+  CANVAS_THEMES,
   ContextManager,
   defaultContourLevels,
   HudOverlay2D,
@@ -124,6 +125,10 @@ export class CompareView {
   bind(store: SpexStore, provider: Pick<SpectrumDataProvider, "fetchPlane">): void {
     this.unbind?.();
     const apply = (s: SpexData, prev: SpexData | null) => {
+      if (!prev || s.theme !== prev.theme) {
+        this.manager.setTheme(CANVAS_THEMES[s.theme]);
+        this.hud.setTheme(CANVAS_THEMES[s.theme]);
+      }
       if (!prev || s.contour.positiveRamp !== prev.contour.positiveRamp || s.contour.negativeRamp !== prev.contour.negativeRamp) {
         this.pane.contour.setStyle({ positiveRamp: s.contour.positiveRamp, negativeRamp: s.contour.negativeRamp });
         this.manager.requestRender();

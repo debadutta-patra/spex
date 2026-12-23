@@ -2,7 +2,6 @@
 // contours, a pixmap, or both, with optional superimposed 1D traces.
 
 import { Camera2D } from "./camera";
-import { DEFAULT_BACKGROUND, type Rgba } from "./color";
 import type { ContextManager, Pane, PaneRect, PaneRenderContext } from "./context-manager";
 import { type ContourLevels, defaultContourLevels, defaultLevels } from "./levels";
 import { Contour2DShader, Pixmap2DShader } from "./plane-shaders";
@@ -15,7 +14,6 @@ export interface Plane2DPaneOptions {
   id: string;
   rect: PaneRect;
   mode?: PlaneDrawMode;
-  background?: Rgba;
   camera?: Camera2D;
   /** Traces drawn on top of the plane, sharing this pane's camera. */
   traces?: Trace1DRenderer;
@@ -24,7 +22,6 @@ export interface Plane2DPaneOptions {
 export class Plane2DPane implements Pane {
   readonly id: string;
   rect: PaneRect;
-  background: Rgba;
   visible = true;
   readonly camera: Camera2D;
   readonly contour: Contour2DShader;
@@ -40,7 +37,6 @@ export class Plane2DPane implements Pane {
   ) {
     this.id = options.id;
     this.rect = { ...options.rect };
-    this.background = options.background ?? DEFAULT_BACKGROUND;
     this.drawMode = options.mode ?? "contour";
     this.camera = options.camera ?? new Camera2D();
     this.camera.setViewport(this.rect.width, this.rect.height);

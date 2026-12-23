@@ -395,7 +395,7 @@ const styles = {
     background: color.surface,
     border: `1px solid ${color.border}`,
     borderRadius: radius.md,
-    boxShadow: "0 8px 24px rgba(0, 0, 0, 0.45)",
+    boxShadow: `0 8px 24px ${color.shadow}`,
   },
   item: {
     display: "flex",
