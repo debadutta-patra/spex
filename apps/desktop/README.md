@@ -17,23 +17,48 @@ pnpm dev:desktop
 `spex-nus` stand-in into the same `target/debug/` when you build the
 workspace (`cargo build --workspace`); without it, NUS reconstruction is off.
 
-## Build the Linux bundle (AppImage and `.deb`)
+## Build the packages
 
-Needs the Tauri Linux prerequisites (`libwebkit2gtk-4.1-dev`,
-`librsvg2-dev`, `file`), and network access the first time: Tauri downloads its
-AppImage tools into `~/.cache/tauri`.
+`pnpm bundle:desktop` builds the packages of the system it runs on. Tauri does
+not cross-compile them, so a `.dmg` needs a Mac and the installer a Windows PC;
+the "Desktop bundle" workflow (`.github/workflows/desktop.yml`) has all three.
 
 ```bash
 pnpm install
+```
+
+```bash
 pnpm build:wasm
+```
+
+```bash
 pnpm bundle:desktop
 ```
 
-`bundle:desktop` runs `tauri build --config src-tauri/tauri.bundle.conf.json`.
-That config adds two things to `tauri.conf.json`:
+| System | Config | Output under `target/release/bundle/` | Signed |
+| :--- | :--- | :--- | :--- |
+| Linux | `tauri.linux.conf.json` | `appimage/spex_<version>_amd64.AppImage`, `deb/spex_<version>_amd64.deb`, `rpm/spex-<version>-1.x86_64.rpm` | no |
+| macOS | `tauri.macos.conf.json` | `dmg/spex_<version>_aarch64.dmg` or `…_x64.dmg` | ad-hoc (`signingIdentity: "-"`), not notarised |
+| Windows | `tauri.windows.conf.json` | `nsis/spex_<version>_x64-setup.exe` | no |
+
+Building needs the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/)
+of that system (on Linux `libwebkit2gtk-4.1-dev`, `librsvg2-dev`, `file`), and
+network access: Tauri downloads its AppImage and installer tools. A Linux
+package runs only on systems whose C library is at least as new as the one it
+was built with, so build packages for others on the oldest system you support
+(the workflow uses Ubuntu 24.04: glibc 2.39).
+
+On an ARM Mac, `pnpm bundle:desktop --target x86_64-apple-darwin` builds the
+Intel package, after `rustup target add x86_64-apple-darwin`; its output is
+under `target/x86_64-apple-darwin/release/bundle/`.
+
+`scripts/bundle.mjs` runs `tauri build`. Tauri merges the system's own config
+file over `tauri.conf.json`, and on Linux and macOS the script adds
+`tauri.bundle.conf.json`, which brings:
 
 - `bundle.externalBin: ["binaries/spex-nus"]`: the NMRPipe `nmrWish`
   stand-ins that NUS reconstruction jobs run (`crates/spex-conv/src/bin/spex-nus.rs`).
+  Windows runs no jobs and does not get it.
 - a `beforeBuildCommand` that also runs `scripts/build-sidecar.mjs`, which
   builds `spex-nus` in release mode and copies it to
   `src-tauri/binaries/spex-nus-<target triple>` (git-ignored), the name
@@ -42,39 +67,48 @@ That config adds two things to `tauri.conf.json`:
   while compiling and fails if it is missing. For the same reason the
   sidecar is not in `tauri.conf.json`: plain `cargo build` and `cargo test`
   must not need it.
-- a post-bundle AppImage step (`scripts/fix-appimage-glycin.mjs`) that
-  sanitizes leaked Snap/Conda GTK environment variables in `AppRun` and, on
-  hosts using `gdk-pixbuf 2.44+` (`libglycin-2`), bundles `glycin-image-rs`
-  and `glycin-svg` plus `mime.cache` and fallback `Adwaita` icons inside
-  `spex.AppDir` before repacking so the AppImage launches reliably from any
-  terminal (including VS Code Snap or Ghostty Snap).
 
-Output, under the workspace `target/release/bundle/`:
+On Linux `scripts/fix-appimage-glycin.mjs` then mends the AppImage: it
+sanitizes leaked Snap/Conda GTK environment variables in `AppRun` and, on
+hosts using `gdk-pixbuf 2.44+` (`libglycin-2`), bundles `glycin-image-rs`
+and `glycin-svg` plus `mime.cache` and fallback `Adwaita` icons inside
+`spex.AppDir` before repacking so the AppImage launches reliably from any
+terminal (including VS Code Snap or Ghostty Snap).
 
-- `appimage/spex_<version>_amd64.AppImage`
-- `deb/spex_<version>_amd64.deb`
-
-Both install the sidecar as `usr/bin/spex-nus`, beside the app binary
-`usr/bin/spex`, which is where the runner looks for it
+The sidecar lands beside the app binary (`usr/bin/` in the Linux packages,
+`spex.app/Contents/MacOS/` on macOS), which is where the runner looks for it
 (`spex_runner::env::find_nus_standin`: `$SPEX_NUS_BIN`, else `spex-nus`
 beside the running executable).
 
 A release build of the whole tree takes several GB in `target/release/`.
 `pnpm prune:target` clears old build folders.
 
+### Check them
+
+```bash
+node apps/desktop/scripts/check-bundle.mjs
+```
+
+It starts the app from each package and ends it again (on macOS it checks the
+signature too, on Windows it installs and uninstalls), so windows open.
+`xvfb-run -a` hides them on Linux, where it also needs `bsdtar`
+(`libarchive-tools`).
+
+### Release
+
+Set the version in `tauri.conf.json` and push the tag `v<version>`. The
+workflow builds and checks every package and puts them, with `SHA256SUMS`, in
+a **draft** release for you to look at and publish.
+
+### Icons
+
+`src-tauri/icons/icon.svg` is the source. After changing it run
+`pnpm --filter @spex/desktop icons` and commit the files it writes.
+
 ## Install
 
-AppImage (no install; runs from anywhere):
-
-```bash
-chmod +x target/release/bundle/appimage/spex_0.1.0_amd64.AppImage
-```
-
-```bash
-./target/release/bundle/appimage/spex_0.1.0_amd64.AppImage
-```
-
-`.deb` (installs `/usr/bin/spex`, `/usr/bin/spex-nus` and a desktop entry):
+The [README](../../README.md#install-a-package) says how to install each
+package and get past the macOS and Windows warnings. From this tree:
 
 ```bash
 sudo apt install ./target/release/bundle/deb/spex_0.1.0_amd64.deb
@@ -84,16 +118,17 @@ Remove it with `sudo apt remove spex`.
 
 ## Point it at NMRPipe
 
-Processing and NUS jobs need a 64-bit NMRPipe install. Set `SPEX_NMRBASE`,
-or write `~/.config/io.spex.desktop/spex.toml`:
+Processing and NUS jobs need a 64-bit NMRPipe install, on Linux or macOS. Set
+`SPEX_NMRBASE`, or write `~/.config/io.spex.desktop/spex.toml` (macOS:
+`~/Library/Application Support/io.spex.desktop/spex.toml`):
 
 ```toml
 [nmrpipe]
 nmrbase = "/softwares/nmrpipe"
-bintype = "linux239_64"   # optional
+bintype = "linux239_64"   # optional; the default depends on the system
 ```
 
 On start the app prints where it found `spex-nus`
 (`spex-nus stand-in: /tmp/.mount_…/usr/bin/spex-nus` from the AppImage,
-`/usr/bin/spex-nus` from the `.deb`), or that it did not and NUS
-reconstruction is off. Run it from a terminal to see that line.
+`/usr/bin/spex-nus` from the `.deb` or `.rpm`), or that it did not and NUS
+reconstruction is off. On Windows it prints `spex runs as a viewer: …`. Run it from a terminal to see that line.

@@ -1,6 +1,26 @@
 # spex
 
-A 64-bit replacement for NMRPipe's `nmrDraw`, for Linux; macOS and Windows are [planned](docs/specs/CROSS_PLATFORM.md). One TypeScript/WebGL2 frontend runs as a **web app** (backed by `spex-server`) and as a **Tauri desktop app**. Contributor and agent rules are in [AGENTS.md](AGENTS.md).
+A 64-bit replacement for NMRPipe's `nmrDraw`, for Linux, macOS and Windows. One TypeScript/WebGL2 frontend runs as a **web app** (backed by `spex-server`) and as a **Tauri desktop app**. Contributor and agent rules are in [AGENTS.md](AGENTS.md).
+
+## Platforms
+
+| System | Viewing, peaks, fits, export | Processing with NMRPipe | Packages | How far it is tested |
+| :--- | :--- | :--- | :--- | :--- |
+| Linux (x86-64) | yes | yes | AppImage, `.deb`, `.rpm` | everything |
+| macOS 13 or newer (ARM and Intel) | yes | yes | `.dmg`, ad-hoc signed | **the code compiles; nobody has run it on a Mac yet** |
+| Windows 10 and 11 (x86-64) | yes | no: NMRPipe has no Windows version | installer, unsigned | **the backend's tests ran under Wine: all pass but five, which need a Windows call Wine lacks; nobody has run it on Windows yet** |
+
+On Windows spex opens, reads and writes spectra, tables and scripts, but does not run scripts or conversions: the menu commands for that are greyed out, and the buttons answer with the reason. What is left to do is in [CROSS_PLATFORM.md](docs/specs/CROSS_PLATFORM.md).
+
+## Install a package
+
+There is no public release yet: build the packages yourself (`pnpm bundle:desktop`, see [apps/desktop/README.md](apps/desktop/README.md)) or take them from a run of the "Desktop bundle" workflow. A release also has a `SHA256SUMS` file; `sha256sum -c SHA256SUMS --ignore-missing` (macOS: `shasum -a 256 -c SHA256SUMS --ignore-missing`) checks your download against it.
+
+spex has no paid signing certificate, so macOS and Windows warn before the first start. Go on only if you got the file from a place you trust.
+
+- **Linux:** `sudo apt install ./spex_<version>_amd64.deb` on Debian and Ubuntu, `sudo dnf install ./spex-<version>-1.x86_64.rpm` on Fedora. The AppImage needs no installation: make it executable (`chmod +x`) and start it. All three need glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 or later.
+- **macOS:** open the `.dmg` (`aarch64` for Apple chips, `x64` for Intel) and drag spex to Applications. The first start is blocked. Open System Settings ▸ Privacy & Security, scroll down to the message about spex, click **Open Anyway** and enter your password. This is needed once per version.
+- **Windows:** start `spex_<version>_x64-setup.exe`. When SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**. It installs for your user only and needs no administrator.
 
 ## Prerequisites
 
@@ -10,7 +30,7 @@ A 64-bit replacement for NMRPipe's `nmrDraw`, for Linux; macOS and Windows are [
 | Node.js | 22.13 or newer | |
 | pnpm | 10.34.10 | If `pnpm` is not on your `PATH`, use `npx -y pnpm@10.34.10` wherever this file says `pnpm` |
 | `wasm-bindgen-cli` | the version locked in `Cargo.lock` (0.2.130) | `cargo install wasm-bindgen-cli --version 0.2.130 --locked` |
-| Desktop only | Tauri v2 system libraries | On Linux: WebKitGTK 4.1 and friends, see <https://v2.tauri.app/start/prerequisites/> |
+| Desktop only | Tauri v2 system libraries | Linux: WebKitGTK 4.1 and friends; macOS: the Xcode command line tools; Windows: the Visual Studio C++ build tools and WebView2. See <https://v2.tauri.app/start/prerequisites/> |
 | NMRPipe (optional) | 64-bit build | Needed only to run `.com` scripts and conversions, not to view spectra |
 
 ## First-time setup
@@ -82,13 +102,15 @@ SPEX_DATA_ROOT=/path/to/data pnpm --filter @spex/desktop tauri dev
 spex never looks for NMRPipe on `PATH`. Tell it where NMRPipe is installed in one of two ways:
 
 - set `SPEX_NMRBASE=/path/to/nmrpipe` before starting the server or the desktop app; or
-- create a `spex.toml`, next to the server's first data root or in the desktop app's config directory (`~/.config/io.spex.desktop/` on Linux):
+- create a `spex.toml`, next to the server's first data root or in the desktop app's config directory (`~/.config/io.spex.desktop/` on Linux, `~/Library/Application Support/io.spex.desktop/` on macOS). An app started from the macOS Finder or a Linux menu does not see variables set in your shell, so use this file there:
 
   ```toml
   [nmrpipe]
   nmrbase = "/path/to/nmrpipe"
-  bintype = "linux239_64"   # optional, this is the default
+  bintype = "linux239_64"   # optional
   ```
+
+  Without `bintype`, spex takes `linux239_64` (Linux), `linux235_arm64` (ARM Linux), `mac_arm64` (Apple chips) or `mac11_64` (Intel Macs). If your installation has another one, the error names those it has.
 
 Only 64-bit NMRPipe tools are used. `nmrDraw` and `nmrWish` are never called.
 

@@ -27,6 +27,14 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Clippy for macOS and Windows (backend crates)
+        # Compiling needs no Mac or Windows PC; desktop.yml runs the tests there.
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc
+          for target in aarch64-apple-darwin x86_64-pc-windows-msvc; do
+            cargo clippy --locked --target "$target" --all-targets -p spex-core -p spex-conv \
+              -p spex-runner -p spex-service -p spex-server -- -D warnings
+          done
       - name: Test Workspace
         # cargo test, plus which tests skipped themselves (no NMRPipe here).
         run: node scripts/test-rust.mjs --locked --workspace

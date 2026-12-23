@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "tauri": "tauri",
-    "bundle": "tauri build --config src-tauri/tauri.bundle.conf.json && node scripts/fix-appimage-glycin.mjs",
+    "bundle": "node scripts/bundle.mjs",
+    "icons": "node scripts/icons.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
     "preview": "vite preview"
