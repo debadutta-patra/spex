@@ -39,7 +39,8 @@ pub enum AxisDomain {
 pub struct AxisMetadata {
     /// Nucleus label, e.g. `HN`.
     pub label: String,
-    /// Points along the axis (complex points when `complex`).
+    /// Points along the axis: complex points when `complex`, stored rows or
+    /// planes when `interleaved`.
     pub size: u32,
     /// Sweep width (Hz).
     pub sw_hz: f64,
@@ -47,8 +48,16 @@ pub struct AxisMetadata {
     pub orig_hz: f64,
     /// Observe frequency (MHz).
     pub obs_mhz: f64,
-    /// True when the axis stores real and imaginary parts.
+    /// True when each point has an imaginary part that a slice can return.
     pub complex: bool,
+    /// True for the complex Y, Z or A axis of a FID. Its rows (or planes) are
+    /// real and imaginary in turn, and each counts as a point, as in nmrDraw:
+    /// `size` is twice the complex points, and `complex` is false. Absent
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    #[cfg_attr(feature = "openapi", schema(required = false))]
+    pub interleaved: bool,
     /// Frequency or time domain (`NDFTFLAG`).
     pub domain: AxisDomain,
     /// The phase `PS` recorded in the header (`NDP0`/`NDP1`), in degrees;
@@ -307,7 +316,7 @@ struct Handle {
 
 impl Handle {
     fn open(path: &Path) -> Result<Self, CoreError> {
-        let spectrum = Spectrum::open(path)?;
+        let spectrum = Spectrum::open(path)?.into_rows(None)?;
         let key = FileKey::of(&spectrum)?;
         Ok(Self {
             spectrum,
@@ -758,6 +767,7 @@ fn describe(id: String, path: &Path, handle: &Handle) -> Result<SpectrumMetadata
                 orig_hz: a.orig_hz,
                 obs_mhz: a.obs_mhz,
                 complex: a.complex,
+                interleaved: h.axis(axis)?.complex && !a.complex,
                 domain: if a.frequency_domain {
                     AxisDomain::Freq
                 } else {

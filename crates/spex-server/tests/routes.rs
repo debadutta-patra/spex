@@ -226,14 +226,18 @@ async fn slices_are_binary_and_flag_complex_data() {
     let expected = s.read_slice_1d(1, [32, 0, 0, 0], false).unwrap().real;
     assert_eq!(body, encode_f32_le(&expected));
 
-    // A complex time-domain axis interleaves real and imaginary values.
-    let id = f.open("2d_hypercomplex.fid").await["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    // A complex X interleaves real and imaginary values. The rows of a FID
+    // count one by one: 32 stored rows, not 16 complex points.
+    let meta = f.open("2d_hypercomplex.fid").await;
+    let (x, y) = (&meta["axes"][0], &meta["axes"][1]);
+    assert_eq!((&x["size"], &x["complex"]), (&json!(64), &json!(true)));
+    assert_eq!(x.get("interleaved"), None);
+    assert_eq!((&y["size"], &y["complex"]), (&json!(32), &json!(false)));
+    assert_eq!(y["interleaved"], json!(true));
+    let id = meta["id"].as_str().unwrap().to_owned();
     let (status, headers, body) = f
         .get_bin(&format!(
-            "/api/v1/spectra/{id}/slice1d?axis=0&y=1&complex=true"
+            "/api/v1/spectra/{id}/slice1d?axis=0&y=2&complex=true"
         ))
         .await;
     assert_eq!(status, StatusCode::OK);

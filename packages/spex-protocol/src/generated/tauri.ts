@@ -177,7 +177,10 @@ export type AxisMetadata = AxisMetadata_Serialize | AxisMetadata_Deserialize;
 export type AxisMetadata_Deserialize = {
 	/**  Nucleus label, e.g. `HN`. */
 	label: string,
-	/**  Points along the axis (complex points when `complex`). */
+	/**
+	 *  Points along the axis: complex points when `complex`, stored rows or
+	 *  planes when `interleaved`.
+	 */
 	size: number,
 	/**  Sweep width (Hz). */
 	swHz: number | null,
@@ -185,8 +188,15 @@ export type AxisMetadata_Deserialize = {
 	origHz: number | null,
 	/**  Observe frequency (MHz). */
 	obsMhz: number | null,
-	/**  True when the axis stores real and imaginary parts. */
+	/**  True when each point has an imaginary part that a slice can return. */
 	complex: boolean,
+	/**
+	 *  True for the complex Y, Z or A axis of a FID. Its rows (or planes) are
+	 *  real and imaginary in turn, and each counts as a point, as in nmrDraw:
+	 *  `size` is twice the complex points, and `complex` is false. Absent
+	 *  otherwise.
+	 */
+	interleaved?: boolean,
 	/**  Frequency or time domain (`NDFTFLAG`). */
 	domain: AxisDomain,
 	/**
@@ -214,7 +224,10 @@ export type AxisMetadata_Deserialize = {
 export type AxisMetadata_Serialize = {
 	/**  Nucleus label, e.g. `HN`. */
 	label: string,
-	/**  Points along the axis (complex points when `complex`). */
+	/**
+	 *  Points along the axis: complex points when `complex`, stored rows or
+	 *  planes when `interleaved`.
+	 */
 	size: number,
 	/**  Sweep width (Hz). */
 	swHz: number | null,
@@ -222,8 +235,15 @@ export type AxisMetadata_Serialize = {
 	origHz: number | null,
 	/**  Observe frequency (MHz). */
 	obsMhz: number | null,
-	/**  True when the axis stores real and imaginary parts. */
+	/**  True when each point has an imaginary part that a slice can return. */
 	complex: boolean,
+	/**
+	 *  True for the complex Y, Z or A axis of a FID. Its rows (or planes) are
+	 *  real and imaginary in turn, and each counts as a point, as in nmrDraw:
+	 *  `size` is twice the complex points, and `complex` is false. Absent
+	 *  otherwise.
+	 */
+	interleaved?: boolean,
 	/**  Frequency or time domain (`NDFTFLAG`). */
 	domain: AxisDomain,
 	/**

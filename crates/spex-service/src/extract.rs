@@ -155,7 +155,10 @@ impl SpexService {
         req: &ExtractRequest,
     ) -> Result<ExtractWritten, ServiceError> {
         let coords = coords4(&req.coords)?;
-        let spectrum = Spectrum::open(input)?;
+        // `coords` counts rows as the open spectrum does. A vector along a
+        // FID's Y, Z or A keeps its complex points.
+        let vector = (req.axes.len() == 1).then(|| req.axes[0]);
+        let spectrum = Spectrum::open(input)?.into_rows(vector)?;
         let ext = match req.axes[..] {
             [axis] => extract_vector(&spectrum, axis, coords)?,
             [x, y] if x != y => extract_plane(&spectrum, x, y, coords)?,
@@ -213,7 +216,7 @@ impl SpexService {
         let macro_text = std::fs::read_to_string(&macro_path)
             .map_err(|e| ServiceError::Io(format!("{}: {e}", macro_path.display())))?;
 
-        let spectrum = Spectrum::open(input)?;
+        let spectrum = Spectrum::open(input)?.into_rows(Some(req.axis))?;
         let physical = PhysicalAxis::from_index(req.axis)
             .ok_or_else(|| ServiceError::BadRequest(format!("no axis {}", req.axis)))?;
         let cal = spectrum.axis(physical)?;
@@ -346,6 +349,35 @@ mod tests {
             written.read_slice_1d(0, [0; 4], false).unwrap().real,
             src.read_slice_1d(0, [0, 3, 0, 0], false).unwrap().real
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Row 3 of a FID on screen is stored row 3 (the imaginary part of Y point
+    /// 1), and a column keeps its complex points, as nmrDraw passes them.
+    #[test]
+    fn a_picked_row_of_a_fid_is_the_stored_row() {
+        let dir = scratch("proc1d-rows");
+        let fid = dir.join("test.fid");
+        std::fs::copy(golden().join("2d_hypercomplex.fid"), &fid).unwrap();
+        std::fs::write(dir.join("proc1d.com"), "nmrPipe -fn FT\n").unwrap();
+        let service = SpexService::new(None);
+        let pick = |axis: usize, coords: Vec<usize>| {
+            let req = Proc1dRequest {
+                input: "test.fid".into(),
+                axis,
+                coords,
+                p0: vec![],
+                p1: vec![],
+            };
+            service.proc1d_script(&fid, &req).unwrap();
+            let written = Spectrum::open(dir.join(PROC1D_INPUT)).unwrap();
+            written.read_slice_1d(0, [0; 4], true).unwrap()
+        };
+        let src = Spectrum::open(&fid).unwrap();
+        let col = src.read_slice_1d(1, [5, 0, 0, 0], true).unwrap();
+        assert_eq!(pick(0, vec![0, 3]).real[5], col.imag.as_ref().unwrap()[1]);
+        let picked = pick(1, vec![5]);
+        assert_eq!((picked.real, picked.imag), (col.real, col.imag));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

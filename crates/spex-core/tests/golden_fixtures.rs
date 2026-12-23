@@ -326,6 +326,37 @@ fn hypercomplex_fid_unpacks_x_separated_and_y_interleaved() {
 }
 
 #[test]
+fn the_rows_of_a_fid_count_one_by_one() {
+    let path = golden_dir().join("2d_hypercomplex.fid");
+    let pairs = Spectrum::open(&path).unwrap();
+    let ny = pairs.layout().points(1);
+    let rows = Spectrum::open(&path).unwrap().into_rows(None).unwrap();
+    assert_eq!(rows.layout().points(1), 2 * ny);
+    assert!(rows.layout().axes[0].complex && !rows.layout().axes[1].complex);
+    let y_axis = rows.y_axis().unwrap();
+    assert_eq!((y_axis.size, y_axis.complex), (2 * ny, false));
+
+    // Rows 2k and 2k + 1 are the real and imaginary parts of point k.
+    let plane = rows.read_plane_le(&PlaneRequest::new(0, 1)).unwrap();
+    assert_eq!(plane.height, 2 * ny);
+    for x in [0, 17, plane.width - 1] {
+        let col = pairs.read_slice_1d(1, [x, 0, 0, 0], true).unwrap();
+        let im = col.imag.unwrap();
+        for k in 0..ny {
+            assert_eq!(plane.get(x, 2 * k), col.real[k]);
+            assert_eq!(plane.get(x, 2 * k + 1), im[k]);
+        }
+    }
+
+    // A vector along Y can keep its complex points; a spectrum does not change.
+    let kept = Spectrum::open(&path).unwrap().into_rows(Some(1)).unwrap();
+    assert_eq!(kept.layout(), pairs.layout());
+    let ft2 = Spectrum::open(golden_dir().join("2d_real.ft2")).unwrap();
+    let layout = ft2.layout().clone();
+    assert_eq!(ft2.into_rows(None).unwrap().layout(), &layout);
+}
+
+#[test]
 fn one_d_slice_reads_the_spectrum() {
     let m = manifest("1d_real");
     let s = Spectrum::open(golden_dir().join("1d_real.ft1")).unwrap();

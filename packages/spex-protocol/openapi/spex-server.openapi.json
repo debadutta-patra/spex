@@ -2440,7 +2440,7 @@
           "size": {
             "type": "integer",
             "format": "int32",
-            "description": "Points along the axis (complex points when `complex`).",
+            "description": "Points along the axis: complex points when `complex`, stored rows or\nplanes when `interleaved`.",
             "minimum": 0
           },
           "swHz": {
@@ -2460,7 +2460,11 @@
           },
           "complex": {
             "type": "boolean",
-            "description": "True when the axis stores real and imaginary parts."
+            "description": "True when each point has an imaginary part that a slice can return."
+          },
+          "interleaved": {
+            "type": "boolean",
+            "description": "True for the complex Y, Z or A axis of a FID. Its rows (or planes) are\nreal and imaginary in turn, and each counts as a point, as in nmrDraw:\n`size` is twice the complex points, and `complex` is false. Absent\notherwise."
           },
           "domain": {
             "$ref": "#/components/schemas/AxisDomain",
