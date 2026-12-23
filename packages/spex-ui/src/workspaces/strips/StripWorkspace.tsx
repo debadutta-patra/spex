@@ -17,7 +17,7 @@ import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState }
 
 import { FileChooserButton } from "../../shell/FileChooser";
 import { color, font, radius, space } from "../../shell/tokens";
-import { baseName } from "../../state/paths";
+import { baseName, dirname } from "../../state/paths";
 import { useTheme } from "../../state/react";
 import {
   availablePermutations,
@@ -472,7 +472,7 @@ export function StripWorkspace({
               value={spectrumPath}
               onChange={(e) => setSpectrumPath(e.target.value)}
             />
-            <FileChooserButton provider={provider} label="Choose strip spectrum" dir="" current={spectrumPath} onChoose={setSpectrumPath} />
+            <FileChooserButton provider={provider} label="Choose strip spectrum" dir={dirname(spectrumPath)} current={baseName(spectrumPath)} onChoose={setSpectrumPath} />
           </label>
           <label style={styles.field}>
             <span>Root .tab</span>
@@ -482,7 +482,7 @@ export function StripWorkspace({
               value={tabPath}
               onChange={(e) => setTabPath(e.target.value)}
             />
-            <FileChooserButton provider={provider} label="Choose root table" dir="" current={tabPath} onChoose={setTabPath} />
+            <FileChooserButton provider={provider} label="Choose root table" dir={dirname(tabPath)} current={baseName(tabPath)} onChoose={setTabPath} />
           </label>
           <button
             type="button"
@@ -521,7 +521,7 @@ export function StripWorkspace({
                 value={pairPath}
                 onChange={(e) => setPairPath(e.target.value)}
               />
-              <FileChooserButton provider={provider} label="Choose pair spectrum" dir="" current={pairPath} onChoose={setPairPath} />
+              <FileChooserButton provider={provider} label="Choose pair spectrum" dir={dirname(pairPath)} current={baseName(pairPath)} onChoose={setPairPath} />
             </label>
           )}
         </div>

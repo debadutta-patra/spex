@@ -180,6 +180,8 @@ relative to `~/spex-try`.
 3. Choose reconstruction method (**IST** or **SMILE**), adjust iteration/threshold settings if desired (e.g., fewer IST iterations for a quick smoke test), click **Update** (`nmr_nus.com`), and click **Execute NUS**.
    - Verify the job finishes with exit `0` using only 64-bit NMRPipe binaries and `spex-nus` stand-ins (`nmrWish` is never invoked).
    - Open the reconstructed `ist/test%03d.ft3` (or `smile/test%03d.ft3`) and step Z planes.
+4. **Settings…** ▸ "…" beside **NUS Mask**: choose any plane, such as `mask/test002.fid`. The field shows its series, `mask/test%03d.fid`. In the desktop app the system's dialog opens in the script's folder.
+5. **Settings…** ▸ **Save Parameters…**, then open a FID that has no mask beside it (`hnco/fid/test%03d.fid`), set **Parameter file** to the file just saved (`nus/procParm.txt`), and click **Read Parameters…**. The panel goes to NUS mode with the saved method, and **NUS Mask** and **NUS Schedule** show the default names.
 
 ---
 

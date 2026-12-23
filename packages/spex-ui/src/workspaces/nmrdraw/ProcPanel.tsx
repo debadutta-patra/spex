@@ -184,6 +184,7 @@ import {
   withResampleFiles,
 } from "./nus-form";
 import { fromScriptPs, phaseMoved, toScriptPs } from "./phase-sync";
+import { seriesOf } from "./series-file";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 
 export interface ProcPanelProps {
@@ -857,6 +858,35 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
   };
 
   /**
+   * The panel in NUS mode with `want` (nmrDraw's file names where it gives
+   * none), and the NUS script as it is on disk.
+   */
+  const enterNus = async (
+    target: ScriptDoc,
+    p: ProcParams,
+    want: Pick<NusForm, "method" | "extrapolate"> & { mask?: string; sample?: string; script?: string },
+  ) => {
+    const { method, extrapolate, script, ...files } = want;
+    const plain = withoutExtrap(p);
+    const plan = await provider.nusScript({
+      fid: scriptFiles(target.path, p).fid,
+      script: target.path,
+      params: plain,
+      method,
+      extrapolate,
+      ...files,
+    });
+    const path = withScriptName(target.path, script ?? NUS_SCRIPT);
+    const disk = await readScript(path);
+    const saved = disk === null ? null : await provider.parseNusScript(disk);
+    paramsRef.current = plain;
+    setParams(plain);
+    setNusDoc({ path, disk, saved, handEdited: disk !== null && saved === null });
+    // The plan names only the files its method reads.
+    setNusForm({ ...nusFormOf(plan.nus), ...files });
+  };
+
+  /**
    * Settings ▸ NUS Mask / NUS Schedule. Naming one for 2D/3D data switches
    * the panel to NUS mode (nmrDraw's `-nus -mask … -sample …`); clearing
    * both goes back to the normal panel.
@@ -893,23 +923,12 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
     }
     setBusy("load");
     try {
-      const plain = withoutExtrap(p);
-      const plan = await provider.nusScript({
-        fid: scriptFiles(target.path, p).fid,
-        script: target.path,
-        params: plain,
+      await enterNus(target, p, {
         method: m ? "ist" : "smile",
         extrapolate: true,
         ...(m ? { mask: m } : {}),
         ...(sch ? { sample: sch } : {}),
       });
-      const path = withScriptName(target.path, NUS_SCRIPT);
-      const disk = await readScript(path);
-      const saved = disk === null ? null : await provider.parseNusScript(disk);
-      paramsRef.current = plain;
-      setParams(plain);
-      setNusDoc({ path, disk, saved, handEdited: disk !== null && saved === null });
-      setNusForm({ ...nusFormOf(plan.nus), mask: m || nusFormOf(plan.nus).mask, sample: sch || "nuslist" });
       setMessage({ kind: "info", text: "NUS mode: Update writes the FT script and the NUS script." });
     } catch (e) {
       setMessage({ kind: "error", text: errorText(e) });
@@ -1092,14 +1111,35 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
       const next = mergeLoaded(loaded.params, p);
       paramsRef.current = next;
       setParams(next);
-      // A file saved in NUS mode: its NUS Reconstruction and Extrapolate (P1-33).
-      const nus = loaded.nus;
-      if (nus) {
-        setNusForm((f) => (f ? withNusChoice(f, { method: nus.method, extrapolate: nus.extrapolate ?? true }) : f));
-      }
       setNotes(loaded.notes);
       setParmPath(path);
-      setMessage({ kind: "info", text: `Read parameters from ${path}` });
+      const read = `Read parameters from ${path}`;
+      // A file saved in NUS mode: its NUS Reconstruction, Extrapolate and NUS
+      // Script. The normal panel goes to NUS mode, with or without a mask
+      // beside the FID (the file names none).
+      const nus = loaded.nus;
+      if (!nus) {
+        setMessage({ kind: "info", text: read });
+        return;
+      }
+      const choice = { method: nus.method, extrapolate: nus.extrapolate ?? true };
+      const script = scriptNameProblem(nus.script) ? null : nus.script.trim();
+      if (nusFormRef.current) {
+        setNusForm((f) => (f ? withNusChoice(f, choice) : f));
+        if (script) {
+          await renameNusScript(script);
+        }
+        setMessage({ kind: "info", text: read });
+      } else if (!canExtrapolate(next)) {
+        setMessage({ kind: "info", text: `${read}. It was saved in NUS mode, which applies to 2D and 3D data.` });
+      } else {
+        try {
+          await enterNus(target, next, { ...choice, ...(script ? { script } : {}) });
+          setMessage({ kind: "info", text: `${read}. It was saved in NUS mode: check NUS Mask and NUS Schedule in Settings.` });
+        } catch (e) {
+          setMessage({ kind: "error", text: `${read}, but not into NUS mode: ${errorText(e)}` });
+        }
+      }
     } catch (e) {
       setMessage({ kind: "error", text: errorText(e) });
     } finally {
@@ -1281,6 +1321,10 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
       return null;
     }
   };
+
+  /** What a "…" chose for a field that names a spectrum: of 3D data, one plane stands for its series. */
+  const chosenSeries = async (path: string) =>
+    paramsRef.current?.z ? seriesOf(provider, path, (id) => !!store.getState().spectra[id]) : path;
 
   /** X P0 in the header of `ft` (`PS` records it there), or null when it cannot be read. */
   const headerXP0 = async (ft: string): Promise<number | null> => {
@@ -1643,6 +1687,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
               busy={busy !== null}
               chooser={provider}
               dir={doc ? dirname(doc.path) : ""}
+              onSeries={chosenSeries}
               onFiles={(patch) => {
                 const next = { ...resample, ...patch };
                 resampleRef.current = next;
@@ -1833,6 +1878,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
           parmPath={parmPath ?? defaultParmPath(doc.path)}
           busy={busy !== null}
           onFid={(input) => edit((p) => ({ ...p, input }))}
+          onSeries={chosenSeries}
           onNusFiles={(mask, sample) => void setNusFiles(mask, sample)}
           onNusScript={renameNusScript}
           onStripArgs={setStripArgs}
@@ -1887,6 +1933,8 @@ interface ResampleSectionProps {
   chooser: FileChooserProvider;
   dir: string;
   onFiles(patch: Partial<Pick<ResampleForm, "schedule" | "fid" | "resampled" | "mask">>): void;
+  /** The `%03d` series a chosen file is one plane of, else the file. */
+  onSeries(path: string): Promise<string>;
   /** A file chosen with "…": applied now (resampled), as typing it and pressing Enter. */
   onChosen(patch: Partial<Pick<ResampleForm, "schedule" | "fid" | "resampled" | "mask">>): void;
   onPattern(patch: Partial<ResampleForm>): void;
@@ -1895,7 +1943,7 @@ interface ResampleSectionProps {
 }
 
 /** nmrDraw's NUS Resampling section (its four files) and spex's schedule editor. */
-function ResampleSection({ form: f, busy, chooser, dir, onFiles, onChosen, onPattern, onChoice, onResample }: ResampleSectionProps) {
+function ResampleSection({ form: f, busy, chooser, dir, onSeries, onFiles, onChosen, onPattern, onChoice, onResample }: ResampleSectionProps) {
   const limits = useLimits();
   const num = (text: string) => (/^\d+$/.test(text.trim()) ? Number(text.trim()) : Number.NaN);
   const file = (key: "schedule" | "fid" | "resampled" | "mask", label: string, short: string, title: string) => (
@@ -1915,7 +1963,13 @@ function ResampleSection({ form: f, busy, chooser, dir, onFiles, onChosen, onPat
         dir={dir}
         current={f[key]}
         disabled={busy}
-        onChoose={(path) => onChosen({ [key]: relativePath(dir, path) })}
+        onChoose={(path) => {
+          if (key === "schedule") {
+            onChosen({ schedule: relativePath(dir, path) });
+          } else {
+            void onSeries(path).then((series) => onChosen({ [key]: relativePath(dir, series) }));
+          }
+        }}
       />
     </Field>
   );
@@ -2570,6 +2624,7 @@ function SettingsDialog({
   parmPath,
   busy,
   onFid,
+  onSeries,
   onNusFiles,
   onNusScript,
   onStripArgs,
@@ -2588,6 +2643,8 @@ function SettingsDialog({
   parmPath: string;
   busy: boolean;
   onFid(input: string): void;
+  /** The `%03d` series a chosen file is one plane of, else the file. */
+  onSeries(path: string): Promise<string>;
   /** NUS Mask / NUS Schedule, applied on Done (naming one enters NUS mode). */
   onNusFiles(mask: string, sample: string): void;
   onNusScript(name: string): Promise<boolean>;
@@ -2609,6 +2666,16 @@ function SettingsDialog({
     }
     return nus && nusName.trim() !== nus.script ? onNusScript(nusName) : true;
   };
+  // Read Parameters may enter NUS mode or rename its script: show the new
+  // names, or Done would put the old ones back.
+  const nusShown = nus ? [nus.form.mask, nus.form.sample, nus.script].join("\n") : "";
+  const [lastNus, setLastNus] = useState(nusShown);
+  if (lastNus !== nusShown) {
+    setLastNus(nusShown);
+    setMask(nus?.form.mask ?? "");
+    setSample(nus?.form.sample ?? "");
+    setNusName(nus?.script ?? NUS_SCRIPT);
+  }
   // The script may be renamed by Read Parameters: follow it (adjusted while rendering).
   const [shownPath, setShownPath] = useState(doc.path);
   if (shownPath !== doc.path) {
@@ -2619,14 +2686,20 @@ function SettingsDialog({
   const applyName = async () => (name.trim() === baseName(doc.path) ? true : onRename(name));
   const dir = dirname(doc.path);
   /** "…" beside a field: the chosen file, relative to the script's directory, applied as typing it. */
-  const choose = (field: string, current: string, apply: (value: string) => void, disabled = false) => (
+  const choose = (field: string, current: string, apply: (value: string) => void, disabled = false, spectrum = false) => (
     <FileChooserButton
       provider={chooser}
       label={`Choose ${field}`}
       dir={dir}
       current={current}
       disabled={disabled}
-      onChoose={(path) => apply(relativePath(dir, path))}
+      onChoose={(path) => {
+        if (spectrum) {
+          void onSeries(path).then((series) => apply(relativePath(dir, series)));
+        } else {
+          apply(relativePath(dir, path));
+        }
+      }}
     />
   );
   return (
@@ -2634,11 +2707,11 @@ function SettingsDialog({
       <strong>Settings</strong>
       <Field label="FID Name" title="The FID the script reads, relative to the script's directory">
         <input aria-label="FID Name" style={styles.input} value={params.input} onChange={(e) => onFid(e.target.value)} />
-        {choose("FID Name", params.input, onFid)}
+        {choose("FID Name", params.input, onFid, false, true)}
       </Field>
       <Field label="NUS Mask" title="NUS Mask: the sampling mask beside the expanded FID (mask/test%03d.fid, mask.fid); naming one switches to NUS mode">
         <input aria-label="NUS Mask" style={styles.input} placeholder="None" value={mask} onChange={(e) => setMask(e.target.value)} />
-        {choose("NUS Mask", mask, setMask)}
+        {choose("NUS Mask", mask, setMask, false, true)}
       </Field>
       <Field label="NUS Sched." title="NUS Schedule: the sampled increments (nuslist); naming one switches to NUS mode">
         <input aria-label="NUS Schedule" style={styles.input} placeholder="None" value={sample} onChange={(e) => setSample(e.target.value)} />

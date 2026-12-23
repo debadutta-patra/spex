@@ -26,7 +26,7 @@ import { FileChooserButton } from "../../shell/FileChooser";
 import { loadOver, useConfirm } from "../../shell/ConfirmDialog";
 import { color, font, radius, space } from "../../shell/tokens";
 import { dropDraft, keepDraft, keptDraft } from "../../state/drafts";
-import { baseName } from "../../state/paths";
+import { baseName, dirname } from "../../state/paths";
 import { useOptionalSpexStoreApi, useTheme } from "../../state/react";
 import { unless, useLimits } from "../../state/limits";
 import { GdbGrid } from "./GdbGrid";
@@ -706,8 +706,8 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
         <FileChooserButton
           provider={provider}
           label="Choose table file"
-          dir=""
-          current={pathInput}
+          dir={dirname(pathInput)}
+          current={baseName(pathInput)}
           onChoose={(chosen) => {
             setPathInput(chosen);
             void openTab(chosen);

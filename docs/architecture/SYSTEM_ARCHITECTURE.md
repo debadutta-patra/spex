@@ -222,7 +222,7 @@ export interface SpectrumDataProvider {
   resampleNus(req: ResampleNusRequest): Promise<ResampledNus>;
   parseNusScript(text: string): Promise<NusScriptParams | null>;
   subscribeFileChanges(onChange: (ev: FileUpdatedEvent) => void): () => void;
-  pickPath?(options: { directory: boolean }): Promise<string | null>;
+  pickPath?(options: { directory: boolean; start?: string }): Promise<string | null>;
   listDirectory?(path: string): Promise<DirectoryListing>;
   setWindowTitle?(title: string): Promise<void>;
   onCloseRequested?(mayClose: () => Promise<boolean>): () => void;

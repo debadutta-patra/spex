@@ -520,8 +520,8 @@ export class TauriDataProvider implements SpectrumDataProvider {
     };
   }
 
-  async pickPath(options: { directory: boolean }): Promise<string | null> {
-    return await (await this.commands()).spexPickPath(options.directory);
+  async pickPath(options: { directory: boolean; start?: string }): Promise<string | null> {
+    return await (await this.commands()).spexPickPath(options.directory, options.start ?? null);
   }
 
   /** Needs the `core:window:allow-set-title` capability. */

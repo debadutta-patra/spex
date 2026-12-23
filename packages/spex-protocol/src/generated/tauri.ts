@@ -104,9 +104,10 @@ export const commands = {
 	spexListJobs: (options?: InvokeOptions) => __TAURI_INVOKE<JobInfo_Serialize[]>("spex_list_jobs", undefined, options),
 	/**
 	 * Shows the native "Open…" dialog and returns the chosen path, or null
-	 * when cancelled. `directory` picks a folder (e.g. a Bruker dataset).
+	 * when cancelled. `directory` picks a folder (e.g. a Bruker dataset);
+	 * `start` is the folder it opens in.
 	 */
-	spexPickPath: (directory: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("spex_pick_path", { directory }, options),
+	spexPickPath: (directory: boolean, start: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("spex_pick_path", { directory, start }, options),
 };
 
 /** Events */
