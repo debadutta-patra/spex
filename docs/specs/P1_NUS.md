@@ -171,7 +171,7 @@ The scripts write fixed-name temporary files in their working folder (`ist_*.ft1
   - **Compare:** opens the reconstruction in the view and the full-data FT (the FT script's output) in a pane beside it (`ComparePane`, `compare-view.ts`: its own WebGL2 context, read-only). Follow view maps the main camera's view through ppm onto it, outside React.
   - **Parity:** the default resample through the service equals nmrDraw's `hsqc-resample` byte for byte: `nus::full_size` with `SPEX_NUS_REF`, and the e2e, which compares the files the panel wrote with the full reference when it is on disk (the repo cut otherwise).
   - **Gate:** `e2e/nmrdraw-nus-resample.spec.ts`. With `SPEX_NMRPIPE=1`: every second increment, Execute FT, Execute NUS (`ist2D.com`, `-istIter 5`), then Compare shows `ist_us.ft2` with `test.ft2` beside it.
-  - **Not observed or not done:** nmrDraw also writes `resample.log`; spex does not. Which file nmrDraw's FT script processes in this mode was not checked; spex processes the full data, which is what Compare needs. Whether nmrDraw names Extrapolate-off output `ist_nonuszf_us.ft2` is spex's guess. Settings' NUS Mask and NUS Schedule edit the section's files in this mode.
+  - **Not observed or not done:** nmrDraw also writes `resample.log`; spex does since `P1-32`. Which file nmrDraw's FT script processes in this mode was not checked; spex processes the full data, which is what Compare needs. Whether nmrDraw names Extrapolate-off output `ist_nonuszf_us.ft2` is spex's guess. Settings' NUS Mask and NUS Schedule edit the section's files in this mode.
 
 ## 4. Order
 

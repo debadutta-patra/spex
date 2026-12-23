@@ -148,4 +148,4 @@ The NMRPipe-only Playwright tests are gated on `SPEX_NMRPIPE=1` alone. If `SPEX_
 
 `P1-09` and `P1-11` touch different crates and can run in parallel. `P1-10` needs `P1-09`'s reader.
 
-Phase 1 also still needs its two human steps from `P1-00`: launch the desktop app by hand (`pnpm dev:desktop`), and add a git remote so CI runs.
+The two human steps of `P1-00`: the git remote and CI are there. The desktop window still has to be checked by hand (`MANUAL_TEST_PROCESSING.md` §12).

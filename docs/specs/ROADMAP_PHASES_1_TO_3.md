@@ -28,7 +28,7 @@ Each ticket below is a self-contained work package designed for parallel executi
 
 ## Phase 1 — Core Engine, `nmrDraw` MVP & Conversion (`conv.tcl`)
 
-> **Status: done (2026-12-19).** `P1-00`–`P1-35` are merged on `main`; see `P1_COMPLETION.md` §7 for the exit (local gates stand in for GitHub CI, which was dropped) and `P1_CLOSEOUT.md` §3 for what waits until after Phase 2.
+> **Status: done (2026-12-19).** `P1-00`–`P1-35` are merged on `main`; see `P1_COMPLETION.md` §7 for the exit (local gates stood in for GitHub CI, which came later) and `P1_CLOSEOUT.md` §3 for what waits until after Phase 2.
 
 ### `P1-01`: `spex-core` Binary `FDATA` & 1D–4D `mmap` Reader
 
