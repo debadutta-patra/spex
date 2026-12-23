@@ -372,11 +372,13 @@ export class PlaneController {
     this.pane.showTexture(null);
     this.camera.setAspectLock(false);
     this.hud.setStyle({ yAxis: false });
-    if (first || !keepView) {
-      this.slices.setGainOffset(1, 0);
+    const state = this.store.getState();
+    if (!keepView) {
+      this.setTraceScale(1, 0);
+    } else if (first) {
+      this.slices.setGainOffset(state.traceScale?.gain ?? 1, state.traceScale?.offset ?? 0);
     }
     this.takeVector(ax, frame);
-    const state = this.store.getState();
     if (keepView && state.view) {
       this.camera.setView(state.view);
     } else {
@@ -453,7 +455,7 @@ export class PlaneController {
       this.hud.setMarkers([]);
       // The cursor and its readout were on the other axis; the next move writes them again.
       this.clearCursor();
-      this.slices.setGainOffset(1, 0);
+      this.setTraceScale(1, 0);
       this.wholeView();
       this.commitView();
     }
@@ -468,6 +470,12 @@ export class PlaneController {
     this.camera.setData(re.length, VECTOR_ROWS, [axis, VECTOR_ROW_AXIS]);
     this.slices.setScale(this.maxAbs);
     this.hud.setLabels([axis.label, ""]);
+  }
+
+  /** A settled Scale and Offset of the 1D file: the store has them for when the workspace comes back. */
+  private setTraceScale(gain: number, offset: number): void {
+    this.slices.setGainOffset(gain, offset);
+    this.store.getState().actions.commitTraceScale(gain === 1 && offset === 0 ? null : { gain, offset });
   }
 
   /** The whole plane or trace, with no zoom to go back to. */
@@ -569,7 +577,7 @@ export class PlaneController {
   fullView(): void {
     if (this.vector) {
       // The whole trace: a 1D file's height is part of its view.
-      this.slices.setGainOffset(1, 0);
+      this.setTraceScale(1, 0);
     }
     this.camera.fullView();
     this.commitView();
@@ -688,7 +696,15 @@ export class PlaneController {
     }
     this.disposed = true;
     if (this.wheelTimer !== null) {
+      // Another workspace is shown before the wheel zoom settled: it is the view to come back to.
       clearTimeout(this.wheelTimer);
+      this.commitView();
+    }
+    if (this.vector?.fileUnit !== undefined) {
+      // The file comes back, not the processed trace: the zoom, scale and unit on that one's axis go.
+      this.returnUnit();
+      this.setTraceScale(1, 0);
+      this.store.getState().actions.commitView(null);
     }
     for (const cleanup of this.cleanups.splice(0)) {
       cleanup();
@@ -1201,6 +1217,9 @@ export class PlaneController {
       this.borderPivot(drag.axis, this.plotPoint(event), true);
     } else if (drag.kind === "pan" && drag.moved) {
       this.commitView();
+    } else if (drag.kind === "scale" && this.vector) {
+      const { gain, offset } = this.slices.gainOffset;
+      this.setTraceScale(gain, offset);
     } else if (drag.kind === "peak") {
       if (drag.moved && event.type === "pointerup") {
         const pt = this.camera.screenToPoint(this.clampToPlot(this.plotPoint(event)).x, this.clampToPlot(this.plotPoint(event)).y);

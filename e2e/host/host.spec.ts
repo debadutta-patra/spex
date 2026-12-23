@@ -255,6 +255,28 @@ test.describe("the component", () => {
     }
     await expect(panel.locator("[data-peak-row]")).toHaveCount(3);
   });
+
+  test("keeps the zoom while the host shows another page", async ({ page }) => {
+    await open(page, "edit");
+    const viewer = page.getByTestId("left");
+    const full = await canvas(viewer).screenshot();
+    await plot(viewer).hover({ position: { x: 300, y: 200 } });
+    await page.keyboard.down("Control");
+    await page.mouse.wheel(0, -400);
+    await page.keyboard.up("Control");
+    // Away from the plot: no cursor in the pictures.
+    await page.getByLabel("Search").hover();
+    await expect.poll(async () => pixels(page, await canvas(viewer).screenshot(), full)).toBeGreaterThan(200);
+    const zoomed = await canvas(viewer).screenshot();
+
+    await page.getByRole("button", { name: "Notes" }).click();
+    await expect(viewer).toHaveCount(0);
+    await page.getByRole("button", { name: "Spectra", exact: true }).click();
+    await ready(viewer);
+    await page.getByLabel("Search").hover();
+    await expect.poll(async () => pixels(page, await canvas(viewer).screenshot(), zoomed)).toBe(0);
+    expect(complaints).toEqual([]);
+  });
 });
 
 test.describe("the users", () => {

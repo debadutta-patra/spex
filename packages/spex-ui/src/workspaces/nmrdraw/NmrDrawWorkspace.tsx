@@ -83,6 +83,8 @@ export interface NmrDrawWorkspaceProps {
   /** Opened on mount when given, and again when it or `openings` changes. */
   initialPath?: string;
   openings?: number;
+  /** `initialPath` is shown again, not opened anew: while it is still the active spectrum, its zoom stays. */
+  keepView?: boolean;
   /** Menu commands the host leaves out, with their keys. */
   hiddenCommands?: ReadonlySet<MenuCommand>;
   /** Share a store with the host; one is created per workspace otherwise. */
@@ -221,6 +223,7 @@ function Shell({
   provider,
   initialPath,
   openings,
+  keepView = false,
   hiddenCommands,
   debugHandle,
   onConvert,
@@ -664,7 +667,8 @@ function Shell({
         const sel = clampSelection(meta, sameSpectrum ? state.plane : initialPlane(meta));
         // 2D Settings ▸ Freeze Zoom / Freeze Levels: never, for the same data (sometimes), always.
         const { freezeZoom, freezeLevels } = state.display.settings2D;
-        const priorView = controller.camera.view;
+        // A workspace just mounted has shown nothing yet: the settled view is in the store.
+        const priorView = controller.hasPlane ? controller.camera.view : state.view;
         const priorLevels = state.contour.levels;
         // A 1D file has no plane: its whole vector is the trace.
         const vector = isVector(meta) ? await provider.fetchSlice1D(meta.id, { axis: 0, coords: [0, 0, 0, 0], complex: true }) : null;
@@ -687,7 +691,10 @@ function Shell({
         }
         const keepZoom =
           sameKind && (freezeZoom === "always" ? !!activeSpectrum(state) : freezeZoom === "never" ? false : keepView && sameSpectrum);
-        if (keepZoom && !sameSpectrum) {
+        if (!keepZoom) {
+          // The plot goes to the full view; a zoom left in the store would come back with the next plane.
+          store.getState().actions.commitView(null);
+        } else if (!sameSpectrum) {
           store.getState().actions.commitView(priorView);
         }
         if (!store.getState().nmrdraw.comPath) {
@@ -739,9 +746,9 @@ function Shell({
 
   useEffect(() => {
     if (initialPath) {
-      void load(initialPath).then(apply);
+      void load(initialPath, { keepView }).then(apply);
     }
-  }, [initialPath, openings, load, apply]);
+  }, [initialPath, openings, keepView, load, apply]);
 
   const open = useCallback(
     (target: string) => {
