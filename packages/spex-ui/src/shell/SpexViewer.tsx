@@ -203,8 +203,15 @@ export function SpexViewer({
   const has = (id: SpexWorkspaceId) => offered.includes(id);
   const [chosen, setChosen] = useState<SpexWorkspaceId | undefined>(initialWorkspace);
   const view = chosen && has(chosen) ? chosen : offered[0]!;
-  /** What the spectrum workspace opens; `n` tells a second request for the same file from a repeated render. */
-  const [opening, setOpening] = useState<{ path: string | undefined; n: number }>({ path: file, n: 0 });
+  /**
+   * What the spectrum workspace opens; `n` tells a second request for the same file from a repeated render.
+   * With `keepView` it is only shown again: its zoom stays while it is the active spectrum, also in a store the host kept.
+   */
+  const [opening, setOpening] = useState<{ path: string | undefined; n: number; keepView: boolean }>({
+    path: file,
+    n: 0,
+    keepView: true,
+  });
   const [overlayPaths, setOverlayPaths] = useState<string[] | undefined>(undefined);
   const [stripOpts, setStripOpts] = useState<{ spectrumPath?: string; stripArgs?: string }>({});
   const [path, setPath] = useState<string | null>(() => activeSpectrum(store.getState())?.path ?? null);
@@ -213,9 +220,13 @@ export function SpexViewer({
   const hiddenKey = [...(hiddenCommands ?? []), ...(givenTheme ? ["lightTheme"] : [])].join("\n");
   const hidden = useMemo(() => new Set(hiddenKey.split("\n") as MenuCommand[]), [hiddenKey]);
 
-  /** The spectrum workspace opens `target` (default: what was last shown) as it mounts, or at once. */
+  /** The spectrum workspace opens `target`, or shows again what was last shown, as it mounts or at once. */
   const showSpectrum = (target?: string) => {
-    setOpening((o) => ({ path: target ?? activeSpectrum(store.getState())?.path ?? o.path, n: o.n + 1 }));
+    setOpening((o) => ({
+      path: target ?? activeSpectrum(store.getState())?.path ?? o.path,
+      n: o.n + 1,
+      keepView: target === undefined,
+    }));
     setChosen("nmrDraw");
   };
   const show = (id: SpexWorkspaceId) => {
@@ -394,6 +405,7 @@ export function SpexViewer({
                   store={store}
                   {...(opening.path ? { initialPath: opening.path } : {})}
                   openings={opening.n}
+                  keepView={opening.keepView}
                   debugHandle={debugHandle}
                   workspaceNav={nav}
                   hiddenCommands={hidden}

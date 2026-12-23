@@ -688,7 +688,9 @@ export class PlaneController {
     }
     this.disposed = true;
     if (this.wheelTimer !== null) {
+      // Another workspace is shown before the wheel zoom settled: it is the view to come back to.
       clearTimeout(this.wheelTimer);
+      this.commitView();
     }
     for (const cleanup of this.cleanups.splice(0)) {
       cleanup();
