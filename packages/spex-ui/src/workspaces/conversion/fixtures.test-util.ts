@@ -21,3 +21,18 @@ export function bruker2dSpec(): ConversionSpec {
     notes: [],
   };
 }
+
+// A pseudo-3D: 4 planes recorded as the inner loop.
+export function brukerSeriesSpec(): ConversionSpec {
+  const base = bruker2dSpec();
+  return {
+    ...base,
+    output: "./fid/test%03d.fid",
+    dims: [
+      base.dims[0]!,
+      { n: 4, t: 4, mode: "Real", swHz: 4, obsMhz: 1, carPpm: 0, label: "Tau" },
+      base.dims[1]!,
+    ],
+    tauList: [20, 600, 100, 20],
+  };
+}

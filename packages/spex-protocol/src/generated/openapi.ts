@@ -866,6 +866,11 @@ export interface components {
              * @description Intensity scale (`| nmrPipe -fn MULT -c`); `null` writes no stage.
              */
             scale?: number | null;
+            /**
+             * @description Pseudo-3D data: the tau value of each 2D plane, as recorded. The
+             *     series is the `Real` one of Y (inner loop) and Z (outer loop).
+             */
+            tauList?: number[] | null;
             /** @description Notes about defaults or fallbacks the parser applied. */
             notes: string[];
         };
@@ -1746,7 +1751,8 @@ export interface components {
             script?: string | null;
             /**
              * @description A 3D FID template processed as a series of 2D planes
-             *     (`basicFT2.com -pseudo3D`).
+             *     (`basicFT2.com -pseudo3D`). Default: whether the FID is one, that is,
+             *     its planes are complex in Y and Z is real.
              */
             pseudo3d?: boolean | null;
         };

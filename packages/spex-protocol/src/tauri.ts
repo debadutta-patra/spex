@@ -236,6 +236,7 @@ export function toConversionSpec(spec: TauriConversionSpec): ConversionSpec {
       obsMhz: finite(obsMhz, `Dimension ${rest.label} observe frequency`),
       carPpm: finite(carPpm, `Dimension ${rest.label} carrier`),
     })),
+    tauList: spec.tauList?.map((tau, i) => finite(tau, `Tau value ${i + 1}`)) ?? null,
   };
 }
 

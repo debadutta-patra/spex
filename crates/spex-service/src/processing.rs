@@ -565,7 +565,8 @@ pub struct ProcessingDefaultsRequest {
     /// FID, or above a `fid/` or `data/` template directory.
     pub script: Option<String>,
     /// A 3D FID template processed as a series of 2D planes
-    /// (`basicFT2.com -pseudo3D`).
+    /// (`basicFT2.com -pseudo3D`). Default: whether the FID is one, that is,
+    /// its planes are complex in Y and Z is real.
     #[serde(default)]
     #[cfg_attr(feature = "specta", specta(optional))]
     pub pseudo3d: Option<bool>,
@@ -1030,7 +1031,9 @@ pub fn defaults(
     let h = spectrum.header();
     let info = fid_info(&spectrum)?;
     let input = shown(&input);
-    let pseudo3d = req.pseudo3d.unwrap_or(false);
+    let pseudo3d = req.pseudo3d.unwrap_or_else(|| {
+        info.ndim == 3 && h.is_complex(PhysicalAxis::Y) && !h.is_complex(PhysicalAxis::Z)
+    });
     let params = if pseudo3d {
         if info.ndim != 3 {
             return Err(ServiceError::BadRequest(format!(

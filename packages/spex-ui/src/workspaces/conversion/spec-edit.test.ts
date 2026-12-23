@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { bruker2dSpec } from "./fixtures.test-util";
+import { bruker2dSpec, brukerSeriesSpec } from "./fixtures.test-util";
 import {
   canRun,
   changedFields,
@@ -8,9 +8,57 @@ import {
   convertedSize,
   expectedOrigHz,
   isComplexMode,
+  parseTauList,
+  seriesAxis,
   withDim,
   withOptions,
+  withSeries,
 } from "./spec-edit";
+
+describe("pseudo-3D series", () => {
+  it("is the Real axis of a 3D with a tau list", () => {
+    const spec = brukerSeriesSpec();
+    expect(seriesAxis(spec)).toBe(1);
+    expect(seriesAxis({ ...spec, tauList: null })).toBe(0);
+    expect(seriesAxis(bruker2dSpec())).toBe(0);
+    // Another mode on that axis: ordinary data again.
+    expect(withDim(spec, 1, { mode: "Complex" }).tauList).toBeNull();
+    expect(withDim(spec, 2, { carPpm: 119 }).tauList).toEqual(spec.tauList);
+  });
+
+  it("swaps Y and Z when the other loop is chosen, and back", () => {
+    const spec = brukerSeriesSpec();
+    const outer = withSeries(spec, 2);
+    expect(outer.dims.map((d) => d.label)).toEqual(["HN", "15N", "Tau"]);
+    expect(outer.tauList).toEqual(spec.tauList);
+    expect(withSeries(outer, 1)).toEqual(spec);
+    expect(withSeries(spec, 1)).toEqual(spec);
+    expect(withSeries(spec, 0).tauList).toBeNull();
+  });
+
+  it("makes an axis of ordinary data a series with numbered planes", () => {
+    const spec = withDim({ ...brukerSeriesSpec(), tauList: null }, 1, { mode: "Complex", t: 2 });
+    const next = withSeries(spec, 1);
+    expect(next.dims[1]).toMatchObject({ mode: "Real", n: 4, t: 4 });
+    expect(next.tauList).toEqual([1, 2, 3, 4]);
+    expect(withSeries(bruker2dSpec(), 1).tauList).toBeNull();
+  });
+
+  it("reads tau values with TopSpin's units", () => {
+    expect(parseTauList("20m, 0.3\n1.5s 300u 5")).toEqual([20, 0.3, 1500, expect.closeTo(0.3), 5]);
+    expect(parseTauList("  ")).toEqual([]);
+    for (const text of ["20x", "bf ppm", "1 2 -", "1e999s2"]) {
+      expect(parseTauList(text), text).toBeNull();
+    }
+  });
+
+  it("needs one value per plane to run", () => {
+    expect(conversionMessages(brukerSeriesSpec())).toEqual([]);
+    const msgs = conversionMessages({ ...brukerSeriesSpec(), tauList: [1, 2, 3] });
+    expect(msgs[0]!.text).toMatch(/3 values for 4 planes/);
+    expect(canRun(msgs)).toBe(false);
+  });
+});
 
 describe("withDim / withOptions", () => {
   it("patches one axis and leaves the original untouched", () => {

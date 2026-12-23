@@ -131,6 +131,76 @@ fn hnco_cut_processes_with_the_emitted_3d_script() {
     assert!((9.0..=13.0).contains(&ppm), "x ppm at 0: {ppm}");
 }
 
+/// The cut demo `t1` (10 delays, recorded as the inner loop of 4 records):
+/// spex's `fid.com`, and NMRPipe's own with its `sortPlanes.com`, leave the
+/// planes NMRPipe leaves: in order of tau, with tau and title in their
+/// headers. The processing defaults take the result for a pseudo-3D.
+#[test]
+fn t1_cut_converts_as_nmrpipes_script_does() {
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    // Title, tau and data word 100 of the planes NMRPipe 12.6's own script
+    // (with `sortPlanes.com`) wrote for these files.
+    const PLANES: [(&str, f32, f32); 10] = [
+        ("001-20.0", 20.0, 616_001_344.0),
+        ("008-20.0", 20.0, 417_415_680.0),
+        ("002-60.0", 60.0, -709_580_672.0),
+        ("009-60.0", 60.0, -859_664_448.0),
+        ("003-100.0", 100.0, -282_747_776.0),
+        ("004-200.0", 200.0, -69_807_000.0),
+        ("005-600.0", 600.0, 322_368_736.0),
+        ("010-600.0", 600.0, 66_347_092.0),
+        ("006-800.0", 800.0, -204_985_024.0),
+        ("007-1200.0", 1200.0, -4_728_953.0),
+    ];
+    let t = TempDir::new("t1");
+    let src = repo("crates/spex-conv/tests/data/bruker_t1_pseudo3d");
+    for f in ["acqus", "acqu3s", "vdlist", "pulseprogram", "ser"] {
+        std::fs::copy(src.join(f), t.0.join(f)).unwrap();
+    }
+    let acqu2s = std::fs::read_to_string(src.join("acqu2s")).unwrap();
+    std::fs::write(t.0.join("acqu2s"), acqu2s.replace("##$TD= 128", "##$TD= 4")).unwrap();
+    let spec = spex_conv::spec_from_path(&t.0).unwrap();
+    let ours = spex_conv::emit_fid_com(&spec);
+    let theirs = std::fs::read_to_string(src.join("fid.com"))
+        .unwrap()
+        .replace("-zN               128", "-zN                 4")
+        .replace("-zT                64", "-zT                 2");
+    let table = |s: &str| s[..s.find("| pipe2xyz").unwrap()].to_string();
+    assert_eq!(table(&ours), table(&theirs));
+    assert!(!ours.contains("\nsortPlanes.com") && theirs.contains("\nsortPlanes.com"));
+
+    let word = |b: &[u8], i: usize| f32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap());
+    for script in [ours, theirs] {
+        run_nus(&t.0, &script);
+        assert_eq!(std::fs::read_dir(t.0.join("fid")).unwrap().count(), 10);
+        for (i, (title, tau, value)) in PLANES.into_iter().enumerate() {
+            let b = std::fs::read(t.0.join(format!("fid/test{:03}.fid", i + 1))).unwrap();
+            // FDTITLE (60 bytes) and FDTAU, NMRPipe's fdatap.h.
+            let got = std::str::from_utf8(&b[297 * 4..297 * 4 + 60]).unwrap();
+            assert_eq!(got.trim_end_matches('\0'), title);
+            assert_eq!(
+                (word(&b, 199), word(&b, 512 + 100)),
+                (tau, value),
+                "{title}"
+            );
+        }
+        std::fs::remove_dir_all(t.0.join("fid")).unwrap();
+    }
+    run(&t.0, &spex_conv::emit_fid_com(&spec));
+
+    let req = ProcessingDefaultsRequest {
+        fid: "fid/test%03d.fid".into(),
+        script: None,
+        pseudo3d: None,
+    };
+    let d = processing::defaults(&t.0.join("fid/test%03d.fid"), &req).unwrap();
+    assert!(d.params.pseudo3d);
+    assert!(d.notes.is_empty(), "{:?}", d.notes);
+}
+
 /// The golden 2D FID processed with the emitted `basicFT2.com`-form script.
 #[test]
 fn golden_2d_processes_with_the_emitted_script() {

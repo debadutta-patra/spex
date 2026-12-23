@@ -183,6 +183,11 @@ pub struct ConversionSpec {
     /// Intensity scale applied after conversion (`| nmrPipe -fn MULT -c`);
     /// `None` writes no `MULT` stage.
     pub scale: Option<f64>,
+    /// Pseudo-3D data (`conv.tcl -pseudo3D`): a series of 2D planes, with the
+    /// tau value (a relaxation delay, a CEST offset, or a number) of each
+    /// plane as recorded. The series is the `Real` one of Y (the inner loop)
+    /// and Z (the outer loop). `None` for any other data.
+    pub tau_list: Option<Vec<f64>>,
     /// Human-readable notes about defaults or fallbacks the parser applied.
     pub notes: Vec<String>,
 }
@@ -211,6 +216,28 @@ impl Default for ConvOptions {
 impl ConversionSpec {
     pub fn ndim(&self) -> usize {
         self.dims.len()
+    }
+
+    /// The axis (index into `dims`: 1 or 2) of a pseudo-3D series, the one
+    /// recorded without quadrature; Y when both are.
+    pub fn series_axis(&self) -> Option<usize> {
+        if self.tau_list.is_none() || self.dims.len() != 3 {
+            return None;
+        }
+        (1..3).find(|&i| self.dims[i].mode == AxisMode::Real)
+    }
+}
+
+/// Tells axes with the same label apart as `conv.tcl`'s `updateAxisLabels`
+/// does (NMRPipe picks axes by label): `1Hx`/`1Hy` in 2D; in 3D and 4D X
+/// keeps its label and the others get their axis letter (`15Ny`/`15Nz`).
+pub fn suffix_shared_labels(dims: &mut [DimSpec]) {
+    let labels: Vec<String> = dims.iter().map(|d| d.label.to_ascii_uppercase()).collect();
+    for (i, d) in dims.iter_mut().enumerate() {
+        let shared = (0..labels.len()).any(|j| j != i && labels[j] == labels[i]);
+        if shared && (i > 0 || labels.len() == 2) {
+            d.label.push(['x', 'y', 'z', 'a'][i]);
+        }
     }
 }
 

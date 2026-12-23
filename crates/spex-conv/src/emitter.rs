@@ -4,6 +4,11 @@
 //! byte-for-byte against NMRPipe 12.6 output in `tests/data/*_ref`): a
 //! `#!/bin/csh` header, the converter line, a vendor flag line, then one
 //! table row per parameter with cells formatted as `%-6s %14s`.
+//!
+//! One part differs in form, not in result: `conv.tcl` ends a pseudo-3D
+//! script with `sortPlanes.com`, which needs `nmrWish` (`sortRList.tcl`; in
+//! spex a stand-in). spex's script does that step itself, with `sethdr`, and
+//! so runs without either.
 
 use std::fmt::Write as _;
 
@@ -25,6 +30,15 @@ fn row(out: &mut String, cells: &[String]) {
 /// same bytes.
 pub fn emit_fid_com(spec: &ConversionSpec) -> String {
     let mut out = String::from("#!/bin/csh\n\n");
+
+    let words = |values: &[String]| values.join(" ");
+    let tau: Option<Vec<String>> = spec
+        .tau_list
+        .as_ref()
+        .map(|t| t.iter().map(|v| format!("{v:?}")).collect());
+    if let Some(tau) = &tau {
+        let _ = writeln!(out, "set tauList = ({})\n", words(tau));
+    }
 
     if let Some(nus) = &spec.nus {
         let how = if spec.input.ends_with("ser_full") {
@@ -105,14 +119,67 @@ pub fn emit_fid_com(spec: &ConversionSpec) -> String {
     if let Some(scale) = spec.scale {
         let _ = writeln!(out, "| nmrPipe -fn MULT -c {} \\", c_exp(scale));
     }
+    // The planes of a series recorded in the inner loop are Y rows: exchange
+    // Y and Z, so that each file is one plane.
+    let exchange = spec.series_axis() == Some(1);
+    if exchange {
+        out.push_str(
+            "| nmrPipe -fn TP  -exch -noord -nohdr \\\n\
+             | nmrPipe -fn ZTP -exch -noord \\\n\
+             | nmrPipe -fn TP  -exch -noord -nohdr \\\n",
+        );
+    }
     // As conv.tcl: 3D output goes through pipe2xyz once a pipeline stage
     // follows the converter, 4D output always does.
-    if dims.len() == 4 || (dims.len() == 3 && spec.scale.is_some()) {
+    if dims.len() == 4 || (dims.len() == 3 && (spec.scale.is_some() || exchange)) {
         let _ = writeln!(out, "| pipe2xyz -x -out {} -ov\n", spec.output);
     } else {
         let _ = writeln!(out, "  -out {} -ov\n", spec.output);
     }
+    if let Some(tau) = &spec.tau_list {
+        emit_plane_order(&mut out, &spec.output, tau);
+    }
     out
+}
+
+/// What `sortPlanes.com -in T -out T -tau $tauList -title` does to the
+/// planes `template` names: each plane's tau value and title go in its
+/// header, and the planes are put in the order of increasing tau (equal ones
+/// as recorded).
+fn emit_plane_order(out: &mut String, template: &str, tau: &[f64]) {
+    let mut order: Vec<usize> = (1..=tau.len()).collect();
+    order.sort_by(|a, b| tau[a - 1].total_cmp(&tau[b - 1]));
+    let sorted = order.is_sorted();
+    let order: Vec<String> = order.iter().map(usize::to_string).collect();
+    let _ = write!(
+        out,
+        "# Store each plane's tau value and title in its header{} (sortPlanes.com):\n\n\
+         set order = ({})\n\n\
+         foreach i ($order)\n   \
+         set plane = `nmrPrintf {template} $i`\n   \
+         sethdr $plane -tau $tauList[$i] -title `nmrPrintf %03d-%s $i $tauList[$i]`\n   \
+         if ($status) exit 1\n",
+        if sorted {
+            ""
+        } else {
+            ", and put the planes in order of tau"
+        },
+        order.join(" "),
+    );
+    if sorted {
+        out.push_str("end\n");
+        return;
+    }
+    let _ = write!(
+        out,
+        "   /bin/mv $plane $plane.unsorted\n\
+         end\n\n\
+         @ j = 1\n\n\
+         foreach i ($order)\n   \
+         /bin/mv `nmrPrintf {template} $i`.unsorted `nmrPrintf {template} $j`\n   \
+         @ j++\n\
+         end\n",
+    );
 }
 
 /// C `printf("%.5e")`: five decimals and a signed two-digit exponent.
@@ -164,6 +231,7 @@ mod tests {
             }),
             nus: None,
             scale: None,
+            tau_list: None,
             notes: vec![],
         };
         assert_eq!(emit_fid_com(&spec), emit_fid_com(&spec.clone()));

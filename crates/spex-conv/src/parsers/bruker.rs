@@ -1,10 +1,16 @@
 //! Bruker TopSpin/XWinNMR directory parser (`acqus`, `acqu2s`..`acqu4s`,
-//! `ser`/`fid`, `nuslist`).
+//! `ser`/`fid`, `nuslist`, the pulse program's `aqseq`, and the delay lists
+//! of a pseudo-3D series).
 //!
 //! Defaults mirror NMRPipe `conv.tcl`'s default mode: the 1H carrier is the
 //! water shift at the sample temperature, indirect carriers follow from it by
 //! frequency ratio, and intensities are scaled by `1000 * 2^NC / NS`.
 //! [`ConvOptions::topspin`] switches to `-topspin` carriers (`O1/BF1`).
+//!
+//! `acqu2s` and `acqu3s` say nothing about which of them was the inner loop,
+//! so which one goes on Y: the pulse program's `aqseq` does. The rules are
+//! `nih.tcl`'s, checked against scripts of NMRPipe's `bruker` for each case
+//! (`docs/specs/P1_FOLLOWUPS.md`, pseudo-3D).
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +21,7 @@ use super::{read_text, round_up};
 use crate::ConvError;
 use crate::model::{
     Aq2D, AxisMode, BrukerOptions, ConvOptions, ConversionSpec, DigitalFilter, DimSpec,
-    NusSchedule, Vendor, VendorOptions, is_n15, is_proton, xi_ratio,
+    NusSchedule, Vendor, VendorOptions, is_n15, is_proton, suffix_shared_labels, xi_ratio,
 };
 
 /// Bruker `FnMODE` (indirect acquisition mode).
@@ -28,6 +34,8 @@ pub enum FnMode {
     States,
     StatesTppi,
     EchoAntiEcho,
+    /// `QF(no-frequency)`: a list of delays, powers, offsets ...
+    QfNoFrequency,
     Other(i64),
 }
 
@@ -41,16 +49,23 @@ impl FnMode {
             4 => FnMode::States,
             5 => FnMode::StatesTppi,
             6 => FnMode::EchoAntiEcho,
+            7 => FnMode::QfNoFrequency,
             c => FnMode::Other(c),
         }
     }
 
-    /// The `-yMODE` keyword `conv.tcl` writes: Echo-AntiEcho stays explicit,
-    /// every other FnMODE is converted as `Complex` (observed with NMRPipe
-    /// 12.6 for FnMODE 1–5).
+    /// Recorded without quadrature: in a 3D, a series of 2D planes.
+    pub fn is_series(self) -> bool {
+        matches!(self, FnMode::Qf | FnMode::QfNoFrequency)
+    }
+
+    /// The `-yMODE` keyword `conv.tcl` writes for data with a pulse program:
+    /// Echo-AntiEcho stays explicit, single-detection (QF) data are `Real`,
+    /// every other FnMODE is converted as `Complex`.
     pub fn axis_mode(self) -> AxisMode {
         match self {
             FnMode::EchoAntiEcho => AxisMode::EchoAntiEcho,
+            FnMode::Qf | FnMode::QfNoFrequency => AxisMode::Real,
             _ => AxisMode::Complex,
         }
     }
@@ -112,6 +127,110 @@ pub struct BrukerDataset {
     pub nc: Option<i64>,
     /// `TE`: sample temperature, kelvin.
     pub te: Option<f64>,
+    /// Major TopSpin version (of `acqus`' title); 0 for XWIN-NMR.
+    pub topspin: u32,
+    pub pulprog: Option<String>,
+    /// `aqseq` of the pulse program: the order the loops ran in (`312`).
+    pub aqseq: Option<String>,
+    /// The delay (or offset, or counter) list of an arrayed dimension.
+    pub tau: Option<TauFile>,
+}
+
+/// A list file and its values.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TauFile {
+    /// Relative to the experiment directory.
+    pub name: String,
+    /// `None`: the file is not a list of numbers.
+    pub values: Option<Vec<f64>>,
+}
+
+/// The major version in a title such as `Parameter file, TopSpin 4.3.0` or
+/// `Parameter file, TOPSPIN Version 3.2` (`nih.tcl`'s `getTopspinVersion`).
+fn topspin_version(title: &str) -> u32 {
+    let title = title.to_ascii_lowercase();
+    let words: Vec<&str> = title.split_whitespace().collect();
+    let Some(i) = words.iter().position(|w| w.contains("topspin")) else {
+        return 0;
+    };
+    words[i + 1..]
+        .iter()
+        .take(2)
+        .find_map(|w| w.split('.').next()?.parse().ok())
+        .unwrap_or(0)
+}
+
+/// The value of a pulse program's `aqseq` statement; the last one counts.
+fn aqseq(pulse_program: &str) -> Option<String> {
+    pulse_program
+        .lines()
+        .filter_map(|line| {
+            let line = line.split(';').next()?;
+            let mut words = line.split_whitespace().peekable();
+            words.next_if(|w| w.bytes().all(|b| b.is_ascii_digit()));
+            words.next().filter(|w| w.eq_ignore_ascii_case("aqseq"))?;
+            words.next().map(str::to_string)
+        })
+        .next_back()
+}
+
+/// A `vdlist`, `vclist` or `fq1list` as `conv.tcl`'s `setTauInfo` reads it:
+/// times with a unit in ms, plain numbers as they are. The heading of a
+/// frequency list (`bf ppm`) is skipped; `None` when anything else is not a
+/// number.
+fn parse_tau_list(text: &str) -> Option<Vec<f64>> {
+    let value = |word: &str| -> Option<f64> {
+        if let Ok(v) = word.parse::<f64>() {
+            return v.is_finite().then_some(v);
+        }
+        let unit = word.chars().last()?;
+        let v: f64 = word[..word.len() - unit.len_utf8()].parse().ok()?;
+        let ms = match unit.to_ascii_lowercase() {
+            's' => 1000.0,
+            'm' => 1.0,
+            'u' => 0.001,
+            _ => return None,
+        };
+        Some(ms * v)
+    };
+    let values: Option<Vec<f64>> = text
+        .lines()
+        .flat_map(|l| l.split(';').next().unwrap_or("").split_whitespace())
+        .skip_while(|w| value(w).is_none())
+        .map(value)
+        .collect();
+    values.filter(|v| !v.is_empty())
+}
+
+/// The list file NMRPipe's `bruker` takes tau values from: the one `VDLIST`
+/// names in `lists/vd`, the only one there, else `vdlist`, `vclist` or
+/// `fq1list` beside the data.
+fn find_tau_file(dir: &Path, acqus: &JcampFile) -> Option<TauFile> {
+    let named = acqus
+        .scalar("VDLIST")
+        // A plain file name: the parameter must not lead out of the folder.
+        .filter(|n| !n.is_empty() && !n.contains(['/', '\\']) && *n != "..")
+        .map(|n| format!("lists/vd/{n}"));
+    let only = || -> Option<String> {
+        let mut files = std::fs::read_dir(dir.join("lists/vd")).ok()?.flatten();
+        let one = files.next()?;
+        files
+            .next()
+            .is_none()
+            .then(|| format!("lists/vd/{}", one.file_name().to_string_lossy()))
+    };
+    let is_file = |n: &String| dir.join(n).is_file();
+    let name = named.filter(is_file).or_else(|| only().filter(is_file));
+    let name = name.or_else(|| {
+        ["vdlist", "vclist", "fq1list"]
+            .map(String::from)
+            .into_iter()
+            .find(is_file)
+    })?;
+    let values = read_text(&dir.join(&name))
+        .ok()
+        .and_then(|t| parse_tau_list(&t));
+    Some(TauFile { name, values })
 }
 
 fn req_f64(f: &JcampFile, file: &str, name: &str) -> Result<f64, ConvError> {
@@ -230,7 +349,28 @@ impl BrukerDataset {
             ns: acqus.i64("NS"),
             nc: acqus.i64("NC"),
             te: acqus.f64("TE"),
+            topspin: topspin_version(acqus.scalar("TITLE").unwrap_or("")),
+            pulprog: acqus.scalar("PULPROG").map(str::to_string),
+            aqseq: ["pulseprogram", "pulseprogram.precomp"]
+                .iter()
+                .map(|n| dir.join(n))
+                .find(|p| p.is_file())
+                .and_then(|p| aqseq(&read_text(&p).ok()?)),
+            tau: find_tau_file(dir, &acqus),
         })
+    }
+
+    /// Whether `acqu3s`, not `acqu2s`, belongs on Y in a 3D, as `nih.tcl`
+    /// decides: with `aqseq 312` the `acqu3s` loop ran inside the `acqu2s`
+    /// one. With `aqseq 321` NMRPipe takes a series in `acqu2s` for the
+    /// outer loop.
+    fn swaps_y_and_z(&self) -> bool {
+        self.dims.len() == 3
+            && match self.aqseq.as_deref() {
+                Some("312") => self.topspin >= 2,
+                Some("321") => self.dims[1].fn_mode.is_series(),
+                _ => false,
+            }
     }
 
     pub fn word_size(&self) -> usize {
@@ -304,21 +444,13 @@ impl BrukerDataset {
     pub fn to_spec_with(&self, opts: &ConvOptions) -> Result<ConversionSpec, ConvError> {
         let ndim = self.dims.len();
         let mut notes = Vec::new();
-        let has_n15 = self.dims[1..].iter().any(|d| is_n15(&d.nucleus));
 
         let mut out_dims = Vec::with_capacity(ndim);
         for (i, d) in self.dims.iter().enumerate() {
             let (n, t, mode) = if i == 0 {
                 (self.padded_td(), d.td / 2, AxisMode::Dqd)
             } else {
-                let mode = d.fn_mode.axis_mode();
-                let t = if mode.is_complex() { d.td / 2 } else { d.td };
-                (d.td, t, mode)
-            };
-            let label = if i == 0 && ndim > 1 && is_proton(&d.nucleus) && has_n15 {
-                "HN".to_string()
-            } else {
-                d.nucleus.clone()
+                (d.td, d.td, d.fn_mode.axis_mode())
             };
             out_dims.push(DimSpec {
                 n,
@@ -327,13 +459,26 @@ impl BrukerDataset {
                 sw_hz: d.sw_h,
                 obs_mhz: d.sfo1,
                 car_ppm: self.carrier(i, opts),
-                label,
+                label: d.nucleus.clone(),
             });
+        }
+
+        let expanded = |nus: &NusSchedule| ndim >= 2 && nus.dim_count() == ndim - 1;
+        if self.swaps_y_and_z() {
+            out_dims.swap(1, 2);
+            // The sizes stay where the parameter files (TopSpin 2) or the
+            // schedule's columns (NUS) already have them in loop order.
+            let sized = self.aqseq.as_deref() == Some("312") && self.topspin == 2;
+            if sized || self.nuslist.as_ref().is_some_and(expanded) {
+                let y = out_dims[1].n;
+                out_dims[1].n = out_dims[2].n;
+                out_dims[2].n = y;
+            }
         }
 
         let mut input = format!("./{}", self.data_file);
         if let Some(nus) = &self.nuslist {
-            if ndim >= 2 && nus.dim_count() == ndim - 1 {
+            if expanded(nus) {
                 // spex expands the sampled `ser` into a uniform `ser_full`
                 // (`crate::nus::expand_bruker`), as conv.tcl does with
                 // nusExpand.tcl, and converts that.
@@ -341,7 +486,6 @@ impl BrukerDataset {
                     let q = if d.mode.is_complex() { 2 } else { 1 };
                     let full = self.dims[k].nus_td.unwrap_or(q * nus.extent(k - 1));
                     d.n = full;
-                    d.t = full / q;
                 }
                 let quad: usize = out_dims[1..]
                     .iter()
@@ -376,6 +520,23 @@ impl BrukerDataset {
             }
         }
 
+        for d in &mut out_dims[1..] {
+            d.t = if d.mode.is_complex() { d.n / 2 } else { d.n };
+        }
+        let tau_list = self.series(&mut out_dims, &mut notes);
+        if ndim > 1
+            && is_proton(&out_dims[0].label)
+            && out_dims[1..].iter().any(|d| is_n15(&d.label))
+        {
+            out_dims[0].label = "HN".into();
+        }
+        suffix_shared_labels(&mut out_dims);
+        let aq2d = if ndim == 2 && out_dims[1].mode == AxisMode::Real {
+            Aq2D::Magnitude
+        } else {
+            Aq2D::Complex
+        };
+
         let output = match ndim {
             1 | 2 => "./test.fid",
             3 => "./fid/test%03d.fid",
@@ -387,7 +548,7 @@ impl BrukerDataset {
             input,
             output: output.into(),
             dims: out_dims,
-            aq2d: Aq2D::Complex,
+            aq2d,
             options: VendorOptions::Bruker(BrukerOptions {
                 big_endian: self.bytorda == 1,
                 digital_filter: self.digital_filter(),
@@ -395,8 +556,70 @@ impl BrukerDataset {
             }),
             nus: self.nuslist.clone(),
             scale: self.scale(opts),
+            tau_list,
             notes,
         })
+    }
+
+    /// The tau values of a pseudo-3D series, when one (only) of the indirect
+    /// dimensions of a 3D is a series; its axis is described as `nih.tcl`
+    /// does. The planes are numbered when there is no list for them.
+    fn series(&self, dims: &mut [DimSpec], notes: &mut Vec<String>) -> Option<Vec<f64>> {
+        let real = |d: &DimSpec| d.mode == AxisMode::Real;
+        if dims.len() != 3 || real(&dims[1]) == real(&dims[2]) {
+            return None;
+        }
+        let axis = if real(&dims[1]) { 1 } else { 2 };
+        let planes = dims[axis].n;
+        // The axis of a CEST series is a frequency; any other is a plain count.
+        let pulprog = self.pulprog.as_deref().unwrap_or("").to_ascii_lowercase();
+        if !pulprog.contains("cest") {
+            let d = &mut dims[axis];
+            d.sw_hz = planes as f64;
+            d.obs_mhz = 1.0;
+            d.car_ppm = 0.0;
+            d.label = if planes > 2 { "Tau" } else { "ID" }.into();
+        }
+        let numbered = || (1..=planes).map(|i| i as f64).collect();
+        let (tau, source) = match &self.tau {
+            None => (
+                numbered(),
+                format!("no list of delays was found, so they are numbered 1 to {planes}"),
+            ),
+            Some(TauFile { name, values: None }) => (
+                numbered(),
+                format!("{name} is not a list of numbers, so they are numbered 1 to {planes}"),
+            ),
+            Some(TauFile {
+                name,
+                values: Some(v),
+            }) if v.len() < planes => (
+                numbered(),
+                format!(
+                    "{name} has only {} values, so they are numbered 1 to {planes}",
+                    v.len()
+                ),
+            ),
+            Some(TauFile {
+                name,
+                values: Some(v),
+            }) if v.len() > planes => (
+                v[..planes].to_vec(),
+                format!(
+                    "their tau values are the first {planes} of the {} in {name}",
+                    v.len()
+                ),
+            ),
+            Some(TauFile {
+                name,
+                values: Some(v),
+            }) => (v.clone(), format!("their tau values are from {name}")),
+        };
+        let which = if axis == 1 { "inner" } else { "outer" };
+        notes.push(format!(
+            "Pseudo-3D: a series of {planes} planes, recorded as the {which} loop; {source}."
+        ));
+        Some(tau)
     }
 }
 
@@ -417,5 +640,44 @@ mod tests {
         assert_eq!(FnMode::from_code(6).axis_mode(), AxisMode::EchoAntiEcho);
         assert_eq!(FnMode::from_code(5), FnMode::StatesTppi);
         assert_eq!(FnMode::from_code(4).axis_mode(), AxisMode::Complex);
+        for series in [1, 7] {
+            assert_eq!(FnMode::from_code(series).axis_mode(), AxisMode::Real);
+        }
+    }
+
+    #[test]
+    fn topspin_versions() {
+        for (title, v) in [
+            ("Parameter file, TopSpin 4.3.0", 4),
+            ("Parameter file, TOPSPIN\t\tVersion 2.1", 2),
+            ("Parameter file, TopSpin 3.5 pl 6", 3),
+            ("Parameter file, TopSpin 4.0.b.20161214 pl 0", 4),
+            ("Parameter file,  Version xwinnmr1.1", 0),
+            ("Parameter file", 0),
+        ] {
+            assert_eq!(topspin_version(title), v, "{title}");
+        }
+    }
+
+    #[test]
+    fn aqseq_of_a_pulse_program() {
+        assert_eq!(
+            aqseq("; aqseq 321\n\naqseq 312\n1 ze\n").as_deref(),
+            Some("312")
+        );
+        assert_eq!(aqseq("  AQSEQ 321 ; order\r\n").as_deref(), Some("321"));
+        assert_eq!(aqseq("1 ze\n  \"d11=30m\"\n"), None);
+    }
+
+    #[test]
+    fn tau_lists() {
+        // The values conv.tcl gives (`vd_units`), then a CEST offset list.
+        let t = parse_tau_list("10m\n0.3\n1.5s\n300u\n20m\n").unwrap();
+        assert_eq!(format!("{t:?}"), "[10.0, 0.3, 1500.0, 0.3, 20.0]");
+        let t = parse_tau_list("bf ppm\n101\n102.5\n\n");
+        assert_eq!(t, Some(vec![101.0, 102.5]));
+        for not_a_list in ["", "bf ppm\n", "1\ntwo\n3\n"] {
+            assert_eq!(parse_tau_list(not_a_list), None, "{not_a_list:?}");
+        }
     }
 }

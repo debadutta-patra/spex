@@ -2,6 +2,8 @@
 // and spex-server:
 //   - scan, edit one field, and the preview equals the service's emitter
 //     output for the same edit;
+//   - a pseudo-3D series (NMRPipe's demo `t1`) is recognised, and its loop
+//     order and tau list can be changed;
 //   - with SPEX_NMRPIPE=1 (and SPEX_NMRBASE for the server): write and run
 //     the script, open the result in nmrDraw, and check its header against
 //     what bruk2pipe writes for those parameters.
@@ -186,6 +188,64 @@ test("edits, the scanned folder and a run's outcome are there on return", async 
   }
 });
 
+/** A scratch copy of the cut pseudo-3D set in the server's data folder. */
+async function copySeries(name: string): Promise<string> {
+  const src = path.join(__dirname, "../crates/spex-conv/tests/data/bruker_t1_pseudo3d");
+  const dir = path.join(DATA_DIR_ON_DISK, "..", name);
+  await fs.rm(dir, { recursive: true, force: true });
+  await fs.mkdir(dir);
+  for (const f of ["acqus", "acqu3s", "vdlist", "pulseprogram", "ser"]) {
+    await fs.copyFile(path.join(src, f), path.join(dir, f));
+  }
+  // The cut keeps 4 of the 128 records.
+  const acqu2s = await fs.readFile(path.join(src, "acqu2s"), "latin1");
+  await fs.writeFile(path.join(dir, "acqu2s"), acqu2s.replace("##$TD= 128", "##$TD= 4"), "latin1");
+  return dir;
+}
+
+test("a pseudo-3D series is recognised, and its loop and tau list can be changed", async ({ page }) => {
+  const problems = watchProblems(page);
+  const name = "e2e-conv-series";
+  const dir = await copySeries(name);
+  try {
+    await page.goto(`/?workspace=conversion&dir=${name}`);
+    await expect(page.getByTestId("spex-conv-vendor")).toHaveText("bruker → bruk2pipe, pseudo-3D");
+    const preview = page.getByTestId("spex-conv-preview");
+    await expect(preview).toContainText("set tauList = (20.0 60.0 100.0 200.0 600.0 800.0 1200.0 20.0 60.0 600.0)");
+    await expect(preview).toContainText("| nmrPipe -fn ZTP -exch -noord");
+    await expect(page.getByText("a series of 10 planes, recorded as the inner loop")).toBeVisible();
+    await expect(page.getByLabel("Y LAB")).toHaveValue("Tau");
+
+    // The outer loop: Y and Z change places, and no axis exchange is needed.
+    const series = page.getByLabel("Pseudo-3D series");
+    await expect(series).toHaveValue("1");
+    await series.selectOption("2");
+    await expect(page.getByLabel("Z LAB")).toHaveValue("Tau");
+    await expect(preview).not.toContainText("ZTP");
+    await expect(preview).toContainText("set tauList");
+    await series.selectOption("1");
+    await expect(preview).toContainText("ZTP");
+
+    // Every plane needs a value; an emptied list numbers them.
+    const run = page.getByRole("button", { name: "Write and run" });
+    const tau = page.getByLabel("Tau list");
+    await tau.fill("1 2 3");
+    await expect(page.getByText("The tau list has 3 values for 10 planes.")).toBeVisible();
+    await expect(run).toBeDisabled();
+    await tau.fill("");
+    await tau.blur();
+    await expect(tau).toHaveValue("1 2 3 4 5 6 7 8 9 10");
+    await expect(preview).toContainText("set tauList = (1.0 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0)");
+
+    await series.selectOption("0");
+    await expect(page.getByTestId("spex-conv-vendor")).toHaveText("bruker → bruk2pipe, 3D");
+    await expect(preview).not.toContainText("tauList");
+    expect(problems).toEqual([]);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test.describe("with NMRPipe", () => {
   const SCRIPT = "e2e_fid.com";
   const OUTPUT = "e2e_conv.fid";
@@ -199,6 +259,28 @@ test.describe("with NMRPipe", () => {
   test.afterEach(async () => {
     await fs.rm(path.join(DATA_DIR_ON_DISK, SCRIPT), { force: true });
     await fs.rm(path.join(DATA_DIR_ON_DISK, OUTPUT), { force: true });
+  });
+
+  test("a converted pseudo-3D series opens ready to be processed as one", async ({ page }) => {
+    const problems = watchProblems(page);
+    const name = "e2e-conv-series-run";
+    const dir = await copySeries(name);
+    try {
+      await page.goto(`/?workspace=conversion&dir=${name}`);
+      await expect(page.getByTestId("spex-conv-vendor")).toHaveText("bruker → bruk2pipe, pseudo-3D");
+      await page.getByRole("button", { name: "Write and run" }).click();
+      const status = page.getByTestId("spex-conv-status");
+      await expect(status).toHaveAttribute("data-run-state", /finished|failed|cancelled/, { timeout: 60_000 });
+      await expect(status).toHaveText(`Converted: ${name}/fid/test%03d.fid`);
+      expect(await fs.readdir(path.join(dir, "fid"))).toHaveLength(10);
+      await page.getByRole("button", { name: "Open result" }).click();
+      const canvas = page.getByTestId("spex-plane-canvas");
+      await expect(canvas).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
+      await expect(page.getByLabel("Pseudo-3D")).toBeChecked();
+      expect(problems).toEqual([]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("write and run, open the result, header matches bruk2pipe", async ({ page }) => {
