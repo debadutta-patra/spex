@@ -40,6 +40,7 @@ import { rowPhaseForAxis, toScriptPs } from "./phase-sync";
 import { withXP0 } from "./proc-form";
 import { psFrameOf, slicePsToFull, sliceP1 } from "./slice-overlay";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
+import { isVector, phasingStartsOn } from "./vector-view";
 
 export interface PhasingRowProps {
   tools: NmrDrawTools;
@@ -83,6 +84,7 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
   const comPath = useSpexStore((s) => s.nmrdraw.comPath);
   const xLabel = useSpexStore((s) => (s.activeId ? s.spectra[s.activeId]?.axes[0]?.label : undefined) ?? "X");
   const yLabel = useSpexStore((s) => (s.activeId ? s.spectra[s.activeId]?.axes[1]?.label : undefined) ?? "Y");
+  const oneD = useSpexStore((s) => isVector(activeSpectrum(s)));
   const axisRef = useRef<HTMLSelectElement>(null);
   const p0Ref = useRef<HTMLInputElement>(null);
   const p0FineRef = useRef<HTMLInputElement>(null);
@@ -144,7 +146,12 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
     };
     let disposed = false;
     /** Phasing On: the slice shows the phase. Off: the raw slice. */
-    let enabled = els.onOff.getAttribute("aria-checked") !== "false";
+    let enabled = true;
+    const setEnabled = (on: boolean) => {
+      enabled = on;
+      els.onOff.setAttribute("aria-checked", String(on));
+    };
+    setEnabled(els.onOff.getAttribute("aria-checked") !== "false" && phasingStartsOn(activeSpectrum(store.getState())));
 
     /** The pivot's ppm <-> point mapping on `axis`, and the phased vector's size. */
     const scale = (axis: PhaseAxis) => tools.controller()?.slices.pivotScale(axis) ?? null;
@@ -393,8 +400,7 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
     };
 
     const onToggle = () => {
-      enabled = !enabled;
-      els.onOff.setAttribute("aria-checked", String(enabled));
+      setEnabled(!enabled);
       live();
     };
 
@@ -429,9 +435,8 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
     const unsubscribe = store.subscribe((s, prev) => {
       const phase = s.nmrdraw.phase;
       if (activeSpectrum(s)?.path !== activeSpectrum(prev)?.path) {
-        // Another spectrum: the store reset the phase, and phasing is On again, as in nmrDraw.
-        enabled = true;
-        els.onOff.setAttribute("aria-checked", "true");
+        // Another spectrum: the store reset the phase, and phasing is On again (Off for a 1D FID), as in nmrDraw.
+        setEnabled(phasingStartsOn(activeSpectrum(s)));
         sync(phase);
         // The view takes the new plane in this same task; the pivot's range follows from it.
         queueMicrotask(() => !disposed && sync(store.getState().nmrdraw.phase));
@@ -583,7 +588,9 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
         <label style={styles.group} title="The axis being phased: H-Axis for a row (h), V-Axis for a column (v)">
           <select ref={axisRef} aria-label="H-axis" defaultValue="0">
             <option value="0">H-Axis: {xLabel}</option>
-            <option value="1">V-Axis: {yLabel}</option>
+            <option value="1" disabled={oneD}>
+              V-Axis: {oneD ? "none" : yLabel}
+            </option>
           </select>
         </label>
         <label style={styles.group} title="Zero-fill to a power of two for the Hilbert transform (HT -zf)">

@@ -361,13 +361,14 @@ function limitText(v: number, unit: AxisUnit): string {
 /**
  * 2D Limits (`L`, "Display Limits H(1->N) V(1->M)"): the view's horizontal
  * and vertical first and last values in a unit, Z and A; Draw shows them,
- * Reset the whole plane.
+ * Reset the whole plane. A 1D file has the horizontal limits only.
  */
 export function Limits2DWindow({ store, controller, onClose }: Limits2DWindowProps) {
   const meta = useSpexStore(activeSpectrum);
   const plane = useSpexStore((s) => s.plane);
-  const ax = meta?.axes[plane.xAxis];
   const ay = meta?.axes[plane.yAxis];
+  // A processed 1D trace stands on an axis of its own, not on the file's.
+  const ax = (!ay && controller()?.vectorAxis) || meta?.axes[plane.xAxis];
   const [unit, setUnit] = useState<AxisUnit>(() => (meta ? resolveAxisUnit(ax, store.getState().axisUnits[plane.xAxis]) : "ppm"));
   const [fields, setFields] = useState({ h1: "", h2: "", v1: "", v2: "", z: "", a: "" });
   /** Bumped to read the view again (Reset). */
@@ -377,7 +378,7 @@ export function Limits2DWindow({ store, controller, onClose }: Limits2DWindowPro
   useEffect(() => {
     const c = controller();
     const s = store.getState();
-    if (!c || !ax || !ay) {
+    if (!c || !ax) {
       return;
     }
     const v = c.camera.view;
@@ -385,8 +386,8 @@ export function Limits2DWindow({ store, controller, onClose }: Limits2DWindowPro
     setFields({
       h1: u(ax, v.x0),
       h2: u(ax, v.x1),
-      v1: u(ay, v.y0),
-      v2: u(ay, v.y1),
+      v1: ay ? u(ay, v.y0) : "",
+      v2: ay ? u(ay, v.y1) : "",
       z: meta && meta.dims >= 3 ? String(s.plane.z + 1) : "",
       a: meta && meta.dims >= 4 ? String(s.plane.a + 1) : "",
     });
@@ -403,7 +404,10 @@ export function Limits2DWindow({ store, controller, onClose }: Limits2DWindowPro
   const draw = () => {
     const c = controller();
     const s = store.getState();
-    const [x0, x1, y0, y1] = [toPoint(fields.h1, ax), toPoint(fields.h2, ax), toPoint(fields.v1, ay), toPoint(fields.v2, ay)];
+    const view = c?.camera.view;
+    const [x0, x1] = [toPoint(fields.h1, ax), toPoint(fields.h2, ax)];
+    // Without a Y axis the height stays as it is.
+    const [y0, y1] = ay ? [toPoint(fields.v1, ay), toPoint(fields.v2, ay)] : [view?.y0 ?? null, view?.y1 ?? null];
     if (c && x0 !== null && x1 !== null && y0 !== null && y1 !== null) {
       c.camera.setView(
         { x0: Math.min(x0, x1), x1: Math.max(x0, x1), y0: Math.min(y0, y1), y1: Math.max(y0, y1) },
@@ -424,8 +428,8 @@ export function Limits2DWindow({ store, controller, onClose }: Limits2DWindowPro
     setReread((n) => n + 1);
   };
 
-  const title = `Display Limits H(1->${ax?.size ?? 0}) V(1->${ay?.size ?? 0})`;
-  const units = availableUnits(ax).filter((u) => availableUnits(ay).includes(u));
+  const title = `Display Limits H(1->${ax?.size ?? 0})${meta && !ay ? "" : ` V(1->${ay?.size ?? 0})`}`;
+  const units = availableUnits(ax).filter((u) => !ay || availableUnits(ay).includes(u));
   const input = (key: keyof typeof fields, label: string, disabled = false) => (
     <label style={styles.row}>
       {label}
@@ -448,8 +452,8 @@ export function Limits2DWindow({ store, controller, onClose }: Limits2DWindowPro
       <div style={styles.grid}>
         {input("h1", "Horiz First")}
         {input("h2", "Horiz Last")}
-        {input("v1", "Vert First")}
-        {input("v2", "Vert Last")}
+        {input("v1", "Vert First", !ay)}
+        {input("v2", "Vert Last", !ay)}
         <label style={styles.row}>
           Units
           <select aria-label="Limit units" value={unit} onChange={(e) => setUnit(e.target.value as AxisUnit)}>

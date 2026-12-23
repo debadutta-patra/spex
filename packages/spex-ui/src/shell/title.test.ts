@@ -54,6 +54,21 @@ describe("nmrDrawTitle", () => {
     expect(nmrDrawTitle(ft2, { z: 0, a: 0 })).toBe("2D, Plane: ./2d_real.ft2 (512)(256)");
   });
 
+  it("writes a 1D file as nmrDraw does, real or complex", () => {
+    const one = (path: string, size: number, complex: boolean, domain: "time" | "freq"): SpectrumMetadata => ({
+      id: "s3",
+      path,
+      dims: 1,
+      axes: [axis("1H", size, complex, domain)],
+      fileTemplate: null,
+      dataRange: null,
+      noiseMad: null,
+    });
+    expect(nmrDrawTitle(one("one.ft1", 1024, true, "freq"), { z: 0, a: 0 })).toBe("1D File: ./one.ft1 (1024x2)");
+    expect(nmrDrawTitle(one("1d_real.ft1", 512, false, "freq"), { z: 0, a: 0 })).toBe("1D File: ./1d_real.ft1 (512x1)");
+    expect(nmrDrawTitle(one("/data/run/test.fid", 16384, true, "time"), { z: 0, a: 0 })).toBe("1D File: ./run/test.fid (16384x2)");
+  });
+
   it("shortens an absolute path to its last directory", () => {
     expect(displayPath("/data/hsqc/test.fid")).toBe("./hsqc/test.fid");
     expect(displayPath("./a/b.ft2")).toBe("./a/b.ft2");

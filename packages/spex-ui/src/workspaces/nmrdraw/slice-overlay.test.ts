@@ -14,6 +14,7 @@ import {
   sliceParts,
   slicePsToFull,
 } from "./slice-overlay";
+import { VECTOR_ROWS } from "./vector-view";
 
 const wasm = new URL("../../../../spex-dsp-wasm/pkg/spex_dsp_bg.wasm", import.meta.url);
 let dsp: Dsp;
@@ -122,6 +123,96 @@ describe("SliceOverlay slices (P1-25)", () => {
     o.clearVectors();
     expect(traces.has("vector-z")).toBe(false);
     expect(traces.has("slice-x")).toBe(true);
+  });
+});
+
+describe("SliceOverlay over the whole plot (a 1D file)", () => {
+  /** A camera whose view can move, and the traces' value ranges. */
+  function overlay(calibration: unknown = null) {
+    const ranges = new Map<string, [number, number]>();
+    const along = new Map<string, unknown>();
+    const listeners: (() => void)[] = [];
+    const camera = {
+      view: { x0: -0.5, x1: 7.5, y0: -0.5, y1: VECTOR_ROWS - 0.5 },
+      calibration,
+      subscribe: (f: () => void) => {
+        listeners.push(f);
+        return () => {};
+      },
+    };
+    const fake = {
+      camera,
+      hud: { setPivot: () => {} },
+      traces: {
+        setTrace: (id: string, spec: { valueRange: [number, number]; along?: unknown }) => {
+          ranges.set(id, spec.valueRange);
+          along.set(id, spec.along);
+        },
+        removeTrace: (id: string) => ranges.delete(id),
+        setTraceData: () => {},
+        updateTrace: (id: string, patch: { valueRange?: [number, number] }) => {
+          if (patch.valueRange) ranges.set(id, patch.valueRange);
+        },
+      },
+    };
+    const o = new SliceOverlay(fake as unknown as ConstructorParameters<typeof SliceOverlay>[0]);
+    const moveTo = (y0: number, y1: number) => {
+      camera.view = { ...camera.view, y0, y1 };
+      listeners.forEach((f) => f());
+    };
+    return { o, ranges, along, moveTo };
+  }
+  const cal = { size: 8, swHz: 1000, origHz: 0, obsMhz: 100 };
+  const axis = (domain: "time" | "freq", size: number) => ({ ...cal, size, domain, label: "1H", complex: false });
+  const frame = (v: number, n = 8) => ({ width: n, height: 1, noiseMad: null, flags: 0, data: new Float32Array(n).fill(v) });
+
+  it("draws the trace and its zero line at nmrDraw's height, and follows a vertical zoom", () => {
+    const { o, ranges, moveTo } = overlay();
+    o.setWholePlot("freq");
+    o.setScale(10);
+    o.setSlice(0, 0, frame(10), cal);
+    const [lo, hi] = ranges.get("slice-x")!;
+    expect(-lo / (hi - lo)).toBeCloseTo(0.15, 9);
+    expect((10 - lo) / (hi - lo)).toBeCloseTo(0.8, 9);
+    expect(ranges.get("zero-x")).toEqual([lo, hi]);
+    expect(o.plotRange).toEqual([lo, hi]);
+    moveTo(VECTOR_ROWS / 2 - 0.5, VECTOR_ROWS - 0.5);
+    expect(ranges.get("slice-x")![0]).toBeCloseTo((lo + hi) / 2, 9);
+    expect(ranges.get("slice-x")![1]).toBeCloseTo(hi, 9);
+    expect(ranges.get("zero-x")).toEqual(ranges.get("slice-x"));
+  });
+
+  it("gives a trace of the other domain a scale of its own over the whole width", () => {
+    const { o, ranges, along } = overlay([axis("freq", 16), axis("freq", 16)]);
+    // A FID of 8 points kept beside its spectrum of 16, whose scale the plot has.
+    o.setWholePlot("freq");
+    o.setScale(5000);
+    o.setSlice(0, 0, frame(10), axis("time", 8));
+    o.append();
+    o.setSlice(0, 0, frame(5000, 16), axis("freq", 16));
+    const height = (id: string, v: number) => {
+      const [lo, hi] = ranges.get(id)!;
+      return (v - lo) / (hi - lo);
+    };
+    expect(height("slice-x", 5000)).toBeCloseTo(0.8, 9);
+    expect(height("slice-appended-1", 10)).toBeCloseTo(0.8, 9);
+    expect(along.get("slice-x")).toBe("camera-x");
+    // The view's 8 of 16 points are the first half of the FID.
+    expect(along.get("slice-appended-1")).toEqual([-0.5, 3.5]);
+    // Two traces of one domain share the scale.
+    o.setSlice(0, 0, frame(2500, 16), axis("freq", 16));
+    expect(height("slice-x", 2500)).toBeCloseTo(0.15 + 0.325, 9);
+  });
+
+  it("goes back to the rows of a plane", () => {
+    const { o, ranges } = overlay();
+    o.setWholePlot("freq");
+    o.setScale(10);
+    o.setWholePlot(null);
+    o.setScale(35);
+    o.setSlice(0, VECTOR_ROWS / 2 - 0.5, frame(35), cal);
+    expect(ranges.get("slice-x")![0]).toBeCloseTo(-50, 6);
+    expect(ranges.get("slice-x")![1]).toBeCloseTo(50, 6);
   });
 });
 

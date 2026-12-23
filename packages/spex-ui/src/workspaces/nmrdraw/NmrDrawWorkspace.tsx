@@ -60,6 +60,7 @@ import type { Slice } from "./slice-overlay";
 import { errorText, LatestQueue, type NmrDrawTools, phaseDim, Slot } from "./tools";
 import { ExportDialog } from "./ExportDialog";
 import { TrialPanel } from "./TrialPanel";
+import { isVector, NEEDS_PLANE, vectorCommandLimit } from "./vector-view";
 import { CalibrateDialog } from "./peaks/CalibrateDialog";
 import {
   addPeakToTable,
@@ -153,6 +154,8 @@ export interface NmrDrawDebugHandle {
   traces(): string[];
   /** Samples of a trace (e.g. "slice-x"), or null. */
   traceData(id: string): number[] | null;
+  /** Values at the bottom and top of the plot for a trace, or null. */
+  traceRange(id: string): [number, number] | null;
   /** The macro editor's text, or null when it is closed. */
   comText(): string | null;
   /** The active slice and the appended ones (P1-25). */
@@ -437,6 +440,12 @@ function Shell({
       if (!c || !c.hasPlane || c.slices.getSlice(axis)) {
         return;
       }
+      if (c.showsVector) {
+        if (axis === 0) {
+          c.drawVector();
+        }
+        return;
+      }
       const center = c.viewCenter();
       const prev = slicePointRef.current;
       const point = { x: prev?.x ?? center.x, y: prev?.y ?? center.y };
@@ -563,6 +572,10 @@ function Shell({
           const data = controller.traces.getTrace(id)?.data;
           return data ? Array.from(data) : null;
         },
+        traceRange: (id) => {
+          const range = controller.traces.getTrace(id)?.valueRange;
+          return range ? [range[0], range[1]] : null;
+        },
         comText: () => tools.editor.get()?.text() ?? null,
         slices: () => {
           const active = controller.slices.activeSlice;
@@ -608,7 +621,7 @@ function Shell({
       const meta = activeSpectrum(store.getState());
       const controller = controllerRef.current;
       const stepper = stepperRef.current;
-      if (!meta || !controller || !stepper) {
+      if (!meta || !controller || !stepper || isVector(meta)) {
         return;
       }
       const request = ++planeRequestRef.current;
@@ -653,11 +666,15 @@ function Shell({
         const { freezeZoom, freezeLevels } = state.display.settings2D;
         const priorView = controller.camera.view;
         const priorLevels = state.contour.levels;
-        const entry = await stepper.get(meta, sel);
+        // A 1D file has no plane: its whole vector is the trace.
+        const vector = isVector(meta) ? await provider.fetchSlice1D(meta.id, { axis: 0, coords: [0, 0, 0, 0], complex: true }) : null;
+        const entry = vector ? null : await stepper.get(meta, sel);
         if (request !== requestRef.current) {
           return null;
         }
         planeRequestRef.current++;
+        // The rows of a 1D view are its height: no plane's zoom fits it, nor the other way round.
+        const sameKind = isVector(activeSpectrum(state)) === !!vector;
         const before = activeSpectrum(store.getState())?.path;
         if (before && before !== meta.path) {
           previousRef.current = before;
@@ -668,7 +685,8 @@ function Shell({
         } else if (freezeLevels === "never" && sameSpectrum) {
           store.setState((s) => ({ contour: { ...s.contour, levels: null } }));
         }
-        const keepZoom = freezeZoom === "always" ? !!activeSpectrum(state) : freezeZoom === "never" ? false : keepView && sameSpectrum;
+        const keepZoom =
+          sameKind && (freezeZoom === "always" ? !!activeSpectrum(state) : freezeZoom === "never" ? false : keepView && sameSpectrum);
         if (keepZoom && !sameSpectrum) {
           store.getState().actions.commitView(priorView);
         }
@@ -680,7 +698,11 @@ function Shell({
           controller.slices.clearTrial();
           slicePointRef.current = null;
         }
-        controller.showPlane(meta, entry.frame, entry.texture, { resetView: !keepZoom });
+        if (entry) {
+          controller.showPlane(meta, entry.frame, entry.texture, { resetView: !keepZoom });
+        } else if (vector) {
+          controller.showVector(meta, vector, { resetView: !keepZoom });
+        }
         shownRef.current = { id: meta.id, sel };
         stepper.dropStale();
         const errors = controller.renderNow();
@@ -691,8 +713,10 @@ function Shell({
         canvas.dataset.state = "ready";
         canvas.dataset.plane = `${sel.z},${sel.a}`;
         canvas.dataset.loads = String(Number(canvas.dataset.loads ?? 0) + 1);
-        void refreshSlices();
-        void stepper.prefetch(meta, sel);
+        if (entry) {
+          void refreshSlices();
+          void stepper.prefetch(meta, sel);
+        }
         return { kind: "ready", meta };
       } catch (e) {
         if (request !== requestRef.current) {
@@ -746,7 +770,8 @@ function Shell({
       if (!layer) {
         return;
       }
-      const rows = parsePeakRows(session.table, metaArg);
+      // A peak table of 2D data has no place on a 1D trace.
+      const rows = isVector(metaArg) ? [] : parsePeakRows(session.table, metaArg);
       const projected = peaksForPlane(
         rows,
         session.selectedRow,
@@ -1050,12 +1075,17 @@ function Shell({
         if (!ax) {
           throw new Error(`${path} has no X axis`);
         }
+        const source = { path, axis: 0, coords: [0, 0, 0, 0] };
+        if (c.showsVector) {
+          c.showProcessedVector(ax, frame, { source, ...(slice.raw && { raw: slice.raw }), processedBy: by });
+          return;
+        }
         const plane = meta.axes[phaseDim(store, slice.axis)];
         // nmrDraw draws a processed FID row on the plot's point axis; spex
         // registers it by ppm when both it and the plot are spectra.
         const registered = ax.domain === "freq" && plane?.domain === "freq";
         c.slices.setSlice(slice.axis, slice.at, frame, ax, {
-          source: { path, axis: 0, coords: [0, 0, 0, 0] },
+          source,
           ...(slice.raw && { raw: slice.raw }),
           pointAxis: !registered,
           processedBy: by,
@@ -1262,6 +1292,7 @@ function Shell({
   }, [store, flash]);
   const previewPlane = useCallback((sel: PlaneSelection) => void showSelection(sel), [showSelection]);
   const placeCursor = useCallback((x: number, y: number) => controllerRef.current?.placeCursor(x, y), []);
+  const shownPoints = useCallback(() => controllerRef.current?.planeSize?.nx ?? null, []);
 
   const commands = useMemo(() => {
     const table: Partial<Record<MenuCommand, () => void>> = {
@@ -1308,9 +1339,10 @@ function Shell({
       settings1D: () => setSettingsWindow((w) => (w === "settings1D" ? null : "settings1D")),
       limits2D: () => setSettingsWindow((w) => (w === "limits2D" ? null : "limits2D")),
       delete1D: () => {
-        // Delete 1D: every slice, appended ones and Z/A vectors included.
+        // Delete 1D: every slice, appended ones and Z/A vectors included. A 1D file's own trace stays.
         controllerRef.current?.slices.clearSlices();
         controllerRef.current?.slices.clearTrial();
+        controllerRef.current?.drawVector();
         slicePointRef.current = null;
       },
       planeNextZ: () => stepPlane(1, 0),
@@ -1331,6 +1363,12 @@ function Shell({
       nmrPipeCommand: () => setNmrPipeCmd((w) => w ?? { busy: false, error: null }),
       append1D: () => {
         const kept = controllerRef.current?.slices.append() ?? 0;
+        if (kept && controllerRef.current?.showsVector) {
+          // The only vector of a 1D file: its own trace is the next one.
+          controllerRef.current.drawVector();
+          flash("Append 1D: kept the trace shown");
+          return;
+        }
         flash(kept ? `Append 1D: kept ${kept} slice${kept > 1 ? "s" : ""}; pick the next one` : "Append 1D: no 1D slice is shown");
       },
       slice1DZ: () => void axisVector("z"),
@@ -1440,7 +1478,7 @@ function Shell({
       if (rootRef.current) {
         rootRef.current.dataset.lastCommand = command;
       }
-      const why = commandLimit(command, limits);
+      const why = vectorCommandLimit(command, activeSpectrum(store.getState())) ?? commandLimit(command, limits);
       if (why) {
         flash(why);
       } else if (run) {
@@ -1450,7 +1488,7 @@ function Shell({
         flash(`${label}: not available yet`);
       }
     },
-    [commands, flash, limits],
+    [commands, flash, limits, store],
   );
 
   // Keyboard: one native listener on the workspace root.
@@ -1482,7 +1520,7 @@ function Shell({
 
   /** Menu state, read when a menu opens (not per frame). */
   const available = (command: MenuCommand): Availability => {
-    const why = commandLimit(command, limits);
+    const why = vectorCommandLimit(command, activeSpectrum(store.getState())) ?? commandLimit(command, limits);
     if (why) {
       return { reason: why };
     }
@@ -1572,6 +1610,8 @@ function Shell({
   };
 
   const meta = status.kind === "ready" ? status.meta : null;
+  /** A 1D file is shown: the windows and fields of planes and peaks have nothing to act on. */
+  const oneD = isVector(activeMeta);
   const describe = (m: SpectrumMetadata) => `${m.path}: ${m.axes.map((a) => `${a.label} ${axisPoints(a)}`).join(" × ")}`;
 
   return (
@@ -1596,7 +1636,7 @@ function Shell({
         title={<SpectrumTitle store={store} />}
       />
 
-      <CommandRow store={store} previewPlane={previewPlane} placeCursor={placeCursor} cursorSink={cursorSlot}>
+      <CommandRow store={store} previewPlane={previewPlane} placeCursor={placeCursor} shownPoints={shownPoints} cursorSink={cursorSlot}>
         <ContourPanel
           store={store}
           controller={getController}
@@ -1604,6 +1644,7 @@ function Shell({
           colorsOpen={colorsOpen}
           onColorsOpenChange={setColorsOpen}
           onEstimateNoise={estimateNoise}
+          why={oneD ? NEEDS_PLANE : null}
         />
       </CommandRow>
 
@@ -1637,7 +1678,7 @@ function Shell({
               }}
             />
           )}
-          {colorsOpen && <Colors2DWindow store={store} controller={getController} onClose={() => closeWindow(() => setColorsOpen(false))} />}
+          {colorsOpen && !oneD && <Colors2DWindow store={store} controller={getController} onClose={() => closeWindow(() => setColorsOpen(false))} />}
           {settingsWindow === "settings2D" && <Settings2DWindow store={store} onClose={() => closeWindow(() => setSettingsWindow(null))} />}
           {settingsWindow === "settings1D" && <Settings1DWindow store={store} onClose={() => closeWindow(() => setSettingsWindow(null))} />}
           {settingsWindow === "limits2D" && (
@@ -1690,7 +1731,7 @@ function Shell({
             <canvas ref={glRef} data-testid="spex-plane-canvas" data-state="idle" style={styles.gl} />
             <canvas ref={hudRef} data-testid="spex-hud-canvas" style={styles.hud} />
             <PeaksPanel
-              open={peaksOpen}
+              open={peaksOpen && !oneD}
               onClose={() => {
                 setPeaksOpen(false);
                 viewerRef.current?.focus({ preventScroll: true });

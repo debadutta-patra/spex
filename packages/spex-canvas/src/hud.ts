@@ -43,6 +43,8 @@ export interface HudStyle {
    */
   pivotBar: boolean;
   markerColor: string;
+  /** Ticks, grid lines and title of the Y axis; a 1D file has none. */
+  yAxis: boolean;
 }
 
 /** A marker line (1D Location's points), at a plot coordinate: x for an X marker, y for a Y marker. */
@@ -59,6 +61,7 @@ export const DEFAULT_HUD_STYLE: Omit<HudStyle, keyof ReturnType<typeof themeColo
   grid: false,
   showCrosshair: true,
   pivotBar: true,
+  yAxis: true,
 };
 
 function themeColors(theme: CanvasTheme) {
@@ -349,6 +352,15 @@ export class HudOverlay2D {
     for (const t of xTicks) {
       ctx.fillText(formatTick(t.value, xStep), plot.x + t.fraction * plot.width, bottom + style.tickLength + 2);
     }
+    if (this.labels) {
+      ctx.fillStyle = style.labelColor;
+      ctx.textBaseline = "bottom";
+      ctx.fillText(`${this.labels[0]} (${unitText(xUnit)})`, plot.x + plot.width / 2, this.canvas.clientHeight - 2);
+      ctx.fillStyle = style.textColor;
+    }
+    if (!style.yAxis) {
+      return;
+    }
 
     // Y: fraction is measured from the bottom (high ppm, or point 1, at the bottom).
     const yTicks = axisTicksInRange(axes[1], view.y0, view.y1, style.approxTicks, yUnit);
@@ -379,8 +391,6 @@ export class HudOverlay2D {
     if (this.labels) {
       ctx.fillStyle = style.labelColor;
       ctx.textAlign = "center";
-      ctx.textBaseline = "bottom";
-      ctx.fillText(`${this.labels[0]} (${unitText(xUnit)})`, plot.x + plot.width / 2, this.canvas.clientHeight - 2);
       ctx.save();
       ctx.translate(12, plot.y + plot.height / 2);
       ctx.rotate(-Math.PI / 2);

@@ -2,6 +2,7 @@
 // `3D, Plane Series: ./fid/test001.fid (512x2)(22x2)(80x2) 13C=1`:
 // dimensions and kind, the file holding the shown plane, each axis's size
 // (`x2` for a complex axis) and, for 3D/4D, the plane on Z (and A), 1-based.
+// A 1D file reads as nmrDraw writes it: `1D File: ./one.ft1 (1024x2)`.
 
 import type { AxisMetadata, SpectrumMetadata } from "@spex/protocol";
 
@@ -59,8 +60,12 @@ export function axisSize(axis: AxisMetadata): string {
 
 /** `3D, Plane Series: ./fid/test001.fid (512x2)(22x2)(80x2) 13C=1`. */
 export function nmrDrawTitle(meta: SpectrumMetadata, plane: Pick<PlaneSelection, "z" | "a">): string {
+  const x = meta.axes[0];
+  if (meta.dims === 1 && x) {
+    return `1D File: ${displayPath(meta.path)} (${x.size}x${x.complex ? 2 : 1})`;
+  }
   const multi = !!meta.fileTemplate || /%0?\d*d/.test(meta.path);
-  const kind = meta.dims >= 3 ? (multi ? "Plane Series" : "Cube") : meta.dims === 2 ? "Plane" : "Vector";
+  const kind = meta.dims >= 3 ? (multi ? "Plane Series" : "Cube") : "Plane";
   const sizes = meta.axes.map((a) => `(${axisSize(a)})`).join("");
   const planes: string[] = [];
   if (meta.dims >= 3 && meta.axes[2]) {
