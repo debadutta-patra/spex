@@ -1785,7 +1785,7 @@ export interface components {
              */
             outDir: string;
             mode?: components["schemas"]["ProjectionKind"] | null;
-            /** @description Project absolute values (`-abs`). */
+            /** @description Absolute values (`-abs`): of a finished sum, not of the points it adds. */
             abs?: boolean | null;
             /** @description Divide a sum by the number of points added (`-scale`, the default). */
             scale?: boolean | null;

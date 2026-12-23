@@ -1996,7 +1996,7 @@ export type ProjectionsRequest_Deserialize = {
 	outDir: string,
 	/**  Skyline unless given. */
 	mode?: ProjectionKind | null,
-	/**  Project absolute values (`-abs`). */
+	/**  Absolute values (`-abs`): of a finished sum, not of the points it adds. */
 	abs?: boolean | null,
 	/**  Divide a sum by the number of points added (`-scale`, the default). */
 	scale?: boolean | null,
@@ -2013,7 +2013,7 @@ export type ProjectionsRequest_Serialize = {
 	outDir: string,
 	/**  Skyline unless given. */
 	mode: ProjectionKind | null,
-	/**  Project absolute values (`-abs`). */
+	/**  Absolute values (`-abs`): of a finished sum, not of the points it adds. */
 	abs: boolean | null,
 	/**  Divide a sum by the number of points added (`-scale`, the default). */
 	scale: boolean | null,

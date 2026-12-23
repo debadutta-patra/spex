@@ -5367,7 +5367,7 @@
               "boolean",
               "null"
             ],
-            "description": "Project absolute values (`-abs`)."
+            "description": "Absolute values (`-abs`): of a finished sum, not of the points it adds."
           },
           "scale": {
             "type": [

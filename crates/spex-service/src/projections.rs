@@ -45,7 +45,7 @@ pub struct ProjectionsRequest {
     /// Skyline unless given.
     #[serde(default)]
     pub mode: Option<ProjectionKind>,
-    /// Project absolute values (`-abs`).
+    /// Absolute values (`-abs`): of a finished sum, not of the points it adds.
     #[serde(default)]
     pub abs: Option<bool>,
     /// Divide a sum by the number of points added (`-scale`, the default).

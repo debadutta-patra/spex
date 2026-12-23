@@ -92,6 +92,47 @@ fn hnco_cut_matches_nmrpipe() {
     check("hnco_cut", &dir().join("projections/hnco_cut/test%03d.ft3"));
 }
 
+/// `proj3D.tcl -sum` and `-sum -abs` themselves (their default `-scale`), run
+/// by hand once: the sum is divided by the number of points added, and `-abs`
+/// is the absolute value of that sum.
+#[test]
+fn scaled_sums_match_proj3d() {
+    let src = Spectrum::open(dir().join("projections/hnco_cut/test%03d.ft3")).unwrap();
+    for (set, abs) in [("proj3d-sum", false), ("proj3d-sum-abs", true)] {
+        let got = project(
+            &src,
+            &ProjectionOptions {
+                mode: ProjectionMode::Sum,
+                abs,
+                scale: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(got.len(), 3);
+        for p in &got {
+            let path = dir()
+                .join("projections/ref/hnco_cut")
+                .join(set)
+                .join(p.pair.file_name());
+            let (want, w, h, header) = data_of(&path);
+            let what = format!("{set} {}", p.pair.name());
+            assert_eq!((p.width, p.height), (w, h), "{what}: size");
+            let (mine, theirs) = (p.header.to_bytes(), header.to_bytes());
+            let words: Vec<usize> = (0..512)
+                .filter(|&i| mine[i * 4..i * 4 + 4] != theirs[i * 4..i * 4 + 4])
+                .collect();
+            assert!(words.is_empty(), "{what}: header words differ: {words:?}");
+            let scale = want.iter().fold(0f32, |m, v| m.max(v.abs()));
+            for (i, (a, b)) in p.data.iter().zip(&want).enumerate() {
+                assert!(
+                    (a - b).abs() <= scale * 1e-6,
+                    "{what}: point {i}: {a} vs {b}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn proj3d_output_matches_byte_for_byte() {
     let Some(root) = std::env::var_os("SPEX_PROJ3D_REF") else {
