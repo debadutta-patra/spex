@@ -337,6 +337,13 @@ mod tests {
         );
     }
 
+    /// Writes `from`'s bytes to `to`, dated now, as another program would.
+    /// `fs::copy` keeps the source's date on Windows, and two files of one
+    /// checkout can have the same: then the replacement looks unchanged.
+    pub(crate) fn rewrite(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::write(to, std::fs::read(from).unwrap()).unwrap();
+    }
+
     #[test]
     fn outside_changes_reload_and_broadcast() {
         let dir = std::env::temp_dir().join(format!("spex-svc-ext-{}", std::process::id()));
@@ -351,7 +358,7 @@ mod tests {
         let mut rx = service.subscribe();
         assert!(service.refresh_changed().is_empty());
         assert!(service.file_changed(&path).is_none());
-        std::fs::copy(golden.join("2d_real_be.ft2"), dir.join("b")).unwrap();
+        rewrite(&golden.join("2d_real_be.ft2"), &dir.join("b"));
         std::fs::rename(dir.join("b"), &path).unwrap();
         let updates = service.refresh_changed();
         assert_eq!(updates.len(), 1);

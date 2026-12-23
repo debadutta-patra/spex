@@ -1004,7 +1004,7 @@ mod tests {
 
         // Replace atomically with the big-endian twin: same size, new mtime.
         let staging = dir.join(".a.ft2.tmp");
-        std::fs::copy(golden("2d_real_be.ft2"), &staging).unwrap();
+        crate::tests::rewrite(&golden("2d_real_be.ft2"), &staging);
         std::fs::rename(&staging, &path).unwrap();
         let refreshed = service.refresh_path(&dir);
         assert_eq!(refreshed.len(), 1);
