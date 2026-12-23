@@ -161,6 +161,18 @@ Give it only the environment it needs, not your backend's own secrets. Stop it w
 
 Start with `edit` unless you can provide that. The interface greys out what a server does not allow and says why.
 
+### Data files are untrusted input
+
+A data set may come from anyone, and its parameter files are text that anyone can edit. When spex writes `fid.com` from them, it treats that text as hostile, whether it comes from a file, from the form or from the API:
+
+- axis labels, the digital filter values and the output name may hold only what such a value needs; anything else is refused with status 400 and a message that names the field and the value;
+- the input name may be any file name, and is quoted.
+
+So converting somebody's data runs no command of theirs. Two things remain yours to decide:
+
+- **A script that came with the data is a program.** A `fid.com` or `.com` file in a folder does whatever its author wrote, and spex runs it when the user says so. A `fid.com` that spex itself wrote before 2026-12-24 had no such checks: write it again before you run it.
+- **Messages and notes quote the data.** They are plain text. If you show them outside the viewer, escape them as you would any user's text.
+
 ### What your backend must do
 
 The example's [`backend.ts`](../e2e/host/backend.ts) does all of this with Node's own modules.

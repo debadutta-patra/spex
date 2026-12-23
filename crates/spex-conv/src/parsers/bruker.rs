@@ -392,7 +392,7 @@ impl BrukerDataset {
     pub fn digital_filter(&self) -> Option<DigitalFilter> {
         let decim = self.decim.as_deref()?;
         let value: f64 = decim.trim().parse().ok()?;
-        if value <= 1.0 {
+        if !value.is_finite() || value <= 1.0 {
             return None;
         }
         Some(DigitalFilter {
@@ -528,6 +528,14 @@ impl BrukerDataset {
 
         for d in &mut out_dims[1..] {
             d.t = if d.mode.is_complex() { d.n / 2 } else { d.n };
+        }
+        if let Some(decim) = &self.decim
+            && !decim.trim().parse().is_ok_and(f64::is_finite)
+        {
+            notes.push(format!(
+                "DECIM in acqus is not a number ({decim:?}), so the digital filter settings are left out: \
+                 enter them if the data was recorded with a digital filter"
+            ));
         }
         let tau_list = self.series(&mut out_dims, &mut notes);
         if ndim > 1

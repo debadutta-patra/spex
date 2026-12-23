@@ -526,7 +526,7 @@ async fn conversion_inspects_and_emits() {
         .await;
     assert_eq!(status, StatusCode::OK);
     let raw = spex_conv::spec_from_path(&f.root.join("bruker_2d")).unwrap();
-    assert_eq!(out["text"], spex_conv::emit_fid_com(&raw));
+    assert_eq!(out["text"], spex_conv::emit_fid_com(&raw).unwrap());
 
     let (status, _) = f
         .json(
@@ -544,6 +544,13 @@ async fn conversion_inspects_and_emits() {
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
+    let mut unsafe_label = spec.clone();
+    unsafe_label["dims"][0]["label"] = json!("`date`");
+    let (status, e) = f
+        .json(Method::POST, "/api/v1/conversion/emit", Some(unsafe_label))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(e.to_string().contains("X axis label"), "{e}");
     let mut bad = spec;
     bad["vendor"] = json!("varian");
     let (status, _) = f

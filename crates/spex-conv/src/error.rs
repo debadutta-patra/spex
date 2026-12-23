@@ -18,6 +18,13 @@ pub enum ConvError {
         param: String,
         value: String,
     },
+    /// A value of a conversion spec that has no place in a shell script.
+    #[error("{field} {value:?} cannot be used in fid.com: {reason}")]
+    Refused {
+        field: String,
+        value: String,
+        reason: &'static str,
+    },
     #[error("invalid {format} data: {reason}")]
     Format {
         format: &'static str,
@@ -26,6 +33,21 @@ pub enum ConvError {
 }
 
 impl ConvError {
+    /// [`ConvError::Refused`], with a long value cut: it may come from a
+    /// file made to do harm.
+    pub(crate) fn refused(field: impl Into<String>, value: &str, reason: &'static str) -> Self {
+        const SHOWN: usize = 80;
+        let mut shown: String = value.chars().take(SHOWN).collect();
+        if shown.len() < value.len() {
+            shown.push('…');
+        }
+        ConvError::Refused {
+            field: field.into(),
+            value: shown,
+            reason,
+        }
+    }
+
     pub(crate) fn io(path: impl Into<PathBuf>, source: std::io::Error) -> Self {
         if source.kind() == std::io::ErrorKind::NotFound {
             return ConvError::MissingFile(path.into());
