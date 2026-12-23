@@ -5,6 +5,7 @@
 //! - [`executor`]: `tokio::process` runner with log streaming and group cancel.
 //! - `guard`: ends a script when spex dies without ending it.
 //! - `leftovers`: removes the files of jobs that ended with their guard.
+//! - `sys`: what differs between operating systems; no jobs on Windows.
 //! - [`atomic_io`]: staging, exit check, atomic rename, [`FileUpdatedEvent`].
 //! - [`runner`]: runs a `.com` script end to end through those pieces.
 //! - [`proc_script`]: `basicFT1/2/3/4.com`-form processing scripts: model,
@@ -25,13 +26,15 @@ pub mod proc_script;
 pub mod quant_tools;
 pub mod runner;
 pub mod script_ast;
+mod sys;
 
 pub use atomic_io::FileUpdatedEvent;
 pub use env::{BinaryClass, Toolchain};
-pub use executor::{CancelHandle, LogLine, shutdown_signal};
+pub use executor::{CancelHandle, LogLine};
 pub use proc_script::{FidInfo, ProcParams};
 pub use runner::{ComRunner, ScriptJob};
 pub use script_ast::{ComScript, ProcStep, TrialChain};
+pub use sys::{JOBS_UNSUPPORTED, shutdown_signal};
 
 use std::path::{Path, PathBuf};
 

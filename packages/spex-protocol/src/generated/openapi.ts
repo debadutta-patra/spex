@@ -1027,6 +1027,11 @@ export interface components {
             status: string;
             /** @description Backend crate version. */
             version: string;
+            /**
+             * @description Why this computer runs no NMRPipe jobs at all (Windows); null where
+             *     it does, whether or not NMRPipe is configured.
+             */
+            jobsUnsupported: string | null;
         };
         /** @description Body of `POST /conversion/inspect`. */
         InspectConversionRequest: {

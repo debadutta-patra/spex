@@ -13,8 +13,9 @@ import { type CSSProperties, type KeyboardEvent, useState } from "react";
 import { color, font, space } from "../../shell/tokens";
 
 import { TRIAL_FUNCTIONS, type TrialFunction, type TrialStep } from "../../state/nmrdraw";
+import { dirname, joinPath } from "../../state/paths";
 import { useSpexStore } from "../../state/react";
-import { buildTrialScript, dirname, joinPath, scriptInput, trialChainFromScript, type TrialInputQuad } from "./com-script";
+import { buildTrialScript, scriptInput, trialChainFromScript, type TrialInputQuad } from "./com-script";
 import { drawerStyles } from "./drawer-styles";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 import { DEFAULT_TRIAL_ARGS, readStepArgs, setStepField, setStepRaw, trialFields } from "./trial-fields";

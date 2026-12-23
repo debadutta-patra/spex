@@ -1,0 +1,3 @@
+# The same bytes on every system: Git on Windows would otherwise write CRLF
+# into scripts, tables and fixtures that tests compare byte by byte.
+* -text

@@ -200,7 +200,7 @@ impl SpexService {
         req: &StripsFromTableRequest,
     ) -> Result<Vec<PlaneData>, ServiceError> {
         let text = std::fs::read_to_string(tab_file).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => ServiceError::NotFound(tab_file.display().to_string()),
+            std::io::ErrorKind::NotFound => ServiceError::NotFound(crate::paths::shown(tab_file)),
             _ => ServiceError::Io(format!("{}: {e}", tab_file.display())),
         })?;
         let table = GdbTable::parse(&text)?;

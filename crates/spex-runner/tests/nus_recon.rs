@@ -11,6 +11,9 @@
 //! `nmrWish` as NMRPipe ships it (the one approved run), SMILE with only
 //! `prettyPrintCmnd.tcl`'s comment stood in.
 
+// Jobs run on Unix only.
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 
 use spex_runner::env::DEFAULT_BINTYPE;

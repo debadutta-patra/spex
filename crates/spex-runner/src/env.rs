@@ -9,10 +9,21 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::RunnerError;
+use crate::{RunnerError, sys};
 
-/// Default 64-bit Linux bin type.
-pub const DEFAULT_BINTYPE: &str = "linux239_64";
+/// The bin type (`$NMRBASE/nmrbin.<bintype>`) for this system and processor;
+/// `bintype` in `spex.toml` names another one.
+pub const DEFAULT_BINTYPE: &str = if cfg!(target_os = "macos") {
+    if cfg!(target_arch = "aarch64") {
+        "mac_arm64"
+    } else {
+        "mac11_64"
+    }
+} else if cfg!(target_arch = "aarch64") {
+    "linux235_arm64"
+} else {
+    "linux239_64"
+};
 
 /// The only programs spex may execute (AGENTS.md invariant 1).
 pub const ALLOWED_TOOLS: &[&str] = &[
@@ -150,8 +161,8 @@ pub fn find_nus_standin() -> Option<PathBuf> {
 
 /// `spex-nus` in the directory of executable `exe`, if it is a file. Cargo
 /// builds it into the server's and desktop's `target/<profile>/`; the
-/// desktop bundle ships it as a Tauri sidecar, which the AppImage and the
-/// `.deb` install as `usr/bin/spex-nus` beside the app binary (P1-34).
+/// desktop bundle ships it as a Tauri sidecar, which the AppImage, the
+/// `.deb` and the `.rpm` install as `usr/bin/spex-nus` beside the app binary (P1-34).
 pub fn nus_standin_beside(exe: &Path) -> Option<PathBuf> {
     Some(exe.parent()?.join("spex-nus")).filter(|p| p.is_file())
 }
@@ -293,10 +304,33 @@ pub struct Toolchain {
 /// Absolute csh/tcsh candidates; the shell is not looked up on `PATH`.
 const CSH_CANDIDATES: &[&str] = &["/bin/csh", "/usr/bin/csh", "/bin/tcsh", "/usr/bin/tcsh"];
 
+/// The 64-bit bin types an installation has, for the message that the wanted
+/// one is missing; empty when there are none.
+fn other_bintypes(nmrbase: &Path) -> String {
+    let mut found: Vec<String> = std::fs::read_dir(nmrbase)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| classify_file(&e.path().join("nmrPipe")).is_ok_and(|class| class.is_64bit()))
+        .filter_map(|e| Some(e.file_name().to_str()?.strip_prefix("nmrbin.")?.to_owned()))
+        .collect();
+    if found.is_empty() {
+        return String::new();
+    }
+    found.sort();
+    format!(
+        "; this NMRPipe has {}: name the one for this computer as bintype in spex.toml",
+        found.join(", ")
+    )
+}
+
 impl Toolchain {
     /// Verifies `$NMRBASE/nmrbin.<bintype>`, its init script, a C shell, and
     /// that `nmrPipe` plus any other allowed tool present is 64-bit.
     pub fn discover(nmrbase: &Path, bintype: &str) -> Result<Self, RunnerError> {
+        if let Some(why) = sys::JOBS_UNSUPPORTED {
+            return Err(RunnerError::Toolchain(why.into()));
+        }
         if LEGACY_32BIT_BINTYPES.contains(&bintype) {
             return Err(RunnerError::Toolchain(format!(
                 "bin type {bintype} is a 32-bit NMRPipe tree"
@@ -311,8 +345,9 @@ impl Toolchain {
         let nmrbin = nmrbase.join(format!("nmrbin.{bintype}"));
         if !nmrbin.is_dir() {
             return Err(RunnerError::Toolchain(format!(
-                "{} is not a directory",
-                nmrbin.display()
+                "{} is not a directory{}",
+                nmrbin.display(),
+                other_bintypes(nmrbase)
             )));
         }
         let init_script = nmrbase.join("com").join(format!("nmrInit.{bintype}.com"));
@@ -409,16 +444,12 @@ impl Toolchain {
     /// in `nmrbin`, `$NMRBASE/com`, or a directory on this process's
     /// `PATH`. Found means an executable file.
     pub fn find_program(&self, name: &str) -> Option<PathBuf> {
-        use std::os::unix::fs::PermissionsExt;
         let path = std::env::var_os("PATH").unwrap_or_default();
         [self.nmrbin.clone(), self.com_dir()]
             .into_iter()
             .chain(std::env::split_paths(&path))
             .map(|d| d.join(name))
-            .find(|p| {
-                p.metadata()
-                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            })
+            .find(|p| p.metadata().is_ok_and(|m| sys::is_executable(&m)))
     }
 
     /// Whether reconstruction script `script` ([`RECON_SCRIPTS`]) can run:
@@ -489,6 +520,22 @@ mod tests {
             classify_bytes(&fat(&[7, 0x0100_0007])),
             BinaryClass::MachOFat { has_64: true }
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_bin_type_names_the_64bit_ones_there_are() {
+        let base = std::env::temp_dir().join(format!("spex-env-types-{}", std::process::id()));
+        for (bintype, class) in [("other_64", 2), ("another_64", 2), ("linux9", 1)] {
+            let bin = base.join(format!("nmrbin.{bintype}"));
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("nmrPipe"), elf(class)).unwrap();
+        }
+        let e = Toolchain::discover(&base, DEFAULT_BINTYPE).unwrap_err();
+        let e = e.to_string();
+        assert!(e.contains(&format!("nmrbin.{DEFAULT_BINTYPE}")), "{e}");
+        assert!(e.contains("has another_64, other_64: name"), "{e}");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

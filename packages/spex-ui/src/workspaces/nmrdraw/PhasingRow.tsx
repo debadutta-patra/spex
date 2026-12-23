@@ -30,10 +30,11 @@ import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from
 
 import { color, font, radius, size, space } from "../../shell/tokens";
 import type { PhaseAxis, PhaseSettings } from "../../state/nmrdraw";
+import { dirname } from "../../state/paths";
 import { useSpexStore } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
 import { autoP0Text, autoPhaseBlock, nativeAutoPhase, zeroBand } from "./autophase";
-import { dirname, lineDiff } from "./com-script";
+import { lineDiff } from "./com-script";
 import { rowPhaseForAxis, toScriptPs } from "./phase-sync";
 import { withXP0 } from "./proc-form";
 import { psFrameOf, slicePsToFull, sliceP1 } from "./slice-overlay";

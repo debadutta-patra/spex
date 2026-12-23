@@ -11,11 +11,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use spex_runner::{
-    CancelHandle, ComRunner, ComScript, LogLine, RunnerError, Toolchain, proc_script,
+    CancelHandle, ComRunner, ComScript, JOBS_UNSUPPORTED, LogLine, RunnerError, Toolchain,
+    proc_script,
 };
 use tokio::sync::{Notify, broadcast};
 
 use crate::events::{FileUpdated, JobEvent, JobUpdate, LogStream, ServiceEvent};
+use crate::paths::shown;
 use crate::spectra::SpectrumService;
 use crate::{NmrPipeConfig, ServiceError};
 
@@ -149,7 +151,7 @@ pub(crate) fn publish_file_update(
         .map(|r| r.id)
         .collect();
     let update = FileUpdated {
-        path: path.display().to_string(),
+        path: shown(path),
         mtime_ms,
         byte_len,
         spectrum_ids: ids,
@@ -204,6 +206,9 @@ impl JobService {
 
     /// The verified toolchain, or why jobs are unavailable.
     pub fn toolchain(&self) -> Result<&Toolchain, ServiceError> {
+        if let Some(why) = JOBS_UNSUPPORTED {
+            return Err(ServiceError::JobsUnsupported(why));
+        }
         self.shared
             .toolchain
             .as_ref()
@@ -226,9 +231,7 @@ impl JobService {
         let (text, cwd, script_path) = match job {
             ResolvedJob::Script(path) => {
                 let text = std::fs::read_to_string(&path).map_err(|e| match e.kind() {
-                    std::io::ErrorKind::NotFound => {
-                        ServiceError::NotFound(path.display().to_string())
-                    }
+                    std::io::ErrorKind::NotFound => ServiceError::NotFound(shown(&path)),
                     _ => ServiceError::Io(format!("{}: {e}", path.display())),
                 })?;
                 let cwd = path
@@ -294,13 +297,9 @@ impl JobService {
             let info = JobInfo {
                 id: crate::process_unique_id('j', table.next_id),
                 state: JobState::Running,
-                script_path: job.script_path.as_ref().map(|p| p.display().to_string()),
-                cwd: job.cwd.display().to_string(),
-                outputs: job
-                    .outputs
-                    .iter()
-                    .map(|p| p.display().to_string())
-                    .collect(),
+                script_path: job.script_path.as_deref().map(shown),
+                cwd: shown(&job.cwd),
+                outputs: job.outputs.iter().map(|p| shown(p)).collect(),
                 started_ms: now_ms(),
                 finished_ms: None,
                 exit_code: None,
@@ -539,17 +538,20 @@ mod tests {
     /// A stand-in NMRPipe tree: `nmrPipe` is a copy of `/bin/sh` (a 64-bit
     /// executable), and the init script is empty. Scripts call `/bin/sh` to
     /// copy files, so no NMRPipe is needed.
+    #[cfg(unix)]
     struct FakeNmrPipe(PathBuf);
 
+    #[cfg(unix)]
     impl FakeNmrPipe {
         fn new(tag: &str) -> Self {
             let root = std::env::temp_dir().join(format!("spex-jobs-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
-            let bin = root.join("nmr/nmrbin.linux239_64");
+            let bintype = spex_runner::env::DEFAULT_BINTYPE;
+            let bin = root.join(format!("nmr/nmrbin.{bintype}"));
             std::fs::create_dir_all(&bin).unwrap();
             std::fs::create_dir_all(root.join("nmr/com")).unwrap();
             std::fs::copy("/bin/sh", bin.join("nmrPipe")).unwrap();
-            std::fs::write(root.join("nmr/com/nmrInit.linux239_64.com"), "").unwrap();
+            std::fs::write(root.join(format!("nmr/com/nmrInit.{bintype}.com")), "").unwrap();
             std::fs::create_dir_all(root.join("data")).unwrap();
             Self(root)
         }
@@ -563,6 +565,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     impl Drop for FakeNmrPipe {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
@@ -575,6 +578,7 @@ mod tests {
             .join(name)
     }
 
+    #[cfg(unix)]
     async fn until_terminal(
         rx: &mut broadcast::Receiver<ServiceEvent>,
         id: &str,
@@ -601,8 +605,8 @@ mod tests {
             .jobs()
             .prepare(ResolvedJob::Script(golden("nmrproc.com")))
             .unwrap_err();
-        assert!(matches!(err, ServiceError::NmrPipeNotConfigured(_)));
-        assert!(err.to_string().contains("NMRPipe not configured"));
+        let want = JOBS_UNSUPPORTED.unwrap_or("NMRPipe not configured");
+        assert!(err.to_string().contains(want), "{err}");
         assert!(service.jobs().list().is_empty());
         assert!(matches!(
             service.jobs().cancel("j1"),
@@ -610,6 +614,7 @@ mod tests {
         ));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_job_streams_logs_swaps_its_output_and_reloads_spectra() {
         let fake = FakeNmrPipe::new("run");
@@ -693,6 +698,7 @@ mod tests {
         assert_eq!(service.jobs().list().len(), 1);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn failures_and_cancellation_end_the_job() {
         let fake = FakeNmrPipe::new("fail");
@@ -774,6 +780,7 @@ mod tests {
         assert!(matches!(auto_and_more, Err(ServiceError::BadRequest(_))));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn shutdown_stops_running_jobs_and_leaves_no_files() {
         let fake = FakeNmrPipe::new("shutdown");
@@ -824,6 +831,7 @@ mod tests {
         assert!(!mark.exists(), "a grandchild survived the shutdown");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_script_without_a_final_newline_runs_its_last_line() {
         let fake = FakeNmrPipe::new("newline");

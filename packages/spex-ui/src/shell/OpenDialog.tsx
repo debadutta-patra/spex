@@ -4,6 +4,7 @@
 // (`listDirectory`, FileBrowser).
 
 import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
+import { baseName, dirname } from "../state/paths";
 
 import { FileBrowser, type FileChooserProvider } from "./FileChooser";
 import { color, radius, space } from "./tokens";
@@ -100,8 +101,8 @@ export function OpenDialog({ initialPath, recentFiles, busy, pickPath, chooser, 
         <FileBrowser
           title="Open spectrum"
           provider={chooser}
-          dir={path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""}
-          current={path.includes("/") ? path.slice(path.lastIndexOf("/") + 1) : path}
+          dir={dirname(path)}
+          current={baseName(path)}
           onChoose={(chosen) => {
             setBrowsing(false);
             onOpen(chosen);

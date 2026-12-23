@@ -17,7 +17,8 @@ import type {
   SpectrumMetadata,
 } from "@spex/protocol";
 
-import { dirname, fmtPhase, joinPath } from "./com-script";
+import { baseName, dirname, joinPath } from "../../state/paths";
+import { fmtPhase } from "./com-script";
 
 export type AxisKey = "x" | "y" | "z" | "a";
 
@@ -683,9 +684,6 @@ export const PARM_NAME = "procParm.txt";
 /** nmrDraw's own FT Script name; spex keeps `nmrproc.com` (spec §5.6). */
 export const NMRDRAW_FT_SCRIPT = "nmr_ft.com";
 
-export function baseName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
-}
 
 /** The script path with Settings ▸ FT Script's name (same directory). */
 export function withScriptName(script: string, name: string): string {
@@ -695,7 +693,7 @@ export function withScriptName(script: string, name: string): string {
 /** Settings ▸ FT Script: a file name, no directory. */
 export function scriptNameProblem(name: string): string | null {
   const n = name.trim();
-  if (n === "" || n.includes("/") || [...n].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) {
+  if (n === "" || /[\\/]/.test(n) || [...n].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) {
     return "FT Script: give a file name, such as nmrproc.com";
   }
   return null;

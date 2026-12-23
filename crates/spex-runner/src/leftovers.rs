@@ -29,8 +29,19 @@ struct Origin {
 }
 
 impl Origin {
+    /// `None` where the system does not say: nothing is recorded or removed
+    /// there.
+    #[cfg(target_os = "macos")]
+    fn here() -> Option<Self> {
+        Some(Origin {
+            boot: mac::boot_session()?,
+            machine: mac::host_uuid().unwrap_or_default(),
+        })
+    }
+
     /// `None` where the system does not say (no `/proc`): nothing is
     /// recorded or removed there.
+    #[cfg(not(target_os = "macos"))]
     fn here() -> Option<Self> {
         let read = |p: &str| {
             std::fs::read_to_string(p)
@@ -50,6 +61,42 @@ impl Origin {
 
     fn same_machine(&self, other: &Origin) -> bool {
         self.boot == other.boot || (!self.machine.is_empty() && self.machine == other.machine)
+    }
+}
+
+/// What macOS has in place of `/proc` and `/etc/machine-id`.
+#[cfg(target_os = "macos")]
+mod mac {
+    /// A new UUID at every start of the system.
+    pub(super) fn boot_session() -> Option<String> {
+        let mut buf = [0u8; 64];
+        let mut len = buf.len();
+        // SAFETY: the name is a C string, and `len` is the size of `buf`,
+        // which sysctlbyname(3) does not write past.
+        let ok = unsafe {
+            libc::sysctlbyname(
+                c"kern.bootsessionuuid".as_ptr(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        } == 0;
+        let text = std::ffi::CStr::from_bytes_until_nul(&buf).ok()?;
+        let text = text.to_str().ok()?;
+        (ok && !text.is_empty()).then(|| text.to_owned())
+    }
+
+    /// The hardware's UUID.
+    pub(super) fn host_uuid() -> Option<String> {
+        let mut id = [0u8; 16];
+        let wait = libc::timespec {
+            tv_sec: 1,
+            tv_nsec: 0,
+        };
+        // SAFETY: gethostuuid(2) writes the 16 bytes of a `uuid_t`.
+        let ok = unsafe { libc::gethostuuid(id.as_mut_ptr(), &wait) } == 0;
+        ok.then(|| id.iter().map(|b| format!("{b:02x}")).collect())
     }
 }
 
@@ -214,7 +261,8 @@ pub(crate) fn sweep(dir: &Path) {
     }
 }
 
-#[cfg(test)]
+// Windows runs no jobs (`crate::sys`), so there is nothing to record.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

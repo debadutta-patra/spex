@@ -5,6 +5,9 @@
 //! arguments (the `-prefix` the runner inserts), what the
 //! `prettyPrintCmnd.tcl` stand-in prints, and `HOME`; or it calls `nmrWish`.
 
+// Jobs run on Unix only.
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 
 use spex_runner::env::DEFAULT_BINTYPE;

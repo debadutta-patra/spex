@@ -1,9 +1,10 @@
-//! The Linux bundle ships the `spex-nus` stand-in where the runner looks
-//! for it (P1-34).
+//! What each platform's bundle holds: the `spex-nus` stand-in where the
+//! runner looks for it (P1-34), the package kinds, and no paid signature
+//! (docs/specs/CROSS_PLATFORM.md §6).
 
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn config(name: &str) -> Value {
     let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
@@ -11,13 +12,35 @@ fn config(name: &str) -> Value {
 }
 
 #[test]
+fn each_platform_builds_its_own_packages() {
+    let main = config("tauri.conf.json");
+    // A list there would reach the platforms whose file does not replace it.
+    assert!(main["bundle"].get("targets").is_none());
+    for (file, targets) in [
+        ("tauri.linux.conf.json", json!(["appimage", "deb", "rpm"])),
+        ("tauri.macos.conf.json", json!(["app", "dmg"])),
+        ("tauri.windows.conf.json", json!(["nsis"])),
+    ] {
+        assert_eq!(config(file)["bundle"]["targets"], targets, "{file}");
+    }
+    for icon in main["bundle"]["icon"].as_array().unwrap() {
+        let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join(icon.as_str().unwrap());
+        assert!(icon.is_file(), "{} missing", icon.display());
+    }
+
+    // ARM Macs run nothing without a signature; "-" is the free ad-hoc one.
+    // Safari 16 (macOS 13) is the first with the policy's 'wasm-unsafe-eval'.
+    let mac = &config("tauri.macos.conf.json")["bundle"]["macOS"];
+    assert_eq!(mac["signingIdentity"], "-");
+    assert_eq!(mac["minimumSystemVersion"], "13.0");
+    let windows = config("tauri.windows.conf.json");
+    assert!(windows["bundle"].get("windows").is_none(), "unsigned");
+}
+
+#[test]
 fn bundle_ships_spex_nus_beside_the_app() {
     let main = config("tauri.conf.json");
     assert_eq!(main["bundle"]["active"], true);
-    let targets = main["bundle"]["targets"].as_array().unwrap();
-    for t in ["appimage", "deb"] {
-        assert!(targets.iter().any(|v| v == t), "bundle target {t} missing");
-    }
     // tauri-build copies every externalBin while compiling and fails if it
     // is missing, so the sidecar lives in the bundle-only config: plain
     // `cargo build`/`cargo test` must not need it.
@@ -48,21 +71,21 @@ fn bundle_ships_spex_nus_beside_the_app() {
             .is_file()
     );
 
-    let pkg: Value = serde_json::from_str(
-        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../package.json"))
-            .unwrap(),
-    )
-    .unwrap();
-    let bundle_cmd = pkg["scripts"]["bundle"].as_str().unwrap();
-    assert!(
-        bundle_cmd.contains("scripts/fix-appimage-glycin.mjs"),
-        "{bundle_cmd}"
-    );
-    assert!(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../scripts/fix-appimage-glycin.mjs")
-            .is_file()
-    );
+    // `pnpm bundle:desktop` adds that config, except on Windows, and mends the
+    // AppImage on Linux.
+    let read = |path: &str| {
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()
+    };
+    let pkg: Value = serde_json::from_str(&read("../package.json")).unwrap();
+    assert_eq!(pkg["scripts"]["bundle"], "node scripts/bundle.mjs");
+    let script = read("../scripts/bundle.mjs");
+    for part in [
+        "src-tauri/tauri.bundle.conf.json",
+        "scripts/fix-appimage-glycin.mjs",
+    ] {
+        assert!(script.contains(part), "{part} missing in bundle.mjs");
+    }
+    read("../scripts/fix-appimage-glycin.mjs");
 }
 
 #[cfg(target_os = "linux")]

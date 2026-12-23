@@ -11,14 +11,14 @@ function plane(values: number[], headers: Record<string, string>): Response {
 
 describe("HttpDataProvider", () => {
   it("requests the health route with the base URL and caller headers", async () => {
-    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ status: "ok", version: "1.2.3" }));
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({ status: "ok", version: "1.2.3", jobsUnsupported: null }));
     const provider = new HttpDataProvider({
       baseUrl: "http://host:8787/",
       headers: { Authorization: "Bearer t" },
       fetch: fetchMock,
     });
 
-    await expect(provider.health()).resolves.toEqual({ status: "ok", version: "1.2.3" });
+    await expect(provider.health()).resolves.toEqual({ status: "ok", version: "1.2.3", jobsUnsupported: null });
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("http://host:8787/api/v1/health");
     const headers = new Headers(init?.headers);

@@ -13,8 +13,9 @@ import { type CSSProperties, type MouseEvent as ReactMouseEvent, useCallback, us
 import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
 import { useKeptState } from "../../state/drafts";
+import { besideFile } from "../../state/paths";
 import { useOptionalSpexStoreApi } from "../../state/react";
-import { besideFile, cellNumber, useQuantRunner } from "../quant/quant-job";
+import { cellNumber, useQuantRunner } from "../quant/quant-job";
 import { QuantNote } from "../quant/QuantNote";
 import { frameFile, readFrames } from "../quant/stack-frames";
 

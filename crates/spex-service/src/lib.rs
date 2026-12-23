@@ -16,6 +16,7 @@ pub mod extract;
 pub mod files;
 pub mod jobs;
 pub mod nus;
+pub mod paths;
 pub mod peaks;
 pub mod processing;
 pub mod projections;
@@ -81,11 +82,16 @@ pub struct OpenSpectrumRequest {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
 pub struct HealthResponse {
     /// Always `"ok"` when the backend is answering.
     pub status: String,
     /// Backend crate version.
     pub version: String,
+    /// Why this computer runs no NMRPipe jobs at all (Windows); null where
+    /// it does, whether or not NMRPipe is configured.
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub jobs_unsupported: Option<String>,
 }
 
 impl HealthResponse {
@@ -94,6 +100,7 @@ impl HealthResponse {
         Self {
             status: "ok".to_owned(),
             version: version.to_owned(),
+            jobs_unsupported: spex_runner::JOBS_UNSUPPORTED.map(str::to_owned),
         }
     }
 }
@@ -116,6 +123,9 @@ pub enum ServiceError {
     /// Jobs need an NMRPipe installation (decision D1).
     #[error("NMRPipe not configured: {0}")]
     NmrPipeNotConfigured(String),
+    /// This operating system runs no jobs, whatever is configured.
+    #[error("{0}")]
+    JobsUnsupported(&'static str),
     /// Reading or decoding a file failed.
     #[error(transparent)]
     Core(#[from] CoreError),
@@ -187,7 +197,7 @@ impl SpexService {
             .map(|r| {
                 let (mtime_ms, byte_len) = file_stamp(&r.path);
                 let update = FileUpdated {
-                    path: r.path.display().to_string(),
+                    path: paths::shown(&r.path),
                     mtime_ms,
                     byte_len,
                     spectrum_ids: vec![r.id],
@@ -212,7 +222,7 @@ impl SpexService {
         }
         let (mtime_ms, byte_len) = file_stamp(path);
         let update = FileUpdated {
-            path: path.display().to_string(),
+            path: paths::shown(path),
             mtime_ms,
             byte_len,
             spectrum_ids: ids,

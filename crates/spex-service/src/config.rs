@@ -6,7 +6,7 @@
 //! ```toml
 //! [nmrpipe]
 //! nmrbase = "/softwares/nmrpipe"   # relative paths resolve against the file
-//! bintype = "linux239_64"          # optional
+//! bintype = "linux239_64"          # optional, else by platform
 //! ```
 //!
 //! The server reads `spex.toml` next to its first data root, the desktop
@@ -41,7 +41,7 @@ impl NmrPipeConfig {
 
     /// Reads the configuration: `env_nmrbase` (the value of
     /// [`NMRBASE_ENV`]) wins over the `nmrbase` in `toml_file`; the bin type
-    /// comes from the file or defaults to `linux239_64`. `Ok(None)` means
+    /// comes from the file or is [`DEFAULT_BINTYPE`]. `Ok(None)` means
     /// NMRPipe is not configured.
     pub fn load(
         env_nmrbase: Option<OsString>,

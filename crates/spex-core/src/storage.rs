@@ -13,7 +13,6 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
@@ -73,7 +72,7 @@ impl DataFile {
     }
 
     fn read_at(&self, at: usize, buf: &mut [u8]) -> Result<(), CoreError> {
-        self.file.read_exact_at(buf, at as u64).map_err(|e| {
+        read_exact_at(&self.file, buf, at as u64).map_err(|e| {
             CoreError::Io(match e.kind() {
                 io::ErrorKind::UnexpectedEof => io::Error::new(
                     io::ErrorKind::UnexpectedEof,
@@ -86,6 +85,32 @@ impl DataFile {
             })
         })
     }
+}
+
+/// Fills `buf` from `offset` without touching the bytes around it; an
+/// `UnexpectedEof` error when the file ends before.
+#[cfg(unix)]
+fn read_exact_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, buf, offset)
+}
+
+/// As on Unix. `seek_read` may return fewer bytes than asked, and moves the
+/// file's cursor, which nothing here uses.
+#[cfg(windows)]
+fn read_exact_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {
+    use std::os::windows::fs::FileExt;
+    while !buf.is_empty() {
+        match file.seek_read(buf, offset) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => {
+                buf = &mut buf[n..];
+                offset += n as u64;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// One stored plane of an open file.

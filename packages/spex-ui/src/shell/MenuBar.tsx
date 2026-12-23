@@ -11,6 +11,7 @@ import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type Reac
 
 import type { KeymapMode } from "../keymap/bindings";
 import {
+  type Availability,
   keyText,
   type MenuCommand,
   type MenuId,
@@ -25,7 +26,7 @@ import { color, font, radius, size, space } from "./tokens";
 export interface MenuBarProps {
   keymapMode: KeymapMode;
   /** Whether the workspace implements `command` here. */
-  available(command: MenuCommand): boolean;
+  available(command: MenuCommand): Availability;
   /** Checked state of radio and checkbox items (read when a menu opens). */
   checked(command: MenuCommand): boolean;
   dispatch(command: MenuCommand): void;
@@ -67,7 +68,7 @@ export function MenuBar(props: MenuBarProps) {
   /** Which item to focus when a menu opens. */
   const initialItem = useRef<"first" | "last">("first");
 
-  const visibleItems = (items: readonly MenuItemSpec[]) => items.filter((i) => !i.hostOnly || available(i.command));
+  const visibleItems = (items: readonly MenuItemSpec[]) => items.filter((i) => !i.hostOnly || available(i.command) === true);
 
   const rows = (id: MenuId): Row[] => {
     const spec = MENUS.find((m) => m.id === id);

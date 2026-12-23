@@ -15,8 +15,9 @@ import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState }
 import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
 import { useKeptState } from "../../state/drafts";
+import { besideFile } from "../../state/paths";
 import { useOptionalSpexStoreApi } from "../../state/react";
-import { besideFile, useQuantRunner } from "../quant/quant-job";
+import { useQuantRunner } from "../quant/quant-job";
 import { QuantNote } from "../quant/QuantNote";
 import { HsqcTrosyView } from "./HsqcTrosyView";
 import { byAssignment, gdbToPeaks, isAssigned, messageOf, parseJRange, parsePercent, shortList, withoutWeak } from "./peaks";

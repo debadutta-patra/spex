@@ -23,7 +23,7 @@ import { CommandRow, type CursorListener } from "../../shell/CommandRow";
 import { Dock } from "../../shell/Dock";
 import { LeftPanel } from "../../shell/LeftPanel";
 import { MenuBar } from "../../shell/MenuBar";
-import { type MenuCommand, SHELL_TOOLTIP } from "../../shell/menu-table";
+import { type Availability, JOB_COMMANDS, type MenuCommand, SHELL_TOOLTIP } from "../../shell/menu-table";
 import { loadOver, useConfirm } from "../../shell/ConfirmDialog";
 import { OpenDialog } from "../../shell/OpenDialog";
 import { SpectrumTitle } from "../../shell/SpectrumTitle";
@@ -32,9 +32,10 @@ import { color, font, SHELL_CSS } from "../../shell/tokens";
 import { hasScriptEdits, keptDraft, useKeptState } from "../../state/drafts";
 import type { DockTab } from "../../state/layout";
 import type { PhaseAxis } from "../../state/nmrdraw";
+import { dirname, joinPath } from "../../state/paths";
 import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
 import { activeSpectrum, initialPlane, type PlaneSelection, type SpexStore } from "../../state/store";
-import { buildTrialScript, dirname, joinPath } from "./com-script";
+import { buildTrialScript } from "./com-script";
 import { ContourPanel } from "./ContourPanel";
 import { JobLogPanel } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
@@ -1411,6 +1412,17 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
     openWrite,
   ]);
 
+  // Windows runs no NMRPipe jobs: the Proc menu says so before anyone tries.
+  const noJobsRef = useRef<string | null>(null);
+  useEffect(() => {
+    provider.health().then(
+      (h) => {
+        noJobsRef.current = h.jobsUnsupported;
+      },
+      () => undefined,
+    );
+  }, [provider]);
+
   /** Runs a command; one without a handler reports that it is not available yet. */
   const dispatch = useCallback(
     (command: MenuCommand, label: string) => {
@@ -1418,7 +1430,9 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
       if (rootRef.current) {
         rootRef.current.dataset.lastCommand = command;
       }
-      if (run) {
+      if (noJobsRef.current && JOB_COMMANDS.has(command)) {
+        flash(noJobsRef.current);
+      } else if (run) {
         flash("");
         run();
       } else {
@@ -1456,7 +1470,10 @@ function Shell({ provider, initialPath, debugHandle, onConvert, workspaceNav, on
   }, [jobs]);
 
   /** Menu state, read when a menu opens (not per frame). */
-  const available = (command: MenuCommand): boolean => {
+  const available = (command: MenuCommand): Availability => {
+    if (noJobsRef.current && JOB_COMMANDS.has(command)) {
+      return { reason: noJobsRef.current };
+    }
     switch (command) {
       case "executeScript":
         return !!store.getState().nmrdraw.comPath;

@@ -6,7 +6,7 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	spexHealth: (options?: InvokeOptions) => __TAURI_INVOKE<HealthResponse>("spex_health", undefined, options),
+	spexHealth: (options?: InvokeOptions) => __TAURI_INVOKE<HealthResponse_Serialize>("spex_health", undefined, options),
 	/**
 	 * Opens an NMRPipe file or `%03d` template. Relative paths resolve
 	 * against `SPEX_DATA_ROOT`, or the current directory when it is unset.
@@ -582,11 +582,32 @@ export type HeaderText = {
 };
 
 /**  Liveness report, identical from both backends. */
-export type HealthResponse = {
+export type HealthResponse = HealthResponse_Serialize | HealthResponse_Deserialize;
+
+/**  Liveness report, identical from both backends. */
+export type HealthResponse_Deserialize = {
 	/**  Always `"ok"` when the backend is answering. */
 	status: string,
 	/**  Backend crate version. */
 	version: string,
+	/**
+	 *  Why this computer runs no NMRPipe jobs at all (Windows); null where
+	 *  it does, whether or not NMRPipe is configured.
+	 */
+	jobsUnsupported?: string | null,
+};
+
+/**  Liveness report, identical from both backends. */
+export type HealthResponse_Serialize = {
+	/**  Always `"ok"` when the backend is answering. */
+	status: string,
+	/**  Backend crate version. */
+	version: string,
+	/**
+	 *  Why this computer runs no NMRPipe jobs at all (Windows); null where
+	 *  it does, whether or not NMRPipe is configured.
+	 */
+	jobsUnsupported: string | null,
 };
 
 /**

@@ -180,7 +180,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ServiceError> {
 
 fn read_text(path: &Path) -> Result<String, ServiceError> {
     std::fs::read_to_string(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => ServiceError::NotFound(path.display().to_string()),
+        std::io::ErrorKind::NotFound => ServiceError::NotFound(crate::paths::shown(path)),
         _ => ServiceError::Io(format!("{}: {e}", path.display())),
     })
 }
@@ -401,7 +401,7 @@ pub fn list_directory(dir: &Path) -> Result<Vec<(String, bool)>, ServiceError> {
         )));
     }
     let read = std::fs::read_dir(dir).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => ServiceError::NotFound(dir.display().to_string()),
+        std::io::ErrorKind::NotFound => ServiceError::NotFound(crate::paths::shown(dir)),
         _ => ServiceError::Io(format!("{}: {e}", dir.display())),
     })?;
     let mut out: Vec<(String, bool)> = read

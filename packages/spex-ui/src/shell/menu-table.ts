@@ -184,6 +184,18 @@ export function keyText(key: string, mac = false): string {
 export const PHASE2_TOOLTIP = "Phase 2";
 export const NOT_YET_TOOLTIP = "Not available yet";
 
+/** Whether a command can run now; `reason` says why it cannot. */
+export type Availability = boolean | { reason: string };
+
+/** Commands that start or stop NMRPipe jobs. */
+export const JOB_COMMANDS: ReadonlySet<MenuCommand> = new Set<MenuCommand>([
+  "autoProcess1D",
+  "nmrPipeCommand",
+  "trial1D",
+  "executeScript",
+  "cancelJob",
+]);
+
 export interface MenuItemState {
   enabled: boolean;
   /** Shown as the tooltip: the reason an item is disabled, or its key. */
@@ -194,15 +206,16 @@ export interface MenuItemState {
  * Whether an item can run: later-phase items never; others when the
  * workspace implements the command (`available`).
  */
-export function menuItemState(item: MenuItemSpec, available: (c: MenuCommand) => boolean, key: string | null): MenuItemState {
+export function menuItemState(item: MenuItemSpec, available: (c: MenuCommand) => Availability, key: string | null): MenuItemState {
   if (item.disabled) {
     return { enabled: false, tooltip: item.disabled };
   }
   if (item.phase2) {
     return { enabled: false, tooltip: PHASE2_TOOLTIP };
   }
-  if (!available(item.command)) {
-    return { enabled: false, tooltip: NOT_YET_TOOLTIP };
+  const can = available(item.command);
+  if (can !== true) {
+    return { enabled: false, tooltip: can === false ? NOT_YET_TOOLTIP : can.reason };
   }
   return { enabled: true, tooltip: key ? `${item.label} (${keyText(key)})` : item.label };
 }

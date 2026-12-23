@@ -1,12 +1,24 @@
 name: Desktop bundle
 
-# Builds the AppImage and .deb as `pnpm bundle:desktop` does and starts the
-# app from the .deb. A release build takes several times as long as the other
-# checks, so pull requests run it only when they touch what goes into the
-# bundle's packaging; every merge to main runs it.
+# Tests spex on macOS and Windows and builds the packages of all three systems
+# as `pnpm bundle:desktop` does; `check-bundle.mjs` then starts the app from
+# each. Nothing is signed with a paid certificate: the .dmg is ad-hoc signed,
+# the Windows installer unsigned (docs/specs/CROSS_PLATFORM.md §6).
+#
+# When what runs. These jobs take several times as long as the other checks,
+# and ci.yml already compiles the backend for macOS and Windows on Linux:
+#
+# - Pull requests that touch the packaging: the Linux packages.
+# - Merges to main: the Linux packages, and the tests on an ARM Mac and Windows.
+# - By hand (Actions, "Run workflow") and on a version tag: every package too,
+#   also for Intel Macs, kept as artifacts of the run. A tag `v<version>` also
+#   puts them with their SHA-256 sums into a draft release.
 on:
   push:
     branches: [main]
+    tags: ["v*"]
+    paths-ignore: # not applied to tags
+      - "**.md"
   pull_request:
     paths:
       - .github/workflows/desktop.yml
@@ -20,10 +32,13 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  PACKAGES: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
 
+# On macOS and Windows a failed step does not stop the later ones, so that one
+# run shows everything that is wrong; the job fails all the same.
 jobs:
-  bundle:
-    name: Linux AppImage and .deb
+  linux:
+    name: Linux AppImage, .deb and .rpm
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -34,7 +49,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
             libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
-            patchelf xdg-utils xvfb
+            patchelf xdg-utils xvfb libarchive-tools
       - name: Install pinned Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
@@ -58,7 +73,163 @@ jobs:
         run: cargo install wasm-bindgen-cli --version ${{ steps.wasm-bindgen.outputs.version }} --locked
       - name: Build @spex/dsp-wasm
         run: pnpm run build:wasm
-      - name: Build the AppImage and .deb
+      - name: Build the AppImage, .deb and .rpm
         run: pnpm run bundle:desktop
       - name: Check their contents and start the app
         run: xvfb-run -a node apps/desktop/scripts/check-bundle.mjs
+      - name: Keep the packages
+        if: env.PACKAGES == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: spex-linux
+          path: |
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/deb/*.deb
+            target/release/bundle/rpm/*.rpm
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: macOS (${{ matrix.runner }})
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-15 is ARM.
+        runner: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && '["macos-15", "macos-15-intel"]' || '["macos-15"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4 # version comes from "packageManager" in package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Read the pinned wasm-bindgen version (Cargo.lock)
+        id: wasm-bindgen
+        shell: bash
+        run: echo "version=$(node packages/spex-dsp-wasm/scripts/build-wasm.mjs --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Cache wasm-bindgen-cli
+        id: wasm-bindgen-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-bindgen.outputs.version }}
+      - name: Install wasm-bindgen-cli
+        if: steps.wasm-bindgen-cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version ${{ steps.wasm-bindgen.outputs.version }} --locked
+      - name: Build @spex/dsp-wasm
+        run: pnpm run build:wasm
+      - name: Test the Rust crates
+        run: node scripts/test-rust.mjs --locked --no-fail-fast --workspace
+      - name: Test the TypeScript packages
+        if: ${{ !cancelled() }}
+        run: pnpm run test
+      - name: Build the .dmg
+        id: bundle
+        if: ${{ !cancelled() && env.PACKAGES == 'true' }}
+        run: pnpm run bundle:desktop
+      - name: Check its signature and start the app
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
+        run: node apps/desktop/scripts/check-bundle.mjs
+      - name: Keep the packages
+        if: env.PACKAGES == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: spex-${{ matrix.runner }}
+          path: |
+            target/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Windows
+    if: github.event_name != 'pull_request'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4 # version comes from "packageManager" in package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Read the pinned wasm-bindgen version (Cargo.lock)
+        id: wasm-bindgen
+        shell: bash
+        run: echo "version=$(node packages/spex-dsp-wasm/scripts/build-wasm.mjs --print-version)" >> "$GITHUB_OUTPUT"
+      - name: Cache wasm-bindgen-cli
+        id: wasm-bindgen-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-bindgen*
+          key: wasm-bindgen-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-bindgen.outputs.version }}
+      - name: Install wasm-bindgen-cli
+        if: steps.wasm-bindgen-cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-bindgen-cli --version ${{ steps.wasm-bindgen.outputs.version }} --locked
+      - name: Build @spex/dsp-wasm
+        run: pnpm run build:wasm
+      - name: Test the Rust crates
+        # Not the desktop crate's: Windows gives a test program without the app's
+        # manifest an old comctl32.dll, which lacks what Tauri imports from it.
+        run: >-
+          node scripts/test-rust.mjs --locked --no-fail-fast -p spex-core -p spex-conv
+          -p spex-runner -p spex-service -p spex-server
+      - name: Compile the desktop app
+        if: ${{ !cancelled() }}
+        run: cargo check --locked -p spex-desktop --all-targets
+      - name: Test the TypeScript packages
+        if: ${{ !cancelled() }}
+        run: pnpm run test
+      - name: Build the installer
+        id: bundle
+        if: ${{ !cancelled() && env.PACKAGES == 'true' }}
+        run: pnpm run bundle:desktop
+      - name: Install it, start the app and uninstall it
+        if: ${{ !cancelled() && steps.bundle.outcome == 'success' }}
+        run: node apps/desktop/scripts/check-bundle.mjs
+      - name: Keep the packages
+        if: env.PACKAGES == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: spex-windows
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag must be the version in tauri.conf.json
+        run: test "$TAG" = "v$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Put the packages and their SHA-256 sums in a draft release
+        run: |
+          find packages -mindepth 2 -type f -exec mv -t packages {} +
+          find packages -mindepth 1 -type d -empty -delete
+          cd packages
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes --title "spex $TAG" -- *

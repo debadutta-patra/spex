@@ -30,7 +30,7 @@ For each probe `NAME`:
 | `ylpmir_00`, `_900`, `_m900`, `_45180`, `_180360` | LP `mir` with Y P0/P1 = 0 0, 90 0, -90 0, -45 180, -180 360 |
 | `xfields`, `yfields` | every X (then Y) number field typed |
 | `extrap1` … `extrap6` | Special ▸ NUS-Style Extrapolation entries 1–6 |
-| `aux` | Special ▸ Other Options `-scaleTo 100` |
+| `aux_options` | Special ▸ Other Options `-scaleTo 100` |
 | `d1_default` | the 1D panel's defaults |
 | `hnco_default`, `hnco_yz`, `hnco_zlp`, `hnco_xauto` | 3D: defaults, Exchange Y and Z Axis, Z LP, X P0 Auto |
 | `readback` | Settings ▸ **Read Parameters** of a hand-written file (`readback.procParm.txt`, FT Script `my_ft.com`), then Update Script |

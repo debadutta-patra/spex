@@ -321,7 +321,7 @@ relative to `~/spex-try`.
    SPEX_DATA_ROOT=$HOME/spex-try SPEX_NMRBASE=/softwares/nmrpipe pnpm --filter @spex/desktop tauri dev
    ```
 
-2. **Installed bundle (`AppImage` / `.deb`):**
+2. **Installed bundle (`AppImage` / `.deb`; the `.rpm` holds the same files):**
 
    ```bash
    pnpm build:wasm

@@ -16,6 +16,7 @@ import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState }
 
 import { FileChooserButton } from "../../shell/FileChooser";
 import { color, font, radius, space } from "../../shell/tokens";
+import { baseName } from "../../state/paths";
 import {
   availablePermutations,
   type AxisPermutation,
@@ -61,8 +62,7 @@ declare global {
 }
 
 function shortTag(path: string): string {
-  const base = path.split("/").pop() ?? path;
-  return base.replace(/\.[^.]+$/, "").slice(0, 8);
+  return baseName(path).replace(/\.[^.]+$/, "").slice(0, 8);
 }
 
 export function StripWorkspace({

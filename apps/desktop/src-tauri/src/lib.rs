@@ -14,6 +14,7 @@ use spex_core::wire::{PlaneFrameHeader, StripFrameHeader, encode_plane_frame, en
 use spex_service::conversion::{self, ConversionSpec, ExpandedNus, FidComText, NusMask};
 use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
 use spex_service::nus;
+use spex_service::paths::shown;
 use spex_service::processing::{
     self, NusScriptPlan, NusScriptRequest, ParsedProcScript, ProcParams, ProcParmLoaded,
     ProcParmReadRequest, ProcParmWriteRequest, ProcParmWritten, ProcScriptText, ProcessingDefaults,
@@ -47,13 +48,32 @@ pub struct SpexJobEvent(pub JobUpdate);
 pub struct SpexFileUpdated(pub FileUpdated);
 
 /// Directory that relative paths are resolved against: `SPEX_DATA_ROOT` if
-/// set, else the current directory.
+/// set, else the current directory, or the home folder when the app was
+/// started from a menu.
 pub fn data_root() -> PathBuf {
     std::env::var_os("SPEX_DATA_ROOT")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_default()
+        .unwrap_or_else(|| {
+            let exe = std::env::current_exe().ok();
+            start_dir(
+                std::env::current_dir().ok(),
+                exe.as_deref().and_then(Path::parent),
+                std::env::home_dir(),
+            )
+        })
+}
+
+/// `cwd`, unless it is where a menu starts an app rather than a folder the
+/// user chose: the Mac's Finder gives `/`, a Windows shortcut the folder the
+/// app is installed in.
+fn start_dir(cwd: Option<PathBuf>, app_dir: Option<&Path>, home: Option<PathBuf>) -> PathBuf {
+    let from_menu = |d: &Path| d.parent().is_none() || (cfg!(windows) && Some(d) == app_dir);
+    match (cwd, home) {
+        (Some(cwd), Some(home)) if from_menu(&cwd) => home,
+        (Some(cwd), _) => cwd,
+        (None, home) => home.unwrap_or_default(),
+    }
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -522,7 +542,7 @@ async fn spex_pick_path(app: tauri::AppHandle, directory: bool) -> Result<Option
         };
         Ok(match picked {
             None => None,
-            Some(p) => Some(p.into_path().map_err(err)?.display().to_string()),
+            Some(p) => Some(shown(&p.into_path().map_err(err)?)),
         })
     })
     .await
@@ -594,12 +614,83 @@ pub fn export_bindings(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The Quit item of [`mac_menu`].
+#[cfg(target_os = "macos")]
+const QUIT: &str = "quit";
+
+/// The Mac's menu bar: Tauri's default one, but its Quit (Cmd+Q) closes the
+/// window, which asks about unsaved work and running jobs. The system's own
+/// Quit item ends the app without asking. The Edit menu is what makes Cmd+C
+/// and Cmd+V work in text fields.
+#[cfg(target_os = "macos")]
+fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem as Item, Submenu};
+    Menu::with_items(
+        app,
+        &[
+            &Submenu::with_items(
+                app,
+                "spex",
+                true,
+                &[
+                    &Item::about(app, None, None)?,
+                    &Item::separator(app)?,
+                    &Item::services(app, None)?,
+                    &Item::separator(app)?,
+                    &Item::hide(app, None)?,
+                    &Item::hide_others(app, None)?,
+                    &Item::show_all(app, None)?,
+                    &Item::separator(app)?,
+                    &MenuItem::with_id(app, QUIT, "Quit spex", true, Some("Cmd+Q"))?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "Edit",
+                true,
+                &[
+                    &Item::undo(app, None)?,
+                    &Item::redo(app, None)?,
+                    &Item::separator(app)?,
+                    &Item::cut(app, None)?,
+                    &Item::copy(app, None)?,
+                    &Item::paste(app, None)?,
+                    &Item::select_all(app, None)?,
+                ],
+            )?,
+            &Submenu::with_items(
+                app,
+                "Window",
+                true,
+                &[
+                    &Item::minimize(app, None)?,
+                    &Item::maximize(app, None)?,
+                    &Item::fullscreen(app, None)?,
+                    &Item::separator(app)?,
+                    &Item::close_window(app, None)?,
+                ],
+            )?,
+        ],
+    )
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = specta_builder();
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let app = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let app = app.menu(mac_menu).on_menu_event(|app, event| {
+        if event.id() == QUIT {
+            match app.get_webview_window("main") {
+                Some(window) => {
+                    let _ = window.close();
+                }
+                None => app.exit(0),
+            }
+        }
+    });
+    app.plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
@@ -612,9 +703,16 @@ pub fn run() {
                     None
                 });
             // NUS reconstruction needs the bundled `spex-nus` sidecar (P1-34).
-            match spex_runner::env::find_nus_standin() {
-                Some(p) => eprintln!("spex-nus stand-in: {}", p.display()),
-                None => eprintln!("spex-nus stand-in not found: NUS reconstruction is off"),
+            // scripts/check-bundle.mjs waits for one of these lines.
+            match (
+                spex_runner::JOBS_UNSUPPORTED,
+                spex_runner::env::find_nus_standin(),
+            ) {
+                (Some(why), _) => eprintln!("spex runs as a viewer: {why}"),
+                (None, Some(p)) => eprintln!("spex-nus stand-in: {}", p.display()),
+                (None, None) => {
+                    eprintln!("spex-nus stand-in not found: NUS reconstruction is off");
+                }
             }
             let service = Arc::new(SpexService::new(nmrpipe));
             let watcher = SpectrumWatcher::new(Arc::clone(&service))
@@ -664,6 +762,22 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_started_from_a_menu_begins_in_the_home_folder() {
+        let root = Path::new(if cfg!(windows) { r"C:\" } else { "/" });
+        let (home, data) = (root.join("home"), root.join("data"));
+        let app = root.join("app");
+        let start = |cwd: &Path| start_dir(Some(cwd.into()), Some(&app), Some(home.clone()));
+        assert_eq!(start(root), home);
+        assert_eq!(start(&data), data);
+        assert_eq!(
+            start(&app),
+            if cfg!(windows) { &home } else { &app }.clone()
+        );
+        assert_eq!(start_dir(Some(root.into()), None, None), root);
+        assert_eq!(start_dir(None, None, Some(home.clone())), home);
+    }
 
     fn golden() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/golden")
@@ -769,6 +883,7 @@ mod tests {
             },
         )
         .unwrap_err();
-        assert!(e.to_string().contains("NMRPipe not configured"));
+        let want = spex_runner::JOBS_UNSUPPORTED.unwrap_or("NMRPipe not configured");
+        assert!(e.to_string().contains(want), "{e}");
     }
 }
