@@ -26,6 +26,7 @@ import { color, font, radius, space } from "../../shell/tokens";
 import { dropDraft, keepDraft, keptDraft } from "../../state/drafts";
 import { baseName } from "../../state/paths";
 import { useOptionalSpexStoreApi } from "../../state/react";
+import { unless, useLimits } from "../../state/limits";
 import { GdbGrid } from "./GdbGrid";
 import {
   type ColumnSummaryStats,
@@ -37,9 +38,9 @@ import {
 
 export interface PlotTabWorkspaceProps {
   provider: SpectrumDataProvider;
-  /** Optional `.tab` file opened on mount (defaults to `"relaxation.tab"`). */
+  /** Optional `.tab` file opened on mount. */
   initialTabPath?: string | undefined;
-  /** Dev/test only: exposes `window.spexPlotTab`. */
+  /** Dev/test only: exposes `window.spexPlotTab` and starts with this repository's sample table. */
   debugHandle?: boolean | undefined;
 }
 
@@ -58,7 +59,7 @@ declare global {
   }
 }
 
-const DEFAULT_TAB_PATH = "relaxation.tab";
+const SAMPLE_TAB_PATH = "relaxation.tab";
 
 /** The table being edited (state/drafts). */
 const TABLE_DRAFT = "plotTab";
@@ -114,10 +115,12 @@ function downloadBlob(data: string | Uint8Array, filename: string, mime: string)
 }
 
 export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false }: PlotTabWorkspaceProps) {
+  const limits = useLimits();
   const store = useOptionalSpexStoreApi();
+  const startPath = initialTabPath ?? (debugHandle ? SAMPLE_TAB_PATH : "");
   /** Edits not saved when another workspace was shown. */
   const [kept] = useState(() => keptDraft<KeptTable>(store, TABLE_DRAFT));
-  const [pathInput, setPathInput] = useState(kept?.path ?? initialTabPath ?? DEFAULT_TAB_PATH);
+  const [pathInput, setPathInput] = useState(kept?.path ?? startPath);
   const [loadedPath, setLoadedPath] = useState<string | null>(kept?.path ?? null);
   const [table, setTable] = useState<GdbTable | null>(kept?.table ?? null);
   const [dirty, setDirty] = useState(!!kept);
@@ -128,7 +131,7 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
       dropDraft(store, TABLE_DRAFT);
     }
   }, [store, dirty, table, loadedPath]);
-  const [status, setStatus] = useState(kept ? `${kept.path}: unsaved edits` : "Ready");
+  const [status, setStatus] = useState(kept ? `${kept.path}: unsaved edits` : startPath ? "Ready" : "Choose a table");
   const [error, setError] = useState<string | null>(null);
 
   const [keptColumns] = useState(() => (kept ? pickDefaultColumns(kept.table) : null));
@@ -237,7 +240,7 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
       return;
     }
     let cancelled = false;
-    const clean = (initialTabPath ?? DEFAULT_TAB_PATH).trim();
+    const clean = startPath.trim();
     if (!clean) {
       return;
     }
@@ -266,7 +269,7 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
     return () => {
       cancelled = true;
     };
-  }, [kept, initialTabPath, provider]);
+  }, [kept, startPath, provider]);
 
   // Mount WebGL2 ContextManager + XYPlotPane + 2D HUD canvas once.
   useEffect(() => {
@@ -693,7 +696,7 @@ export function PlotTabWorkspace({ provider, initialTabPath, debugHandle = false
         <button type="button" style={styles.btn} onClick={() => void openTab(pathInput)}>
           Load
         </button>
-        <button type="button" style={styles.btnPrimary} onClick={() => void saveTab()} disabled={!table}>
+        <button type="button" style={styles.btnPrimary} onClick={() => void saveTab()} {...unless(limits.edit, !table)}>
           Save{dirty ? " *" : ""}
         </button>
         <span style={styles.divider} />

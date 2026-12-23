@@ -8,12 +8,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use axum::{Json, Router, extract::DefaultBodyLimit, middleware, routing::get};
+use axum::extract::{DefaultBodyLimit, State};
+use axum::{Json, Router, middleware, routing::get};
 use spex_service::watch::SpectrumWatcher;
-use spex_service::{HealthResponse, NmrPipeConfig, ServiceEvent, SpexService};
+use spex_service::{Access, HealthResponse, NmrPipeConfig, ServiceEvent, SpexService};
 use utoipa::OpenApi;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+pub mod access;
 pub mod error;
 pub mod files;
 pub mod jobs;
@@ -22,6 +24,7 @@ pub mod processing;
 pub mod sandbox;
 pub mod spectra;
 
+use access::Token;
 use error::ApiError;
 use origin::AllowedOrigins;
 use sandbox::PathSandbox;
@@ -72,12 +75,12 @@ struct ApiDoc;
     tag = "system",
     responses((status = 200, description = "Server is up", body = HealthResponse))
 )]
-async fn health() -> Json<HealthResponse> {
-    Json(HealthResponse::ok(env!("CARGO_PKG_VERSION")))
+async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
+    Json(HealthResponse::ok(env!("CARGO_PKG_VERSION"), state.access))
 }
 
 /// Server configuration.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ServerConfig {
     /// Directories clients may open files from. The first one resolves
     /// relative paths.
@@ -86,6 +89,10 @@ pub struct ServerConfig {
     pub nmrpipe: Option<NmrPipeConfig>,
     /// Other web origins whose pages may call the API.
     pub allowed_origins: AllowedOrigins,
+    /// What every request but the one for the health report must carry.
+    pub token: Option<Token>,
+    /// What the server's user may do.
+    pub access: Access,
 }
 
 /// Shared handler state.
@@ -93,6 +100,7 @@ pub struct ServerConfig {
 pub struct AppState {
     pub service: Arc<SpexService>,
     pub sandbox: Arc<PathSandbox>,
+    access: Access,
     /// Reloads open spectra that another program changes; `None` when the
     /// system has no watch to give.
     watcher: Option<Arc<SpectrumWatcher>>,
@@ -190,7 +198,9 @@ pub fn build_router(config: ServerConfig) -> std::io::Result<Router> {
 /// `jobs().shutdown()` before the process exits, or running scripts go on
 /// without it.
 pub fn build(config: ServerConfig) -> std::io::Result<(Router, Arc<SpexService>)> {
-    let service = Arc::new(SpexService::new(config.nmrpipe));
+    // A server that runs no jobs needs no NMRPipe.
+    let nmrpipe = config.nmrpipe.filter(|_| config.access == Access::Full);
+    let service = Arc::new(SpexService::new(nmrpipe));
     let watcher = SpectrumWatcher::new(Arc::clone(&service))
         .map(Arc::new)
         .inspect_err(|e| tracing::warn!("changes other programs make will not show: {e}"))
@@ -198,6 +208,7 @@ pub fn build(config: ServerConfig) -> std::io::Result<(Router, Arc<SpexService>)
     let state = AppState {
         service: Arc::clone(&service),
         sandbox: Arc::new(PathSandbox::new(config.data_roots)?),
+        access: config.access,
         watcher,
     };
     let (router, spec) = api();
@@ -205,6 +216,14 @@ pub fn build(config: ServerConfig) -> std::io::Result<(Router, Arc<SpexService>)
         .route(OPENAPI_ROUTE, get(move || async move { Json(spec) }))
         .with_state(state)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(
+            Arc::new(access::Policy {
+                token: config.token,
+                access: config.access,
+            }),
+            access::guard,
+        ))
+        // Answers preflights, which never carry the token.
         .layer(config.allowed_origins.cors_layer())
         // Outermost, so refused pages never reach a route or get CORS headers.
         .layer(middleware::from_fn_with_state(

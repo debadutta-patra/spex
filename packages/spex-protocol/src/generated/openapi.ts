@@ -657,6 +657,11 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * @description Each level includes the ones before it.
+         * @enum {string}
+         */
+        Access: "view" | "edit" | "full";
+        /**
          * @description Whether an axis holds frequency-domain (FT'd) or time-domain data.
          * @enum {string}
          */
@@ -1037,6 +1042,8 @@ export interface components {
              *     it does, whether or not NMRPipe is configured.
              */
             jobsUnsupported: string | null;
+            /** @description What the users of this backend may do. */
+            access: components["schemas"]["Access"];
         };
         /** @description Body of `POST /conversion/inspect`. */
         InspectConversionRequest: {

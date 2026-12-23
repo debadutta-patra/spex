@@ -22,6 +22,7 @@ export {
   spectrumOpened,
   viewCommitted,
 } from "./store";
+export { type Limits, LimitsProvider, limitsOf, NO_LIMITS } from "./limits";
 export {
   SpexStoreProvider,
   type SpexStoreProviderProps,
@@ -66,4 +67,4 @@ export {
   resolveAxisUnit,
 } from "./units";
 export { loadPersistedState, persistSpexStore, type PersistedState, SPEX_STORAGE_KEY } from "./persist";
-export { hasUnsavedWork, unsavedWork } from "./drafts";
+export { hasUnsavedWork, subscribeUnsavedWork, unsavedWork } from "./drafts";

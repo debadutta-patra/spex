@@ -14,6 +14,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -24,6 +25,7 @@ import { FileBrowser } from "../../shell/FileChooser";
 import { useKeptState } from "../../state/drafts";
 import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
 import type { SpexStore } from "../../state/store";
+import { unless, useLimits } from "../../state/limits";
 import { NmrDrawWorkspace } from "../nmrdraw/NmrDrawWorkspace";
 import { ConversionRun } from "./conversion-run";
 import { diffLines, hasChanges } from "./line-diff";
@@ -92,6 +94,8 @@ function errorText(err: unknown): string {
 }
 
 function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps) {
+  const limits = useLimits();
+  const recentId = useId();
   const store = useSpexStoreApi();
   const dir = useSpexStore((s) => s.conversion.dir);
   const inspected = useSpexStore((s) => s.conversion.inspected);
@@ -241,12 +245,12 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
           <input
             aria-label="Spectrometer directory"
             value={dir}
-            list="spex-recent-conversion-dirs"
+            list={recentId}
             onChange={(e) => actions.setDir(e.target.value)}
             placeholder="path/to/bruker/expno"
             style={styles.pathInput}
           />
-          <datalist id="spex-recent-conversion-dirs">
+          <datalist id={recentId}>
             {recentDirs.map((d) => (
               <option key={d} value={d} />
             ))}
@@ -330,8 +334,11 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
               <button
                 type="button"
                 onClick={writeRun}
-                disabled={running || !canRun(messages) || !scriptName.trim()}
-                title={`Write ${scriptName} (staged) and run it in ${scannedDir || "."}`}
+                {...unless(
+                  limits.jobs,
+                  running || !canRun(messages) || !scriptName.trim(),
+                  `Write ${scriptName} (staged) and run it in ${scannedDir || "."}`,
+                )}
               >
                 Write and run
               </button>

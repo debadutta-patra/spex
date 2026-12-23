@@ -76,12 +76,16 @@ SPEX_DATA_ROOT=/path/to/data cargo run -p spex-server
 | `SPEX_ADDR` | `127.0.0.1:8787` | Listen address. If you change it, start Vite with `SPEX_SERVER_URL=http://<addr> pnpm dev:web` |
 | `SPEX_NMRBASE` | unset | NMRPipe installation folder (see below) |
 | `SPEX_ALLOWED_ORIGINS` | unset | Other web origins whose pages may call the server, separated by commas, for example `https://spex.example.org` |
+| `SPEX_TOKEN` | unset | A secret of 16 characters or more that every request must then carry as `Authorization: Bearer <secret>`. The web app of this repository does not send one |
+| `SPEX_ACCESS` | `full` | `view`: open files only; `edit`: also save tables, scripts and extracted data; `full`: also run jobs |
 
 Paths typed in the app are relative to the first data root.
 
-`spex-server` can run `.com` scripts on request. Keep it bound to `127.0.0.1`, and never expose it to untrusted users: it has no login.
+`spex-server` can run `.com` scripts on request. Keep it bound to `127.0.0.1`, and never expose it to untrusted users: it knows no users, and unless `SPEX_TOKEN` is set anyone who reaches the port can use it.
 
 Pages from other sites are refused (`403`), so a web page you visit cannot use the server through your browser. The web app needs no setting. Set `SPEX_ALLOWED_ORIGINS` only if a page on another origin calls the server directly, or if a reverse proxy serves it under a domain name.
+
+To show spex inside a web application of your own, with your own login and users, see [docs/EMBEDDING.md](docs/EMBEDDING.md).
 
 ## Run the desktop app
 
@@ -120,7 +124,7 @@ Only 64-bit NMRPipe tools are used. `nmrDraw` and `nmrWish` are never called.
 pnpm verify:all
 ```
 
-This runs every gate: Rust format, lint and tests, the WASM build, TypeScript typecheck, lint and tests, and the Playwright suite on the dev server and on the production web build. [AGENTS.md](AGENTS.md) §4 lists them individually. Notes:
+This runs every gate: Rust format, lint and tests, the WASM build, TypeScript typecheck, lint and tests, and the Playwright suites on the dev server, on the production web build and inside a test application that embeds spex. [AGENTS.md](AGENTS.md) §4 lists them individually. Notes:
 
 - Run Playwright with `CI=1` so it starts its own servers on ports 8797, 5197 and 5198 instead of reusing ones already running.
 - NMRPipe-backed tests run only with `SPEX_NMRPIPE=1`. `pnpm test:rust` ends with a list of the Rust tests that were skipped and why. Playwright also needs `SPEX_NMRBASE`, and stops at start-up if it is missing:

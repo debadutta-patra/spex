@@ -143,7 +143,7 @@ test.describe("dock", () => {
 
     await page.locator('[data-workspace="overlay"]').click();
     await expect(log).toHaveCount(0);
-    await page.locator('[data-workspace="spectrum"]').click();
+    await page.locator('[data-workspace="nmrDraw"]').click();
     await expect(log).toHaveText(before.text!);
     expect(await log.innerHTML()).toBe(before.html);
     await expect(bar).toHaveText(before.status!);
@@ -169,7 +169,7 @@ test.describe("dock", () => {
     await expect(log).toHaveCount(0);
     writeFileSync(path.join(scratch, "go"), "");
     await expect.poll(() => existsSync(path.join(scratch, "said")), { timeout: 10_000 }).toBe(true);
-    await show("spectrum");
+    await show("nmrDraw");
     await expect(log).toHaveText("[started]\nbegun\nmeanwhile\n");
     await expect(bar).toHaveAttribute("data-state", "running");
     await expect(bar).toHaveText(`${SCRATCH}/nmrproc.com: running`);
@@ -204,14 +204,14 @@ test.describe("dock", () => {
     await run();
     writeFileSync(path.join(scratch, "go"), "");
     await expect.poll(() => existsSync(path.join(scratch, "away.fid")), { timeout: 30_000 }).toBe(true);
-    await show("spectrum");
+    await show("nmrDraw");
     await expect(finished).toBeVisible();
     await expect(bar).toHaveAttribute("data-state", "finished");
 
     // It ends after the return; the next run's start takes the old message away.
     rmSync(path.join(scratch, "go"));
     await run();
-    await show("spectrum");
+    await show("nmrDraw");
     await expect(bar).toHaveAttribute("data-state", "running");
     await expect(finished).toHaveCount(0);
     writeFileSync(path.join(scratch, "go"), "");

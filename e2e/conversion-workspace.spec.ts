@@ -128,7 +128,7 @@ test("scan, edit one field, preview equals the service emitter", async ({ page }
 const show = (page: Page, workspace: string) => page.locator(`[data-workspace="${workspace}"]`).click();
 /** The Convert view as the Proc menu opens it. */
 async function showConversion(page: Page): Promise<void> {
-  await show(page, "spectrum");
+  await show(page, "nmrDraw");
   await page.getByRole("menuitem", { name: "File", exact: true }).click();
   await page.getByRole("menuitem", { name: /Convert/ }).click();
 }

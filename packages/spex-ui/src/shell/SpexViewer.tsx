@@ -1,0 +1,501 @@
+// SpexViewer: spex as one React component. The web and desktop apps show it
+// over their whole window; another application puts it on a page of its own
+// (docs/EMBEDDING.md). It hosts the workspaces, with a switcher in the menu
+// bar of the spectrum workspace and in a header over the others.
+//
+// It belongs to a page it does not own: what reaches outside its root element
+// (the page's title, the question on closing the page) is a prop.
+
+import type { JobInfo, SpectrumDataProvider } from "@spex/protocol";
+import {
+  type CSSProperties,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import { hasUnsavedWork, subscribeUnsavedWork, unsavedWork } from "../state/drafts";
+import { type Limits, LimitsProvider, limitsOf, NO_LIMITS } from "../state/limits";
+import { SpexStoreProvider } from "../state/react";
+import { activeSpectrum, createSpexStore, type SpexStore } from "../state/store";
+import { SPEX_VERSION } from "../version";
+import { ConversionWorkspace } from "../workspaces/conversion/ConversionWorkspace";
+import { CouplingWorkspace } from "../workspaces/coupling/CouplingWorkspace";
+import { ImageStackWorkspace } from "../workspaces/imagestack/ImageStackWorkspace";
+import { NmrDrawWorkspace } from "../workspaces/nmrdraw/NmrDrawWorkspace";
+import { OverlayWorkspace } from "../workspaces/overlay/OverlayWorkspace";
+import { PlotTabWorkspace } from "../workspaces/plottab/PlotTabWorkspace";
+import { SeriesFitWorkspace } from "../workspaces/seriesfit/SeriesFitWorkspace";
+import { type StripJumpTarget, StripWorkspace } from "../workspaces/strips/StripWorkspace";
+import { useConfirm } from "./ConfirmDialog";
+import { ErrorScreen } from "./ErrorScreen";
+import type { MenuCommand } from "./menu-table";
+import { PAGE_CSS } from "./page";
+import { color, font, radius, size, space } from "./tokens";
+import { offeredWorkspaces, type SpexWorkspaceId, switcherWorkspaces, windowTitle, WORKSPACES } from "./workspaces";
+
+export interface SpexViewerProps {
+  /** How spex reaches its server. Create it once, outside the component that renders the viewer. */
+  provider: SpectrumDataProvider;
+  /** The spectrum to show, inside the server's data roots. A new value opens that file. */
+  file?: string | undefined;
+  /** Default: the first of `workspaces`. */
+  initialWorkspace?: SpexWorkspaceId | undefined;
+  /** The workspaces a user can reach, in this order. Default: all. */
+  workspaces?: readonly SpexWorkspaceId[] | undefined;
+  /** Menu commands to leave out, with their keys. What a user may do is the server's to decide. */
+  hiddenCommands?: readonly MenuCommand[] | undefined;
+  /** Opened when the Table or Series workspace is first shown. */
+  initialTable?: string | undefined;
+  /** Scanned when the conversion workspace is first shown. */
+  initialConversionDir?: string | undefined;
+  /**
+   * One from `createSpexStore()` that outlives the component keeps unsaved
+   * work and running jobs while the host shows another page. Read once.
+   */
+  store?: SpexStore | undefined;
+  /** The spectrum shown now, as the server names it. */
+  onFileChange?: ((path: string | null) => void) | undefined;
+  onWorkspaceChange?: ((workspace: SpexWorkspaceId) => void) | undefined;
+  /** What closing the viewer would lose, in words, each time that changes. */
+  onUnsavedChange?: ((unsaved: string[]) => void) | undefined;
+  /** Whether spex sets the page's title. */
+  documentTitle?: boolean | undefined;
+  /** Whether closing or reloading the page asks while work is unsaved. */
+  confirmUnload?: boolean | undefined;
+  /** Application name in the title and in questions. */
+  appName?: string | undefined;
+  className?: string | undefined;
+  /** For the root element, which fills its parent: the parent needs a height. */
+  style?: CSSProperties | undefined;
+  ref?: Ref<SpexViewerHandle> | undefined;
+  /** Dev/test only (see NmrDrawWorkspace). */
+  debugHandle?: boolean | undefined;
+}
+
+export interface SpexViewerHandle {
+  /** Opens `path` in the spectrum workspace, also when it is the file shown. */
+  openFile(path: string): void;
+  /** Shows a workspace; one that is not offered is ignored. */
+  showWorkspace(workspace: SpexWorkspaceId): void;
+  /** What closing the viewer would lose, in words. */
+  unsavedWork(): string[];
+  /** Gives the keyboard to the viewer: to the plot, where there is one. */
+  focus(): void;
+}
+
+/** The jobs closing the window would stop. A backend that does not answer must not keep it open. */
+async function runningJobs(provider: SpectrumDataProvider): Promise<string[]> {
+  const jobs = await Promise.race([
+    provider.listJobs().catch(() => []),
+    new Promise<JobInfo[]>((resolve) => setTimeout(resolve, 1000, [])),
+  ]);
+  return jobs.filter((j) => j.state === "running").map((j) => `running job ${j.scriptPath ?? `in ${j.cwd}`}`);
+}
+
+interface WorkspaceNavProps {
+  tabs: readonly SpexWorkspaceId[];
+  active: SpexWorkspaceId;
+  onSelect(workspace: SpexWorkspaceId): void;
+}
+
+function WorkspaceNav({ tabs, active, onSelect }: WorkspaceNavProps) {
+  return (
+    <nav aria-label="Workspaces" data-testid="spex-workspace-nav" style={styles.nav}>
+      {tabs.map((id) => {
+        const current = active === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={current}
+            data-workspace={id}
+            style={{ ...styles.navButton, ...(current ? styles.navButtonActive : {}) }}
+            onClick={() => onSelect(id)}
+          >
+            {WORKSPACES[id].label}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+interface FramedProps {
+  view: SpexWorkspaceId;
+  /** Shown when there is a spectrum workspace to go back to. */
+  onBack: (() => void) | undefined;
+  nav: ReactNode;
+  /** Space around the workspace. */
+  padded?: boolean;
+  children: ReactNode;
+}
+
+/** A workspace other than the spectrum one, under its header. */
+function Framed({ view, onBack, nav, padded = false, children }: FramedProps) {
+  return (
+    <div style={styles.framed} data-testid={`spex-${view.toLowerCase()}-view`}>
+      <header style={styles.header}>
+        {onBack && (
+          <button type="button" onClick={onBack} title="Back to the spectrum (keeps the open file)">
+            ← Back to spectrum
+          </button>
+        )}
+        <h1 style={styles.title}>{WORKSPACES[view].title}</h1>
+        <div style={styles.headerRight}>{nav}</div>
+      </header>
+      <div style={padded ? styles.paddedBody : styles.body}>{children}</div>
+    </div>
+  );
+}
+
+export function SpexViewer({
+  provider,
+  file,
+  initialWorkspace,
+  workspaces,
+  hiddenCommands,
+  initialTable,
+  initialConversionDir,
+  store: given,
+  onFileChange,
+  onWorkspaceChange,
+  onUnsavedChange,
+  documentTitle = false,
+  confirmUnload = true,
+  appName = "spex",
+  className,
+  style,
+  ref,
+  debugHandle = false,
+}: SpexViewerProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [store] = useState(() => given ?? createSpexStore());
+  const offered = offeredWorkspaces(workspaces);
+  const has = (id: SpexWorkspaceId) => offered.includes(id);
+  const [chosen, setChosen] = useState<SpexWorkspaceId | undefined>(initialWorkspace);
+  const view = chosen && has(chosen) ? chosen : offered[0]!;
+  /** What the spectrum workspace opens; `n` tells a second request for the same file from a repeated render. */
+  const [opening, setOpening] = useState<{ path: string | undefined; n: number }>({ path: file, n: 0 });
+  const [overlayPaths, setOverlayPaths] = useState<string[] | undefined>(undefined);
+  const [stripOpts, setStripOpts] = useState<{ spectrumPath?: string; stripArgs?: string }>({});
+  const [path, setPath] = useState<string | null>(() => activeSpectrum(store.getState())?.path ?? null);
+
+  // By content: a host may write the list in its JSX, a new array each time.
+  const hiddenKey = hiddenCommands?.join("\n") ?? "";
+  const hidden = useMemo(() => new Set(hiddenKey.split("\n") as MenuCommand[]), [hiddenKey]);
+
+  /** The spectrum workspace opens `target` (default: what was last shown) as it mounts, or at once. */
+  const showSpectrum = (target?: string) => {
+    setOpening((o) => ({ path: target ?? activeSpectrum(store.getState())?.path ?? o.path, n: o.n + 1 }));
+    setChosen("nmrDraw");
+  };
+  const show = (id: SpexWorkspaceId) => {
+    if (id !== view && has(id)) {
+      if (id === "nmrDraw") {
+        showSpectrum();
+      } else {
+        setChosen(id);
+      }
+    }
+  };
+
+  // A new `file` opens. One that only repeats what `onFileChange` reported is already shown.
+  const [seenFile, setSeenFile] = useState(file);
+  if (file !== seenFile) {
+    setSeenFile(file);
+    if (file && file !== path && has("nmrDraw")) {
+      showSpectrum(file);
+    }
+  }
+
+  useEffect(
+    () =>
+      store.subscribe((s, prev) => {
+        if (s.activeId !== prev.activeId || s.spectra !== prev.spectra) {
+          setPath(activeSpectrum(s)?.path ?? null);
+        }
+      }),
+    [store],
+  );
+
+  // What the server allows, and whether it belongs to this interface.
+  const [limits, setLimits] = useState<Limits>(NO_LIMITS);
+  const [serverVersion, setServerVersion] = useState(SPEX_VERSION);
+  useEffect(() => {
+    let current = true;
+    provider.health().then(
+      (health) => {
+        if (current) {
+          const next = limitsOf(health);
+          setLimits((old) => (old.edit === next.edit && old.jobs === next.jobs ? old : next));
+          setServerVersion(health.version);
+        }
+      },
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [provider]);
+
+  // The host's callbacks, as last rendered: a new function is not a change to report.
+  const callbacks = useRef({ onFileChange, onWorkspaceChange, onUnsavedChange });
+  useLayoutEffect(() => {
+    callbacks.current = { onFileChange, onWorkspaceChange, onUnsavedChange };
+  });
+  const reported = useRef<{ path: string | null; view: SpexWorkspaceId; unsaved: string }>({ path: null, view, unsaved: "" });
+  useEffect(() => {
+    if (reported.current.path !== path) {
+      reported.current.path = path;
+      callbacks.current.onFileChange?.(path);
+    }
+    if (reported.current.view !== view) {
+      reported.current.view = view;
+      callbacks.current.onWorkspaceChange?.(view);
+    }
+  }, [path, view]);
+  useEffect(() => {
+    const report = () => {
+      const now = unsavedWork(store);
+      if (now.join("\n") !== reported.current.unsaved) {
+        reported.current.unsaved = now.join("\n");
+        callbacks.current.onUnsavedChange?.(now);
+      }
+    };
+    // A store the host kept may come with unsaved work.
+    report();
+    return subscribeUnsavedWork(store, report);
+  }, [store]);
+
+  useImperativeHandle(ref, () => ({
+    openFile: (target) => {
+      if (has("nmrDraw")) {
+        showSpectrum(target);
+      }
+    },
+    showWorkspace: show,
+    unsavedWork: () => unsavedWork(store),
+    focus: () => {
+      const root = rootRef.current;
+      (root?.querySelector<HTMLElement>("[data-spex-plot]") ?? root)?.focus({ preventScroll: true });
+    },
+  }));
+
+  // The page had a title of its own before.
+  useEffect(() => {
+    if (!documentTitle) {
+      return;
+    }
+    const before = document.title;
+    return () => {
+      document.title = before;
+    };
+  }, [documentTitle]);
+  useEffect(() => {
+    if (documentTitle) {
+      const title = windowTitle(view, path, appName);
+      document.title = title;
+      void provider.setWindowTitle?.(title).catch(() => undefined);
+    }
+  }, [documentTitle, provider, view, path, appName]);
+
+  // The browser asks before it closes or reloads a page with unsaved peaks, scripts or tables.
+  useEffect(() => {
+    if (!confirmUnload) {
+      return;
+    }
+    const ask = (ev: BeforeUnloadEvent) => {
+      if (hasUnsavedWork(store)) {
+        ev.preventDefault();
+      }
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [store, confirmUnload]);
+
+  // The desktop window: closing it also stops running jobs.
+  const { ask, dialog } = useConfirm();
+  useEffect(
+    () =>
+      provider.onCloseRequested?.(async () => {
+        const lost = [...unsavedWork(store), ...(await runningJobs(provider))];
+        return (
+          lost.length === 0 ||
+          ask({ title: `Close ${appName} and lose this?`, items: lost, confirm: "Close anyway", cancel: "Keep it open" })
+        );
+      }),
+    [provider, store, ask, appName],
+  );
+
+  const jumpFromStrip = (target: StripJumpTarget) => {
+    if (target.z !== undefined) {
+      store.getState().actions.selectPlane({ z: target.z });
+    }
+    showSpectrum(target.path);
+  };
+
+  const tabs = switcherWorkspaces(offered);
+  const nav = tabs.length > 0 ? <WorkspaceNav tabs={tabs} active={view} onSelect={show} /> : undefined;
+  const framed = { view, nav, onBack: has("nmrDraw") ? () => showSpectrum() : undefined };
+  /** Without a spectrum workspace to open `file`, the overlay and the strips start with it. */
+  const own = has("nmrDraw") ? undefined : file;
+
+  return (
+    <div ref={rootRef} data-spex-root="" className={className} style={{ ...styles.root, ...style }} tabIndex={-1}>
+      <style>{PAGE_CSS}</style>
+      <SpexStoreProvider store={store}>
+        <LimitsProvider value={limits}>
+          {dialog}
+          {serverVersion !== SPEX_VERSION && (
+            <div role="status" data-testid="spex-version-notice" style={styles.notice}>
+              <span>
+                The server is spex {serverVersion}, this interface is {SPEX_VERSION}. Some things may not work until both are from the same
+                release.
+              </span>
+              <button type="button" onClick={() => setServerVersion(SPEX_VERSION)}>
+                Hide
+              </button>
+            </div>
+          )}
+          <div style={styles.workspace}>
+            <ErrorScreen key={view} nav={nav}>
+              {view === "nmrDraw" ? (
+                <NmrDrawWorkspace
+                  provider={provider}
+                  store={store}
+                  {...(opening.path ? { initialPath: opening.path } : {})}
+                  openings={opening.n}
+                  debugHandle={debugHandle}
+                  workspaceNav={nav}
+                  hiddenCommands={hidden}
+                  {...(has("conversion") ? { onConvert: () => setChosen("conversion") } : {})}
+                  {...(has("overlay")
+                    ? {
+                        onOpenOverlay: (paths) => {
+                          if (paths && paths.length > 0) {
+                            setOverlayPaths(paths);
+                          }
+                          setChosen("overlay");
+                        },
+                      }
+                    : {})}
+                  {...(has("strips")
+                    ? {
+                        onOpenStrips: (opts) => {
+                          if (opts) {
+                            setStripOpts(opts);
+                          }
+                          setChosen("strips");
+                        },
+                      }
+                    : {})}
+                />
+              ) : view === "conversion" ? (
+                <Framed {...framed} padded>
+                  <ConversionWorkspace
+                    provider={provider}
+                    store={store}
+                    initialDir={initialConversionDir}
+                    {...(has("nmrDraw") ? { onOpenResult: showSpectrum } : {})}
+                  />
+                </Framed>
+              ) : view === "overlay" ? (
+                <Framed {...framed}>
+                  <OverlayWorkspace
+                    key={own}
+                    provider={provider}
+                    store={store}
+                    initialPaths={overlayPaths ?? (own ? [own] : undefined)}
+                    debugHandle={debugHandle}
+                  />
+                </Framed>
+              ) : view === "plotTab" ? (
+                <Framed {...framed}>
+                  <PlotTabWorkspace provider={provider} initialTabPath={initialTable} debugHandle={debugHandle} />
+                </Framed>
+              ) : view === "seriesFit" ? (
+                <Framed {...framed}>
+                  <SeriesFitWorkspace provider={provider} initialTablePath={initialTable} debugHandle={debugHandle} />
+                </Framed>
+              ) : view === "coupling" ? (
+                <Framed {...framed}>
+                  <CouplingWorkspace provider={provider} debugHandle={debugHandle} />
+                </Framed>
+              ) : view === "imageStack" ? (
+                <Framed {...framed}>
+                  <ImageStackWorkspace provider={provider} debugHandle={debugHandle} />
+                </Framed>
+              ) : (
+                <Framed {...framed}>
+                  <StripWorkspace
+                    key={own}
+                    provider={provider}
+                    initialSpectrumPath={stripOpts.spectrumPath ?? path ?? own}
+                    initialStripArgs={stripOpts.stripArgs}
+                    {...(has("nmrDraw") ? { onJumpToPeak: jumpFromStrip } : {})}
+                    debugHandle={debugHandle}
+                  />
+                </Framed>
+              )}
+            </ErrorScreen>
+          </div>
+        </LimitsProvider>
+      </SpexStoreProvider>
+    </div>
+  );
+}
+
+const styles = {
+  /** spex's fixed windows and layers stay inside the viewer. */
+  root: { contain: "layout", isolation: "isolate", colorScheme: "dark" },
+  workspace: { flex: "1 1 0", minHeight: 0 },
+  notice: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space.md,
+    flexShrink: 0,
+    padding: `${space.sm}px ${space.md}px`,
+    background: color.surface,
+    borderBottom: `1px solid ${color.warning}`,
+    fontSize: font.size.md,
+  },
+  framed: { display: "flex", flexDirection: "column", height: "100%", minHeight: 0, background: color.bg, color: color.text, fontFamily: font.ui },
+  header: {
+    display: "flex",
+    alignItems: "center",
+    gap: space.lg,
+    height: size.menuBar + 4,
+    flexShrink: 0,
+    padding: `0 ${space.md}px`,
+    background: color.chrome,
+    borderBottom: `1px solid ${color.border}`,
+  },
+  headerRight: { marginLeft: "auto", display: "flex", alignItems: "center" },
+  title: { margin: 0, fontSize: font.size.lg, fontWeight: 600 },
+  paddedBody: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: `${space.md}px ${space.xl}px` },
+  body: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" },
+  nav: { display: "flex", alignItems: "center", gap: space.xs },
+  navButton: {
+    background: "transparent",
+    color: color.textMuted,
+    border: `1px solid transparent`,
+    borderRadius: radius.sm,
+    padding: `1px 5px`,
+    fontSize: font.size.sm,
+    fontFamily: font.ui,
+    cursor: "pointer",
+    lineHeight: "18px",
+  },
+  navButtonActive: {
+    background: color.surface,
+    color: color.text,
+    borderColor: color.border,
+  },
+} satisfies Record<string, CSSProperties>;

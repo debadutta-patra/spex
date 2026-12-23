@@ -21,7 +21,7 @@ import {
   type VectorExportScene,
 } from "@spex/canvas";
 import type { PlaneFrame, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { FileChooserButton } from "../../shell/FileChooser";
 import { color, font, radius, space } from "../../shell/tokens";
@@ -88,10 +88,11 @@ let layerSeq = 1;
 export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = false }: OverlayWorkspaceProps) {
   const spectraMap = useSpexStore((s) => s.spectra);
   const openSpectra = Object.values(spectraMap);
+  const zoomGroup = useId();
   const [layers, setLayers] = useState<OverlayLayerConfig[]>([]);
   const [zoomMode, setZoomMode] = useState<OverlayZoomMode>("linked");
   const [linkCrosshair, setLinkCrosshair] = useState(true);
-  const [addPath, setAddPath] = useState("2d_real.ft2");
+  const [addPath, setAddPath] = useState(debugHandle ? "2d_real.ft2" : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sessionDialog, setSessionDialog] = useState<string | null>(null);
@@ -605,7 +606,7 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
             <label style={styles.check}>
               <input
                 type="radio"
-                name="overlayZoom"
+                name={zoomGroup}
                 checked={zoomMode === "linked"}
                 onChange={() => setZoomMode("linked")}
               />
@@ -614,7 +615,7 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
             <label style={styles.check}>
               <input
                 type="radio"
-                name="overlayZoom"
+                name={zoomGroup}
                 checked={zoomMode === "independent"}
                 onChange={() => setZoomMode("independent")}
               />

@@ -17,6 +17,7 @@ fn router() -> Router {
         data_roots: vec![golden()],
         nmrpipe: None,
         allowed_origins: Default::default(),
+        ..ServerConfig::default()
     })
     .unwrap()
 }

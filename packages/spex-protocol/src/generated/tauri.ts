@@ -152,6 +152,21 @@ export const tauriEvents = {
 };
 
 /* Types */
+/**  Each level includes the ones before it. */
+export type Access = 
+/**  Read files. Nothing is written. */
+"view" | 
+/**
+ *  Also write tables, scripts, calibrations and extracted or projected
+ *  data.
+ */
+"edit" | 
+/**
+ *  Also run NMRPipe jobs. A script can do whatever the account of the
+ *  backend can, in every folder.
+ */
+"full";
+
 /**  Whether an axis holds frequency-domain (FT'd) or time-domain data. */
 export type AxisDomain = "freq" | "time";
 
@@ -605,6 +620,8 @@ export type HealthResponse_Deserialize = {
 	 *  it does, whether or not NMRPipe is configured.
 	 */
 	jobsUnsupported?: string | null,
+	/**  What the users of this backend may do. */
+	access: Access,
 };
 
 /**  Liveness report, identical from both backends. */
@@ -618,6 +635,8 @@ export type HealthResponse_Serialize = {
 	 *  it does, whether or not NMRPipe is configured.
 	 */
 	jobsUnsupported: string | null,
+	/**  What the users of this backend may do. */
+	access: Access,
 };
 
 /**

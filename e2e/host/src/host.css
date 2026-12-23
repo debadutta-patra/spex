@@ -1,0 +1,77 @@
+/* A light page with a CSS reset, as many applications have one. Its rules
+   reach every element of the page, those of an embedded component too. */
+*,
+::before,
+::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 0 solid #d4d4d8;
+}
+html {
+  color-scheme: light;
+  line-height: 1.6;
+  letter-spacing: 0.02em;
+}
+body {
+  background: #fff;
+  color: #18181b;
+  font: 18px/1.6 Georgia, serif;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  appearance: none;
+}
+button {
+  text-transform: uppercase;
+  cursor: pointer;
+}
+h1,
+h2,
+h3 {
+  font-size: inherit;
+  font-weight: inherit;
+}
+ul,
+ol,
+menu {
+  list-style: none;
+}
+canvas,
+svg,
+img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+label {
+  display: block;
+}
+:focus-visible {
+  outline: 3px solid #f97316;
+}
+
+/* Whole pixels, so that a screenshot of the viewer below can be compared. */
+.host-bar {
+  display: flex;
+  gap: 16px;
+  height: 64px;
+  padding: 12px 24px;
+  border-bottom-width: 1px;
+}
+.host-bar button,
+.host-bar input,
+.host-bar select {
+  padding: 4px 12px;
+  border-width: 1px;
+  border-radius: 6px;
+}
+.host-text {
+  height: 300px;
+  padding: 24px;
+}

@@ -93,6 +93,7 @@ async fn nmrproc_job_updates_the_open_spectrum_over_ws() {
         data_roots: vec![root.clone()],
         nmrpipe: Some(NmrPipeConfig::new(nmrbase())),
         allowed_origins: Default::default(),
+        ..ServerConfig::default()
     })
     .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

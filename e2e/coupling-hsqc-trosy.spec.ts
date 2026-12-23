@@ -16,7 +16,8 @@ const number = async (page: Page, testId: string) => Number(await page.getByTest
 
 async function open(page: Page) {
   await page.goto("/?workspace=coupling");
-  await expect(page.getByTestId("coupling-status")).toContainText("Paired 5", { timeout: 10_000 });
+  // The first tab is done with its start files; a production build has none.
+  await expect(page.getByTestId("coupling-status")).toContainText(/Paired 5|Choose the sum and difference/, { timeout: 10_000 });
   await page.getByTestId("coupling-tab-hsqctrosy").click();
   await expect(page.getByTestId("hsqctrosy-view")).toBeVisible();
 }

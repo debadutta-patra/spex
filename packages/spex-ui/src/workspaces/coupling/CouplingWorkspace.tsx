@@ -17,6 +17,7 @@ import { color, font, radius, space } from "../../shell/tokens";
 import { useKeptState } from "../../state/drafts";
 import { besideFile } from "../../state/paths";
 import { useOptionalSpexStoreApi } from "../../state/react";
+import { unless, useLimits } from "../../state/limits";
 import { useQuantRunner } from "../quant/quant-job";
 import { QuantNote } from "../quant/QuantNote";
 import { HsqcTrosyView } from "./HsqcTrosyView";
@@ -63,17 +64,29 @@ interface IpapInputs {
 }
 
 const DEFAULT_IPAP: IpapInputs = {
+  sum: "",
+  dif: "",
+  sumTab: "",
+  difTab: "",
+  alnSumTab: "",
+  alnDifTab: "",
+  jMin: "60",
+  jMax: "130",
+  maxRdc: "40",
+  weakest: "5",
+};
+
+/** This repository's fixtures, for development and tests. */
+const SAMPLE_IPAP: IpapInputs = {
+  ...DEFAULT_IPAP,
   sum: "ipap/sum_iso.ft2",
   dif: "ipap/dif_iso.ft2",
   sumTab: "ipap/sum_iso.tab",
   difTab: "ipap/dif_iso.tab",
   alnSumTab: "ipap/sum_aln.tab",
   alnDifTab: "ipap/dif_aln.tab",
-  jMin: "60",
-  jMax: "130",
-  maxRdc: "40",
-  weakest: "5",
 };
+const SAMPLE_COSY = "ipap/cosy_acme.ft2";
 
 const X_TOL_PPM = 0.08;
 
@@ -90,7 +103,7 @@ interface AcmeInputs {
 }
 
 const DEFAULT_ACME: AcmeInputs = {
-  spectrum: "ipap/cosy_acme.ft2",
+  spectrum: "",
   xRange: "",
   yRange: "",
   j: "7",
@@ -123,6 +136,7 @@ export function pointRange(text: string, axis: AxisMetadata): [number, number] {
 }
 
 export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWorkspaceProps) {
+  const limits = useLimits();
   const [mode, setMode] = useState<CouplingMode>("ipap");
   // Kept while another workspace is shown: a running addNMR job puts its result here.
   const store = useOptionalSpexStoreApi();
@@ -132,11 +146,11 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
   const [difPeaks, setDifPeaks] = useState<PeakCoord[]>([]);
   const [pairs, setPairs] = useState<IpapPair[]>([]);
   const [status, setStatus] = useState("Loading IP/AP spectra…");
-  const [exportPath, setExportPath] = useState("ipap/rdc_export.tab");
+  const [exportPath, setExportPath] = useState(debugHandle ? "ipap/rdc_export.tab" : "rdc_export.tab");
   // What is loaded, and the same fields as edited.
-  const [inputs, setInputs] = useKeptState(store, "coupling:inputs", DEFAULT_IPAP);
-  const [draft, setDraft] = useKeptState(store, "coupling:draft", DEFAULT_IPAP);
-  const [showInputs, setShowInputs] = useKeptState(store, "coupling:showInputs", false);
+  const [inputs, setInputs] = useKeptState(store, "coupling:inputs", debugHandle ? SAMPLE_IPAP : DEFAULT_IPAP);
+  const [draft, setDraft] = useKeptState(store, "coupling:draft", debugHandle ? SAMPLE_IPAP : DEFAULT_IPAP);
+  const [showInputs, setShowInputs] = useKeptState(store, "coupling:showInputs", !debugHandle);
   const [inPhase, setInPhase] = useKeptState(store, "coupling:inPhase", "");
   const [antiPhase, setAntiPhase] = useKeptState(store, "coupling:antiPhase", "");
   const [outDir, setOutDir] = useKeptState(store, "coupling:outDir", "");
@@ -158,12 +172,16 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
 
   // COSY ACME state
   const [acmeResult, setAcmeResult] = useState<AcmeFitResult | null>(null);
-  const [acme, setAcme] = useState(DEFAULT_ACME);
+  const [acme, setAcme] = useState(() => (debugHandle ? { ...DEFAULT_ACME, spectrum: SAMPLE_COSY } : DEFAULT_ACME));
   const acmeCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     let active = true;
     void (async () => {
+      if (!inputs.sum || !inputs.dif) {
+        setStatus("Choose the sum and difference spectra");
+        return;
+      }
       setStatus("Loading IP/AP planes & peak tables…");
       const { jMinHz, jMaxHz, maxRdcHz } = parseJRange(inputs.jMin, inputs.jMax, inputs.maxRdc);
       const weakest = parsePercent(inputs.weakest);
@@ -387,6 +405,10 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
     if (mode !== "acme") return;
     let active = true;
     void (async () => {
+      if (!acme.spectrum) {
+        setStatus("Choose a COSY spectrum");
+        return;
+      }
       setStatus("Fitting COSY ACME multiplet…");
       const jStart = Number(acme.j);
       if (!(jStart > 0)) {
@@ -599,7 +621,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
               style={styles.input}
               data-testid="coupling-export-path"
             />
-            <button type="button" data-testid="coupling-export-btn" onClick={() => void exportTab(exportPath)}>
+            <button type="button" {...unless(limits.edit)} data-testid="coupling-export-btn" onClick={() => void exportTab(exportPath)}>
               Export .tab
             </button>
             <button type="button" data-testid="coupling-toggle-inputs" aria-expanded={showInputs} onClick={() => setShowInputs((v) => !v)}>
@@ -646,7 +668,7 @@ export function CouplingWorkspace({ provider, debugHandle = false }: CouplingWor
           <PathField label="In-phase" value={inPhase} onCommit={setInPhase} provider={provider} testId="coupling-in-phase" />
           <PathField label="Anti-phase" value={antiPhase} onCommit={setAntiPhase} provider={provider} testId="coupling-anti-phase" />
           <PathField label="Output folder" value={outDir} onCommit={setOutDir} provider={provider} directory placeholder="spex_ipap" testId="coupling-outdir" title="Created if missing; by default spex_ipap beside the in-phase spectrum" />
-          <button type="button" disabled={quant.busy} data-testid="coupling-combine" title="addNMR: sum and difference" onClick={combine}>
+          <button type="button" {...unless(limits.jobs, quant.busy, "addNMR: sum and difference")} data-testid="coupling-combine" onClick={combine}>
             Combine and pair
           </button>
         </div>

@@ -20,6 +20,7 @@ class Kept<T> {
   constructor(
     private value: T,
     private readonly describe: DescribeUnsaved<T>,
+    private readonly changed: () => void = () => undefined,
   ) {}
 
   get unsaved(): string | null {
@@ -32,8 +33,12 @@ class Kept<T> {
   readonly set: Dispatch<SetStateAction<T>> = (next) => {
     const value = typeof next === "function" ? (next as (prev: T) => T)(this.value) : next;
     if (!Object.is(value, this.value)) {
+      const before = this.unsaved;
       this.value = value;
       this.listeners.forEach((fn) => fn());
+      if (this.unsaved !== before) {
+        this.changed();
+      }
     }
   };
 
@@ -46,6 +51,22 @@ class Kept<T> {
 const nothingUnsaved = () => null;
 
 const stores = new WeakMap<SpexStore, Map<string, Kept<unknown>>>();
+const watchers = new WeakMap<SpexStore, Set<() => void>>();
+
+/** Calls `fn` after {@link unsavedWork} of `store` may have changed. Returns an unsubscribe function. */
+export function subscribeUnsavedWork(store: SpexStore, fn: () => void): () => void {
+  let own = watchers.get(store);
+  if (!own) {
+    own = new Set();
+    watchers.set(store, own);
+  }
+  const set = own.add(fn);
+  return () => set.delete(fn);
+}
+
+function unsavedChanged(store: SpexStore): void {
+  watchers.get(store)?.forEach((fn) => fn());
+}
 
 function keptOf(store: SpexStore): Map<string, Kept<unknown>> {
   let own = stores.get(store);
@@ -64,13 +85,21 @@ export function keptDraft<T>(store: SpexStore | null, key: string): T | undefine
 /** Keeps `value`; `unsaved` names the work closing the page would lose in it, if any. */
 export function keepDraft(store: SpexStore | null, key: string, value: unknown, unsaved: string | null): void {
   if (store) {
+    const before = stores.get(store)?.get(key)?.unsaved ?? null;
     keptOf(store).set(key, new Kept(value, () => unsaved));
+    if (unsaved !== before) {
+      unsavedChanged(store);
+    }
   }
 }
 
 export function dropDraft(store: SpexStore | null, key: string): void {
   if (store) {
+    const before = stores.get(store)?.get(key)?.unsaved ?? null;
     stores.get(store)?.delete(key);
+    if (before !== null) {
+      unsavedChanged(store);
+    }
   }
 }
 
@@ -108,7 +137,8 @@ export function useKeptState<T>(
   unsaved: DescribeUnsaved<T> = nothingUnsaved,
 ): [T, Dispatch<SetStateAction<T>>] {
   const [kept] = useState(() => {
-    const create = () => new Kept<T>(typeof initial === "function" ? (initial as () => T)() : initial, unsaved);
+    const create = () =>
+      new Kept<T>(typeof initial === "function" ? (initial as () => T)() : initial, unsaved, () => store && unsavedChanged(store));
     if (!store) {
       return create();
     }

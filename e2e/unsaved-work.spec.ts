@@ -58,7 +58,7 @@ test.describe("unsaved work", () => {
     await show(page, "overlay");
     await expect(page.getByTestId("spex-overlay-view")).toBeVisible();
     expect(await asks(page)).toBe(true);
-    await show(page, "spectrum");
+    await show(page, "nmrDraw");
     await spectrumReady(page);
     await expect.poll(() => peaks(page)).toMatchObject({ count: 3, dirty: true });
     expect((await peaks(page)).labels[0]).toBe("G12");
@@ -85,7 +85,7 @@ test.describe("unsaved work", () => {
     await type("# two");
     await show(page, "plotTab");
     await expect(page.getByTestId("spex-plottab-view")).toBeVisible();
-    await show(page, "spectrum");
+    await show(page, "nmrDraw");
     await spectrumReady(page);
     await expect.poll(() => comText(page)).toBe("#!/bin/csh\n# one\n# two");
     await expect(page.getByTestId("spex-com-save")).toHaveText("Save *");
@@ -100,7 +100,7 @@ test.describe("unsaved work", () => {
 
     await show(page, "overlay");
     writeFileSync(path.join(scratch, "nmrproc.com"), "#!/bin/csh\n# other\n");
-    await show(page, "spectrum");
+    await show(page, "nmrDraw");
     await spectrumReady(page);
     await expect.poll(() => comText(page)).toBe("#!/bin/csh\n# one\n# two");
     await expect(page.getByTestId("spex-com-notes")).toContainText("changed on disk");
@@ -118,7 +118,7 @@ test.describe("unsaved work", () => {
     await form.getByLabel("X pow").fill("1");
     await form.getByLabel("X pow").press("Tab");
     await show(page, "overlay");
-    await show(page, "spectrum");
+    await show(page, "nmrDraw");
     await spectrumReady(page);
     await expect(form.getByLabel("X pow")).toHaveValue("1");
     await expect(form).toHaveAttribute("data-dirty", "true");
@@ -222,7 +222,7 @@ test.describe("unsaved work", () => {
     await show(page, "plotTab");
     const screen = page.getByTestId("spex-error-screen");
     await expect(screen).toContainText("This workspace stopped working");
-    await show(page, "spectrum");
+    await show(page, "nmrDraw");
     await spectrumReady(page);
     await expect.poll(() => comText(page)).toBe("#!/bin/csh\n# one\n# two");
 

@@ -21,7 +21,7 @@ use spex_service::processing::{
     ProcessingDefaultsRequest,
 };
 use spex_service::{
-    CalibrateSpectrumRequest, CalibrateSpectrumResponse, CenterPeakRequest, CenteredPeak,
+    Access, CalibrateSpectrumRequest, CalibrateSpectrumResponse, CenterPeakRequest, CenteredPeak,
     ExtractRequest, ExtractWritten, FileUpdated, HeaderText, HealthResponse, JobInfo, JobRequest,
     JobUpdate, NmrPipeConfig, PickPeaksRequest, PlaneData, PlaneRequest, Proc1dRequest,
     Proc1dScript, ProjectionsRequest, ProjectionsWritten, QuantPlan, QuantRequest,
@@ -170,7 +170,7 @@ async fn blocking<T: Send + 'static>(
 
 #[tauri::command]
 fn spex_health() -> HealthResponse {
-    HealthResponse::ok(env!("CARGO_PKG_VERSION"))
+    HealthResponse::ok(env!("CARGO_PKG_VERSION"), Access::Full)
 }
 
 /// Opens an NMRPipe file or `%03d` template. Relative paths resolve

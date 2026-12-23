@@ -104,9 +104,11 @@ fn pump<R: AsyncRead + Unpin + Send + 'static>(
     })
 }
 
-/// Removes synthetic `SNAP` / `GLYCIN_DATA_DIR` variables injected by the
-/// AppImage launcher hook so child NMRPipe / `spex-nus` processes never see them.
-fn scrub_appimage_env(cmd: &mut Command, clean_snap: bool, clean_glycin: bool) {
+/// Removes what child NMRPipe / `spex-nus` processes must not see: the
+/// server's token, and the synthetic `SNAP` / `GLYCIN_DATA_DIR` variables
+/// injected by the AppImage launcher hook.
+fn scrub_env(cmd: &mut Command, clean_snap: bool, clean_glycin: bool) {
+    cmd.env_remove("SPEX_TOKEN");
     if clean_snap {
         cmd.env_remove("SNAP");
         cmd.env_remove("SPEX_APPIMAGE_CLEAN_SNAP");
@@ -141,7 +143,7 @@ impl RunningProcess {
             )));
         }
         let mut cmd = Command::new(&spec.program);
-        scrub_appimage_env(
+        scrub_env(
             &mut cmd,
             std::env::var_os("SPEX_APPIMAGE_CLEAN_SNAP").is_some(),
             std::env::var_os("SPEX_APPIMAGE_CLEAN_GLYCIN").is_some(),
@@ -342,22 +344,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scrubs_synthetic_appimage_env_vars() {
+    async fn scripts_see_neither_the_token_nor_appimage_variables() {
         let mut cmd = Command::new("/bin/sh");
         cmd.args([
             "-c",
-            r#"printf 'SNAP=%s GLYCIN=%s CLEAN_S=%s CLEAN_G=%s' "${SNAP-unset}" "${GLYCIN_DATA_DIR-unset}" "${SPEX_APPIMAGE_CLEAN_SNAP-unset}" "${SPEX_APPIMAGE_CLEAN_GLYCIN-unset}""#,
+            r#"printf 'TOKEN=%s SNAP=%s GLYCIN=%s CLEAN_S=%s CLEAN_G=%s' "${SPEX_TOKEN-unset}" "${SNAP-unset}" "${GLYCIN_DATA_DIR-unset}" "${SPEX_APPIMAGE_CLEAN_SNAP-unset}" "${SPEX_APPIMAGE_CLEAN_GLYCIN-unset}""#,
         ])
+        .env("SPEX_TOKEN", "0123456789abcdef")
         .env("SNAP", "spex-appimage")
         .env("GLYCIN_DATA_DIR", "/tmp/spex-glycin")
         .env("SPEX_APPIMAGE_CLEAN_SNAP", "1")
         .env("SPEX_APPIMAGE_CLEAN_GLYCIN", "1");
-        scrub_appimage_env(&mut cmd, true, true);
+        scrub_env(&mut cmd, true, true);
         let out = cmd.output().await.unwrap();
         assert!(out.status.success());
         assert_eq!(
             String::from_utf8_lossy(&out.stdout),
-            "SNAP=unset GLYCIN=unset CLEAN_S=unset CLEAN_G=unset"
+            "TOKEN=unset SNAP=unset GLYCIN=unset CLEAN_S=unset CLEAN_G=unset"
         );
     }
 }

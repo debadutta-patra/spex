@@ -1,0 +1,14 @@
+{
+  // For scripts/package.mjs: the types of this workspace's packages are read
+  // from their sources and written into the bundle, not taken for a library's.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@spex/ui": ["../spex-ui/src/index.ts"],
+      "@spex/canvas": ["../spex-canvas/src/index.ts"],
+      "@spex/dsp-wasm": ["../spex-dsp-wasm/src/index.ts"],
+      "@spex/protocol": ["../spex-protocol/src/index.ts"],
+      "@spex/protocol/http": ["../spex-protocol/src/http.ts"]
+    }
+  }
+}

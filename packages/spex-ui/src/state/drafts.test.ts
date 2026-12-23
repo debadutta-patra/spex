@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { dropDraft, hasScriptEdits, hasUnsavedWork, keepDraft, keptDraft, keptObject, scriptDraftKey, unsavedWork } from "./drafts";
+import {
+  dropDraft,
+  hasScriptEdits,
+  hasUnsavedWork,
+  keepDraft,
+  keptDraft,
+  keptObject,
+  scriptDraftKey,
+  subscribeUnsavedWork,
+  unsavedWork,
+} from "./drafts";
 import { createSpexStore } from "./store";
 
 describe("drafts", () => {
@@ -26,6 +36,23 @@ describe("drafts", () => {
     expect(unsavedWork(store)).toEqual(["table t.tab"]);
     dropDraft(store, "table");
     expect(hasUnsavedWork(store)).toBe(false);
+  });
+
+  it("tells a host when unsaved work appears or goes, and only then", () => {
+    const store = createSpexStore();
+    const seen: string[][] = [];
+    const stop = subscribeUnsavedWork(store, () => seen.push(unsavedWork(store)));
+    keepDraft(store, "table", 1, null);
+    keepDraft(store, "table", 2, "table t.tab");
+    keepDraft(store, "table", 3, "table t.tab");
+    keepDraft(createSpexStore(), "table", 1, "of another viewer");
+    keepDraft(store, "peaks", 1, "peaks");
+    dropDraft(store, "table");
+    dropDraft(store, "nothing");
+    expect(seen).toEqual([["table t.tab"], ["table t.tab", "peaks"], ["peaks"]]);
+    stop();
+    dropDraft(store, "peaks");
+    expect(seen).toHaveLength(3);
   });
 
   it("knows which scripts have edits", () => {

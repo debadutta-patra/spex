@@ -3,7 +3,7 @@
 // (`layout.dock`). Panels stay mounted while hidden, so a script being edited
 // or a job log being written survives switching tabs or collapsing the dock.
 
-import { type CSSProperties, type ReactNode, useRef } from "react";
+import { type CSSProperties, type ReactNode, useId, useRef } from "react";
 
 import { type DockTab, LAYOUT_LIMITS, type LayoutPatch, type LayoutSettings } from "../state/layout";
 import { Splitter } from "./Splitter";
@@ -28,6 +28,7 @@ export interface DockProps {
 
 export function Dock({ layout, setLayout, panels, onSelect }: DockProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
+  const id = useId();
   return (
     <section aria-label="Dock" data-testid="spex-dock" data-open={String(layout.open)} style={styles.dock}>
       {layout.open && (
@@ -51,9 +52,9 @@ export function Dock({ layout, setLayout, panels, onSelect }: DockProps) {
                 key={p.id}
                 type="button"
                 role="tab"
-                id={`spex-dock-tab-${p.id}`}
+                id={`${id}-tab-${p.id}`}
                 aria-selected={selected}
-                aria-controls={`spex-dock-panel-${p.id}`}
+                aria-controls={`${id}-panel-${p.id}`}
                 title={p.title}
                 style={{ ...styles.tab, ...(selected ? styles.tabSelected : {}) }}
                 onClick={() => (selected ? setLayout({ dock: { open: false } }) : onSelect(p.id))}
@@ -80,8 +81,8 @@ export function Dock({ layout, setLayout, panels, onSelect }: DockProps) {
             <div
               key={p.id}
               role="tabpanel"
-              id={`spex-dock-panel-${p.id}`}
-              aria-labelledby={`spex-dock-tab-${p.id}`}
+              id={`${id}-panel-${p.id}`}
+              aria-labelledby={`${id}-tab-${p.id}`}
               hidden={!layout.open || layout.tab !== p.id}
               style={!layout.open || layout.tab !== p.id ? styles.collapsed : styles.panel}
             >

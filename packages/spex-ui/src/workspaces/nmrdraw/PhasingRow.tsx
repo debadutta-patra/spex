@@ -33,6 +33,7 @@ import type { PhaseAxis, PhaseSettings } from "../../state/nmrdraw";
 import { dirname } from "../../state/paths";
 import { useSpexStore } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
+import { unless, useLimits } from "../../state/limits";
 import { autoP0Text, autoPhaseBlock, nativeAutoPhase, zeroBand } from "./autophase";
 import { lineDiff } from "./com-script";
 import { rowPhaseForAxis, toScriptPs } from "./phase-sync";
@@ -77,6 +78,7 @@ export function PhasingRow({ tools, open, onClose }: PhasingRowProps) {
 }
 
 function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
+  const limits = useLimits();
   const { store, provider } = tools;
   const comPath = useSpexStore((s) => s.nmrdraw.comPath);
   const xLabel = useSpexStore((s) => (s.activeId ? s.spectra[s.activeId]?.axes[0]?.label : undefined) ?? "X");
@@ -104,6 +106,7 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
   const autoRef = useRef<HTMLButtonElement>(null);
   const autoPipeRef = useRef<HTMLButtonElement>(null);
   const autoDataRef = useRef(autoData);
+  const noJobsRef = useRef(limits.jobs);
   const syncAutoRef = useRef<() => void>(() => undefined);
   const curveRef = useRef<HTMLCanvasElement>(null);
   /** The last native search's metric curve, drawn by an effect, never rendered. */
@@ -112,8 +115,9 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
 
   useEffect(() => {
     autoDataRef.current = autoData;
+    noJobsRef.current = limits.jobs;
     syncAutoRef.current();
-  }, [autoData]);
+  }, [autoData, limits.jobs]);
 
   useLayoutEffect(() => {
     const canvas = curveRef.current;
@@ -221,7 +225,7 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
     function syncAuto() {
       const off = !autoDataRef.current || els.axis.value !== "0" || els.auto.dataset.busy === "true";
       els.auto.disabled = off;
-      els.autoPipe.disabled = off;
+      els.autoPipe.disabled = off || noJobsRef.current !== null;
     }
     syncAutoRef.current = syncAuto;
     syncAuto();
@@ -589,7 +593,7 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
             ref={autoPipeRef}
             type="button"
             aria-label="Auto (NMRPipe)"
-            title="Auto (NMRPipe): run the panel script's basicAutoPhase.com on its input; the P0 the script will get"
+            title={limits.jobs ?? "Auto (NMRPipe): run the panel script's basicAutoPhase.com on its input; the P0 the script will get"}
           >
             Auto (NMRPipe)
           </button>
@@ -618,11 +622,11 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
           )}
         </span>
         <code ref={psRef} data-testid="spex-ps-text" style={styles.ps} />
-        <button type="button" onClick={() => void apply()} disabled={busy} title={comPath ?? ""}>
+        <button type="button" onClick={() => void apply()} {...unless(limits.edit, busy, comPath ?? "")}>
           Apply to {comPath ?? ".com"}
         </button>
         {diff && (
-          <button type="button" onClick={() => void run()} disabled={busy || !comPath}>
+          <button type="button" onClick={() => void run()} {...unless(limits.jobs, busy || !comPath)}>
             Run
           </button>
         )}

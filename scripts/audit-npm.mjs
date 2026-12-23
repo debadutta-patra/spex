@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Looks up every npm package of pnpm-lock.yaml in the registry's advisories
-// and fails when one is known to be vulnerable.
+// Looks up every npm package of pnpm-lock.yaml and of the test host's
+// package-lock.json (e2e/host) in the registry's advisories and fails when one
+// is known to be vulnerable.
 //
 // `pnpm audit` would do, but it sends this repository's own package names and
 // layout along. This request holds only the names and versions of the public
@@ -30,6 +31,19 @@ for (const [, name, version] of section.matchAll(/^ {2}'?((?:@[^/\s]+\/)?[^@\s']
 const expected = section.match(/^ {4}resolution:/gm)?.length ?? 0;
 if (found === 0 || found !== expected) {
   throw new Error(`read ${found} of ${expected} packages from pnpm-lock.yaml: its format changed`);
+}
+
+// The built @spex/viewer is a file, not a package of the registry.
+const host = JSON.parse(readFileSync(path.join(root, "e2e/host/package-lock.json"), "utf8")).packages;
+for (const [place, { version, resolved }] of Object.entries(host)) {
+  if (resolved?.startsWith("https://registry.npmjs.org/")) {
+    const name = place.split("node_modules/").pop();
+    const versions = (packages[name] ??= []);
+    if (!versions.includes(version)) {
+      versions.push(version);
+      found++;
+    }
+  }
 }
 
 const res = await fetch(ENDPOINT, {

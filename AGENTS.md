@@ -29,12 +29,13 @@ spex/
 │   ├── architecture/SYSTEM_ARCHITECTURE.md
 │   ├── reference/NMRPIPE_FORMAT_SPEC.md
 │   ├── reference/NMRDRAW_BEHAVIOR.md   # What the real nmrDraw 12.6 does (observed by hand); spex's parity reference
+│   ├── EMBEDDING.md                    # For developers of applications that embed spex
 │   ├── MANUAL_TEST_PROCESSING.md       # Hand walkthrough on the real Bruker data in test-data/
 │   └── specs/                          # ROADMAP_PHASES_1_TO_3.md + per-phase specs (P0_*, P1_*, P2_*, P3_*)
 ├── fixtures/
 │   ├── golden/                         # Verified .fid, .ft2, %03d.ft3, .tab + P3 series_fit/ipap/imagestack fixtures
 │   └── nmrdraw-probes-2026-12-19/      # Text outputs of nmrDraw probes (P1-32), read as data
-├── e2e/                                # Playwright suite (`pnpm test:e2e`); NMRPipe runs need SPEX_NMRPIPE=1; real-data/ holds the nmrDraw/NMRPipe reference numbers
+├── e2e/                                # Playwright suite (`pnpm test:e2e`); NMRPipe runs need SPEX_NMRPIPE=1; real-data/ holds the nmrDraw/NMRPipe reference numbers; host/ is a small application that embeds the built @spex/viewer, with its own backend
 ├── scripts/                            # prune-target.mjs (§4.5), test-rust.mjs and audit-npm.mjs (§4.4)
 ├── .github/workflows/                  # ci.yml (every PR), desktop.yml (packages for all systems; macOS and Windows tests), audit.yml (advisories, weekly)
 ├── test-data/                          # Real spectrometer data, git-ignored (manual tests only)
@@ -46,12 +47,13 @@ spex/
 │   └── spex-server/                    # Axum HTTP/WS server + utoipa-axum OpenAPI
 ├── apps/
 │   ├── desktop/src-tauri/              # Tauri v2 wrapper + tauri-specta bindings (`spex` binary); `pnpm bundle:desktop` → AppImage/.deb/.rpm, .dmg (ad-hoc signed) or NSIS installer (unsigned)
-│   └── web/                            # Standalone web app (the embeddable <SpexViewer /> is planned, not built: §5)
+│   └── web/                            # Development shell around <SpexViewer />; running it as a website is not a goal
 └── packages/
     ├── spex-protocol/                  # @spex/protocol: Generated TS types + SpectrumDataProvider
     ├── spex-dsp-wasm/                  # @spex/dsp-wasm: spex-core DSP + P3 fitters/coupling/PCA as WASM; pkg/ built by `pnpm build:wasm`
     ├── spex-canvas/                    # @spex/canvas: Pure TS + WebGL2 R32F engine, 1D traces, XYPlot, RoiLayer, SVG/PDF/EPS
-    └── spex-ui/                        # @spex/ui: Shared React + Zustand workspaces (Phases 1–3: Spectrum/Overlay/Strips/Table/Series/Coupling/Stack)
+    ├── spex-ui/                        # @spex/ui: Shared React + Zustand workspaces (Phases 1–3: Spectrum/Overlay/Strips/Table/Series/Coupling/Stack) and <SpexViewer />, the shell both apps and other applications show
+    └── spex-viewer/                    # @spex/viewer: re-exports only; `pnpm build:viewer` makes the package other applications install
 ```
 
 ---
@@ -72,6 +74,7 @@ Do NOT violate these unidirectional dependency rules:
 | `packages/spex-dsp-wasm` | `spex-core` built with feature `wasm` (`wasm-bindgen`, CLI pinned to `Cargo.lock`) | `react`, `zustand`, `@tauri-apps/api`, `@spex/protocol`, `@spex/canvas`, `@spex/ui` |
 | `packages/spex-canvas` | `@spex/protocol` (types only), `@spex/dsp-wasm` | `react`, `zustand`, `@tauri-apps/api`, `@spex/ui` |
 | `packages/spex-ui` | `@spex/protocol`, `@spex/canvas`, `@spex/dsp-wasm`, `react`, `zustand` | `@tauri-apps/api`, direct `fetch` calls |
+| `packages/spex-viewer` | `@spex/ui`, `@spex/protocol` (with `/http`), `@spex/dsp-wasm` (for `setWasmUrl`), `react` | `@tauri-apps/api`, direct `fetch` calls |
 | `apps/desktop` & `apps/web` | `@spex/ui`, `@spex/protocol` (respective adapter only) | Direct WebGL2 calls or bypassing `SpectrumDataProvider` |
 
 Backend logic that both transports need (registries, jobs, metadata, the API types) lives in `spex-service`. `spex-server` and `src-tauri` stay thin adapters: path sandboxing, status codes and headers on one side, IPC framing and native dialogs on the other.
@@ -88,6 +91,7 @@ Backend logic that both transports need (registries, jobs, metadata, the API typ
    - **WASM check (when touching `spex-core`):** `cargo check -p spex-core --no-default-features --target wasm32-unknown-unknown`
    - **TypeScript:** `pnpm build:wasm && pnpm typecheck && pnpm lint && pnpm test` (`build:wasm` needs the `wasm-bindgen-cli` version locked in `Cargo.lock`)
    - **Visual/E2E (when touching `spex-canvas` or `spex-ui`):** `pnpm test:e2e` (Playwright WebGL2 snapshot & interaction suite, tested on both `SPEX_WEBGL=gpu` and `SPEX_WEBGL=swiftshader`), then `pnpm test:e2e:build`: four specs on the production web build, served with the desktop app's content security policy. Specs that use a debug handle or the commit counter (`window.__SPEX_DEV__.commits`) run only on the dev server.
+   - **Embedded viewer (when touching `spex-ui`, `spex-viewer`, `spex-protocol/src/http.ts`, `spex-dsp-wasm`, or the server's `access.rs`/`origin.rs`):** `pnpm test:e2e:host` builds `@spex/viewer`, installs it with npm into `e2e/host` and tests it there, with one `spex-server` per user. The host may use nothing else of this repository.
    - **Desktop bundle (when touching `apps/desktop` packaging):** `pnpm bundle:desktop && node apps/desktop/scripts/check-bundle.mjs`, which starts the app from the `.deb` and the `.rpm` and checks its `spex-nus` sidecar (needs `bsdtar`; it opens a window, which `xvfb-run -a` hides). The package kinds are in `tauri.<linux|macos|windows>.conf.json`.
    - **Dependencies (when touching `Cargo.lock` or `pnpm-lock.yaml`):** `pnpm audit:deps` (needs `cargo install cargo-audit --locked`). Do not use `pnpm audit`: it sends this repository's own package names to the npm registry.
    - **API types or routes (when touching `spex-service`, `spex-server` or `src-tauri`):** `pnpm codegen` and commit the result. Tests fail when the committed OpenAPI document or Tauri bindings are stale. Never edit `packages/spex-protocol/src/generated/` by hand.
@@ -112,10 +116,11 @@ Backend logic that both transports need (registries, jobs, metadata, the API typ
 - **Small fixes** (2026-12-23): the processing panel says how a script ended while another workspace was shown; a cut-off job's files are removed by the next job in its folder; the web app reloads a spectrum that another program rewrites, as the desktop app did (`spex-service::watch`, `e2e/outside-edits.spec.ts`); the desktop window has a content security policy (`tauri.conf.json`); the Keys selector stays whole in a narrow window.
 - **macOS and Windows** (2026-12-23, `docs/specs/CROSS_PLATFORM.md`): tests pass and the packages build and start on GitHub's ARM and Intel Macs and on Windows; **not yet used by hand, and NMRPipe jobs not yet run on a Mac**. No paid signing (the user's decision): `.dmg` ad-hoc signed, Windows installer unsigned. Windows is a viewer: `spex_runner::sys::JOBS_UNSUPPORTED` refuses every job with a reason, which `/health` passes to the interface. Keep code that differs by system in `spex-runner/src/sys.rs`, `spex-core/src/storage.rs` and `spex-service/src/paths.rs`; paths shown to users and clients go through `spex_service::paths`, and the interface splits paths only with `spex-ui/src/state/paths.ts`. `ci.yml` compiles the backend for both systems on every PR; `desktop.yml` tests there after merges, and builds all packages by hand or on a `v*` tag (draft release). Runners are free while the repository is public; in a private one a Mac minute costs ten Linux ones.
 - **Bruker pseudo-3D and loop order** (2026-12-23, `docs/specs/P1_FOLLOWUPS.md`): the conversion reads `aqseq`, recognises a series (relaxation, CEST) and writes NMRPipe's `fid.com` for it, with `sortPlanes.com`'s step written out. A `fid.com` made by NMRPipe itself for a series runs too (`sortPlanes.com`, rule 1).
+- **`<SpexViewer />`, spex inside another web application** (2026-12-23, `docs/specs/EMBED_VIEWER.md`; guide: `docs/EMBEDDING.md`): one React component that both apps use too, built as `@spex/viewer` and attached to releases as a `.tgz`; `SPEX_TOKEN` and `SPEX_ACCESS` in `spex-server`; the interface greys out what a server does not allow. Code in `spex-ui` must not assume that it owns the page: no fixed element ids (`useId`), no listeners on `window` for keys, no `document.title`, nothing outside `[data-spex-root]`. Not done: the npm registry, a light theme, ready-made `spex-server` downloads.
 - **Known gaps** (checked 2026-12-23; remove each when fixed):
-  - `spex-server` has no authentication, while `POST /api/v1/jobs` runs script text. `origin.rs` refuses other sites' pages (`Host` and `Origin` checks, `SPEX_ALLOWED_ORIGINS`), but any program that can reach the port can use it: keep it on `127.0.0.1`. Never loosen those checks or go back to `CorsLayer::permissive()`.
+  - `spex-server` does not know users: one server is one user. `SPEX_TOKEN` (unset by default) lets in only who has the secret, `SPEX_ACCESS=view|edit|full` limits what they may do (`full` by default), and `origin.rs` refuses other sites' pages (`Host` and `Origin` checks, `SPEX_ALLOWED_ORIGINS`). Without a token any program that can reach the port can use it: keep it on `127.0.0.1`. With `full`, `POST /api/v1/jobs` runs script text that nothing confines to the data roots. Never loosen those checks or go back to `CorsLayer::permissive()`; a new route needs its level in `crates/spex-server/src/access.rs`.
   - After a power cut or a killed container, the next job in the same folder removes what the cut-off job left (`spex-runner/src/leftovers.rs`). Not removed: files left by an older spex, by another machine, or by a write of a table, script or expanded NUS file cut off in the middle; and an `-old` folder, which may hold the user's files.
   - A file changed by another machine on a network folder shows only when it is opened again.
-  - `<SpexViewer />` and multi-window detachment are described in `SYSTEM_ARCHITECTURE.md` §5.3 but not implemented.
+  - Multi-window detachment is described in `SYSTEM_ARCHITECTURE.md` §5.3 but not implemented.
   - `SYSTEM_ARCHITECTURE.md` lags the code: it lists a `spex-core` `quant` module (really `models`, `fits`, `coupling`, `hsqc_trosy`, `acme`, `roi`) and calls `spex-service`'s jobs "planned".
 - **Deferred / Open from Phase 1:** E3 (phasing row values kept across spectra, to check against nmrDraw), the `-sum -scale` projection factor (`P1_PROC_PARITY.md` §5.8), the `P1-33` "Not done" list (Read Parameters entering NUS mode without a mask, desktop `pickPath` start folder, single-plane series template conversion), and the NUS items deferred until after Phase 2 (`P1_CLOSEOUT.md` §3: Varian NUS expansion, `nusCompress.tcl` compress mode, Bruker duplicate-increment integer rounding, 4D NUS, and optional hmsIST/NESTA/MaxEnt when installed). The desktop window checks by hand are the user's.

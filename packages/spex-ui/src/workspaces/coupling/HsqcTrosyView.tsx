@@ -7,6 +7,7 @@ import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState }
 
 import { PathField } from "../../shell/PathField";
 import { color, font, radius, space } from "../../shell/tokens";
+import { unless, useLimits } from "../../state/limits";
 import {
   choosePeak,
   type CouplingRow,
@@ -111,6 +112,7 @@ export interface HsqcTrosyViewProps {
 }
 
 export function HsqcTrosyView({ provider, active, setStatus }: HsqcTrosyViewProps) {
+  const limits = useLimits();
   const [inputs, setInputs] = useState(DEFAULTS);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -411,7 +413,7 @@ export function HsqcTrosyView({ provider, active, setStatus }: HsqcTrosyViewProp
         {rows.length > 0 && (
           <>
             <PathField label="Table" value={exportPath} onCommit={setExportPath} testId="hsqctrosy-export-path" />
-            <button type="button" data-testid="hsqctrosy-export" onClick={save}>
+            <button type="button" {...unless(limits.edit)} data-testid="hsqctrosy-export" onClick={save}>
               Export .tab
             </button>
           </>
