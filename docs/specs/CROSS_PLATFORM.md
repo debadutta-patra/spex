@@ -37,7 +37,7 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 ## 2. Common steps
 
 - **X-1 Default bin type by platform. Done.** `DEFAULT_BINTYPE` is a choice by operating system and processor: `linux239_64`, `linux235_arm64`, `mac_arm64`, `mac11_64`. `spex.toml` still wins. When the folder is missing, the message names the ones that are there. This also opens ARM Linux, untested.
-- **X-2 Build and test in CI. Done.** Every pull request compiles the backend for both systems on Linux (`ci.yml`). `desktop.yml` runs the Rust and TypeScript tests on `macos-15` (ARM) and `windows-2025` after a merge to `main`, and builds and checks every package, Intel Macs included, when started by hand or by a version tag. Without NMRPipe they skip the same tests as Linux does. GitHub sometimes has no free ARM Mac: the job then ends as "cancelled" after 15 minutes without having run, and the whole run counts as failed. Start it again with **Re-run failed jobs**.
+- **X-2 Build and test in CI. Done.** Every pull request compiles the backend for both systems on Linux (`ci.yml`). `desktop.yml` runs the Rust and TypeScript tests on `macos-latest` (ARM; macOS 26 in December 2026) and `windows-2025` after a merge to `main`, and builds and checks every package, Intel Macs included, when started by hand or by a version tag. Without NMRPipe they skip the same tests as Linux does. GitHub sometimes has no free ARM Mac: the job then ends as "cancelled" after 15 minutes without having run, and the whole run counts as failed. Start it again with **Re-run failed jobs**.
 - **X-3 Say what is supported. Done:** the table in the README. Change its last column as the hand checks pass.
 
 ## 3. macOS
