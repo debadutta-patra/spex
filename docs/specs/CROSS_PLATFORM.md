@@ -16,7 +16,7 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 
 | Part | macOS | Windows |
 | :--- | :--- | :--- |
-| Rust tests | 429 pass, 44 skip themselves (no NMRPipe or reference data) on ARM, with the pseudo-3D conversion and the embedded viewer (commit `8fe9335`); on Intel last run before those two were added | 380 pass, 36 skip themselves, with both added (commit `c2c5b57`); the desktop crate is only compiled |
+| Rust tests | 432 pass, 44 skip themselves (no NMRPipe or reference data), on ARM and Intel (commit `b26af78`) | 382 pass, 36 skip themselves (commit `b26af78`); the desktop crate is only compiled |
 | TypeScript tests | pass | pass |
 | File access | `read_exact_at` | `seek_read` in a loop; a shortened file is an error |
 | Jobs | as on Linux: pass with a stand-in for `nmrPipe`, **untested with NMRPipe**; clean-up after a power cut uses the Mac's boot and host identity | refused with a reason (`spex_runner::sys::JOBS_UNSUPPORTED`); the interface greys the commands out |
@@ -46,7 +46,7 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 - **M-2 Jobs with the Mac NMRPipe.** Run the `SPEX_NMRPIPE=1` gates on a real Mac: conversion, processing, IST and SMILE, `seriesTab`, `pcaNMR`. Compare the output with the Linux reference numbers, allowing for the last digits on ARM. Check that the job's environment reaches the tools: macOS removes `DYLD_*` variables when a system program such as `/bin/csh` starts.
 - **M-3 Ending jobs.** Cancel, quit, and `kill -9` of spex must leave no process and no `.spex-*` file, as on Linux. `leftovers.rs` has the Mac's boot and host identity now; to be tried there.
 - **M-4 The window.** Go through every workspace in WKWebView: `R32F` textures, contours, live phasing, exports, and the content security policy (the way it was checked on Linux: a build whose policy reports to a local listener, and a stricter one to prove that reports arrive). The minimum is macOS 13: `'wasm-unsafe-eval'` needs Safari 16 (§8).
-- **M-5 Mac habits.** Cmd+Q closes the window, which asks about unsaved work and running jobs (written, to be tried). Right click with a trackpad, Cmd shortcuts, and copy and paste in text fields. An app started from the Finder has a short `PATH`: NMRPipe comes from `spex.toml`; the README says where that file goes.
+- **M-5 Mac habits.** Cmd+Q closes the window, which asks about unsaved work and running jobs (written, to be tried). Right click with a trackpad, Cmd shortcuts, and copy and paste in text fields. An app started from the Finder has a short `PATH`: choose the NMRPipe folder in Proc ▸ NMRPipe folder… (written, to be tried on a Mac).
 - **M-6 Bundle. Done** (`tauri.macos.conf.json`, `bundle.mjs`, `check-bundle.mjs`). `.app` and `.dmg`, an `.icns` icon, the `spex-nus` sidecar for each processor, and a check of the signature and the start. ARM and Intel are separate downloads.
 - **M-7 Signing without paying** (§6)**. Done**, except that nobody has gone through "Open Anyway" with it yet. Tauri's ad-hoc signature (`signingIdentity: "-"`), which ARM Macs need to run the app at all. It covers the sidecar too. The first start still needs "Open Anyway"; the README shows how.
 
@@ -69,7 +69,7 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 
 ## 5. What is left
 
-1. **New packages:** start "Desktop bundle" by hand ([`apps/desktop/README.md`](../../apps/desktop/README.md)). The last complete set (2026-12-23, commit `13541f8`) has neither the pseudo-3D conversion nor the changes for the embedded viewer.
+1. **New packages:** start "Desktop bundle" by hand ([`apps/desktop/README.md`](../../apps/desktop/README.md)). The last complete set (2026-12-23, commit `b26af78`) lacks only the NMRPipe folder window.
 2. **Windows 11 PC:** `docs/MANUAL_TEST_PROCESSING.md` §13 (W-4).
 3. **ARM Mac with NMRPipe:** §13 there; M-2 to M-5.
 4. **WSL 2** (W-6, W-7), independent of the rest.
