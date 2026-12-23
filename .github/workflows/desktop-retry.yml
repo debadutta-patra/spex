@@ -1,0 +1,65 @@
+name: Desktop bundle retry
+
+# GitHub often has no free Mac: a job that waited 15 minutes for one ends as
+# "cancelled" without having run a step, and its "Desktop bundle" run as failed.
+# This starts such jobs again, up to three times, with longer and longer waits.
+#
+# It stops when any job really failed, when somebody cancelled the run, and
+# when a newer run of the same kind exists. A run cannot restart itself while it
+# is going, hence a workflow of its own. GitHub reads it from main only.
+#
+# The waiting takes a Linux runner, which is free while the repository is public.
+on:
+  workflow_run:
+    workflows: ["Desktop bundle"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    name: Start jobs again that got no machine
+    # The first attempt only: the loop below follows the later ones itself.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Retry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          # Waits for the run to end. "true" when the only thing wrong with it
+          # is jobs that got no machine.
+          no_machine() {
+            until [ "$(gh run view "$RUN" --json status --jq .status)" = completed ]; do sleep 60; done
+            [ "$(gh run view "$RUN" --json conclusion --jq .conclusion)" = failure ] || return 0
+            gh api "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=100" --jq '
+              [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+              | length > 0 and all(.[]; .conclusion == "cancelled" and (.steps | length) == 0)'
+          }
+          for wait in 10 30 60; do
+            if [ "$(no_machine)" != true ]; then
+              echo "No job is left that only lacked a machine."
+              exit 0
+            fi
+            echo "No machine. Next try in $wait minutes."
+            sleep "${wait}m"
+            newest=$(gh run list --workflow desktop.yml --event "$EVENT" --branch "$BRANCH" --limit 1 --json databaseId --jq '.[0].databaseId')
+            if [ "$newest" != "$RUN" ]; then
+              echo "Run $newest is newer."
+              exit 0
+            fi
+            gh run rerun "$RUN" --failed
+            sleep 60 # until GitHub shows the run as going again
+          done
+          if [ "$(no_machine)" = true ]; then
+            echo "::warning::Still no machine after three more tries. Use \"Re-run failed jobs\" later."
+          fi

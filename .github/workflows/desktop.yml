@@ -106,8 +106,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-15 is ARM.
-        runner: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && '["macos-15", "macos-15-intel"]' || '["macos-15"]') }}
+        # macos-latest is ARM: macOS 26 since July 2026, and it moves on by
+        # itself. macos-15 often had no free machine. Intel has no such label.
+        runner: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && '["macos-latest", "macos-15-intel"]' || '["macos-latest"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
