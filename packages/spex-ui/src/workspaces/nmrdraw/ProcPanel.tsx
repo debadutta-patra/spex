@@ -183,7 +183,7 @@ import {
   withResampled,
   withResampleFiles,
 } from "./nus-form";
-import { fromScriptPs, toScriptPs } from "./phase-sync";
+import { fromScriptPs, phaseMoved, toScriptPs } from "./phase-sync";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 
 export interface ProcPanelProps {
@@ -534,7 +534,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
   useEffect(
     () =>
       store.subscribe((s, prev) => {
-        if (s.nmrdraw.phase === prev.nmrdraw.phase) {
+        if (!phaseMoved(s, prev)) {
           return;
         }
         const row = tools.controller()?.slices.ps(s.nmrdraw.phase);

@@ -105,6 +105,19 @@ The user pointed out the two ways nmrDraw is used for phasing; both were then ru
 - All shown slices share one P0/P1 and pivot: after a change, the green and yellow slices were both re-phased (FID rows at P0 −98 → −88; columns at P0 45).
 - **Quirk:** right after an append, P0/P1 changes re-phased neither slice until **Phasing was switched Off and On again**; from then on both followed every change. Seen in both workflows.
 
+**Opening a spectrum with a phase in the row** (2026-12-23, `nmrDraw -in 2d_real.ft2` and `2d_overlay_shift.ft2`, no processing panel)
+
+| Row before | Then | Row after |
+| --- | --- | --- |
+| P0 60, P1 30, pivot 64, H-Axis | Select File, **another** file, Read/Draw | **0.0, 0.0, 1**, Phasing On; the 1D slice is gone |
+| P0 45, P1 20, pivot 50, Phasing Off | Select File, another file | 0.0, 0.0, 1, Phasing **On** |
+| P0 45 on a column (`Y-Axis: N15`) | Select File, another file | 0.0, back to **`H-Axis: HN`** |
+| P0 60, P1 30, pivot 64 | `r` Read or `R` Read Only, the **same** file | unchanged, slice still shown |
+| P0 45, P1 20, pivot 50 | the same file, meanwhile rewritten by a script with `PS -p0 45 -p1 20`, `r` Read | unchanged |
+| P0 45, P1 20, Phasing Off | `r` Read, the same file | values unchanged, Phasing On |
+
+So the phase belongs to the file name. spex does the same, except that a re-read of the same file leaves Phasing Off as it is: spex re-reads by itself when a file changes, and that should not re-phase a slice shown raw.
+
 ## 6b. Processing panel menus and parameter files (observed for `P1-23`)
 
 Run on 2026-12-16 with `nmrDraw -process -fid test.fid -in test.fid` on the HSQC, an H1-relabelled copy, a 1D FID and the HNCO; one parameter file and script per menu entry, kept as fixtures in `crates/spex-runner/tests/data/proc_parm/` (README there).

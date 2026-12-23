@@ -46,6 +46,7 @@ import {
   initialNmrDrawSettings,
   type NmrDrawSettings,
   type PhaseSettings,
+  phaseForSpectrum,
   phaseSet,
   type TrialSettings,
   trialSet,
@@ -163,6 +164,7 @@ export function spectrumOpened(state: SpexData, meta: SpectrumMetadata): Partial
           ...domainDefaults(state, meta, initialPlane(meta)),
         }
       : {}),
+    ...phaseForSpectrum(state, meta.path),
     ...recentFileAdded(state, meta.path),
   };
 }
@@ -180,6 +182,7 @@ export function spectrumClosed(state: SpexData, id: string): Partial<SpexData> {
   return {
     spectra,
     spectrumOrder,
+    ...phaseForSpectrum(state, spectrumOrder.length ? spectra[spectrumOrder.at(-1)!]!.path : null),
     activeId: spectrumOrder.at(-1) ?? null,
     plane: initialPlane(spectrumOrder.length ? spectra[spectrumOrder.at(-1)!] : null),
     view: null,
@@ -196,6 +199,7 @@ export function activeSpectrumSet(state: SpexData, id: string | null): Partial<S
   }
   return {
     activeId: id,
+    ...phaseForSpectrum(state, id !== null ? state.spectra[id]!.path : null),
     plane: initialPlane(id !== null ? state.spectra[id] : null),
     view: null,
     contour: { ...state.contour, levels: null },

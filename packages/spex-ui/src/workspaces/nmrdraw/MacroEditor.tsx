@@ -29,7 +29,7 @@ import { unless, useLimits } from "../../state/limits";
 import { comLanguage } from "./com-language";
 import { psForDim } from "./com-script";
 import { drawerStyles } from "./drawer-styles";
-import { fromScriptPs, toScriptPs } from "./phase-sync";
+import { fromScriptPs, phaseMoved, toScriptPs } from "./phase-sync";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 
 export interface MacroEditorProps {
@@ -182,7 +182,7 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
     const unsubscribe = store.subscribe((s, prev) => {
       const path = loadedPath.current;
       const overlay = tools.controller()?.slices;
-      if (s.nmrdraw.phase === prev.nmrdraw.phase || !path || !overlay) {
+      if (!phaseMoved(s, prev) || !path || !overlay) {
         return;
       }
       const phase = s.nmrdraw.phase;

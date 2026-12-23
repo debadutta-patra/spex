@@ -87,6 +87,21 @@ export function phaseSet(state: SpexData, next: Partial<PhaseSettings>): Partial
   return { nmrdraw: { ...state.nmrdraw, phase } };
 }
 
+/**
+ * The phase once the spectrum at `path` is the active one. As in nmrDraw, another
+ * file starts at P0 0, P1 0, pivot at point 0 on the H-axis, while reading the
+ * same file again (a script wrote it anew) keeps the row's values. The zero-fill
+ * switch is a preference, not a phase: it stays.
+ */
+export function phaseForSpectrum(state: SpexData, path: string | null): Partial<SpexData> {
+  const before = state.activeId !== null ? state.spectra[state.activeId]?.path : undefined;
+  if (before === (path ?? undefined)) {
+    return {};
+  }
+  const { zfht } = state.nmrdraw.phase;
+  return { nmrdraw: { ...state.nmrdraw, phase: { ...DEFAULT_PHASE, zfht } } };
+}
+
 /** The processing script; the Script tab shows it again. */
 export function comPathSet(state: SpexData, path: string | null): Partial<SpexData> {
   const trimmed = path?.trim() || null;

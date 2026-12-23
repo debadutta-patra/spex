@@ -2,7 +2,7 @@ import type { ProcParams, SpectrumMetadata } from "@spex/protocol";
 import { describe, expect, it } from "vitest";
 
 import { createSpexStore } from "../../state/store";
-import { fromScriptPs, headerPhase, rowPhaseForAxis, toScriptPs } from "./phase-sync";
+import { fromScriptPs, headerPhase, phaseMoved, rowPhaseForAxis, toScriptPs } from "./phase-sync";
 
 /** A store whose active spectrum has these header phases on X and Y. */
 function storeWith(x: { p0: number; p1: number } | undefined, y?: { p0: number; p1: number }) {
@@ -57,5 +57,18 @@ describe("phase-sync (P1-22)", () => {
       base,
     );
     expect(fromScript).toMatchObject({ axis: 0, p0: 8, p1: 0 });
+  });
+
+  it("tells a moved phase from the reset another spectrum brings: only the first reaches the script", () => {
+    const store = storeWith({ p0: 0, p1: 0 });
+    const moves: boolean[] = [];
+    store.subscribe((s, prev) => moves.push(phaseMoved(s, prev)));
+    const { setPhase, openSpectrum } = store.getState().actions;
+    setPhase({ p0: 30 });
+    const a = store.getState().spectra.a!;
+    openSpectrum({ ...a, id: "b", path: "other.ft2" });
+    expect(store.getState().nmrdraw.phase.p0).toBe(0);
+    setPhase({ p0: 10 });
+    expect(moves).toEqual([true, false, true]);
   });
 });

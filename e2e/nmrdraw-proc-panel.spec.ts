@@ -158,6 +158,17 @@ test.describe("processing panel", () => {
     await p.getByLabel("Y P0").fill("90");
     await page.waitForTimeout(400);
     expect(await page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().nmrdraw.phase.p0)).toBeCloseTo(30, 4);
+    // The script's own output is another spectrum: the row starts at 0, and the panel keeps what the script applies.
+    cpSync(path.join(golden, "2d_real.ft2"), path.join(scratch, "test.ft2"));
+    await page.getByRole("menuitem", { name: "File" }).click();
+    await page.getByRole("menuitem", { name: /Open…/ }).click();
+    await page.getByLabel("Spectrum path").fill(`${SCRATCH}/test.ft2`);
+    await page.getByRole("button", { name: "Open", exact: true }).click();
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.store.getState().nmrdraw.phase.p0))
+      .toBe(0);
+    await expect(p.getByLabel("X P0")).toHaveValue("30");
+    await expect(p.getByLabel("Y P0")).toHaveValue("90");
     expect(problems).toEqual([]);
   });
 
