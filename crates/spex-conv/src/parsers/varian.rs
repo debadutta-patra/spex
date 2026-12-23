@@ -345,6 +345,7 @@ impl VarianDataset {
             options: VendorOptions::Varian(VarianOptions { aq_order }),
             nus: None,
             scale: None,
+            tau_list: None,
             notes,
         })
     }

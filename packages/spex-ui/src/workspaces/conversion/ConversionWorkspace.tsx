@@ -42,8 +42,13 @@ import {
   conversionMessages,
   DEFAULT_DIGITAL_FILTER,
   type DigitalFilter,
+  numberedPlanes,
+  parseTauList,
+  type SeriesAxis,
+  seriesAxis,
   withDim,
   withOptions,
+  withSeries,
 } from "./spec-edit";
 
 export interface ConversionWorkspaceProps {
@@ -266,7 +271,7 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
         </button>
         {spec && (
           <span style={styles.vendor} data-testid="spex-conv-vendor">
-            {spec.vendor} → {CONVERTER[spec.vendor]}, {spec.dims.length}D
+            {spec.vendor} → {CONVERTER[spec.vendor]}, {seriesAxis(spec) ? "pseudo-3D" : `${spec.dims.length}D`}
           </span>
         )}
         {scan.kind === "scanning" && <span>Scanning…</span>}
@@ -544,6 +549,7 @@ function GlobalFields({ spec, inspected, changed, onEdit }: FieldProps & { inspe
           </select>
         </label>
       )}
+      {spec.dims.length === 3 && <SeriesFields spec={spec} changed={changed} onEdit={onEdit} />}
       {opts.vendor === "bruker" && (
         <BrukerFields
           options={opts}
@@ -578,6 +584,59 @@ function GlobalFields({ spec, inspected, changed, onEdit }: FieldProps & { inspe
         </label>
       )}
     </div>
+  );
+}
+
+/** conv.tcl's Pseudo-ND Loop and tau list: which axis is a series of 2D planes, and each plane's value. */
+function SeriesFields({ spec, changed, onEdit }: FieldProps) {
+  const axis = seriesAxis(spec);
+  const [draft, setDraft] = useState<string | null>(null);
+  const isChanged = [...changed].some((path) => path.startsWith("tauList"));
+  const invalid = draft !== null && parseTauList(draft) === null;
+  return (
+    <>
+      <label
+        style={styles.label}
+        title="A series of 2D planes (relaxation, CEST, titration ...) recorded as a 3D. Inner loop: every plane was recorded before the next increment"
+      >
+        Pseudo-3D series
+        <select
+          aria-label="Pseudo-3D series"
+          value={axis}
+          onChange={(e) => onEdit((s) => withSeries(s, Number(e.target.value) as SeriesAxis))}
+          style={changedStyle(isChanged, {})}
+        >
+          <option value={0}>None</option>
+          <option value={1}>Y (inner loop)</option>
+          <option value={2}>Z (outer loop)</option>
+        </select>
+      </label>
+      {axis !== 0 && (
+        <label
+          style={{ ...styles.label, alignItems: "flex-start" }}
+          title="One value per plane, as recorded; the planes are written in order of tau. Empty: number the planes"
+        >
+          Tau list
+          <textarea
+            aria-label="Tau list"
+            rows={2}
+            spellCheck={false}
+            aria-invalid={invalid || undefined}
+            value={draft ?? (spec.tauList ?? []).join(" ")}
+            onFocus={(e) => setDraft(e.target.value)}
+            onBlur={() => setDraft(null)}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              const tau = parseTauList(e.target.value);
+              if (tau) {
+                onEdit((s) => ({ ...s, tauList: tau.length > 0 ? tau : numberedPlanes(s.dims[axis]!.n) }));
+              }
+            }}
+            style={{ ...changedStyle(isChanged, styles.tauInput), ...(invalid ? styles.invalid : {}) }}
+          />
+        </label>
+      )}
+    </>
   );
 }
 
@@ -727,6 +786,7 @@ const styles = {
   label: { display: "flex", alignItems: "center", gap: 6 },
   pathInput: { width: "22rem", maxWidth: "50vw", fontFamily: "monospace" },
   textInput: { width: "12rem", fontFamily: "monospace" },
+  tauInput: { width: "22rem", maxWidth: "60vw", fontFamily: "monospace", resize: "vertical" },
   shortInput: { width: "8rem", fontFamily: "monospace" },
   cellInput: { width: "8.5rem", fontFamily: "monospace", boxSizing: "border-box" },
   vendor: { opacity: 0.85, fontFamily: "monospace" },

@@ -2920,6 +2920,17 @@
             "format": "double",
             "description": "Intensity scale (`| nmrPipe -fn MULT -c`); `null` writes no stage."
           },
+          "tauList": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "Pseudo-3D data: the tau value of each 2D plane, as recorded. The\nseries is the `Real` one of Y (inner loop) and Z (outer loop)."
+          },
           "notes": {
             "type": "array",
             "items": {
@@ -5280,7 +5291,7 @@
               "boolean",
               "null"
             ],
-            "description": "A 3D FID template processed as a series of 2D planes\n(`basicFT2.com -pseudo3D`)."
+            "description": "A 3D FID template processed as a series of 2D planes\n(`basicFT2.com -pseudo3D`). Default: whether the FID is one, that is,\nits planes are complex in Y and Z is real."
           }
         }
       },

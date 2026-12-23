@@ -353,6 +353,112 @@ async fn ext_xz_without_the_standin_and_readroi_are_refused_before_running() {
     }
 }
 
+/// The end of the `fid.com` NMRPipe's `bruker` writes for a pseudo-3D series,
+/// which goes on after `sortPlanes.com`.
+const SORTED_FID_COM: &str = "#!/bin/csh\n\
+     /bin/sh -c 'echo plane > `dirname $1`/test001.fid' -out ./fid/test%03d.fid\n\
+     sortPlanes.com -in ./fid/test%03d.fid -out ./fid/test%03d.fid -tau 2.0 1.0 -title\n\
+     sleep 0\n";
+
+/// `sortPlanes.com` works on the staged planes, keeps its working copies in
+/// the job directory whatever `-tmp` the call has (it removes that folder),
+/// and sorts with the `sortRList.tcl` stand-in.
+#[tokio::test]
+async fn sort_planes_works_on_the_staged_planes() {
+    if !have_csh() {
+        eprintln!("skipped: no C shell");
+        return;
+    }
+    let no_input = SORTED_FID_COM.replace("com -in ./fid/test%03d.fid", "com");
+    let own_tmp = SORTED_FID_COM.replace(" -title", " -title -tmp fid/x%03d.fid");
+    for script in [SORTED_FID_COM, &no_input, &own_tmp] {
+        let (tmp, result) = run_with_standin(
+            "sort",
+            &[(
+                "sortPlanes.com",
+                "if (\"$1\" != \"-tmp\") exit 3\n\
+                 set tmp = $2:h\n\
+                 mkdir $tmp\n\
+                 set args = ($argv[3-])\n\
+                 set order = `sortRList.tcl -r 2.0 1.0 -up`\n\
+                 set dir = $args[2]:h\n\
+                 cat $dir/test001.fid > $tmp/a\n\
+                 echo \"$tmp:t $order $args[1] $args[3] $args[4]:h:t\" >> $tmp/a\n\
+                 mv $tmp/a $dir/test001.fid",
+            )],
+            script,
+            Some("echo \"$(basename \"$0\") $#\""),
+        )
+        .await;
+        result.unwrap();
+        let data = tmp.0.join("data");
+        let out = std::fs::read_to_string(data.join("fid/test001.fid")).unwrap();
+        let (plane, seen) = out.split_once('\n').unwrap();
+        assert_eq!(plane, "plane", "{script}");
+        // -in and -out are the same staged folder, beside the final one.
+        assert!(
+            seen.starts_with("sort sortRList.tcl 4 -in -out .fid.spex-stage-"),
+            "{seen}"
+        );
+        assert_eq!(leftovers(&data), vec!["fid".to_string()]);
+    }
+}
+
+/// An error of `sortPlanes.com` fails the job although the script goes on
+/// after it; without the stand-in, without `-out`, and where its `-out`
+/// cannot be staged (inside quotes) it is refused before anything runs.
+#[tokio::test]
+async fn sort_planes_errors_fail_the_job() {
+    if !have_csh() {
+        eprintln!("skipped: no C shell");
+        return;
+    }
+    let ok = "echo sorted";
+    // The first command that fails stops it, not only its own `exit 1`.
+    for (body, standin, script, want) in [
+        (
+            "exit 1",
+            Some("echo 2 1"),
+            SORTED_FID_COM.to_string(),
+            "sortPlanes.com stopped with status 1",
+        ),
+        (
+            "false\necho sorted",
+            Some("echo 2 1"),
+            SORTED_FID_COM.to_string(),
+            "sortPlanes.com stopped with status 1",
+        ),
+        (
+            ok,
+            None,
+            SORTED_FID_COM.to_string(),
+            "stand-in for sortRList.tcl",
+        ),
+        (
+            ok,
+            Some("echo 2 1"),
+            SORTED_FID_COM.replace(" -out ./fid/test%03d.fid -tau", " -tau"),
+            "needs an -out target",
+        ),
+        (
+            ok,
+            Some("echo 2 1"),
+            "nmrPipe -in a -out b.fid\nset x = \"`sortPlanes.com -in c/t%03d.fid -out c/t%03d.fid -tau 1`\"\n".to_string(),
+            "needs an -out target",
+        ),
+    ] {
+        let (tmp, result) =
+            run_with_standin("sort-bad", &[("sortPlanes.com", body)], &script, standin).await;
+        let e = result.unwrap_err().to_string();
+        assert!(e.contains(want), "{want}: {e}");
+        assert_eq!(
+            leftovers(&tmp.0.join("data")),
+            Vec::<String>::new(),
+            "{want}"
+        );
+    }
+}
+
 /// P1-31 (C1): a hand-written script may call only the allow-listed NMRPipe
 /// scripts. Another `.com` of `$NMRBASE/com` (here one that would start
 /// nmrWish, as `ext_xz.com` did before P1-31), by name, by path or through

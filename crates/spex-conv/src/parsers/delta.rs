@@ -360,6 +360,7 @@ impl DeltaFile {
             }),
             nus: None,
             scale: None,
+            tau_list: None,
             notes,
         })
     }

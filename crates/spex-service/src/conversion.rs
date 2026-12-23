@@ -151,6 +151,9 @@ pub struct ConversionSpec {
     pub nus: Option<NusSchedule>,
     /// Intensity scale (`| nmrPipe -fn MULT -c`); `null` writes no stage.
     pub scale: Option<f64>,
+    /// Pseudo-3D data: the tau value of each 2D plane, as recorded. The
+    /// series is the `Real` one of Y (inner loop) and Z (outer loop).
+    pub tau_list: Option<Vec<f64>>,
     /// Notes about defaults or fallbacks the parser applied.
     pub notes: Vec<String>,
 }
@@ -278,6 +281,7 @@ impl From<conv::ConversionSpec> for ConversionSpec {
             },
             nus: s.nus.map(|n| NusSchedule { rows: n.rows }),
             scale: s.scale,
+            tau_list: s.tau_list,
             notes: s.notes,
         }
     }
@@ -322,6 +326,7 @@ impl From<ConversionSpec> for conv::ConversionSpec {
             },
             nus: s.nus.map(|n| conv::NusSchedule { rows: n.rows }),
             scale: s.scale,
+            tau_list: s.tau_list,
             notes: s.notes,
         }
     }
@@ -390,8 +395,23 @@ pub fn emit(spec: &ConversionSpec) -> Result<FidComText, ServiceError> {
             "options.vendor must match vendor".into(),
         ));
     }
+    let spec: conv::ConversionSpec = spec.clone().into();
+    if let Some(tau) = &spec.tau_list {
+        let Some(axis) = spec.series_axis() else {
+            return Err(ServiceError::BadRequest(
+                "a pseudo-3D series needs three dimensions, with Real mode on Y or Z".into(),
+            ));
+        };
+        let planes = spec.dims[axis].n;
+        if tau.len() != planes || tau.iter().any(|t| !t.is_finite()) {
+            return Err(ServiceError::BadRequest(format!(
+                "the tau list needs one number for each of the {planes} planes, got {}",
+                tau.len()
+            )));
+        }
+    }
     Ok(FidComText {
-        text: spex_conv::emit_fid_com(&spec.clone().into()),
+        text: spex_conv::emit_fid_com(&spec),
     })
 }
 
@@ -448,6 +468,7 @@ mod tests {
             }),
             nus: Some(NusSchedule { rows }),
             scale: None,
+            tau_list: None,
             notes: vec![],
         };
         let m = write_nus_mask(&dir, &spec).unwrap();
@@ -464,6 +485,26 @@ mod tests {
         no_nus.nus = None;
         assert!(write_nus_mask(&dir, &no_nus).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_tau_list_needs_a_series_and_one_value_per_plane() {
+        let mut spec = inspect(
+            &Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../spex-conv/tests/data/bruker_t1_pseudo3d"),
+        )
+        .unwrap();
+        assert_eq!(spec.tau_list.as_ref().map(Vec::len), Some(10));
+        assert!(emit(&spec).unwrap().text.contains("set tauList = (20.0 "));
+        spec.tau_list.as_mut().unwrap().pop();
+        let e = emit(&spec).unwrap_err().to_string();
+        assert!(e.contains("each of the 10 planes, got 9"), "{e}");
+        spec.tau_list = Some(vec![f64::NAN; 10]);
+        assert!(emit(&spec).is_err());
+        spec.tau_list = Some(vec![1.0; 10]);
+        spec.dims[1].mode = ConversionAxisMode::Complex;
+        let e = emit(&spec).unwrap_err().to_string();
+        assert!(e.contains("Real mode on Y or Z"), "{e}");
     }
 
     #[test]

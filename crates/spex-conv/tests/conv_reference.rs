@@ -3,7 +3,8 @@
 //! - `tests/data/*_ref`: NMRPipe 12.6, `bruker|varian -notk -auto -nosleep
 //!   -topspin|-nouseH2O -noscale` (tested with [`TOPSPIN_NOSCALE`]);
 //! - `bruker_2d_gb3`, `bruker_drb2d1_*`, `bruker_nus_hncocacb`: the `bruker`
-//!   GUI in its default mode (water carriers, `MULT` scaling), spex's default.
+//!   GUI in its default mode (water carriers, `MULT` scaling), spex's default;
+//! - `bruker_t1_pseudo3d`: a pseudo-3D series, also `bruker` in that mode.
 //!
 //! Tests that run NMRPipe need `SPEX_NMRPIPE=1` (and `NMRBASE`, default
 //! `/softwares/nmrpipe`).
@@ -223,6 +224,197 @@ fn bruker_3d_cbcaconh_parameters_describe_a_2d() {
         ["ser is 131072 bytes, expected 25526272 from TD values"]
     );
     assert!(reference("bruker_3d_cbcaconh").contains("-ndim               3"));
+}
+
+/// A script without its last step, the one that orders a series' planes:
+/// `sortPlanes.com` in NMRPipe's, plain commands in spex's.
+fn before_plane_order(script: &str) -> &str {
+    let end = ["\nsortPlanes.com", "\n# Store each plane"]
+        .iter()
+        .find_map(|s| script.find(s))
+        .unwrap_or(script.len());
+    script[..end].trim_end()
+}
+
+/// NMRPipe demo `t1`: a relaxation series. `acqu3s` holds the 10 delays, and
+/// `aqseq 312` makes them the inner loop, so they are Y until the planes are
+/// exchanged.
+#[test]
+fn bruker_pseudo3d_matches_demo_script() {
+    let t = stage_ref("bruker_t1_pseudo3d");
+    let spec = spec_from_path(&t.0).unwrap();
+    assert_eq!(
+        spec.notes,
+        [
+            "ser is 163840 bytes, expected 5242880 from TD values",
+            "Pseudo-3D: a series of 10 planes, recorded as the inner loop; \
+             their tau values are from vdlist."
+        ]
+    );
+    assert_eq!(spec.series_axis(), Some(1));
+    let script = emit_fid_com(&spec);
+    let demo = reference("bruker_t1_pseudo3d");
+    assert!(demo.contains("\nsortPlanes.com -in ./fid/test%03d.fid"));
+    assert_eq!(before_plane_order(&script), before_plane_order(&demo));
+    // Equal delays (20 ms twice, 60 ms twice ...) stay as recorded.
+    assert!(
+        script.contains("\nset order = (1 8 2 9 3 4 5 10 6 7)\n"),
+        "{script}"
+    );
+    assert!(!script.contains("sortPlanes.com -in"), "{script}");
+}
+
+/// `t1` with its parameters changed: which loop goes on Y, and how each axis
+/// is described, as NMRPipe 12.6's `bruker` writes them for the same files.
+#[test]
+fn bruker_loop_order_matches_conv_tcl() {
+    const N15: &str = "128 64 Echo-AntiEcho 2311.604 60.818 120.102 15N";
+    const TAU: &str = "10 10 Real 10.000 1.000 0.000 Tau";
+    const H1: &str = "10 5 Complex 8196.721 600.133 4.773 1H";
+    // Parameter file, its text, and what replaces it.
+    type Edit = (&'static str, &'static str, &'static str);
+    const REAL: Edit = ("acqu3s", "##$FnMODE= 1", "##$FnMODE= 7");
+    const STATES: Edit = ("acqu3s", "##$FnMODE= 1", "##$FnMODE= 5");
+    const TOPSPIN2: Edit = ("acqus", "TopSpin 4.0.3", "TOPSPIN\t\tVersion 2.1");
+    const XWINNMR: Edit = ("acqus", "TopSpin 4.0.3", "Version xwinnmr3.5");
+    const CEST: Edit = ("acqus", "trt1etf3gpsitc3d.3", "hsqc_CEST_etf3gpsitc3d");
+    // `aqseq`, edits, the Y and Z rows of the script, and the series' axis.
+    type Case = (
+        &'static str,
+        &'static [Edit],
+        &'static str,
+        &'static str,
+        Option<usize>,
+    );
+    let cases: &[Case] = &[
+        ("312", &[], TAU, N15, Some(1)),
+        ("312", &[REAL], TAU, N15, Some(1)),
+        ("321", &[], N15, TAU, Some(2)),
+        ("", &[], N15, TAU, Some(2)),
+        // The offsets of a CEST series are a frequency axis.
+        (
+            "312",
+            &[CEST],
+            "10 10 Real 8196.721 600.133 4.773 1H",
+            N15,
+            Some(1),
+        ),
+        (
+            "312",
+            &[("acqu3s", "##$TD= 10", "##$TD= 2")],
+            "2 2 Real 2.000 1.000 0.000 ID",
+            N15,
+            Some(1),
+        ),
+        // `aqseq 321` and a series in acqu2s: NMRPipe takes it for the outer loop.
+        (
+            "321",
+            &[
+                ("acqu2s", "##$FnMODE= 6", "##$FnMODE= 1"),
+                ("acqu3s", "##$FnMODE= 1", "##$FnMODE= 6"),
+            ],
+            "10 5 Echo-AntiEcho 8196.721 600.133 4.773 1Hy",
+            "128 128 Real 128.000 1.000 0.000 Tau",
+            Some(2),
+        ),
+        // Ordinary 3D data follow the loop order too.
+        ("312", &[STATES], H1, N15, None),
+        ("321", &[STATES], N15, H1, None),
+        // TopSpin 2 already lists the sizes in loop order; XWIN-NMR everything.
+        (
+            "312",
+            &[STATES, TOPSPIN2],
+            "128 64 Complex 8196.721 600.133 4.773 1H",
+            "10 5 Echo-AntiEcho 2311.604 60.818 120.102 15N",
+            None,
+        ),
+        ("312", &[STATES, XWINNMR], N15, H1, None),
+    ];
+    for (aqseq, edits, y, z, series) in cases {
+        let t = stage_ref("bruker_t1_pseudo3d");
+        for (file, from, to) in *edits {
+            let text = std::fs::read_to_string(t.0.join(file)).unwrap();
+            assert!(text.contains(from), "{file}: {from}");
+            std::fs::write(t.0.join(file), text.replace(from, to)).unwrap();
+        }
+        std::fs::remove_file(t.0.join("pulseprogram")).unwrap();
+        if !aqseq.is_empty() {
+            // Only the compiled program is there in new data sets.
+            std::fs::write(
+                t.0.join("pulseprogram.precomp"),
+                format!("; 3D\naqseq {aqseq}\n1 ze\n"),
+            )
+            .unwrap();
+        }
+        let spec = spec_from_path(&t.0).unwrap();
+        let what = format!("aqseq {aqseq:?} with {edits:?}");
+        for (d, want) in spec.dims[1..].iter().zip([y, z]) {
+            let got = format!(
+                "{} {} {} {:.3} {:.3} {:.3} {}",
+                d.n,
+                d.t,
+                d.mode.keyword(),
+                d.sw_hz,
+                d.obs_mhz,
+                d.car_ppm,
+                d.label
+            );
+            assert_eq!(got, *want, "{what}");
+        }
+        assert_eq!(spec.series_axis(), *series, "{what}");
+        let script = emit_fid_com(&spec);
+        assert_eq!(
+            script.contains("| nmrPipe -fn ZTP"),
+            *series == Some(1),
+            "{what}"
+        );
+        assert_eq!(script.contains("sethdr"), series.is_some(), "{what}");
+    }
+}
+
+/// A list that does not fit the planes: NMRPipe's `sortPlanes.com` then
+/// stops, spex uses what it can and says so.
+#[test]
+fn tau_lists_that_do_not_fit_are_noted() {
+    let first3 = |s: &spex_conv::ConversionSpec| s.tau_list.as_ref().unwrap()[..3].to_vec();
+    for (list, tau, note) in [
+        (
+            "1m 2m 3m",
+            vec![1.0, 2.0, 3.0],
+            "vdlist has only 3 values, so they are numbered 1 to 10.",
+        ),
+        (
+            "5m 4m 3m 2m 1m 6m 7m 8m 9m 10m 11m",
+            vec![5.0, 4.0, 3.0],
+            "the first 10 of the 11 in vdlist.",
+        ),
+        (
+            "see notebook",
+            vec![1.0, 2.0, 3.0],
+            "vdlist is not a list of numbers, so they are numbered 1 to 10.",
+        ),
+    ] {
+        let t = stage_ref("bruker_t1_pseudo3d");
+        std::fs::write(t.0.join("vdlist"), list).unwrap();
+        let spec = spec_from_path(&t.0).unwrap();
+        assert_eq!(spec.tau_list.as_ref().unwrap().len(), 10);
+        assert_eq!(first3(&spec), tau, "{list}");
+        assert!(spec.notes[1].ends_with(note), "{}", spec.notes[1]);
+    }
+}
+
+/// 2D data without quadrature in Y, as the demo `magnitude` is converted.
+#[test]
+fn bruker_2d_qf_is_real_and_magnitude() {
+    let t = stage_ref("bruker_2d_gb3");
+    let p = t.0.join("acqu2s");
+    let text = std::fs::read_to_string(&p).unwrap();
+    std::fs::write(&p, text.replace("##$FnMODE= 5", "##$FnMODE= 1")).unwrap();
+    let script = emit_fid_com(&spec_from_path(&t.0).unwrap());
+    assert!(script.contains("-yN               340  \\\n"), "{script}");
+    assert!(script.contains("-yT               340  \\\n"), "{script}");
+    assert!(script.contains("-yMODE           Real  \\\n"), "{script}");
+    assert!(script.contains("-aq2D       Magnitude  \\\n"), "{script}");
 }
 
 // ---------------------------------------------------------------------------

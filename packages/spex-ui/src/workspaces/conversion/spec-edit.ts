@@ -38,12 +38,69 @@ export const CONVERTER: Record<ConversionSpec["vendor"], string> = {
 /** Bruker's usual digital-filter defaults, used when the filter is switched on by hand. */
 export const DEFAULT_DIGITAL_FILTER: DigitalFilter = { decim: "1", dspfvs: "20", grpdly: "0" };
 
-/** `spec` with axis `index` patched. Out-of-range indices return `spec`. */
+/**
+ * `spec` with axis `index` patched. Out-of-range indices return `spec`. A
+ * series whose axis is no longer `Real` is none.
+ */
 export function withDim(spec: ConversionSpec, index: number, patch: Partial<ConversionDim>): ConversionSpec {
   if (index < 0 || index >= spec.dims.length) {
     return spec;
   }
-  return { ...spec, dims: spec.dims.map((d, i) => (i === index ? { ...d, ...patch } : d)) };
+  const next = { ...spec, dims: spec.dims.map((d, i) => (i === index ? { ...d, ...patch } : d)) };
+  return next.tauList && seriesAxis(next) === 0 ? { ...next, tauList: null } : next;
+}
+
+/** The axis of a pseudo-3D series: 1 (Y, the inner loop), 2 (Z, the outer loop), or 0 for other data. */
+export type SeriesAxis = 0 | 1 | 2;
+
+/** Mirrors spex-conv's `ConversionSpec::series_axis`. */
+export function seriesAxis(spec: ConversionSpec): SeriesAxis {
+  if (!spec.tauList || spec.dims.length !== 3) {
+    return 0;
+  }
+  return spec.dims[1]!.mode === "Real" ? 1 : spec.dims[2]!.mode === "Real" ? 2 : 0;
+}
+
+/** Tau values for planes without a list, as conv.tcl numbers them: 1, 2, 3 ... */
+export function numberedPlanes(count: number): number[] {
+  return Array.from({ length: Math.max(0, Math.floor(count)) }, (_, i) => i + 1);
+}
+
+/**
+ * `spec` as a pseudo-3D series on `axis`, or as other data (0). When the
+ * other axis holds the series, the loops ran the other way round: Y and Z
+ * change places (conv.tcl's Swap YZ button).
+ */
+export function withSeries(spec: ConversionSpec, axis: SeriesAxis): ConversionSpec {
+  if (axis === 0 || spec.dims.length !== 3) {
+    return { ...spec, tauList: null };
+  }
+  const [x, y, z] = spec.dims as [ConversionDim, ConversionDim, ConversionDim];
+  const other = axis === 1 ? z : y;
+  let dims = [x, y, z];
+  if (dims[axis]!.mode !== "Real") {
+    dims = other.mode === "Real" ? [x, z, y] : dims.map((d, i) => (i === axis ? { ...d, mode: "Real", t: d.n } : d));
+  }
+  const planes = dims[axis]!.n;
+  const tauList = spec.tauList?.length === planes ? spec.tauList : numberedPlanes(planes);
+  return { ...spec, dims, tauList };
+}
+
+/**
+ * Tau values typed or pasted as text, separated by spaces, commas or lines;
+ * times with TopSpin's units (`20m`, `1.2s`, `300u`) in ms, as in a vdlist.
+ * Null when something is not a number.
+ */
+export function parseTauList(text: string): number[] | null {
+  const out: number[] = [];
+  for (const word of text.split(/[\s,]+/).filter(Boolean)) {
+    const m = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([smu]?)$/i.exec(word);
+    if (!m) {
+      return null;
+    }
+    out.push(Number(m[1]) * { "": 1, s: 1000, m: 1, u: 0.001 }[m[2]!.toLowerCase() as "" | "s" | "m" | "u"]);
+  }
+  return out;
 }
 
 /** `spec` with its vendor options patched (the vendor tag cannot change). */
@@ -168,6 +225,15 @@ export function conversionMessages(spec: ConversionSpec): ConversionMessage[] {
       out.push({ level: "error", text: `${axis} LAB must be one word.` });
     }
   });
+  const series = seriesAxis(spec);
+  if (series && spec.tauList && spec.tauList.length !== spec.dims[series]!.n) {
+    out.push({
+      level: "error",
+      text:
+        `The tau list has ${spec.tauList.length} values for ${spec.dims[series]!.n} planes. ` +
+        "Empty it to number the planes.",
+    });
+  }
   if (!spec.output.trim() || /\s/.test(spec.output.trim())) {
     out.push({ level: "error", text: "Output must be one path without spaces." });
   } else if (spec.dims.length >= 3 && !spec.output.includes("%")) {

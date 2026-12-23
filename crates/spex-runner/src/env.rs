@@ -69,7 +69,13 @@ pub const ALLOWED_TOOLS: &[&str] = &[
 ///   `nusCompress.tcl -mode pipe -nocompress` (an `nmrWish` script: the job
 ///   gets the `spex-nus` stand-in, [`NUS_STANDINS`]); with no schedule it
 ///   first writes one with `fakeNUS.com -nus 1.0` (csh, which runs `IMATH`
-///   and `MATH`, csh too). Nothing it runs reaches `nmrWish` otherwise.
+///   and `MATH`, csh too). Nothing it runs reaches `nmrWish` otherwise;
+/// - `sortPlanes.com`, the last step of the `fid.com` NMRPipe's `bruker`
+///   writes for a pseudo-3D series. Traced with `strace` (2026-12-23), it
+///   runs `flagLoc`, `getArgD`, `getListArgD`, `IMATH` (csh), `nmrPipe`,
+///   [`SCRIPT_HELPERS`], `mkdir`, `mv` and `rm`, all 64-bit, and one
+///   `nmrWish` script, `sortRList.tcl`, which sorts the tau values: the job
+///   gets the `spex-nus` stand-in ([`JOB_STANDINS`]).
 ///
 /// A script calling any other `.com` script of `$NMRBASE/com` is refused
 /// before it runs (P1-31).
@@ -92,6 +98,7 @@ pub const SCRIPT_TOOLS: &[&str] = &[
     "maxent3D.com",
     "specStat.com",
     "resampleNMR.com",
+    "sortPlanes.com",
 ];
 
 /// NMRPipe's NUS reconstruction scripts (`docs/specs/P1_NUS.md`, P1-28).
@@ -148,6 +155,12 @@ pub fn recon_program(script: &str) -> Option<&'static [&'static str]> {
 /// (traced), but hand-written scripts may call them, and `resampleNMR.com`
 /// calls `nusCompress.tcl` (a job that calls it gets these stand-ins too).
 pub const NUS_STANDINS: &[&str] = &["addPipe.tcl", "readROI", "nusExpand.tcl", "nusCompress.tcl"];
+
+/// The `spex-nus` stand-ins every script job gets (when the binary is
+/// found): `readROI`, for the plane extraction scripts' complex region reads
+/// (P1-31; it refuses every other form), and `sortRList.tcl`, which
+/// `sortPlanes.com` puts a series' planes in order with.
+pub const JOB_STANDINS: &[&str] = &["readROI", "sortRList.tcl"];
 
 /// The `spex-nus` stand-in binary: `$SPEX_NUS_BIN`, else `spex-nus` beside
 /// the running executable ([`nus_standin_beside`]).

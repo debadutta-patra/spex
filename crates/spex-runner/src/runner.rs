@@ -36,6 +36,14 @@
 //! - `copyTau.com` (`basicFT2.com -pseudo3D`) rewrites the staged output
 //!   planes' headers before they are committed; a `copyTau.com` aimed at
 //!   anything but this script's own outputs is refused;
+//! - a pseudo-3D `fid.com` names each plane it has written with `nmrPrintf
+//!   TEMPLATE N`, to order the planes and to store their tau values
+//!   (`spex_conv::emitter`): when TEMPLATE is one of the script's outputs,
+//!   that is the staged plane, so the step is done before the commit;
+//! - `sortPlanes.com`, which NMRPipe's own `fid.com` does that step with,
+//!   writes to a staged `-out` like any program, keeps its working copies in
+//!   the job directory, and stops at its first error, which fails the job
+//!   ([`CHECKED_SHIM`]);
 //! - a NUS reconstruction script ([`RECON_SCRIPTS`]: `ist3D.com`,
 //!   `smile3D.com` …) runs in the job directory's `work/` folder, so its
 //!   fixed-name temporary files (`ist_ft1.ft1`, `istmult/`, SMILE's
@@ -60,8 +68,8 @@ use tokio::sync::broadcast;
 use crate::RunnerError;
 use crate::atomic_io::{self, FileUpdatedEvent, StagedTarget};
 use crate::env::{
-    ALLOWED_TOOLS, FORBIDDEN_TOOLS, NUS_STANDINS, RECON_SCRIPTS, SCRIPT_HELPERS, Toolchain,
-    find_nus_standin,
+    ALLOWED_TOOLS, FORBIDDEN_TOOLS, JOB_STANDINS, NUS_STANDINS, RECON_SCRIPTS, SCRIPT_HELPERS,
+    Toolchain, find_nus_standin, require_64bit,
 };
 use crate::executor::{CancelHandle, CommandSpec, LOG_CHANNEL_CAPACITY, LogLine, RunningProcess};
 use crate::guard::Guard;
@@ -118,6 +126,28 @@ exec "$@"
 
 /// The name of [`IN_WORK_SHIM`] in the job's `bin/`.
 const IN_WORK: &str = "spex-in-work";
+
+/// Runs an NMRPipe csh script (the arguments) so that its first error stops
+/// it and fails the job. `sortPlanes.com` alone goes on without a plane it
+/// cannot write, and NMRPipe's `fid.com` goes on after it (`sleep 5`): both
+/// would end with status 0.
+const CHECKED_SHIM: &str = r#"#!/bin/sh
+# spex: runs an NMRPipe script, stops at its first error, and fails the job then.
+"$SPEX_CSH" -ef "$@"
+status=$?
+if [ "$status" -ne 0 ]; then
+   echo "${1##*/} stopped with status $status (see the log)" >> "$SPEX_FAIL_LOG"
+fi
+exit "$status"
+"#;
+
+/// The name of [`CHECKED_SHIM`] in the job's `bin/`.
+const CHECKED: &str = "spex-checked";
+
+const SORT_PLANES: &str = "sortPlanes.com";
+
+/// `sortPlanes.com`'s input when a call has no `-in`.
+const SORT_PLANES_INPUT: &str = "fid/test%03d.fid";
 
 /// Path options of a reconstruction script that name its input files.
 const RECON_INPUT_FLAGS: &[&str] = &["-in", "-mask", "-sample"];
@@ -297,11 +327,6 @@ fn tripwire(name: &str) -> String {
     )
 }
 
-/// The `spex-nus` stand-ins every job gets (when the binary is found):
-/// `readROI`, for the plane extraction scripts' complex region reads
-/// (P1-31; it refuses every other form).
-const PLANE_STANDINS: &[&str] = &["readROI"];
-
 /// NMRPipe scripts that read a plane with `readROI`.
 const PLANE_SCRIPTS: &[&str] = &["ext_xy.com", "ext_xz.com", "ext_xa.com"];
 
@@ -332,7 +357,8 @@ impl JobDir {
         self.root.join("work")
     }
 
-    /// Failures of the `spex-nus` stand-ins (`SPEX_FAIL_LOG`).
+    /// Failures of the `spex-nus` stand-ins and of scripts run through
+    /// [`CHECKED_SHIM`] (`SPEX_FAIL_LOG`).
     fn fail_log(&self) -> PathBuf {
         self.root.join("standin-failures.log")
     }
@@ -340,13 +366,14 @@ impl JobDir {
     /// Creates the directory in `cwd`: shims, symlinks to the resolved
     /// tools, an empty home, a work folder, and the `spex-nus` stand-ins in
     /// place of their tripwires: with `nus` (a reconstruction job) all of
-    /// [`NUS_STANDINS`], else with `roi` only `readROI` (P1-31).
+    /// [`NUS_STANDINS`] too, else with `standin` only [`JOB_STANDINS`]
+    /// (P1-31).
     fn create(
         cwd: &Path,
         tc: &Toolchain,
         tools: &[(String, PathBuf)],
         nus: Option<&Path>,
-        roi: Option<&Path>,
+        standin: Option<&Path>,
     ) -> Result<Self, RunnerError> {
         let root = cwd.join(format!(".spex-job-{}", atomic_io::unique_tag()));
         std::fs::create_dir(&root).map_err(|e| RunnerError::io(&root, e))?;
@@ -363,12 +390,18 @@ impl JobDir {
             };
             write_exe("prettyPrintCmnd.tcl", PRETTY_PRINT_SHIM)?;
             write_exe(IN_WORK, IN_WORK_SHIM)?;
+            write_exe(CHECKED, CHECKED_SHIM)?;
             let mut links: Vec<(String, PathBuf)> = tools.to_vec();
-            let standins: Vec<(&str, &Path)> = match (nus, roi) {
-                (Some(n), _) => NUS_STANDINS.iter().map(|s| (*s, n)).collect(),
-                (None, Some(r)) => PLANE_STANDINS.iter().map(|s| (*s, r)).collect(),
-                (None, None) => Vec::new(),
-            };
+            let mut standins: Vec<(&str, &Path)> = Vec::new();
+            for (names, binary) in [(NUS_STANDINS, nus), (JOB_STANDINS, nus.or(standin))] {
+                for name in names {
+                    if let Some(b) = binary
+                        && !standins.iter().any(|(n, _)| n == name)
+                    {
+                        standins.push((*name, b));
+                    }
+                }
+            }
             for name in FORBIDDEN_TOOLS {
                 if standins.iter().any(|(s, _)| s == name) {
                     continue;
@@ -401,7 +434,7 @@ impl JobDir {
         }
     }
 
-    /// What the `spex-nus` stand-ins reported as failed, if anything.
+    /// What the stand-ins and [`CHECKED_SHIM`] reported as failed, if anything.
     fn failed(&self) -> Option<String> {
         let text = std::fs::read_to_string(self.fail_log()).ok()?;
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -562,6 +595,13 @@ impl ComRunner {
     pub fn start_script(&self, script: &ComScript, cwd: &Path) -> Result<ScriptJob, RunnerError> {
         let renamed = istname_as_out(script);
         let script = renamed.as_ref().unwrap_or(script);
+        // Written out, so that it is the staged copy when this script made it.
+        let mut with_input = script.clone();
+        let named = with_input.insert_call_args(SORT_PLANES, |s| match s.has_flag("-in") {
+            true => Vec::new(),
+            false => vec!["-in".into(), SORT_PLANES_INPUT.into()],
+        });
+        let script = if named > 0 { &with_input } else { script };
         let forbidden = script.forbidden_programs();
         if let Some(name) = forbidden.first() {
             return Err(RunnerError::ForbiddenTool(name.clone()));
@@ -572,6 +612,14 @@ impl ComRunner {
                  allow-list; spex runs only {} from there (AGENTS.md invariant 1)",
                 crate::env::SCRIPT_TOOLS.join(", ")
             )));
+        }
+        // The helpers a script calls itself (`sethdr` in a pseudo-3D fid.com).
+        for stage in script.all_stages() {
+            let name = stage.program_name();
+            let helper = self.toolchain.nmrbin().join(name);
+            if SCRIPT_HELPERS.contains(&name) && helper.is_file() {
+                require_64bit(&helper)?;
+            }
         }
         let outputs = script.outputs();
         if outputs.is_empty() && !is_autophase_only(script) {
@@ -658,6 +706,20 @@ impl ComRunner {
             }
         }
 
+        // sortPlanes.com writes sort/test%03d.fid when it has no -out, and
+        // inside "`…`" its -out is not one of the script's staged outputs.
+        for s in script.all_stages() {
+            if s.program_name() == SORT_PLANES
+                && !s.flag_value("-out").is_some_and(|t| {
+                    written.contains(&t.value.trim_start_matches("./").to_string())
+                })
+            {
+                return Err(RunnerError::Script(format!(
+                    "{SORT_PLANES} needs an -out target, in a command of its own"
+                )));
+            }
+        }
+
         // Reconstruction scripts: the stand-ins must exist, and only -out
         // (which is staged) may name an output.
         let recon: Vec<&str> = tools
@@ -715,6 +777,12 @@ impl ComRunner {
         }
         patched.redirect_chained_inputs(&mut stage);
         patched.redirect_call_args("copyTau.com", 1, &mut stage);
+        patched.redirect_call_args("nmrPrintf", 0, |t| {
+            written
+                .iter()
+                .any(|w| w == t.trim_start_matches("./"))
+                .then(|| stage(t))?
+        });
         patched.redirect_outputs(&mut stage);
         let staged: Vec<StagedTarget> = keyed.into_iter().map(|(_, s)| s).collect();
         if let Some(e) = failure {
@@ -734,64 +802,86 @@ impl ComRunner {
             patched.insert_call_args(name, |_| calls.next().cloned().unwrap_or_default());
         }
 
-        // ext_xz.com and ext_xa.com always read the plane with readROI.
-        let roi = self.nus_standin.clone();
-        if roi.is_none()
-            && let Some((name, _)) = tools
-                .iter()
-                .find(|(n, _)| n == "ext_xz.com" || n == "ext_xa.com")
+        // ext_xz.com and ext_xa.com always read the plane with readROI, and
+        // sortPlanes.com always sorts with sortRList.tcl.
+        let standin = self.nus_standin.clone();
+        let needs = |name: &str| match name {
+            "ext_xz.com" | "ext_xa.com" => Some("readROI"),
+            SORT_PLANES => Some("sortRList.tcl"),
+            _ => None,
+        };
+        if standin.is_none()
+            && let Some((name, replaced)) = tools.iter().find_map(|(n, _)| Some((n, needs(n)?)))
         {
             staged.iter().for_each(atomic_io::discard);
             return Err(RunnerError::Toolchain(format!(
-                "{name} needs spex's spex-nus stand-in for readROI (beside the spex \
+                "{name} needs spex's spex-nus stand-in for {replaced} (beside the spex \
                  binary, or $SPEX_NUS_BIN), which was not found"
             )));
         }
-        let job_dir =
-            match JobDir::create(cwd, &self.toolchain, &tools, nus.as_deref(), roi.as_deref()) {
-                Ok(d) => {
-                    // The extracted plane: a scratch FID in the job dir, not
-                    // beside the data (where another job may use the name).
-                    for prog in PLANE_SCRIPTS {
-                        for t in patched.call_args(prog, 1) {
-                            let name = Path::new(&t.value)
-                                .file_name()
-                                .map(|n| n.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| "plane.fid".into());
-                            let tag = &prog[4..6];
-                            let scratch = d.root.join(format!("{tag}.{name}"));
-                            patched.replace_word(&t.value, &scratch.to_string_lossy());
-                        }
+        let job_dir = match JobDir::create(
+            cwd,
+            &self.toolchain,
+            &tools,
+            nus.as_deref(),
+            standin.as_deref(),
+        ) {
+            Ok(d) => {
+                // The extracted plane: a scratch FID in the job dir, not
+                // beside the data (where another job may use the name).
+                for prog in PLANE_SCRIPTS {
+                    for t in patched.call_args(prog, 1) {
+                        let name = Path::new(&t.value)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "plane.fid".into());
+                        let tag = &prog[4..6];
+                        let scratch = d.root.join(format!("{tag}.{name}"));
+                        patched.replace_word(&t.value, &scratch.to_string_lossy());
                     }
-                    let prefix = d.root.join(AUTOPHASE_PREFIX).to_string_lossy().into_owned();
-                    let script_path = |name: &str| {
-                        let (_, p) = tools.iter().find(|(n, _)| n == name).expect("resolved");
-                        p.to_string_lossy().into_owned()
-                    };
-                    let in_work = d.shims().join(IN_WORK).to_string_lossy().into_owned();
-                    patched.resolve_script_tools(
-                        |name| {
-                            if RECON_SCRIPTS.contains(&name) {
-                                in_work.clone()
-                            } else {
-                                script_path(name)
-                            }
-                        },
-                        |name| match name {
-                            "basicAutoPhase.com" => vec!["-prefix".into(), prefix.clone()],
-                            n if RECON_SCRIPTS.contains(&n) => {
-                                vec![script_path(n), "-noprogress".into()]
-                            }
-                            _ => Vec::new(),
-                        },
-                    );
-                    Some(d)
                 }
-                Err(e) => {
-                    staged.iter().for_each(atomic_io::discard);
-                    return Err(e);
-                }
-            };
+                let prefix = d.root.join(AUTOPHASE_PREFIX).to_string_lossy().into_owned();
+                let script_path = |name: &str| {
+                    let (_, p) = tools.iter().find(|(n, _)| n == name).expect("resolved");
+                    p.to_string_lossy().into_owned()
+                };
+                let in_work = d.shims().join(IN_WORK).to_string_lossy().into_owned();
+                let checked = d.shims().join(CHECKED).to_string_lossy().into_owned();
+                // sortPlanes.com's own way of naming files (unquoted
+                // csh words) needs a path without spaces: this one is
+                // relative to the script's folder. It removes the folder
+                // of its -tmp, so a call's own -tmp is overridden.
+                let sort_tmp = d.root.file_name().map_or_else(String::new, |n| {
+                    format!("./{}/work/sort/test%03d.fid", n.to_string_lossy())
+                });
+                patched.resolve_script_tools(
+                    |name| {
+                        if RECON_SCRIPTS.contains(&name) {
+                            in_work.clone()
+                        } else if name == SORT_PLANES {
+                            checked.clone()
+                        } else {
+                            script_path(name)
+                        }
+                    },
+                    |name| match name {
+                        "basicAutoPhase.com" => vec!["-prefix".into(), prefix.clone()],
+                        SORT_PLANES => {
+                            vec![script_path(name), "-tmp".into(), sort_tmp.clone()]
+                        }
+                        n if RECON_SCRIPTS.contains(&n) => {
+                            vec![script_path(n), "-noprogress".into()]
+                        }
+                        _ => Vec::new(),
+                    },
+                );
+                Some(d)
+            }
+            Err(e) => {
+                staged.iter().for_each(atomic_io::discard);
+                return Err(e);
+            }
+        };
         let scratch = match &abs_scratch {
             Some(root) => {
                 let dir = JobDir { root: root.clone() };
@@ -935,9 +1025,11 @@ impl ScriptJob {
             return Err(RunnerError::ForbiddenTool(name));
         }
         if let Some(msg) = failed {
-            tracing::warn!(%msg, "a spex-nus stand-in failed; outputs discarded");
+            tracing::warn!(%msg, "a step of the script failed; outputs discarded");
             self.staged.iter().for_each(atomic_io::discard);
-            return Err(RunnerError::Script(format!("spex stand-in failed: {msg}")));
+            return Err(RunnerError::Script(format!(
+                "a step of the script failed: {msg}"
+            )));
         }
         tracing::debug!(status = ?outcome.status, cancelled = outcome.cancelled, "script exited");
         let events = atomic_io::finish(&self.staged, &outcome)?;

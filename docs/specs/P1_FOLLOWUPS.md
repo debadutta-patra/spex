@@ -115,6 +115,21 @@ The NMRPipe-only Playwright tests are gated on `SPEX_NMRPIPE=1` alone. If `SPEX_
 * **NUS:** `spex_conv::nus::expand_bruker` writes `ser_full` (staged, then renamed): zeros where not sampled, repeated increments averaged. Sizes come from `NusTD`, or from the schedule when `NusTD` is missing. The script reads `./ser_full`, and the UI's "Write and run" calls the new `expandNus` (`POST /conversion/expand-nus`, Tauri `spex_expand_nus`) before running it. On the real 3D NUS data the output equals `nusExpand.tcl`'s byte for byte. spex does not write `nusExpand.tcl`'s `mask/` planes, which only `nmrDraw` uses.
 * **References:** the `drb2d1` HSQC, HNCO, HNCACB, HN(CO)CACB and HN(CA)CO scripts, and the gb3 demo script, match the GUI's output exactly apart from its trailing `nmrDraw` comment and `sleep`. The NUS HN(CO)CACB script matches apart from the two `nusExpand.tcl` steps.
 
+### Pseudo-3D series and loop order of Bruker 3D data (2026-12-23)
+
+**Done.** spex converted a CEST series as an ordinary 3D, with Y and Z the wrong way round. NMRPipe's `bruker` takes the loop order from the pulse program; spex read only the `acqu*s` files. The rules below are `nih.tcl`'s and `conv.tcl`'s. They were compared with the scripts `bruker -AUTO` (NMRPipe 12.6) writes for about 50 parameter sets, and are kept in `conv_reference.rs`.
+
+* **Loop order:** `aqseq` in `pulseprogram` (or `pulseprogram.precomp`). With `312` the `acqu3s` loop is the inner one and goes on Y, for every kind of 3D. TopSpin 2 already lists the sizes (`TD`) in loop order, so only the rest of the row moves; XWIN-NMR data and any other `aqseq` stay as they are. `321` with a series in `acqu2s` puts the series on Z.
+* **Series:** `FnMODE` 1 (QF) and 7 (QF, no frequency) are `Real`, with `T = N`. One such dimension in a 3D makes it a pseudo-3D. Its axis gets `SW = N`, `OBS 1`, `CAR 0` and the label `Tau` (`ID` for two planes); a pulse program with `cest` in its name keeps the nucleus' values. In 2D data the script says `-aq2D Magnitude`.
+* **Tau values:** the list `VDLIST` names in `lists/vd`, the only file there, `vdlist`, `vclist` or `fq1list`; else the planes are numbered. Times with a unit are in ms.
+* **Script:** `set tauList`; the `TP`, `ZTP`, `TP` exchange when the series is on Y; then each plane's tau and title go in its header and the planes are put in order of tau. NMRPipe does that last step with `sortPlanes.com`; spex writes it out with `nmrPrintf`, `sethdr` and `mv`. The runner points `nmrPrintf` at the staged planes.
+* **NMRPipe's own `fid.com`:** runs too. `sortPlanes.com` is on the allowed list (the user's decision, 2026-12-23): everything it starts is a 64-bit program or a csh script (traced with `strace`), except `sortRList.tcl`, which runs under `nmrWish` and is replaced by a `spex-nus` stand-in that gives the same order. Its `-out` is staged, its working copies go in the job folder, and its first error fails the job: alone it leaves out a plane it cannot read and still ends with status 0. For both data sets below, every byte equals NMRPipe's own run.
+* **Labels:** equal labels get an axis letter (`15Ny`, `15Nz`; `1Hx`, `1Hy` in 2D).
+* **Interface:** the conversion form has "Pseudo-3D series" (none, inner loop, outer loop; the other loop swaps Y and Z) and an editable tau list. Processing defaults start in Pseudo-3D mode when a 3D FID has complex Y and real Z.
+* **Checked:** `t1` of the NMRPipe demo (10 delays) and a real 66-plane CEST series give the planes NMRPipe's own scripts give. Only the header's data range (`FDMIN`, `FDMAX` and their flags) differs: spex's script leaves it unset.
+* **Different from NMRPipe on purpose:** without a pulse program NMRPipe writes `Complex` for QF data, spex `Real`. `FnMODE 7` in `acqu2s` counts as a series too. A tau list with a heading, or longer or shorter than the series, is trimmed or replaced by numbers with a note; NMRPipe's script then stops. `FnMODE 0` never counts as a series.
+* **Not done:** NUS data with a series axis are converted unexpanded, as before.
+
 ### Small fix on `main` (F5)
 
 `playwright.config.ts`: when `SPEX_NMRPIPE=1`, require `SPEX_NMRBASE`. Stop with a one-line message naming the variable, and pass it to the `spex-server` web server. Note it in `README.md` under Checks.

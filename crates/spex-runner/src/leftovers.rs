@@ -304,6 +304,20 @@ mod tests {
         path
     }
 
+    /// Sweeps until `done`, for at most 2 s. Other tests of this process
+    /// start programs meanwhile, and a new process holds a copy of every open
+    /// record, with its lock, until it runs its program: a sweep in that
+    /// moment leaves the record to the next one.
+    fn sweep_until(dir: &Path, done: impl Fn() -> bool) {
+        for _ in 0..200 {
+            sweep(dir);
+            if done() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     const MINE: [&str; 3] = [".ft.spex-stage-1-b-1-old", ".notes", "test.fid"];
 
     #[test]
@@ -316,7 +330,7 @@ mod tests {
         assert_eq!(names(&dir), before, "a running job lost files");
 
         cut_off(record);
-        sweep(&dir);
+        sweep_until(&dir, || names(&dir) == MINE);
         assert_eq!(names(&dir), MINE);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -340,7 +354,7 @@ mod tests {
                 .contains("test.fid")
         );
         let before = names(&dir).len();
-        sweep(&dir);
+        sweep_until(&dir, || names(&dir).len() < before);
         assert_eq!(names(&dir).len(), before - 1, "more than the record went");
         assert!(MINE.iter().all(|n| dir.join(n).exists()));
         std::fs::remove_dir_all(dir).unwrap();
@@ -352,13 +366,13 @@ mod tests {
         let old = dir.join(".ft.spex-stage-1-a-1-old");
         std::fs::create_dir(&old).unwrap();
         cut_off(Record::keep(&dir, &files).unwrap());
-        sweep(&dir);
+        sweep_until(&dir, || !files[1].exists());
         assert!(files[0].join("test001.ft3").exists() && old.exists());
         assert!(!files[1].exists());
 
         // Once the user has dealt with the old folder, the rest goes too.
         std::fs::rename(&old, dir.join("ft")).unwrap();
-        sweep(&dir);
+        sweep_until(&dir, || !files[0].exists());
         assert!(!files[0].exists());
         assert!(!names(&dir).iter().any(|n| n.starts_with(PREFIX)));
         std::fs::remove_dir_all(dir).unwrap();
@@ -393,7 +407,7 @@ mod tests {
                 to_text(&rebooted, &files).unwrap(),
             )
             .unwrap();
-            sweep(&dir);
+            sweep_until(&dir, || files.iter().all(|f| !f.exists()));
             assert!(files.iter().all(|f| !f.exists()));
         }
         std::fs::remove_dir_all(dir).unwrap();

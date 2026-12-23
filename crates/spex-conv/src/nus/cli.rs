@@ -13,6 +13,8 @@
 //! - `nusCompress.tcl -mode pipe -nocompress ...` ([`super::pipe::resample`]).
 //! - `addPipe.tcl` and `readROI -vec vEstNoise|vMaxAbs` ([`super::standin`]),
 //!   for `ist2D.com`/`ist3D.com` (`P1-28`).
+//! - `sortRList.tcl` ([`sort_rlist`]), for `sortPlanes.com`: not NUS, but
+//!   also an `nmrWish` script that an allowed one needs.
 //!
 //! In a runner job (`SPEX_FAIL_LOG` set), a stand-in that fails or refuses
 //! also appends a line to that file, so the job fails even when the calling
@@ -39,10 +41,10 @@ use crate::model::VendorOptions;
 
 fn bad(tool: &str, reason: impl Into<String>) -> ConvError {
     ConvError::Format {
-        format: if tool == "nusCompress.tcl" {
-            "nusCompress.tcl arguments"
-        } else {
-            "nusExpand.tcl arguments"
+        format: match tool {
+            "nusCompress.tcl" => "nusCompress.tcl arguments",
+            "sortRList.tcl" => "sortRList.tcl arguments",
+            _ => "nusExpand.tcl arguments",
         },
         reason: reason.into(),
     }
@@ -232,6 +234,48 @@ const COMPRESS_OPTIONS: &[(&str, Kind)] = &[
     ("-noverb", Kind::Flag),
     ("-help", Kind::Flag),
 ];
+
+const SORT_OPTIONS: &[(&str, Kind)] = &[
+    ("-r", Kind::List),
+    ("-n", Kind::Value),
+    ("-up", Kind::Flag),
+    ("-down", Kind::Flag),
+    ("-abs", Kind::Flag),
+    ("-noabs", Kind::Flag),
+];
+
+/// `sortRList.tcl -r <values> [-up|-down] [-abs]`: the 1-based positions
+/// that put the values in order, equal ones as given (Tcl's `lsort` is
+/// stable). `-n <count>` stands for the values 1 to count.
+fn sort_rlist(args: &[String]) -> Result<String, ConvError> {
+    const T: &str = "sortRList.tcl";
+    let p = parse(T, args, SORT_OPTIONS)?;
+    let mut values: Vec<f64> = Vec::new();
+    if let Some(list) = p.list("-r") {
+        for word in list {
+            // Tcl reads 010 as octal and compares what is no number as text.
+            let digits = word.trim_start_matches(['-', '+']);
+            let octal = digits.len() > 1
+                && digits.starts_with('0')
+                && digits.bytes().all(|b| b.is_ascii_digit());
+            let v = word.parse::<f64>().ok().filter(|v| v.is_finite() && !octal);
+            values.push(v.ok_or_else(|| bad(T, format!("{word:?} is not a plain number")))?);
+        }
+    } else if let Some(n) = usize_or_auto(T, &p, "-n")? {
+        values.extend((1..=n).map(|i| i as f64));
+    }
+    if p.last_of(&["-abs"], &["-noabs"]).unwrap_or(false) {
+        values.iter_mut().for_each(|v| *v = v.abs());
+    }
+    let up = p.last_of(&["-up"], &["-down"]).unwrap_or(true);
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_by(|&a, &b| {
+        let by_value = values[a].partial_cmp(&values[b]).expect("finite");
+        if up { by_value } else { by_value.reverse() }
+    });
+    let order: Vec<String> = order.iter().map(|i| (i + 1).to_string()).collect();
+    Ok(order.join(" "))
+}
 
 fn int_or_auto(tool: &str, p: &Parsed, name: &str) -> Result<Option<i64>, ConvError> {
     match p.value(name) {
@@ -643,7 +687,7 @@ pub fn main_with(argv: &[String]) -> i32 {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
     let (tool, rest) = match invoked.as_str() {
-        "nusExpand.tcl" | "nusCompress.tcl" | "addPipe.tcl" | "readROI" => {
+        "nusExpand.tcl" | "nusCompress.tcl" | "addPipe.tcl" | "readROI" | "sortRList.tcl" => {
             (invoked.clone(), argv.get(1..).unwrap_or(&[]))
         }
         _ => match argv.get(1) {
@@ -678,9 +722,11 @@ pub fn main_with(argv: &[String]) -> i32 {
             let mut out = stdout.lock();
             super::standin::read_roi(rest, &cwd, &mut out)
         }
+        "sortRList.tcl" => sort_rlist(rest).map(|order| println!("{order}")),
         _ => {
             eprintln!(
-                "usage: spex-nus nusExpand.tcl|nusCompress.tcl|addPipe.tcl|readROI [options]\n\
+                "usage: spex-nus nusExpand.tcl|nusCompress.tcl|addPipe.tcl|readROI|sortRList.tcl \
+                 [options]\n\
                  (or run it through a link with one of those names)"
             );
             return 2;
@@ -711,6 +757,27 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()
+    }
+
+    /// The answers of NMRPipe 12.6's `sortRList.tcl` to the same arguments.
+    #[test]
+    fn sort_rlist_gives_nmrpipes_order() {
+        let taus = "-r 20.0 60.0 100.0 200.0 600.0 800.0 1200.0 20.0 60.0 600.0";
+        for (args, order) in [
+            (format!("{taus} -up"), "1 8 2 9 3 4 5 10 6 7"),
+            (format!("{taus} -down"), "7 6 5 10 4 3 2 9 1 8"),
+            ("-r -5 3 -1e2 0 2.5 -5 -up".into(), "3 1 6 4 5 2"),
+            ("-r -5 3 -1e2 0 2.5 -5 -down".into(), "2 5 4 1 6 3"),
+            ("-r -5 3 -1e2 0 2.5 -5 -abs".into(), "4 5 2 1 6 3"),
+            ("-n 4".into(), "1 2 3 4"),
+        ] {
+            let argv: Vec<String> = args.split(' ').map(String::from).collect();
+            assert_eq!(sort_rlist(&argv).unwrap(), order, "{args}");
+        }
+        for refused in ["-r 10m 9m", "-r 010 9", "-r nan 1", "-r 1 -scale"] {
+            let argv: Vec<String> = refused.split(' ').map(String::from).collect();
+            assert!(sort_rlist(&argv).is_err(), "{refused}");
+        }
     }
 
     #[test]
