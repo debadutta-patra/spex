@@ -3342,7 +3342,8 @@
         "description": "Liveness report, identical from both backends.",
         "required": [
           "status",
-          "version"
+          "version",
+          "jobsUnsupported"
         ],
         "properties": {
           "status": {
@@ -3352,6 +3353,13 @@
           "version": {
             "type": "string",
             "description": "Backend crate version."
+          },
+          "jobsUnsupported": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why this computer runs no NMRPipe jobs at all (Windows); null where\nit does, whether or not NMRPipe is configured."
           }
         }
       },

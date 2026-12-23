@@ -15,6 +15,13 @@ use spex_server::{ServerConfig, build, build_router};
 use spex_service::ServiceEvent;
 use tower::ServiceExt;
 
+/// A file of the system, outside every root.
+const OUTSIDE: &str = if cfg!(windows) {
+    "C:/Windows/win.ini"
+} else {
+    "/etc/passwd"
+};
+
 fn golden() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/golden")
 }
@@ -345,7 +352,7 @@ async fn tab_files_read_and_write_inside_the_sandbox() {
             .contains("G13")
     );
 
-    for path in ["../escape.tab", "/etc/passwd", "../../Cargo.toml"] {
+    for path in ["../escape.tab", OUTSIDE, "../../Cargo.toml"] {
         let (status, _) = f
             .json(Method::GET, &format!("/api/v1/files/tab?path={path}"), None)
             .await;
@@ -627,12 +634,8 @@ async fn jobs_report_missing_nmrpipe_and_unknown_ids() {
         )
         .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(
-        body["error"]
-            .as_str()
-            .unwrap()
-            .contains("NMRPipe not configured")
-    );
+    let want = spex_runner::JOBS_UNSUPPORTED.unwrap_or("NMRPipe not configured");
+    assert!(body["error"].as_str().unwrap().contains(want), "{body}");
     let (status, list) = f.json(Method::GET, "/api/v1/jobs", None).await;
     assert_eq!((status, list), (StatusCode::OK, json!([])));
     let (status, _) = f.json(Method::DELETE, "/api/v1/jobs/j9", None).await;
@@ -798,7 +801,7 @@ async fn proc_parm_files_are_written_and_read() {
         ),
         (
             "read",
-            json!({"path": "../../etc/passwd", "fid": "2d_hypercomplex.fid"}),
+            json!({"path": OUTSIDE, "fid": "2d_hypercomplex.fid"}),
             StatusCode::FORBIDDEN,
         ),
         (
@@ -881,7 +884,7 @@ async fn quant_jobs_are_sandboxed() {
     let ipap = |ip: &str, out: &str| json!({"kind": "ipap", "inPhase": ip, "antiPhase": "2d_real.ft2", "outDir": out});
     for (body, expected) in [
         (ipap("2d_real.ft2", "../../fit"), StatusCode::FORBIDDEN),
-        (ipap("/etc/passwd", "fit"), StatusCode::FORBIDDEN),
+        (ipap(OUTSIDE, "fit"), StatusCode::FORBIDDEN),
         (ipap("missing.ft2", "fit"), StatusCode::NOT_FOUND),
         (ipap("2d_real.ft2", "fit"), StatusCode::SERVICE_UNAVAILABLE),
     ] {

@@ -18,7 +18,7 @@ use tokio::process::Command;
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
 
-use crate::RunnerError;
+use crate::{RunnerError, sys};
 
 /// One line of child output.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -76,48 +76,6 @@ pub struct RunningProcess {
     task: JoinHandle<Result<ExitOutcome, RunnerError>>,
 }
 
-fn signal_group(pgid: u32, sig: libc::c_int) {
-    // SAFETY: kill(2) with a negative pid signals the process group we
-    // created for this child; it has no memory-safety preconditions.
-    unsafe {
-        libc::kill(-(pgid as libc::pid_t), sig);
-    }
-}
-
-/// Resolves when this process is asked to end: `SIGTERM`, `SIGINT` (Ctrl-C)
-/// or `SIGHUP` (its terminal closed). Children are in process groups of their
-/// own, which none of these reach, so a host cancels its jobs before it
-/// exits. A signal the process was started to ignore (`nohup`) stays ignored.
-pub async fn shutdown_signal() {
-    use tokio::signal::unix::{SignalKind, signal};
-    let mut wanted = Vec::new();
-    for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
-        if !is_ignored(sig)
-            && let Ok(s) = signal(SignalKind::from_raw(sig))
-        {
-            wanted.push(s);
-        }
-    }
-    std::future::poll_fn(|cx| {
-        if wanted.iter_mut().any(|s| s.poll_recv(cx).is_ready()) {
-            std::task::Poll::Ready(())
-        } else {
-            std::task::Poll::Pending
-        }
-    })
-    .await;
-}
-
-fn is_ignored(sig: libc::c_int) -> bool {
-    // SAFETY: with a null new action, sigaction(2) only writes the current
-    // one into `current`, which is a valid, zeroed `sigaction`.
-    unsafe {
-        let mut current: libc::sigaction = std::mem::zeroed();
-        libc::sigaction(sig, std::ptr::null(), &mut current) == 0
-            && current.sa_sigaction == libc::SIG_IGN
-    }
-}
-
 fn pump<R: AsyncRead + Unpin + Send + 'static>(
     reader: R,
     tx: broadcast::Sender<LogLine>,
@@ -173,6 +131,9 @@ impl RunningProcess {
         spec: CommandSpec,
         logs: broadcast::Sender<LogLine>,
     ) -> Result<Self, RunnerError> {
+        if let Some(why) = sys::JOBS_UNSUPPORTED {
+            return Err(RunnerError::Spawn(why.into()));
+        }
         if !spec.program.is_absolute() {
             return Err(RunnerError::Spawn(format!(
                 "program must be an absolute path: {}",
@@ -191,8 +152,8 @@ impl RunningProcess {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
             .kill_on_drop(true);
+        sys::own_group(&mut cmd);
         let mut child = cmd
             .spawn()
             .map_err(|e| RunnerError::Spawn(format!("{}: {e}", spec.program.display())))?;
@@ -221,11 +182,11 @@ impl RunningProcess {
                 s = child.wait() => s,
                 Some(grace) = cancel_rx.recv() => {
                     cancelled = true;
-                    signal_group(pid, libc::SIGTERM);
+                    sys::terminate_group(pid);
                     match tokio::time::timeout(grace, child.wait()).await {
                         Ok(s) => s,
                         Err(_) => {
-                            signal_group(pid, libc::SIGKILL);
+                            sys::kill_group(pid);
                             child.wait().await
                         }
                     }
@@ -235,7 +196,7 @@ impl RunningProcess {
             if cancelled {
                 // Stragglers in the group (e.g. a pipeline stage that
                 // ignored SIGTERM) must not outlive the cancel.
-                signal_group(pid, libc::SIGKILL);
+                sys::kill_group(pid);
             }
             // Readers end at EOF; a leaked grandchild holding the pipe must
             // not block us forever.
@@ -285,7 +246,7 @@ impl RunningProcess {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::time::Instant;

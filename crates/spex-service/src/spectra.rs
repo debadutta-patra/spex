@@ -779,7 +779,7 @@ fn describe(id: String, path: &Path, handle: &Handle) -> Result<SpectrumMetadata
         });
     Ok(SpectrumMetadata {
         id,
-        path: path.display().to_string(),
+        path: crate::paths::shown(path),
         dims: dims as u32,
         axes,
         file_template: s

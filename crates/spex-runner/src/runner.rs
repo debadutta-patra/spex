@@ -68,6 +68,7 @@ use crate::guard::Guard;
 use crate::leftovers::{self, Record};
 use crate::proc_script::{SMILE_FT1_3D, SMILE_TMP_3D};
 use crate::script_ast::{ComScript, Stage};
+use crate::sys;
 
 /// A script that only runs `basicAutoPhase.com`, `set`s its result and
 /// prints it with `nmrPrintf`
@@ -356,11 +357,9 @@ impl JobDir {
                 std::fs::create_dir(&d).map_err(|e| RunnerError::io(&d, e))?;
             }
             let write_exe = |name: &str, text: &str| -> Result<(), RunnerError> {
-                use std::os::unix::fs::PermissionsExt;
                 let p = bin.join(name);
                 std::fs::write(&p, text).map_err(|e| RunnerError::io(&p, e))?;
-                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755))
-                    .map_err(|e| RunnerError::io(&p, e))
+                sys::make_executable(&p).map_err(|e| RunnerError::io(&p, e))
             };
             write_exe("prettyPrintCmnd.tcl", PRETTY_PRINT_SHIM)?;
             write_exe(IN_WORK, IN_WORK_SHIM)?;
@@ -389,8 +388,7 @@ impl JobDir {
             }
             for (name, target) in links {
                 let link = bin.join(&name);
-                std::os::unix::fs::symlink(&target, &link)
-                    .map_err(|e| RunnerError::io(&link, e))?;
+                sys::symlink(&target, &link).map_err(|e| RunnerError::io(&link, e))?;
             }
             Ok(())
         };

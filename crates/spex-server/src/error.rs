@@ -62,7 +62,9 @@ impl From<ServiceError> for ApiError {
             | ServiceError::UnknownJob(_)
             | ServiceError::NotFound(_) => StatusCode::NOT_FOUND,
             ServiceError::BadRequest(_) => StatusCode::BAD_REQUEST,
-            ServiceError::NmrPipeNotConfigured(_) => StatusCode::SERVICE_UNAVAILABLE,
+            ServiceError::NmrPipeNotConfigured(_) | ServiceError::JobsUnsupported(_) => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             ServiceError::Core(core) => return ApiError::from_core(core, e.to_string()),
             ServiceError::Runner(RunnerError::ForbiddenTool(_) | RunnerError::Script(_)) => {
                 StatusCode::UNPROCESSABLE_ENTITY

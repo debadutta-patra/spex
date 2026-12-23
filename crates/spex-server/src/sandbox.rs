@@ -3,6 +3,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use spex_service::paths::{below, shown};
+
 #[derive(Debug)]
 pub enum SandboxError {
     /// The path does not exist (or cannot be resolved).
@@ -55,6 +57,9 @@ impl PathSandbox {
         } else {
             self.roots[0].join(requested_path)
         };
+        if self.reaches_elsewhere(&candidate) {
+            return Err(SandboxError::Forbidden(requested.to_owned()));
+        }
         let Ok(canonical) = candidate.canonicalize() else {
             // A missing path is "not found" only if it would lie inside a
             // root; anything else is refused without probing further.
@@ -88,6 +93,9 @@ impl PathSandbox {
     /// [`Self::resolve_new`] for an already-absolute path (e.g. a job output).
     pub fn check_new(&self, candidate: &Path) -> Result<PathBuf, SandboxError> {
         let shown = || candidate.display().to_string();
+        if self.reaches_elsewhere(candidate) {
+            return Err(SandboxError::Forbidden(shown()));
+        }
         if candidate.exists() {
             let canonical = candidate
                 .canonicalize()
@@ -107,6 +115,32 @@ impl PathSandbox {
         Ok(parent.join(name))
     }
 
+    /// Paths refused before anything is looked up, which on Windows is
+    /// already too much: `\\host\share` logs in to that machine, unless a
+    /// root is on it. `a.ft2:b` would be a stream hidden in `a.ft2`.
+    #[cfg(windows)]
+    fn reaches_elsewhere(&self, candidate: &Path) -> bool {
+        use std::path::{Component, Prefix};
+        let share = |p: &Path| match p.components().next() {
+            Some(Component::Prefix(x)) => match x.kind() {
+                Prefix::Disk(_) | Prefix::VerbatimDisk(_) => None,
+                _ => Some(shown(Path::new(x.as_os_str())).to_lowercase()),
+            },
+            _ => None,
+        };
+        let stream = candidate
+            .components()
+            .any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().contains(':')));
+        stream
+            || share(candidate)
+                .is_some_and(|s| !self.roots.iter().any(|r| share(r).as_ref() == Some(&s)))
+    }
+
+    #[cfg(not(windows))]
+    fn reaches_elsewhere(&self, _candidate: &Path) -> bool {
+        false
+    }
+
     fn inside(
         &self,
         canonical: PathBuf,
@@ -121,12 +155,8 @@ impl PathSandbox {
 
     /// `path` relative to the root that contains it, for display to clients.
     pub fn display_path(&self, path: &Path) -> String {
-        self.roots
-            .iter()
-            .find_map(|root| path.strip_prefix(root).ok())
-            .unwrap_or(path)
-            .display()
-            .to_string()
+        let inside = self.roots.iter().find_map(|root| below(root, path));
+        shown(inside.as_deref().unwrap_or(path))
     }
 }
 
@@ -162,6 +192,46 @@ mod tests {
         ));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_stay_inside_too() {
+        let sandbox = PathSandbox::new([golden()]).unwrap();
+        let root = shown(&sandbox.roots()[0]);
+        for inside in [
+            "cube3d\\test001.ft3".to_owned(),
+            format!("{root}/2d_real.ft2"),
+            format!("{root}/2d_real.ft2").replace('/', "\\"),
+            format!(r"{}\2d_real.ft2", sandbox.roots()[0].display()),
+        ] {
+            let found = sandbox.resolve(&inside);
+            assert!(found.is_ok(), "{inside}: {found:?}");
+        }
+        for outside in [
+            r"C:\Windows\win.ini",
+            "C:/Windows/win.ini",
+            r"..\..\Cargo.toml",
+            r"cube3d\..\..\..\Cargo.toml",
+            r"\\localhost\C$\Windows\win.ini",
+            "//localhost/C$/Windows/win.ini",
+            r"\\?\UNC\localhost\C$\Windows\win.ini",
+            r"\\.\C:\Windows\win.ini",
+            "2d_real.ft2:hidden",
+        ] {
+            for found in [sandbox.resolve(outside), sandbox.resolve_new(outside)] {
+                assert!(
+                    matches!(found, Err(SandboxError::Forbidden(_))),
+                    "{outside}: {found:?}"
+                );
+            }
+        }
+        // Device names are plain names under a canonical folder.
+        for device in ["NUL", "CON", "com1.tab"] {
+            if let Ok(p) = sandbox.resolve_new(device) {
+                assert_eq!(p, sandbox.roots()[0].join(device));
+            }
+        }
+    }
+
     #[test]
     fn resolves_new_paths_only_under_an_existing_parent_inside_a_root() {
         let sandbox = PathSandbox::new([golden()]).unwrap();
@@ -188,7 +258,7 @@ mod tests {
         ));
         assert!(matches!(
             sandbox.resolve_new("/tmp/new.tab"),
-            Err(SandboxError::Forbidden(_))
+            Err(SandboxError::Forbidden(_) | SandboxError::NotFound(_))
         ));
         assert!(matches!(
             sandbox.resolve_new("nodir/new.tab"),

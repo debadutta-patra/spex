@@ -239,7 +239,7 @@ impl SpexService {
             text,
             input: client_join(&cwd, PROC1D_INPUT),
             output: client_join(&cwd, PROC1D_OUTPUT),
-            macro_path: macro_path.display().to_string(),
+            macro_path: crate::paths::shown(&macro_path),
             cwd,
         })
     }
@@ -375,6 +375,7 @@ mod tests {
     /// (`fixtures/nmrdraw-probes-2026-12-19/proc1d-args.log`): a row and a
     /// column of the HSQC FID, then of its spectrum. The bound script sets
     /// `argv` to what nmrDraw passed; csh gives the probe's lines from it.
+    #[cfg(unix)]
     #[test]
     fn proc1d_passes_nmrdraws_arguments() {
         let probe =

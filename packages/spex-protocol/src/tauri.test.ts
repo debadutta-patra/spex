@@ -63,7 +63,7 @@ const JOB = { id: "j1", state: "running", cwd: "/d", outputs: ["a.ft2"], started
 function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: never[]) => unknown>> = {}) {
   const calls: [string, unknown[]][] = [];
   const base: Record<string, (...a: never[]) => unknown> = {
-    spexHealth: () => ({ status: "ok", version: "0.1.0" }),
+    spexHealth: () => ({ status: "ok", version: "0.1.0", jobsUnsupported: null }),
     spexOpenSpectrum: () => META,
     spexGetSpectrum: () => META,
     spexCloseSpectrum: () => null,
@@ -156,7 +156,7 @@ function fakeEvents() {
 describe("TauriDataProvider", () => {
   it("returns the backend health report", async () => {
     const provider = new TauriDataProvider({ commands: fakeCommands().commands });
-    await expect(provider.health()).resolves.toEqual({ status: "ok", version: "0.1.0" });
+    await expect(provider.health()).resolves.toEqual({ status: "ok", version: "0.1.0", jobsUnsupported: null });
   });
 
   it("opens a spectrum and passes metadata through", async () => {

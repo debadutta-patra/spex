@@ -13,6 +13,8 @@ use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, ChildStdin, Command};
 
+use crate::sys;
+
 /// `$1` is the process group, the rest are files and folders to remove.
 /// The group gets two seconds to end, as on a cancel.
 const SCRIPT: &str = r#"trap '' HUP INT TERM
@@ -43,8 +45,8 @@ impl Guard {
             .map(std::path::absolute)
             .collect::<std::io::Result<Vec<_>>>()
             .and_then(|paths| {
-                Command::new("/bin/sh")
-                    .args(["-c", SCRIPT, "spex-guard"])
+                let mut cmd = Command::new("/bin/sh");
+                cmd.args(["-c", SCRIPT, "spex-guard"])
                     .arg(group.to_string())
                     .args(paths)
                     .env_clear()
@@ -52,10 +54,10 @@ impl Guard {
                     .current_dir(Path::new("/"))
                     .stdin(Stdio::piped())
                     .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    // Out of reach of what ends spex's own group.
-                    .process_group(0)
-                    .spawn()
+                    .stderr(Stdio::null());
+                // Out of reach of what ends spex's own group.
+                sys::own_group(&mut cmd);
+                cmd.spawn()
             });
         match spawned {
             Ok(mut child) => {
@@ -78,7 +80,7 @@ impl Guard {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::executor::{CommandSpec, RunningProcess};

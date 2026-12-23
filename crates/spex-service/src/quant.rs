@@ -165,7 +165,7 @@ fn bad(message: impl Into<String>) -> ServiceError {
 
 fn read_table(path: &Path) -> Result<GdbTable, ServiceError> {
     let text = std::fs::read_to_string(path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => ServiceError::NotFound(path.display().to_string()),
+        std::io::ErrorKind::NotFound => ServiceError::NotFound(crate::paths::shown(path)),
         _ => ServiceError::Io(format!("{}: {e}", path.display())),
     })?;
     Ok(GdbTable::parse(&text)?)
@@ -180,7 +180,7 @@ fn relative_to(from: &Path, path: &Path) -> String {
     let mut out = PathBuf::new();
     out.extend(std::iter::repeat_n("..", a.len() - common));
     out.extend(&b[common..]);
-    out.to_string_lossy().into_owned()
+    crate::paths::shown(&out)
 }
 
 /// The files of a one-field `%03d` template that exist, from number 1 up.
@@ -688,7 +688,10 @@ mod tests {
         }))
         .unwrap();
         let r = SpexService::new(None).quant_plan(&req, &["/a".into(), "/b".into()], &out);
-        assert!(matches!(r, Err(ServiceError::NmrPipeNotConfigured(_))));
+        assert!(matches!(
+            r,
+            Err(ServiceError::NmrPipeNotConfigured(_) | ServiceError::JobsUnsupported(_))
+        ));
         assert!(!out.exists());
     }
 }

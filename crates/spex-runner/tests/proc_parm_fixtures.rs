@@ -154,7 +154,7 @@ fn expected_difference(name: &str) -> Option<&'static str> {
         // spex. SMILE (extrap3) is nmrDraw's script.
         "extrap1" | "extrap2" | "extrap4" | "extrap5" | "extrap6" => Some("NUS"),
         // Other Options (-scaleTo 100) add basicFT's rescale.com step.
-        "aux" => Some("Other Options"),
+        "aux_options" => Some("Other Options"),
         // A hand-made file with yBASE_VAL set: nmrDraw's 2D panel has no Y
         // baseline menu and ignores the key; spex applies it.
         "readback" => Some("Y baseline"),
@@ -225,7 +225,7 @@ fn menu_entries_map_to_the_script() {
     assert!(smile.notes.is_empty(), "{:?}", smile.notes);
     assert_eq!(smile.params.output, "smile.ft2");
     assert_eq!(smile.params.extrap.unwrap().td, [256]);
-    assert!(load("aux").notes[0].contains("-scaleTo 100"));
+    assert!(load("aux_options").notes[0].contains("-scaleTo 100"));
 }
 
 /// nmrDraw's `basicFT%d.com` command for each probe (`NAME.args`, without

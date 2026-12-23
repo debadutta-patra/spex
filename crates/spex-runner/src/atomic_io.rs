@@ -312,7 +312,8 @@ pub fn finish(
     Ok(events)
 }
 
-#[cfg(test)]
+// Only jobs stage output here, and they run on Unix.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

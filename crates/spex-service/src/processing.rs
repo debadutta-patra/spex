@@ -19,6 +19,7 @@ use spex_runner::proc_parm as pp;
 use spex_runner::proc_script as ps;
 
 use crate::ServiceError;
+use crate::paths::shown;
 
 /// Script file name the processing panel writes.
 pub const SCRIPT_NAME: &str = "nmrproc.com";
@@ -1007,7 +1008,7 @@ fn layout(fid: &str, script: Option<&str>) -> Result<(PathBuf, PathBuf), Service
     let input = fid_path.strip_prefix(dir).map_err(|_| {
         ServiceError::BadRequest(format!(
             "the FID {fid:?} must be inside the script's directory {:?}",
-            dir.display().to_string()
+            shown(dir)
         ))
     })?;
     if input.as_os_str().is_empty() {
@@ -1028,7 +1029,7 @@ pub fn defaults(
     let spectrum = Spectrum::open(fid_path)?;
     let h = spectrum.header();
     let info = fid_info(&spectrum)?;
-    let input = input.to_string_lossy().into_owned();
+    let input = shown(&input);
     let pseudo3d = req.pseudo3d.unwrap_or(false);
     let params = if pseudo3d {
         if info.ndim != 3 {
@@ -1112,7 +1113,7 @@ pub fn defaults(
     }
     Ok(ProcessingDefaults {
         params: params.into(),
-        script: script.to_string_lossy().into_owned(),
+        script: shown(&script),
         notes,
         nus,
         resample,
@@ -1152,17 +1153,12 @@ pub fn read_parm(
     let (_, input) = layout(&req.fid, req.script.as_deref())?;
     let info = fid_info(&Spectrum::open(fid_path)?)?;
     let text = std::fs::read_to_string(parm_path).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => ServiceError::NotFound(parm_path.display().to_string()),
+        std::io::ErrorKind::NotFound => ServiceError::NotFound(shown(parm_path)),
         _ => ServiceError::Io(format!("{}: {e}", parm_path.display())),
     })?;
     let parm = pp::ProcParm::parse(&text).map_err(parm_error)?;
-    let load = pp::params_from_parm(
-        &parm,
-        &info,
-        &input.to_string_lossy(),
-        req.pseudo3d.unwrap_or(false),
-    )
-    .map_err(parm_error)?;
+    let load = pp::params_from_parm(&parm, &info, &shown(&input), req.pseudo3d.unwrap_or(false))
+        .map_err(parm_error)?;
     let nus = pp::NusParm::read(&parm).map_err(parm_error)?;
     Ok(ProcParmLoaded {
         params: load.params.into(),
@@ -1295,7 +1291,7 @@ pub fn nus_script(
     let ndim = info.ndim;
     let script = build_nus(
         &info,
-        &input.to_string_lossy(),
+        &shown(&input),
         &params,
         method,
         req.extrapolate,
@@ -1356,7 +1352,7 @@ mod tests {
     #[test]
     fn layout_puts_the_script_above_template_directories() {
         let l = |fid: &str, script: Option<&str>| {
-            layout(fid, script).map(|(s, i)| (s.display().to_string(), i.display().to_string()))
+            layout(fid, script).map(|(s, i)| (shown(&s), shown(&i)))
         };
         assert_eq!(
             l("hsqc/test.fid", None).unwrap(),

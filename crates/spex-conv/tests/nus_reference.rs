@@ -162,6 +162,7 @@ fn hsqc_resample_matches_nmrdraw() {
 }
 
 /// The binary, run through a link named after the script it stands in for.
+#[cfg(unix)]
 #[test]
 fn spex_nus_runs_as_nuscompress() {
     let t = TempDir::new("bin");
@@ -200,6 +201,7 @@ fn full_ref() -> Option<PathBuf> {
     dir.join("README.md").is_file().then_some(dir)
 }
 
+#[cfg(unix)]
 #[test]
 fn full_size_hnca_mask() {
     let Some(r) = full_ref() else {
@@ -292,6 +294,7 @@ fn subsampled_resample_matches_addnmr() {
 
 /// `nusExpand.tcl -mode bruker` as the demo's `fid.com` runs it, then the
 /// same `bruk2pipe | pipe2xyz`: the FID equals the reference `fid/`.
+#[cfg(unix)]
 #[test]
 fn demo_hnca_expands_like_nusexpand() {
     let (Some(demo), Some(r)) = (std::env::var_os("SPEX_NUS_DEMO"), full_ref()) else {
