@@ -23,6 +23,28 @@ Processing-panel and auto-phase findings are in [`P1_PROC_PARITY.md` §0.1](../s
   - spex does the same. Its dots are lighter shades of the two colours on its dark background, where nmrDraw's grey (51,51,51) cannot be seen.
 - Extra windows exist from start-up but stay hidden until used: "NMRDraw Information", "Help Text", "Auxillary Frame".
 
+## 1a. 1D files (observed 2026-12-23)
+
+Seen with `fixtures/golden/1d_real.ft1` and with a complex 1D FID and its complex spectrum.
+
+- **One trace over the whole plot:** yellow, with the orange zero line at 15 % of the height. The largest |value| of the real part spans 65 % of the height, so a large negative peak runs off the bottom. There is an X axis only (`1H ppm X`, for a FID `H1 Pts X`), no Y axis.
+- **Title:** `1D File: ./1d_real.ft1 (512x1)`, complex data `(16384x2)`.
+- **Mode:** Horizontal 1D from the start, with its three buttons inside and outside the plot.
+- **First** follows the rule of §1: the largest |value| of the real part / 1.3^10 (7.2405 for `1d_real.ft1`).
+- **Phasing** starts Off for a FID and On for a spectrum. P0 re-phases complex data at once. A left click below the plot sets the pivot, marked at the top and bottom.
+- **Scale and zoom:** a middle-drag outside the plot scales about the zero line. A zoom box (`.` and `z`) zooms along X and in intensity. `h` then restores the default height and keeps the X zoom.
+- **Auto-Process 1D (`p`)** on a FID puts its spectrum in the FID's place, over the whole width with a ppm axis and a scale of its own: smallest to largest value over 90 % of the height, zero at 15 %. `f` shows the FID again. The title, First and Phasing stay the FID's.
+- **Commands that need a plane** do nothing useful: `d` draws nothing, `i` vertical bands of colour without a meaning, `v` a line at the right edge. The wheel changes only the Z field (over the plot) or First (over an axis).
+- **2D Location (`l`)** writes `Horiz(1H): 240PTS 9.082ppm Vert: 0.0000e+00 Real: 7.0457e+00 Imag: 0.0000e+00` in the title bar.
+- **Not clear:** a right-drag outside the plot (Offset) had no effect that could be told apart.
+
+spex does the same, with these differences:
+
+- Commands that need a plane, and Print/Export, are greyed out and say why (`vectorCommandLimit` in `vector-view.ts`). The wheel over an axis does nothing.
+- `f` (2D Full) also resets the 1D Scale and Offset; nmrDraw keeps the Scale. After Auto-Process 1D the FID comes back with `#` (Delete 1D) or a click of Select, not with `f`.
+- Offset moves the zero line. Ctrl+wheel zooms along X only.
+- A processed trace is scaled like a file: the largest |value| over 65 % of the height.
+
 ## 2. Command rows
 
 - Row 1: File, Draw, 1D, Mouse, Peak, Proc menu buttons (right button opens; left click runs the first entry), then the file title.

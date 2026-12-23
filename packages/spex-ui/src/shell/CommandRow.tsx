@@ -31,6 +31,8 @@ export interface CommandRowProps {
   previewPlane?(sel: PlaneSelection): void;
   /** Moves the crosshair to plane point `(x, y)` (0-based). */
   placeCursor?(x: number, y: number): void;
+  /** Points along the plot's X axis, when it is not the file's (a processed 1D trace). */
+  shownPoints?(): number | null;
   /** Where the plot reports its cursor: the row installs its listener here. */
   cursorSink?: { set(listener: CursorListener | null): void };
 }
@@ -46,12 +48,14 @@ const TOOLTIP: Record<Field, string> = {
   a: "A plane (Shift+PageUp / Shift+PageDown)",
 };
 
+const noAxis = (dims: number, field: Field) => `${dims}D data has no ${field.toUpperCase()} axis`;
+
 /** The physical axis a field shows. */
 function physicalAxis(field: Field, plane: PlaneSelection): number {
   return field === "x" ? plane.xAxis : field === "y" ? plane.yAxis : field === "z" ? 2 : 3;
 }
 
-export function CommandRow({ children, store, previewPlane, placeCursor, cursorSink }: CommandRowProps) {
+export function CommandRow({ children, store, previewPlane, placeCursor, shownPoints, cursorSink }: CommandRowProps) {
   const inputs = useRef<Partial<Record<Field, HTMLInputElement | null>>>({});
   const units = useRef<Partial<Record<"x" | "y", HTMLSelectElement | null>>>({});
 
@@ -81,7 +85,8 @@ export function CommandRow({ children, store, previewPlane, placeCursor, cursorS
         const n = sizeOf(s, field);
         const planeField = field === "z" || field === "a";
         el.max = String(Math.max(1, n));
-        el.disabled = !meta || (planeField && n <= 1);
+        // A 1D file has no Y axis.
+        el.disabled = !meta || n < 1 || (planeField && n <= 1);
         el.placeholder = "–";
         if (planeField) {
           const index = field === "z" ? s.plane.z : s.plane.a;
@@ -91,7 +96,7 @@ export function CommandRow({ children, store, previewPlane, placeCursor, cursorS
         } else if (spectrumChanged || !meta) {
           el.value = "";
         }
-        el.title = n ? `${TOOLTIP[field]}: 1 to ${n}` : TOOLTIP[field];
+        el.title = n ? `${TOOLTIP[field]}: 1 to ${n}` : meta && !planeField ? noAxis(meta.dims, field) : TOOLTIP[field];
       }
       const shown = planeUnits(meta, s.plane, s.axisUnits);
       (["x", "y"] as const).forEach((field, i) => {
@@ -99,12 +104,14 @@ export function CommandRow({ children, store, previewPlane, placeCursor, cursorS
         if (!select) {
           return;
         }
-        const ok = availableUnits(meta?.axes[physicalAxis(field, s.plane)]);
+        const axis = meta?.axes[physicalAxis(field, s.plane)];
+        const ok = availableUnits(axis);
         for (const option of Array.from(select.options)) {
           option.disabled = !ok.includes(option.value as AxisUnit);
         }
         select.value = shown[i]!;
-        select.disabled = !meta;
+        select.disabled = !axis;
+        select.title = meta && !axis ? noAxis(meta.dims, field) : `Units of the ${field.toUpperCase()} axis (Draw ▸ Units)`;
       });
     };
     write(store.getState(), null);
@@ -120,7 +127,7 @@ export function CommandRow({ children, store, previewPlane, placeCursor, cursorS
         ["y", p.y],
       ] as const) {
         const el = inputs.current[field];
-        if (el && el !== document.activeElement) {
+        if (el && !el.disabled && el !== document.activeElement) {
           const text = String(v + 1);
           if (el.value !== text) {
             el.value = text;
@@ -133,7 +140,7 @@ export function CommandRow({ children, store, previewPlane, placeCursor, cursorS
     const index = (field: Field): number | null => {
       const el = inputs.current[field];
       const v = el ? Number(el.value) : NaN;
-      const n = sizeOf(store.getState(), field);
+      const n = (field === "x" ? shownPoints?.() : null) ?? sizeOf(store.getState(), field);
       if (!el || el.value.trim() === "" || !Number.isFinite(v) || n < 1) {
         return null;
       }
@@ -201,7 +208,7 @@ export function CommandRow({ children, store, previewPlane, placeCursor, cursorS
       cursorSink?.set(null);
       cleanups.forEach((c) => c());
     };
-  }, [store, previewPlane, placeCursor, cursorSink]);
+  }, [store, previewPlane, placeCursor, shownPoints, cursorSink]);
 
   return (
     <section aria-label="Command row" data-testid="spex-command-row" style={styles.row}>

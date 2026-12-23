@@ -19,6 +19,9 @@
 // covers the whole container (plot plus margins for ticks and labels).
 // 1D slices, live phasing and trial traces are superimposed on the plane
 // (SliceOverlay), in the same pane and WebGL2 context.
+//
+// A 1D file (`showVector`) has no plane: its trace is the X slice over the
+// whole plot, and the camera's rows are the plot's height (`vector-view.ts`).
 
 import {
   type AxisUnit,
@@ -44,20 +47,19 @@ import {
   unitText,
   type ViewRect,
 } from "@spex/canvas";
-import type { PlaneFrame, SpectrumMetadata } from "@spex/protocol";
+import type { AxisMetadata, PlaneFrame, Slice1DFrame, SpectrumMetadata } from "@spex/protocol";
 
 import type { KeymapMode } from "../../keymap/bindings";
 import { colorRgba, x11Color } from "../../state/display";
 import type { PhaseAxis } from "../../state/nmrdraw";
 import { activeSpectrum, type ContourSettings, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
-import { isTimeDomainPlane, planeUnits } from "../../state/units";
+import { type AxisUnitOverrides, defaultAxisUnit, isTimeDomainPlane, planeUnits } from "../../state/units";
 import {
   type Box,
   type BoxGrip,
   boxGrip,
   type ButtonRole,
   buttonRole,
-  defaultMouseMode,
   estimateNoiseLevels,
   MOUSE_MODES,
   type MouseMode,
@@ -72,7 +74,8 @@ import {
   wheelSteps,
 } from "./mouse-modes";
 import { NmrDrawPane } from "./plane-pane";
-import { SliceOverlay } from "./slice-overlay";
+import { maxAbsOf, sameAxis, type Slice, type SliceExtra, SliceOverlay, sliceParts } from "./slice-overlay";
+import { heightFraction, isVector, openingMouseMode, VECTOR_ROW_AXIS, VECTOR_ROWS } from "./vector-view";
 
 export { type MouseMode, sliceAxes } from "./mouse-modes";
 
@@ -91,13 +94,7 @@ export function formatAxisValue(value: number, unit: AxisUnit, ppmDecimals: numb
  * fills most of the rest.
  */
 export function timeDomainContourLevels(frame: Pick<PlaneFrame, "data" | "noiseMad">): ContourLevels {
-  let maxAbs = 0;
-  for (const v of frame.data) {
-    const a = Math.abs(v);
-    if (a > maxAbs && Number.isFinite(a)) {
-      maxAbs = a;
-    }
-  }
+  const maxAbs = maxAbsOf(frame.data);
   return maxAbs > 0
     ? { fhi: maxAbs / NMRDRAW_FACTOR ** NMRDRAW_LEVELS, mult: NMRDRAW_FACTOR, plev: NMRDRAW_LEVELS, nlev: NMRDRAW_LEVELS }
     : defaultContourLevels(frame, NMRDRAW_FACTOR);
@@ -180,6 +177,20 @@ type Drag =
   | { kind: "locate"; id: number }
   | { kind: "peak"; id: number; index: number; moved: boolean };
 
+/** The 1D file on screen. */
+interface ShownVector {
+  meta: SpectrumMetadata;
+  /** The file's X axis and values. */
+  fileAxis: AxisMetadata;
+  frame: Slice1DFrame;
+  /** The axis of the plot: the file's, or that of a processed trace. */
+  axis: AxisMetadata;
+  /** The file's own trace, once drawn. */
+  slice: Slice | null;
+  /** The unit chosen for the file's axis, while a processed trace of the other domain is shown. */
+  fileUnit?: AxisUnitOverrides[number];
+}
+
 /** Below this many points a 1D Location point is snapped to the slice. */
 const LOCATION_SPAN = 1 / 3;
 
@@ -209,7 +220,10 @@ export class PlaneController {
   private readonly onSelectOverlayPlane: PlaneControllerOptions["onSelectOverlayPlane"];
   /** Units of the plane's X and Y (ticks and readout). */
   private units: [AxisUnit, AxisUnit] = ["ppm", "ppm"];
+  /** The shown plane; for a 1D file the real part of the trace, as a plane of one row. */
   private frame: PlaneFrame | null = null;
+  /** The shown 1D file, or null while a plane is shown. */
+  private vector: ShownVector | null = null;
   private maxAbs = 0;
   private drag: Drag | null = null;
   private keymap: KeymapMode = "classic";
@@ -251,7 +265,7 @@ export class PlaneController {
     this.slices = new SliceOverlay({ camera: this.camera, hud: this.hud, traces: this.traces });
 
     this.keymap = this.store.getState().keymapMode;
-    this.mouse = defaultMouseMode(this.keymap);
+    this.mouse = openingMouseMode(this.keymap, false);
     this.applySettings(this.store.getState(), null);
     this.cleanups.push(this.store.subscribe((s, prev) => this.applySettings(s, prev)));
     this.cleanups.push(this.camera.subscribe(() => this.updateLocationMarkers()));
@@ -310,14 +324,9 @@ export class PlaneController {
     if (!ax || !ay) {
       throw new Error(`${meta.path} is ${meta.dims}D; the plane view needs at least two axes`);
     }
+    this.leaveVector();
     this.frame = frame;
-    this.maxAbs = 0;
-    for (const v of frame.data) {
-      const a = Math.abs(v);
-      if (a > this.maxAbs && Number.isFinite(a)) {
-        this.maxAbs = a;
-      }
-    }
+    this.maxAbs = maxAbsOf(frame.data);
     this.camera.setData(frame.width, frame.height, [ax, ay]);
     if (texture) {
       this.pane.showTexture(texture);
@@ -328,8 +337,7 @@ export class PlaneController {
     this.hud.setLabels([ax.label, ay.label]);
     const state = this.store.getState();
     if (resetView || !state.view) {
-      this.camera.setView(this.camera.dataBounds);
-      this.camera.clearHistory();
+      this.wholeView();
     } else {
       this.camera.setView(state.view);
     }
@@ -346,15 +354,164 @@ export class PlaneController {
     this.hud.setMarkers([]);
   }
 
+  /**
+   * Shows the 1D file `meta`: `frame` (its whole X vector, complex when the
+   * file is) as one trace over the plot. `resetView` as for a plane; it also
+   * undoes the 1D Scale and Offset.
+   */
+  showVector(meta: SpectrumMetadata, frame: Slice1DFrame, { resetView = true }: { resetView?: boolean } = {}): void {
+    const ax = meta.axes[0];
+    if (!ax || !isVector(meta)) {
+      throw new Error(`${meta.path} is ${meta.dims}D, not a 1D file`);
+    }
+    const first = !this.vector;
+    // The settled view of a processed trace on another axis says nothing about the file's.
+    const keepView = !resetView && this.vector?.fileUnit === undefined;
+    this.returnUnit();
+    this.vector = { meta, fileAxis: ax, frame, axis: ax, slice: null };
+    this.pane.showTexture(null);
+    this.camera.setAspectLock(false);
+    this.hud.setStyle({ yAxis: false });
+    if (first || !keepView) {
+      this.slices.setGainOffset(1, 0);
+    }
+    this.takeVector(ax, frame);
+    const state = this.store.getState();
+    if (keepView && state.view) {
+      this.camera.setView(state.view);
+    } else {
+      this.wholeView();
+    }
+    this.applyUnits(state);
+    this.location = null;
+    this.hud.setMarkers([]);
+    this.drawVector();
+    if (!state.contour.levels) {
+      // Nothing is drawn with them, but nmrDraw's First field shows this level.
+      state.actions.setContourLevels(timeDomainContourLevels(this.frame!));
+    }
+    if (first) {
+      this.setMouseMode(openingMouseMode(this.keymap, true));
+    } else if (this.mouse === "location1D") {
+      this.startLocation();
+    }
+  }
+
+  /** The shown 1D file's own trace as the active slice, on the file's axis (a processed one is replaced). */
+  drawVector(): void {
+    const v = this.vector;
+    if (!v) {
+      return;
+    }
+    this.returnUnit();
+    this.setVectorAxis(v.fileAxis, v.frame);
+    const source = { path: v.meta.path, axis: 0, coords: [0, 0, 0, 0] };
+    this.slices.setSlice(0, 0, v.frame, v.fileAxis, { source, raw: source });
+    v.slice = this.slices.getSlice(0) ?? null;
+  }
+
+  /**
+   * What Auto-Process 1D or an NMRPipe Command made of the shown 1D file, in
+   * place of its trace. As in nmrDraw it gets the plot to itself: its own
+   * axis (a FID's spectrum reads in ppm) and scale.
+   */
+  showProcessedVector(axis: AxisMetadata, frame: Slice1DFrame, extra: SliceExtra): void {
+    const v = this.vector;
+    if (!v) {
+      return;
+    }
+    const otherDomain = axis.domain !== v.fileAxis.domain;
+    if (otherDomain && v.fileUnit === undefined) {
+      const { axisUnits, actions } = this.store.getState();
+      v.fileUnit = axisUnits[0] ?? null;
+      actions.setAxisUnit(0, defaultAxisUnit(axis));
+    } else if (!otherDomain) {
+      this.returnUnit();
+    }
+    this.setVectorAxis(axis, frame);
+    this.slices.setSlice(0, 0, frame, axis, extra);
+  }
+
+  /** The file's axis reads in the unit it had before a processed trace of the other domain. */
+  private returnUnit(): void {
+    const v = this.vector;
+    if (v?.fileUnit !== undefined) {
+      const unit = v.fileUnit;
+      delete v.fileUnit;
+      this.store.getState().actions.setAxisUnit(0, unit);
+    }
+  }
+
+  /** Puts `axis` under the 1D file's plot; another axis starts at its whole width. */
+  private setVectorAxis(axis: AxisMetadata, frame: Slice1DFrame): void {
+    const v = this.vector!;
+    const changed = axis.domain !== v.axis.domain || !sameAxis(axis, v.axis);
+    v.axis = axis;
+    this.takeVector(axis, frame);
+    if (changed) {
+      this.location = null;
+      this.hud.setMarkers([]);
+      // The cursor and its readout were on the other axis; the next move writes them again.
+      this.clearCursor();
+      this.slices.setGainOffset(1, 0);
+      this.wholeView();
+      this.commitView();
+    }
+  }
+
+  /** The camera, scale and X title for `frame` on `axis`. The scale is that of the real part, as in nmrDraw. */
+  private takeVector(axis: AxisMetadata, frame: Slice1DFrame): void {
+    const { re } = sliceParts(frame);
+    this.frame = { width: re.length, height: 1, noiseMad: frame.noiseMad, flags: 0, data: re };
+    this.maxAbs = maxAbsOf(re);
+    this.slices.setWholePlot(axis.domain);
+    this.camera.setData(re.length, VECTOR_ROWS, [axis, VECTOR_ROW_AXIS]);
+    this.slices.setScale(this.maxAbs);
+    this.hud.setLabels([axis.label, ""]);
+  }
+
+  /** The whole plane or trace, with no zoom to go back to. */
+  private wholeView(): void {
+    this.camera.setView(this.camera.dataBounds);
+    this.camera.clearHistory();
+  }
+
+  /** A plane follows a 1D file: its trace, scale and mouse mode go. */
+  private leaveVector(): void {
+    if (!this.vector) {
+      return;
+    }
+    this.vector = null;
+    this.slices.clearSlices();
+    this.slices.clearTrial();
+    this.slices.setWholePlot(null);
+    this.slices.setGainOffset(1, 0);
+    this.camera.setAspectLock(this.store.getState().aspectLock);
+    this.hud.setStyle({ yAxis: true });
+    this.setMouseMode(openingMouseMode(this.keymap, false));
+  }
+
+  /** Whether a 1D file is shown. */
+  get showsVector(): boolean {
+    return this.vector !== null;
+  }
+
+  /** The X axis under a 1D file's plot (the file's, or a processed trace's), or null for a plane. */
+  get vectorAxis(): AxisMetadata | null {
+    return this.vector?.axis ?? null;
+  }
+
+  /** Whether a plane or a 1D file is shown. */
   get hasPlane(): boolean {
     return this.frame !== null;
   }
 
+  /** The shown plane, or null (also for a 1D file). */
   get currentFrame(): PlaneFrame | null {
-    return this.frame;
+    return this.vector ? null : this.frame;
   }
 
-  /** The shown plane's values (row-major, row 0 = Y point 1), or null. Read only. */
+  /** The shown plane's values (row-major, row 0 = Y point 1; one row for a 1D file), or null. Read only. */
   get planeFrame(): PlaneFrame | null {
     return this.frame;
   }
@@ -410,6 +567,10 @@ export class PlaneController {
   }
 
   fullView(): void {
+    if (this.vector) {
+      // The whole trace: a 1D file's height is part of its view.
+      this.slices.setGainOffset(1, 0);
+    }
     this.camera.fullView();
     this.commitView();
   }
@@ -551,8 +712,10 @@ export class PlaneController {
     if (!this.frame) {
       return;
     }
-    const p = this.camera.pointToScreen(x, y);
-    this.hud.setCursor(p);
+    if (this.vector) {
+      x = Math.min(x, this.frame.width - 1);
+    }
+    this.hud.setCursor(this.vector ? this.vectorScreen(x) : this.camera.pointToScreen(x, y));
     this.writeReadout(x, y);
   }
 
@@ -569,7 +732,7 @@ export class PlaneController {
       this.container.dataset.drawMode = s.drawMode;
     }
     if (!prev || s.aspectLock !== prev.aspectLock) {
-      this.camera.setAspectLock(s.aspectLock);
+      this.camera.setAspectLock(s.aspectLock && !this.vector);
     }
     const ramps = !prev || s.contour.positiveRamp !== prev.contour.positiveRamp || s.contour.negativeRamp !== prev.contour.negativeRamp;
     if (ramps) {
@@ -593,7 +756,7 @@ export class PlaneController {
     if (!prev || s.keymapMode !== prev.keymapMode) {
       this.keymap = s.keymapMode;
       if (prev) {
-        this.setMouseMode(defaultMouseMode(s.keymapMode));
+        this.setMouseMode(openingMouseMode(s.keymapMode, !!this.vector));
       }
     }
     if (theme || s.display !== prev.display) {
@@ -650,7 +813,7 @@ export class PlaneController {
     this.container.dataset.units = this.units.join(",");
   }
 
-  /** The readout for plane point `(x, y)`, in the axes' units. */
+  /** The readout for plane point `(x, y)`, in the axes' units; for a 1D file the position and the trace's value there. */
   private writeReadout(x: number, y: number): void {
     const axes = this.camera.calibration;
     if (!this.readout || !axes) {
@@ -659,8 +822,34 @@ export class PlaneController {
     const [ux, uy] = this.units;
     // Points read as the nearest whole point; Hz and ppm at the exact position.
     const vx = pointToUnit(ux === "pts" ? Math.round(x) : x, axes[0], ux);
+    if (this.vector) {
+      const v = this.vectorValue(x);
+      this.readout.textContent = `${formatAxisValue(vx, ux, 3)}${v === null ? "" : `, ${v.toExponential(4)}`}`;
+      return;
+    }
     const vy = pointToUnit(uy === "pts" ? Math.round(y) : y, axes[1], uy);
     this.readout.textContent = `${formatAxisValue(vx, ux, 3)}, ${formatAxisValue(vy, uy, 2)}`;
+  }
+
+  /** The index in `slice` of plane point `pt` along its axis (fractional). */
+  private sliceIndex(slice: Slice, pt: number): number {
+    const plane = this.camera.calibration?.[slice.axis];
+    return slice.pointAxis || !plane || sameAxis(plane, slice.cal) ? pt : ppmToPoint(pointToPpm(pt, plane), slice.cal);
+  }
+
+  /** The 1D file's drawn value (phased, or processed) at point `x` of its axis, or null. */
+  private vectorValue(x: number): number | null {
+    const slice = this.slices.getSlice(0);
+    const data = this.slices.shownData(0);
+    return (slice && data?.[Math.round(this.sliceIndex(slice, x))]) ?? null;
+  }
+
+  /** Plot position of the 1D file's trace at point `x`. */
+  private vectorScreen(x: number): { x: number; y: number } {
+    const range = this.slices.plotRange;
+    const { height } = this.camera.viewportSize;
+    const at = range ? heightFraction(this.vectorValue(x) ?? 0, range) : 0;
+    return { x: this.camera.pointToScreen(x, 0).x, y: Math.min(Math.max(0, height * (1 - at)), height) };
   }
 
   private commitView(): void {
@@ -788,7 +977,7 @@ export class PlaneController {
         return true;
       case "phasePivot": {
         const axis = pivotAxisOf(region);
-        if (axis === null) {
+        if (axis === null || (axis === 1 && this.vector)) {
           return false;
         }
         this.drag = { kind: "borderPivot", id, axis };
@@ -963,7 +1152,10 @@ export class PlaneController {
         if (drag.what === "scale") {
           this.slices.setGainOffset(drag.gain * Math.exp(d / 100), drag.offset);
         } else {
-          this.slices.setGainOffset(drag.gain, drag.offset + d / (vertical ? width : height));
+          // A 1D file's offset is a fraction of its full height: the trace follows the pointer when zoomed.
+          const { y0, y1 } = this.camera.view;
+          const shown = this.vector ? (y1 - y0) / VECTOR_ROWS : 1;
+          this.slices.setGainOffset(drag.gain, drag.offset + (d / (vertical ? width : height)) * shown);
         }
         break;
       }
@@ -1026,6 +1218,13 @@ export class PlaneController {
   };
 
   private pickSlice(p: { x: number; y: number }): void {
+    if (this.vector) {
+      // A 1D file has one row: Select shows it again after Append 1D or a processed trace.
+      if (this.slices.getSlice(0) !== this.vector.slice) {
+        this.drawVector();
+      }
+      return;
+    }
     const size = this.planeSize;
     if (!size || !this.onSlicePick) {
       return;
@@ -1082,12 +1281,13 @@ export class PlaneController {
     const q = this.camera.screenToPoint(p.x, p.y);
     const x = Math.min(Math.max(0, Math.round(q.x)), frame.width - 1);
     const y = Math.min(Math.max(0, Math.round(q.y)), frame.height - 1);
-    const value = frame.data[y * frame.width + x] ?? 0;
+    const value = (this.vector ? this.vectorValue(x) : frame.data[y * frame.width + x]) ?? 0;
     const [ux, uy] = this.units;
     const text =
       `X ${x + 1} (${formatAxisValue(pointToUnit(x, axes[0], ux), ux, 3)}) ` +
-      `Y ${y + 1} (${formatAxisValue(pointToUnit(y, axes[1], uy), uy, 2)}) Intensity ${value.toExponential(4)}`;
-    this.hud.setCursor(this.camera.pointToScreen(x, y));
+      (this.vector ? "" : `Y ${y + 1} (${formatAxisValue(pointToUnit(y, axes[1], uy), uy, 2)}) `) +
+      `Intensity ${value.toExponential(4)}`;
+    this.hud.setCursor(this.vector ? this.vectorScreen(x) : this.camera.pointToScreen(x, y));
     if (save) {
       this.onInfo?.(text);
     } else {
@@ -1158,7 +1358,7 @@ export class PlaneController {
     }
     const describe = (pt: number) => {
       const ppm = pointToPpm(pt, plane);
-      const i = Math.round(slice.pointAxis ? pt : ppmToPoint(ppm, slice.cal));
+      const i = Math.round(this.sliceIndex(slice, pt));
       const v = slice.re[Math.min(Math.max(0, i), slice.re.length - 1)] ?? 0;
       return { ppm, v };
     };
@@ -1184,10 +1384,14 @@ export class PlaneController {
     this.hud.setRubberBand(this.zoomBox);
   }
 
-  /** Click to Zoom: the view becomes the box (2D), or the box's span along the slice (1D); without a box, ×2 about `p`. */
+  /**
+   * Click to Zoom: the view becomes the box (2D), or the box's span along the
+   * slice (1D); without a box, ×2 about `p`. On a 1D file both modes zoom to
+   * the box, its intensities included, as in nmrDraw.
+   */
   private clickZoom(p: { x: number; y: number }): void {
     const b = this.zoomBox;
-    const one = this.mouse === "zoom1D";
+    const one = this.vector ? !b : this.mouse === "zoom1D";
     if (!b) {
       const before = this.camera.view;
       this.camera.zoomAt(p.x, p.y, 2);
@@ -1216,7 +1420,7 @@ export class PlaneController {
 
   /** Full 2D, or Full 1D (the whole slice axis, the other axis kept). */
   private zoomFull(): void {
-    if (this.mouse !== "zoom1D") {
+    if (this.mouse !== "zoom1D" || this.vector) {
       this.fullView();
       return;
     }
@@ -1249,11 +1453,9 @@ export class PlaneController {
     let label: string;
     let values: Generator<number>;
     const slice = this.slices.activeSlice;
-    if (this.mouse === "zoom1D" && slice) {
-      const plane = this.camera.calibration?.[slice.axis];
+    if ((this.mouse === "zoom1D" || this.vector) && slice) {
       const [p0, p1] = slice.axis === 0 ? [lo.x, hi.x] : [lo.y, hi.y];
-      const toSlice = (pt: number) => (slice.pointAxis || !plane ? pt : ppmToPoint(pointToPpm(pt, plane), slice.cal));
-      const [i0, i1] = [toSlice(p0), toSlice(p1)].sort((m, n) => m - n) as [number, number];
+      const [i0, i1] = [this.sliceIndex(slice, p0), this.sliceIndex(slice, p1)].sort((m, n) => m - n) as [number, number];
       const a = Math.max(0, Math.round(i0));
       const z = Math.min(slice.re.length - 1, Math.round(i1));
       label = `1D points ${a + 1}–${z + 1}`;
@@ -1307,12 +1509,18 @@ export class PlaneController {
     const meta = activeSpectrum(s);
     const planes = meta && meta.dims >= 3 ? (meta.axes[2]?.size ?? 1) : 1;
     const action = wheelAction(this.keymap, region, event.ctrlKey || event.metaKey, planes);
-    if (action === "none") {
+    // A 1D file has no contour threshold to change.
+    if (action === "none" || (action === "threshold" && this.vector)) {
       return;
     }
     event.preventDefault();
     if (action === "zoom") {
+      const { y0, y1 } = this.camera.view;
       this.camera.zoomAt(p.x, p.y, Math.exp(-event.deltaY * 0.002));
+      if (this.vector) {
+        // Along X only: the zero line stays where it is.
+        this.camera.setView({ ...this.camera.view, y0, y1 });
+      }
       if (this.wheelTimer !== null) {
         clearTimeout(this.wheelTimer);
       }

@@ -15,6 +15,10 @@
 // vector it came from (`raw`: Auto-Process 1D processes that one). The 1D
 // Z-Axis and A-Axis vectors (`Z`, `A`) are drawn across the plot at the
 // cursor row.
+//
+// A 1D file has no plane: its trace is the X slice, over the whole plot
+// (`setWholePlot`, `vector-view.ts`). All traces share the plot's scale, but
+// for one of the other domain, which gets a scale of its own.
 
 import {
   type AxisCalibration,
@@ -31,6 +35,7 @@ import type { AxisMetadata, Slice1DFrame } from "@spex/protocol";
 
 import type { PhaseAxis, PhaseSettings } from "../../state/nmrdraw";
 import { fmtPhase } from "./com-script";
+import { VECTOR_AMPLITUDE, vectorRange } from "./vector-view";
 
 /** Fraction of the plot height (or width) the largest plane value spans. */
 export const SLICE_AMPLITUDE = 0.35;
@@ -77,6 +82,15 @@ export interface Slice {
   processedBy?: string;
   /** How the slice's points sit in the vector `PS` phased (null: the same points). */
   psFrame?: PsFrame | null;
+  /** Time or frequency domain, when the axis says it. */
+  domain?: AxisDomain;
+}
+
+export type AxisDomain = AxisMetadata["domain"];
+
+/** Whether two axes give every point the same shift. */
+export function sameAxis(a: AxisCalibration, b: AxisCalibration): boolean {
+  return a.size === b.size && a.swHz === b.swHz && a.origHz === b.origHz && a.obsMhz === b.obsMhz;
 }
 
 /**
@@ -207,6 +221,8 @@ export class SliceOverlay {
   private relative = false;
   /** 1D Settings ▸ Zero Line. */
   private zeroLines = true;
+  /** A 1D file: the traces fill the plot, whose X axis is in this domain, instead of standing on a plane's rows. */
+  private wholePlot: AxisDomain | null = null;
   private dsp: Dsp | null = null;
   private phase: PhaseSettings | null = null;
   private readonly unsubscribe: () => void;
@@ -220,8 +236,16 @@ export class SliceOverlay {
 
   /** Sets the value scale from the plane's largest magnitude. */
   setScale(maxAbs: number): void {
-    this.span = maxAbs > 0 && Number.isFinite(maxAbs) ? maxAbs / SLICE_AMPLITUDE : 1;
+    this.span = this.spanOf(maxAbs) ?? 1;
     this.updateRanges();
+  }
+
+  /**
+   * Traces over the whole plot, with an X axis in `domain` (a 1D file), or
+   * (null) on the rows and columns of a plane. Set it before the scale.
+   */
+  setWholePlot(domain: AxisDomain | null): void {
+    this.wholePlot = domain;
   }
 
   /** Scale and offset of the slices (hot: uniforms only). */
@@ -285,6 +309,17 @@ export class SliceOverlay {
     return this.slices[axis];
   }
 
+  /** The values at the bottom and top of the plot for the X slice, or null without one. */
+  get plotRange(): [number, number] | null {
+    const slice = this.slices[0];
+    return slice ? this.sliceRange(slice) : null;
+  }
+
+  /** The samples drawn for the slice along `axis`: phased while phasing is On. */
+  shownData(axis: PhaseAxis): Float32Array | undefined {
+    return this.slices[axis] ? this.traces.getTrace(traceId(axis))?.data : undefined;
+  }
+
   /** The slice picked or processed last, if it is still shown. */
   get activeSlice(): Slice | undefined {
     return this.lastAxis === null ? undefined : this.slices[this.lastAxis];
@@ -305,6 +340,7 @@ export class SliceOverlay {
       im,
       cal: { size: re.length, swHz: cal.swHz, origHz: cal.origHz, obsMhz: cal.obsMhz },
       psFrame: "ftSize" in cal ? psFrameOf(cal) : null,
+      ...("domain" in cal ? { domain: cal.domain } : {}),
       ...extra,
     };
     this.slices[axis] = slice;
@@ -545,21 +581,29 @@ export class SliceOverlay {
     return this.scaledRange(frac, this.span);
   }
 
+  /** The pane's value extent at which `maxAbs` has its height, or null without a usable maximum. */
+  private spanOf(maxAbs: number): number | null {
+    return maxAbs > 0 && Number.isFinite(maxAbs) ? maxAbs / (this.wholePlot ? VECTOR_AMPLITUDE : SLICE_AMPLITUDE) : null;
+  }
+
   /** A slice's value range: the plane's scale, or its own with Relative Scaling. */
   private sliceRange(slice: Slice): [number, number] {
+    if (this.wholePlot) {
+      const own = this.relative || this.otherDomain(slice);
+      const span = own ? (this.spanOf(maxAbsOf(slice.re)) ?? this.span) : this.span;
+      return vectorRange(this.camera.view, span, this.gain, this.offset);
+    }
     if (!this.relative) {
       return this.valueRange(slice.axis, slice.at);
     }
-    let max = 0;
-    for (const x of slice.re) {
-      const a = Math.abs(x);
-      if (a > max && Number.isFinite(a)) {
-        max = a;
-      }
-    }
     const v = this.camera.view;
     const frac = slice.axis === 0 ? (slice.at - v.y0) / (v.y1 - v.y0) : (slice.at - v.x0) / (v.x1 - v.x0);
-    return this.scaledRange(frac, max > 0 ? max / SLICE_AMPLITUDE : this.span);
+    return this.scaledRange(frac, this.spanOf(maxAbsOf(slice.re)) ?? this.span);
+  }
+
+  /** On a 1D file's plot: a FID beside its spectrum, or the reverse. Neither height nor axis can be shared. */
+  private otherDomain(slice: Pick<Slice, "domain">): boolean {
+    return this.wholePlot !== null && slice.domain !== undefined && slice.domain !== this.wholePlot;
   }
 
   /** Baseline at `frac` (plus the 1D Offset) for a pane spanning `span` (over the 1D Scale). */
@@ -584,14 +628,19 @@ export class SliceOverlay {
   }
 
   /** The slice's own point range under the camera's view of the plane axis. */
-  private alongFor(slice: Pick<Slice, "cal" | "axis" | "pointAxis">): TraceAlong {
+  private alongFor(slice: Pick<Slice, "cal" | "axis" | "pointAxis" | "domain">): TraceAlong {
     const { cal, axis } = slice;
     const plane = this.camera.calibration?.[axis];
-    if (!plane || slice.pointAxis) {
+    if (!plane || slice.pointAxis || sameAxis(plane, cal)) {
       return axis === 0 ? "camera-x" : "camera-y";
     }
     const v = this.camera.view;
     const [a, b] = axis === 0 ? [v.x0, v.x1] : [v.y0, v.y1];
+    if (this.otherDomain(slice)) {
+      // The whole vector over the whole axis.
+      const at = (p: number) => ((p + 0.5) * cal.size) / plane.size - 0.5;
+      return [at(a), at(b)];
+    }
     return [ppmToPoint(pointToPpm(a, plane), cal), ppmToPoint(pointToPpm(b, plane), cal)];
   }
 
@@ -608,6 +657,10 @@ export class SliceOverlay {
   }
 
   private trialRange(): [number, number] {
+    if (this.wholePlot) {
+      const span = this.spanOf(this.trial ? maxAbsOf(this.trial.data) : 0) ?? this.span;
+      return vectorRange(this.camera.view, span, this.gain, this.offset);
+    }
     const slice = this.trial ? this.slices[this.trial.axis] : undefined;
     if (slice) {
       return this.valueRange(slice.axis, slice.at);
@@ -651,6 +704,18 @@ export class SliceOverlay {
       this.traces.updateTrace("trial", { valueRange: this.trialRange(), along: this.trialAlong() });
     }
   }
+}
+
+/** The largest finite magnitude in `data` (0 when there is none). */
+export function maxAbsOf(data: Float32Array): number {
+  let max = 0;
+  for (const x of data) {
+    const a = Math.abs(x);
+    if (a > max && Number.isFinite(a)) {
+      max = a;
+    }
+  }
+  return max;
 }
 
 function traceId(axis: PhaseAxis): string {

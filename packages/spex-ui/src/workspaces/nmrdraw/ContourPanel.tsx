@@ -27,6 +27,8 @@ export interface ContourPanelProps {
   onColorsOpenChange?: (open: boolean) => void;
   /** The Noise button; defaults to the controller's Estimate Noise. */
   onEstimateNoise?: () => void;
+  /** Why the fields have nothing to act on (a 1D file): greys them out. */
+  why?: string | null;
 }
 
 type RampField = "hueStart" | "hueEnd" | "saturation";
@@ -118,6 +120,7 @@ export function ContourPanel({
   colorsOpen = false,
   onColorsOpenChange,
   onEstimateNoise,
+  why = null,
 }: ContourPanelProps) {
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -237,32 +240,32 @@ export function ContourPanel({
 
   return (
     <form ref={formRef} style={st.panel} aria-label="Contour settings" onSubmit={(e) => e.preventDefault()}>
-      <fieldset style={st.fieldset}>
+      <fieldset style={why ? { ...st.fieldset, opacity: 0.5 } : st.fieldset} disabled={!!why} title={why ?? undefined}>
         <legend style={row ? rowStyles.legend : undefined}>Contours</legend>
-        <label style={st.row} title="Number of positive levels">
+        <label style={st.row} title={why ?? "Number of positive levels"}>
           Plus
           <input name="plev" aria-label="Positive levels" type="number" step="1" min="0" max="64" style={st.small} />
         </label>
-        <label style={st.row} title="Number of negative levels">
+        <label style={st.row} title={why ?? "Number of negative levels"}>
           Minus
           <input name="nlev" aria-label="Negative levels" type="number" step="1" min="0" max="64" style={st.small} />
         </label>
-        <label style={st.row} title="First (lowest) contour level">
+        <label style={st.row} title={why ?? "First (lowest) contour level"}>
           First
           <input name="fhi" aria-label="First contour" inputMode="decimal" style={st.num} />
         </label>
-        <label style={st.row} title="Factor between contour levels">
+        <label style={st.row} title={why ?? "Factor between contour levels"}>
           Factor
           <input name="mult" aria-label="Contour factor" type="number" step="0.05" min="1.01" style={st.small} />
         </label>
         <div style={st.buttons}>
-          <button type="button" onClick={() => step(1)} title="Increment Contour (+)">
+          <button type="button" onClick={() => step(1)} title={why ?? "Increment Contour (+)"}>
             (+)
           </button>
-          <button type="button" onClick={() => step(-1)} title="Decrement Contour (-)">
+          <button type="button" onClick={() => step(-1)} title={why ?? "Decrement Contour (-)"}>
             (-)
           </button>
-          <button type="button" onClick={() => (onEstimateNoise ? onEstimateNoise() : controller()?.estimateNoise())} title="Estimate Noise (T): First = 6 × the noise">
+          <button type="button" onClick={() => (onEstimateNoise ? onEstimateNoise() : controller()?.estimateNoise())} title={why ?? "Estimate Noise (T): First = 6 × the noise"}>
             Noise
           </button>
           {row && (
@@ -270,7 +273,7 @@ export function ContourPanel({
               type="button"
               aria-expanded={colorsOpen}
               onClick={() => onColorsOpenChange?.(!colorsOpen)}
-              title="2D Colors (Draw ▸ 2D Colors…, k)"
+              title={why ?? "2D Colors (Draw ▸ 2D Colors…, k)"}
             >
               Colours…
             </button>
