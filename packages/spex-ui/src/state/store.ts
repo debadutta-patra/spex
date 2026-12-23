@@ -93,6 +93,8 @@ export interface SpexData {
   plane: PlaneSelection;
   /** The settled camera window (point coordinates); null shows the full plane. */
   view: ViewRect | null;
+  /** The settled 1D Scale and Offset of a 1D file, part of its view; null for nmrDraw's own height. */
+  traceScale: { gain: number; offset: number } | null;
   aspectLock: boolean;
   contour: ContourSettings;
   drawMode: DrawMode;
@@ -139,6 +141,7 @@ export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
     activeId: null,
     plane: { ...DEFAULT_PLANE },
     view: null,
+    traceScale: null,
     aspectLock: false,
     // nmrDraw's 2D Colors defaults: positive cyan to blue, negative red to yellow.
     contour: { levels: null, ...defaultRamps("dark") },
@@ -171,6 +174,7 @@ export function spectrumOpened(state: SpexData, meta: SpectrumMetadata): Partial
       ? {
           plane: initialPlane(meta),
           view: null,
+          traceScale: null,
           contour: { ...state.contour, levels: null },
           ...domainDefaults(state, meta, initialPlane(meta)),
         }
@@ -197,6 +201,7 @@ export function spectrumClosed(state: SpexData, id: string): Partial<SpexData> {
     activeId: spectrumOrder.at(-1) ?? null,
     plane: initialPlane(spectrumOrder.length ? spectra[spectrumOrder.at(-1)!] : null),
     view: null,
+    traceScale: null,
     contour: { ...state.contour, levels: null },
     ...(spectrumOrder.length
       ? domainDefaults(state, spectra[spectrumOrder.at(-1)!]!, initialPlane(spectra[spectrumOrder.at(-1)!]))
@@ -213,6 +218,7 @@ export function activeSpectrumSet(state: SpexData, id: string | null): Partial<S
     ...phaseForSpectrum(state, id !== null ? state.spectra[id]!.path : null),
     plane: initialPlane(id !== null ? state.spectra[id] : null),
     view: null,
+    traceScale: null,
     contour: { ...state.contour, levels: null },
     ...(id !== null ? domainDefaults(state, state.spectra[id]!, initialPlane(state.spectra[id])) : { axisUnits: [] }),
   };
@@ -307,6 +313,7 @@ export interface SpexActions {
   setActiveSpectrum(id: string | null): void;
   selectPlane(next: Partial<PlaneSelection>): void;
   commitView(view: ViewRect | null): void;
+  commitTraceScale(scale: { gain: number; offset: number } | null): void;
   setAspectLock(locked: boolean): void;
   setContourLevels(levels: ContourLevels): void;
   setTheme(theme: ThemeName): void;
@@ -350,6 +357,7 @@ export function createSpexStore(initial: Partial<SpexData> = {}): SpexStore {
         setActiveSpectrum: apply(activeSpectrumSet),
         selectPlane: apply(planeSelected),
         commitView: apply(viewCommitted),
+        commitTraceScale: (traceScale) => set({ traceScale }),
         setAspectLock: (aspectLock) => set({ aspectLock }),
         setContourLevels: apply(contourLevelsSet),
         setTheme: apply(themeSet),

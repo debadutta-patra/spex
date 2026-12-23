@@ -394,3 +394,65 @@ test("another workspace and back: the 1D file is shown again", async ({ page }) 
   await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/^Horizontal 1D\. /);
   expect(problems).toEqual([]);
 });
+
+/** Shows the Overlay workspace, and the Spectrum workspace again. */
+async function switchAndBack(page: Page) {
+  await page.getByRole("button", { name: "Overlay", exact: true }).click();
+  await expect(page.getByTestId("spex-plane-canvas")).toHaveCount(0);
+  await page.getByRole("button", { name: "Spectrum", exact: true }).click();
+  await expect(page.getByTestId("spex-plane-canvas")).toHaveAttribute("data-state", "ready");
+}
+
+test("a 1D zoom, its height and its scale are still there after another workspace was shown", async ({ page }) => {
+  const problems = await openWorkspace(page, SPECTRUM);
+  const expectView = async (expected: View) => {
+    const shown = await view(page);
+    for (const edge of ["x0", "x1", "y0", "y1"] as const) {
+      expect(shown[edge], edge).toBeCloseTo(expected[edge], 6);
+    }
+  };
+  /** Values at the plot's bottom and top, without the last bits. */
+  const digits = (r: [number, number]) => r.map((v) => v.toFixed(6));
+  // Horizontal 1D's right button: a box zooms along X and in height.
+  await drag(page, await at(page, 0.2, 0.1), await at(page, 0.4, 0.6), "right");
+  const zoomed = await view(page);
+  const height = await range(page);
+  expect(zoomed.x1 - zoomed.x0).toBeLessThan(200);
+  expect(zoomed.y1 - zoomed.y0).toBeLessThan(700);
+  await switchAndBack(page);
+  await expectView(zoomed);
+  expect(digits(await range(page))).toEqual(digits(height));
+
+  // The middle button outside the plot scales the trace, the right one moves it.
+  await drag(page, await at(page, 1.01, 0.6), await at(page, 1.01, 0.5), "middle");
+  await drag(page, await at(page, 1.01, 0.6), await at(page, 1.01, 0.4), "right");
+  const scaled = await range(page);
+  expect(scaled).not.toEqual(height);
+  await switchAndBack(page);
+  await expectView(zoomed);
+  expect(digits(await range(page))).toEqual(digits(scaled));
+
+  // Opened anew: the whole trace at its own scale.
+  await openFile(page, SPECTRUM);
+  expect(await view(page)).toEqual({ x0: -0.5, x1: 511.5, y0: -0.5, y1: 999.5 });
+  expect(heightOf(0, await range(page))).toBeCloseTo(0.15, 6);
+  expect(problems).toEqual([]);
+});
+
+test("the FID comes back whole after its spectrum was zoomed in place of it", async ({ page, request }) => {
+  test.skip(process.env.SPEX_NMRPIPE !== "1", "Needs NMRPipe: run with SPEX_NMRPIPE=1 and SPEX_NMRBASE set.");
+  await writeFid(request);
+  await openWorkspace(page, FID);
+  const fidView = await view(page);
+  const fidRange = await range(page);
+  await page.mouse.move(...(await at(page, 0.5, 0.5)));
+  await page.keyboard.press("p");
+  await expect.poll(async () => units(page), { timeout: 30_000 }).toMatch(/^ppm,/);
+  await drag(page, await at(page, 0.2, 0.1), await at(page, 0.4, 0.6), "right");
+  expect(await view(page)).not.toEqual(fidView);
+
+  await switchAndBack(page);
+  expect(await view(page)).toEqual(fidView);
+  expect(await range(page)).toEqual(fidRange);
+  expect(await units(page)).toMatch(/^pts,/);
+});
