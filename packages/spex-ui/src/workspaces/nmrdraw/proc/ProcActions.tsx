@@ -3,6 +3,7 @@
 
 import { useState } from "react";
 
+import { useKeyHint } from "../../../shell/key-hint";
 import { unless, useLimits } from "../../../state/limits";
 import { baseName, dirname, joinPath } from "../../../state/paths";
 import type { ProcPanelProps } from "../ProcPanel";
@@ -19,6 +20,7 @@ export interface ProcActionsProps extends Pick<ProcPanelProps, "onOpen" | "onEdi
 
 export function ProcActions({ form, onOpen, onEditScript, onCompare, onOpenStrips }: ProcActionsProps) {
   const limits = useLimits();
+  const keyHint = useKeyHint();
   const {
     meta,
     busy,
@@ -196,7 +198,7 @@ export function ProcActions({ form, onOpen, onEditScript, onCompare, onOpenStrip
             <button
               type="button"
               className="spex-button"
-              title="Edit Script: open the script in the editor (m)"
+              title={keyHint("Edit Script: open the script in the editor", "macroEdit")}
               onClick={() => (doc ? editScript(doc.path) : onEditScript())}
             >
               Edit Script

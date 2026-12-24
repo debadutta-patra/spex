@@ -11,7 +11,7 @@ Agreed with the user on 2026-12-24, from their list of wishes for the interface.
 | 3 | Job log (§2) | done (2026-12-24) |
 | 4 | Tab row and contour toolbar (§3) | done (2026-12-24) |
 | 5 | Canvas background (§4) | done (2026-12-24) |
-| 6 | Status bar, shortcuts, tooltips, saved settings (§5) | open |
+| 6 | Status bar, shortcuts, tooltips, saved settings (§5) | done (2026-12-24) |
 
 ## 1. Processing sidebar and hotkeys
 
@@ -88,8 +88,9 @@ Whether a script ran is known only for runs in this session: spex does not guess
 
 ## 5. Status bar, shortcuts, tooltips, saved settings
 
-- The cursor's position with axis names and intensity; long paths shortened in the middle.
-- A Shortcuts button in place of the long hints, filled from the key map in use.
-- Tooltips with the key of each command.
-- The key map mode is saved, as sizes, theme and canvas background are now.
+- **The cursor's position** with axis names and intensity: `HN: 8.142 ppm | N15: 121.38 ppm | Int: 2.41e+6`, in the units chosen for the axes. It has a fixed place in the status bar, so nothing moves with it. The intensity is the plane's value at the nearest point; a 1D file shows its drawn trace's. Overlay names the axes too.
+- **Long paths** lose the folders before the last one first, in the status bar and in the title above the plot; the tooltip has all of it (`shell/path-text.ts`).
+- **`? Shortcuts`** in the status bar, or the Help key `?` (nmrDraw's Help, which did nothing before), opens a window with the keys of the key map in use, by menu, and what the mouse buttons do in the current mode. The plot keeps the keys while it is open. The status bar itself shows only the mode's name, with nmrDraw's whole text as its tooltip.
+- **Tooltips** take their key from the key map in use (`useKeyHint`), so in Modern none names a Classic key. Every control of the toolbar, the processing panel, the phasing row and the status bar has one (`e2e/status-shortcuts.spec.ts` checks it).
+- **The key map is saved,** as sizes, theme and canvas background are.
 - At the end the user's checklist on real data, at 1280×720 and 2560×1440.

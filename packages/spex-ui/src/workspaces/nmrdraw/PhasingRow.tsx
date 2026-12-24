@@ -28,6 +28,7 @@ import { pointToPpm, ppmToPoint, type ThemeName } from "@spex/canvas";
 import type { PatchPsResponse } from "@spex/protocol";
 import { type CSSProperties, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { useKeyHint } from "../../shell/key-hint";
 import { color, font, PALETTE, radius, size, space } from "../../shell/tokens";
 import type { PhaseAxis, PhaseSettings } from "../../state/nmrdraw";
 import { dirname } from "../../state/paths";
@@ -80,6 +81,7 @@ export function PhasingRow({ tools, open, onClose }: PhasingRowProps) {
 
 function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
   const limits = useLimits();
+  const keyHint = useKeyHint();
   const { store, provider } = tools;
   const comPath = useSpexStore((s) => s.nmrdraw.comPath);
   const xLabel = useSpexStore((s) => (s.activeId ? s.spectra[s.activeId]?.axes[0]?.label : undefined) ?? "X");
@@ -588,7 +590,7 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
             <span data-off="">Off</span>
           </button>
         </span>
-        <label style={styles.group} title="The axis being phased: H-Axis for a row (h), V-Axis for a column (v)">
+        <label style={styles.group} title={`The axis being phased: ${keyHint("H-Axis for a row", "slice1DHorizontal")}, ${keyHint("V-Axis for a column", "slice1DVertical")}`}>
           <select ref={axisRef} aria-label="H-axis" defaultValue="0">
             <option value="0">H-Axis: {xLabel}</option>
             <option value="1" disabled={oneD}>
@@ -650,7 +652,7 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
             Run
           </button>
         )}
-        <button type="button" onClick={onClose} aria-label="Hide phasing row" title="Hide the phasing row ($)" style={styles.close}>
+        <button type="button" onClick={onClose} aria-label="Hide phasing row" title={keyHint("Hide the phasing row", "phaseSettings")} style={styles.close}>
           ×
         </button>
       </div>

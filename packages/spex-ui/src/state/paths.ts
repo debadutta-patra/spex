@@ -33,6 +33,14 @@ export function baseName(path: string): string {
   return p.slice(p.lastIndexOf("/") + 1);
 }
 
+/** `path` in two parts: the second, the last folder and the file, stays when there is no room for all of it. */
+export function splitPath(path: string): [string, string] {
+  const dir = dirname(path);
+  const folder = baseName(dir);
+  const tail = folder && dir !== folder ? `/${folder}/${baseName(path)}` : dir && !dir.endsWith("/") ? `/${baseName(path)}` : baseName(path);
+  return path.endsWith(tail) ? [path.slice(0, path.length - tail.length), tail] : ["", path];
+}
+
 /** Joins a directory and a name; an absolute name stays as it is. */
 export function joinPath(dir: string, name: string): string {
   if (!dir || isAbsolutePath(name)) {

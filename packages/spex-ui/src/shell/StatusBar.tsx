@@ -13,14 +13,19 @@ export interface StatusBarProps {
   status: ReactNode;
   messageRef: Ref<HTMLSpanElement>;
   jobStatusRef: Ref<HTMLSpanElement>;
+  /** The mouse mode's name; its tooltip has the whole text. */
   modeHintRef: Ref<HTMLSpanElement>;
   readoutRef: Ref<HTMLSpanElement>;
+  /** The Shortcuts window is open. */
+  shortcuts: boolean;
+  shortcutsTitle: string;
+  onShortcuts(): void;
   keymapMode: KeymapMode;
   onKeymapMode(mode: KeymapMode): void;
 }
 
 export function StatusBar(props: StatusBarProps) {
-  const { status, messageRef, jobStatusRef, modeHintRef, readoutRef, keymapMode, onKeymapMode } = props;
+  const { status, messageRef, jobStatusRef, modeHintRef, readoutRef, shortcuts, shortcutsTitle, onShortcuts, keymapMode, onKeymapMode } = props;
   return (
     <footer style={styles.bar} data-testid="spex-status-bar">
       <span role="status" style={styles.status}>
@@ -30,6 +35,9 @@ export function StatusBar(props: StatusBarProps) {
       <span ref={jobStatusRef} data-testid="spex-job-status" style={styles.job} title="The last job (Proc menu)" />
       <span ref={modeHintRef} style={styles.hint} data-testid="spex-mouse-mode" />
       <span ref={readoutRef} style={styles.readout} data-testid="spex-cursor-readout" />
+      <button type="button" aria-expanded={shortcuts} title={shortcutsTitle} style={styles.shortcuts} onClick={onShortcuts}>
+        ? Shortcuts
+      </button>
       <label style={styles.keys} title="Key bindings: Classic follows nmrDraw's menu letters">
         Keys
         <select aria-label="Keymap mode" value={keymapMode} onChange={(e) => onKeymapMode(e.target.value as KeymapMode)}>
@@ -45,7 +53,7 @@ const styles = {
   bar: {
     display: "flex",
     alignItems: "center",
-    gap: space.lg,
+    gap: space.md,
     height: size.statusBar,
     flexShrink: 0,
     padding: `0 ${space.md}px`,
@@ -56,11 +64,14 @@ const styles = {
     whiteSpace: "nowrap",
     overflow: "hidden",
   },
-  status: { opacity: 0.85, overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 },
+  // The file makes room for the message and the job, so much more willingly that they lose no part of a pixel, which
+  // would give them an ellipsis. The mouse mode, the readout, Shortcuts and Keys stay whole.
+  status: { display: "flex", opacity: 0.85, overflow: "hidden", minWidth: 0, flexShrink: 1000000 },
   message: { color: color.warning, overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 },
   job: { color: color.textMuted, overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 },
-  // In a narrow window the hint gives way first (its tooltip has all of it); the readout and Keys stay whole.
-  hint: { marginLeft: "auto", opacity: 0.7, overflow: "hidden", textOverflow: "ellipsis", minWidth: 0, flexShrink: 20 },
-  readout: { fontFamily: font.mono, minWidth: "16rem", textAlign: "right", flexShrink: 0 },
+  hint: { marginLeft: "auto", opacity: 0.7, flexShrink: 0 },
+  // As wide as its longest usual text, so that nothing beside it moves with the cursor.
+  readout: { fontFamily: font.mono, fontSize: font.size.sm, minWidth: "48ch", textAlign: "right", flexShrink: 0 },
+  shortcuts: { flexShrink: 0, height: size.statusBar - 4, padding: `0 ${space.md}px`, fontSize: font.size.sm },
   keys: { display: "flex", alignItems: "center", flexShrink: 0, gap: space.sm, color: color.textMuted },
 } satisfies Record<string, CSSProperties>;

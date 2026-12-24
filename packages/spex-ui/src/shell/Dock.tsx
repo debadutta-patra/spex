@@ -6,6 +6,7 @@
 import { type CSSProperties, type ReactNode, useId, useRef } from "react";
 
 import { type DockTab, LAYOUT_LIMITS, type LayoutPatch, type LayoutSettings } from "../state/layout";
+import { useKeyHint } from "./key-hint";
 import { Splitter } from "./Splitter";
 import { color, font, size, space } from "./tokens";
 
@@ -33,6 +34,7 @@ export interface DockProps {
 export function Dock({ layout, setLayout, panels, onSelect, edge }: DockProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const id = useId();
+  const keyHint = useKeyHint();
   return (
     <section aria-label="Dock" data-testid="spex-dock" data-open={String(layout.open)} style={styles.dock}>
       {layout.open && (
@@ -74,7 +76,7 @@ export function Dock({ layout, setLayout, panels, onSelect, edge }: DockProps) {
           type="button"
           aria-label={layout.open ? "Collapse dock" : "Expand dock"}
           aria-expanded={layout.open}
-          title={layout.open ? "Collapse the dock (Ctrl+J, Cmd+J on a Mac)" : "Expand the dock (Ctrl+J, Cmd+J on a Mac)"}
+          title={keyHint(layout.open ? "Collapse the dock" : "Expand the dock", "toggleDock")}
           style={styles.toggle}
           onClick={() => (layout.open ? setLayout({ dock: { open: false } }) : onSelect(layout.tab))}
         >

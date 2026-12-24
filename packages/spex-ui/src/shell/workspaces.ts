@@ -15,17 +15,19 @@ export interface WorkspaceInfo {
   label: string;
   /** Over the workspace, and in the window title. */
   title: string;
+  /** The tooltip in the switcher. */
+  hint: string;
 }
 
 export const WORKSPACES: Readonly<Record<SpexWorkspaceId, WorkspaceInfo>> = {
-  nmrDraw: { label: "Spectrum", title: "Spectrum" },
-  overlay: { label: "Overlay", title: "2D Overlay" },
-  strips: { label: "Strips", title: "3D/4D Strips" },
-  plotTab: { label: "Table", title: "Table & XY Plot" },
-  seriesFit: { label: "Series", title: "Series Fit & DOSY" },
-  coupling: { label: "Coupling", title: "Coupling & RDC" },
-  imageStack: { label: "Stack", title: "Image Stack & PCA" },
-  conversion: { label: "Convert", title: "Convert spectrometer data" },
+  nmrDraw: { label: "Spectrum", title: "Spectrum", hint: "FIDs and spectra as in nmrDraw, with processing" },
+  overlay: { label: "Overlay", title: "2D Overlay", hint: "Several 2D spectra on one plot" },
+  strips: { label: "Strips", title: "3D/4D Strips", hint: "Strips of a 3D or 4D spectrum at the peaks of a table" },
+  plotTab: { label: "Table", title: "Table & XY Plot", hint: "A table (.tab) as a grid and an XY plot" },
+  seriesFit: { label: "Series", title: "Series Fit & DOSY", hint: "Fits of relaxation and other series, and DOSY" },
+  coupling: { label: "Coupling", title: "Coupling & RDC", hint: "Couplings and RDCs from IP/AP, HSQC/TROSY and COSY spectra" },
+  imageStack: { label: "Stack", title: "Image Stack & PCA", hint: "A series as frames, with regions and PCA" },
+  conversion: { label: "Convert", title: "Convert spectrometer data", hint: "Bruker, Varian or Delta data to an NMRPipe FID" },
 };
 
 /** Every workspace, in the switcher's order. */

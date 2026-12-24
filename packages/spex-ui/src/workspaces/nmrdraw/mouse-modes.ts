@@ -287,3 +287,8 @@ export function statistics(values: Iterable<number>): { n: number; min: number; 
   }
   return n ? { n, min, max, mean: sum / n, rms: Math.sqrt(sum2 / n) } : { n: 0, min: 0, max: 0, mean: 0, rms: 0 };
 }
+
+/** The mode's name alone: a title up to its first full stop or colon. */
+export function modeName(title: string): string {
+  return title.split(/[.:]/, 1)[0]!;
+}

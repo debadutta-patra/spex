@@ -63,7 +63,7 @@ test("each mouse mode shows nmrDraw's title text; e exits", async ({ page }) => 
   const problems = await openWorkspace(page);
   const mode = page.getByTestId("spex-mouse-mode");
   await hoverPlot(page, 0.5, 0.5);
-  await expect(mode).toHaveText(/^Mouse Wheel Enabled\./);
+  await expect(mode).toHaveAttribute("title", /^Mouse Wheel Enabled\./);
   const texts: [string, string][] = [
     ["h", "Horizontal 1D. Inside: [Select] [Pan] [Zoom] Outside: [Phase Pivot] [Scale] [Offset] Use 'e' to exit."],
     ["v", "Vertical 1D. Inside: [Select] [Pan] [Zoom] Outside: [Phase Pivot] [Scale] [Offset] Use 'e' to exit."],
@@ -84,21 +84,21 @@ test("each mouse mode shows nmrDraw's title text; e exits", async ({ page }) => 
   ];
   for (const [key, text] of texts) {
     await page.keyboard.press(key);
-    await expect(mode, key).toHaveText(text);
+    await expect(mode, key).toHaveAttribute("title", text);
   }
   await page.keyboard.press("e");
-  await expect(mode).toHaveText(/^Mouse Wheel Enabled\./);
+  await expect(mode).toHaveAttribute("title", /^Mouse Wheel Enabled\./);
 
   // 1D Location needs a 1D shown, as in nmrDraw.
   await page.keyboard.press("@");
-  await expect(mode).toHaveText(/^Mouse Wheel Enabled\./);
+  await expect(mode).toHaveAttribute("title", /^Mouse Wheel Enabled\./);
   await expect(page.getByTestId("spex-message")).toHaveText(/1D Location: show a 1D slice first/);
   await page.keyboard.press("h");
   await page.mouse.down();
   await page.mouse.up();
   await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.traces())).toContain("slice-x");
   await page.keyboard.press("@");
-  await expect(mode).toHaveText(
+  await expect(mode).toHaveAttribute("title",
     "1D Location and Intensity. Inside: [Move Point 1] [Move Both] [Move Point 2] Outside: [Select Plane 1] [None] [Select Plane 2] Use 'e' to exit.",
   );
   await hoverPlot(page, 0.3, 0.5);

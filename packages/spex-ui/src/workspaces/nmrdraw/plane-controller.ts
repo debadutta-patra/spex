@@ -154,8 +154,8 @@ export interface PlaneControllerOptions {
   store: SpexStore;
   /** Receives the cursor readout text ("" when the pointer leaves). */
   readout?: HTMLElement | null;
-  /** Receives the mouse-mode hint. */
-  modeHint?: HTMLElement | null;
+  /** Told nmrDraw's text for the mouse mode whenever that changes. */
+  onMode?(title: string): void;
   /** A slice mode click/drag at point indices (x column, y row) of the plane. */
   onSlicePick?: (point: { x: number; y: number }, axes: PhaseAxis[]) => void;
   /** The phasing pivot was dragged to `ppm`; `settled` on release. */
@@ -222,7 +222,7 @@ export class PlaneController {
   private readonly container: HTMLElement;
   private readonly glCanvas: HTMLCanvasElement;
   private readonly readout: HTMLElement | null;
-  private readonly modeHint: HTMLElement | null;
+  private readonly onMode: ((title: string) => void) | null;
   private readonly onSlicePick: PlaneControllerOptions["onSlicePick"];
   private readonly onPivotDrag: PlaneControllerOptions["onPivotDrag"];
   private readonly onPivotSet: PlaneControllerOptions["onPivotSet"];
@@ -235,6 +235,7 @@ export class PlaneController {
   private readonly onPeakSelect: PlaneControllerOptions["onPeakSelect"];
   private readonly onTogglePeakLabels: PlaneControllerOptions["onTogglePeakLabels"];
   private readonly onSelectOverlayPlane: PlaneControllerOptions["onSelectOverlayPlane"];
+  private labels: [string, string] = ["X", "Y"];
   /** Units of the plane's X and Y (ticks and readout). */
   private units: [AxisUnit, AxisUnit] = ["ppm", "ppm"];
   /** The shown plane; for a 1D file the real part of the trace, as a plane of one row. */
@@ -259,7 +260,7 @@ export class PlaneController {
     this.container = options.container;
     this.glCanvas = options.glCanvas;
     this.readout = options.readout ?? null;
-    this.modeHint = options.modeHint ?? null;
+    this.onMode = options.onMode ?? null;
     this.onSlicePick = options.onSlicePick;
     this.onPivotDrag = options.onPivotDrag;
     this.onPivotSet = options.onPivotSet;
@@ -351,7 +352,7 @@ export class PlaneController {
       this.pane.setPlane(`spectrum:${meta.id}`, frame);
     }
     this.slices.setScale(this.maxAbs);
-    this.hud.setLabels([ax.label, ay.label]);
+    this.setLabels([ax.label, ay.label]);
     const state = this.store.getState();
     if (resetView || !state.view) {
       this.wholeView();
@@ -478,6 +479,12 @@ export class PlaneController {
     }
   }
 
+  /** The names of the shown X and Y, for the axes and the readout. */
+  private setLabels(labels: [string, string]): void {
+    this.labels = labels;
+    this.hud.setLabels(labels);
+  }
+
   /** The camera, scale and X title for `frame` on `axis`. The scale is that of the real part, as in nmrDraw. */
   private takeVector(axis: AxisMetadata, frame: Slice1DFrame): void {
     const { re } = sliceParts(frame);
@@ -486,7 +493,7 @@ export class PlaneController {
     this.slices.setWholePlot(axis.domain);
     this.camera.setData(re.length, VECTOR_ROWS, [axis, VECTOR_ROW_AXIS]);
     this.slices.setScale(this.maxAbs);
-    this.hud.setLabels([axis.label, ""]);
+    this.setLabels([axis.label, ""]);
   }
 
   /** A settled Scale and Offset of the 1D file: the store has them for when the workspace comes back. */
@@ -657,11 +664,7 @@ export class PlaneController {
       this.hud.setMarkers([]);
     }
     this.container.dataset.mouseMode = mode;
-    if (this.modeHint) {
-      const title = modeTitle(mode, this.keymap);
-      this.modeHint.textContent = title;
-      this.modeHint.title = title;
-    }
+    this.onMode?.(modeTitle(mode, this.keymap));
     return true;
   }
 
@@ -859,7 +862,7 @@ export class PlaneController {
     this.container.dataset.units = this.units.join(",");
   }
 
-  /** The readout for plane point `(x, y)`, in the axes' units; for a 1D file the position and the trace's value there. */
+  /** The readout for plane point `(x, y)`: position in the axes' units and intensity (`HN: 8.142 ppm | N15: 121.38 ppm | Int: 2.41e+6`). */
   private writeReadout(x: number, y: number): void {
     const axes = this.camera.calibration;
     if (!this.readout || !axes) {
@@ -870,17 +873,26 @@ export class PlaneController {
     const vx = pointToUnit(ux === "pts" ? Math.round(x) : x, axes[0], ux);
     if (this.vector) {
       const v = this.vectorValue(x);
-      this.readout.textContent = `${formatAxisValue(vx, ux, 3)}${v === null ? "" : `, ${v.toExponential(4)}`}`;
+      this.readout.textContent = `${this.labels[0]}: ${formatAxisValue(vx, ux, 3)}${v === null ? "" : ` | Int: ${v.toExponential(4)}`}`;
       return;
     }
     const vy = pointToUnit(uy === "pts" ? Math.round(y) : y, axes[1], uy);
-    this.readout.textContent = `${formatAxisValue(vx, ux, 3)}, ${formatAxisValue(vy, uy, 2)}`;
+    const v = this.planeValue(x, y);
+    this.readout.textContent =
+      `${this.labels[0]}: ${formatAxisValue(vx, ux, 3)} | ${this.labels[1]}: ${formatAxisValue(vy, uy, 2)}` + (v === null ? "" : ` | Int: ${v.toExponential(2)}`);
   }
 
   /** The index in `slice` of plane point `pt` along its axis (fractional). */
   private sliceIndex(slice: Slice, pt: number): number {
     const plane = this.camera.calibration?.[slice.axis];
     return slice.pointAxis || !plane || sameAxis(plane, slice.cal) ? pt : ppmToPoint(pointToPpm(pt, plane), slice.cal);
+  }
+
+  /** The plane's value at the point nearest to `(x, y)`, or null outside it. */
+  private planeValue(x: number, y: number): number | null {
+    const [i, j] = [Math.round(x), Math.round(y)];
+    const f = this.frame;
+    return f && i >= 0 && i < f.width && j >= 0 && j < f.height ? (f.data[j * f.width + i] ?? null) : null;
   }
 
   /** The 1D file's drawn value (phased, or processed) at point `x` of its axis, or null. */

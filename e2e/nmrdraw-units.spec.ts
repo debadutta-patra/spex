@@ -135,8 +135,8 @@ test("a FID opens in points with nmrDraw's levels; units switch per axis and fro
   // X/Y follow the cursor without React commits; the readout is in points.
   const commits0 = await commits(page);
   await hoverPlot(page, 0.25, 0.75);
-  await expect(readout(page)).toHaveText(/^\d+ pts, \d+ pts$/);
-  const [px, py] = ((await readout(page).textContent()) ?? "").match(/\d+/g)!;
+  await expect(readout(page)).toHaveText(/^\w+: \d+ pts \| \w+: \d+ pts \| Int: /);
+  const [px, py] = ((await readout(page).textContent()) ?? "").match(/\d+(?= pts)/g)!;
   await expect(page.getByTestId("spex-x-point")).toHaveValue(px!);
   await expect(page.getByTestId("spex-y-point")).toHaveValue(py!);
   await hoverPlot(page, 0.6, 0.3);
@@ -146,13 +146,13 @@ test("a FID opens in points with nmrDraw's levels; units switch per axis and fro
   // Typing a position places the crosshair there.
   await page.getByLabel("X point").fill("10");
   await page.getByLabel("Y point").fill("5");
-  await expect(readout(page)).toHaveText("10 pts, 5 pts");
+  await expect(readout(page)).toHaveText(/^\w+: 10 pts \| \w+: 5 pts \| Int: /);
 
   // The X unit menu: Hz on X only.
   await page.getByLabel("X unit").selectOption("hz");
   await expect(viewer(page)).toHaveAttribute("data-units", "hz,pts");
   await hoverPlot(page, 0.5, 0.5);
-  await expect(readout(page)).toHaveText(/^-?\d+\.\d Hz, \d+ pts$/);
+  await expect(readout(page)).toHaveText(/^\w+: -?\d+\.\d Hz \| \w+: \d+ pts \| Int: /);
 
   // Draw ▸ Units: each shown axis to its next unit (Hz → ppm, pts → Hz).
   await page.getByRole("menubar", { name: "Menu bar" }).getByRole("menuitem", { name: "Draw", exact: true }).click();
@@ -161,14 +161,14 @@ test("a FID opens in points with nmrDraw's levels; units switch per axis and fro
   await expect(page.getByLabel("X unit")).toHaveValue("ppm");
   await expect(page.getByLabel("Y unit")).toHaveValue("hz");
   await hoverPlot(page, 0.5, 0.5);
-  await expect(readout(page)).toHaveText(/^-?\d+\.\d{3} ppm, -?\d+\.\d Hz$/);
+  await expect(readout(page)).toHaveText(/^\w+: -?\d+\.\d{3} ppm \| \w+: -?\d+\.\d Hz \| Int: /);
 
   // A frequency-domain spectrum after it: ppm and contours again.
   await openFile(page, "2d_real.ft2");
   await expect(viewer(page)).toHaveAttribute("data-units", "ppm,ppm");
   await expect(root).toHaveAttribute("data-draw-mode", "contour");
   await hoverPlot(page, 0.5, 0.5);
-  await expect(readout(page)).toHaveText(/^\d+\.\d{3} ppm, \d+\.\d{2} ppm$/);
+  await expect(readout(page)).toHaveText(/^\w+: \d+\.\d{3} ppm \| \w+: \d+\.\d{2} ppm \| Int: /);
   await expect(page.getByTestId("spex-z-plane")).toBeDisabled();
   expect(problems).toEqual([]);
 });
@@ -220,7 +220,7 @@ test.describe("with NMRPipe", () => {
     await expect(viewer(page)).toHaveAttribute("data-units", "ppm,ppm");
     await expect(page.getByTestId("spex-nmrdraw")).toHaveAttribute("data-draw-mode", "contour");
     await hoverPlot(page, 0.5, 0.5);
-    await expect(readout(page)).toHaveText(/^-?\d+\.\d{3} ppm, -?\d+\.\d{2} ppm$/);
+    await expect(readout(page)).toHaveText(/^\w+: -?\d+\.\d{3} ppm \| \w+: -?\d+\.\d{2} ppm \| Int: /);
     await expect(page.getByTestId("spex-title")).toHaveText(/^2D, Plane: \.\/e2e-p114\/2d_processed\.ft2 \(\d+\)\(\d+\)$/);
     expect(problems).toEqual([]);
   });

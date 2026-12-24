@@ -14,6 +14,7 @@ import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef }
 
 import { type ContourSigns, type ContourSource, formatLevel } from "../state/contour";
 import { wheelSteps } from "../workspaces/nmrdraw/mouse-modes";
+import type { KeyHint } from "./key-hint";
 import { color, font, space } from "./tokens";
 
 /** Quiet time after the last wheel step before First is kept (ms). */
@@ -95,13 +96,15 @@ export interface ContourToolbarProps {
   source: ContourSource;
   /** The Noise button. */
   onEstimateNoise(): void;
+  /** Adds the keys to the tooltips, where the workspace has keys for the buttons. */
+  keyHint?: KeyHint;
   /** More of the display group, after the two sign toggles. */
   display?: ReactNode;
   /** Why the fields have nothing to act on (a 1D file): greys them out. */
   why?: string | null;
 }
 
-export function ContourToolbar({ source, onEstimateNoise, display, why = null }: ContourToolbarProps) {
+export function ContourToolbar({ source, onEstimateNoise, keyHint = (text) => text, display, why = null }: ContourToolbarProps) {
   const formRef = useRef<HTMLFormElement>(null);
   const positiveRef = useRef<HTMLButtonElement>(null);
   const negativeRef = useRef<HTMLButtonElement>(null);
@@ -247,10 +250,10 @@ export function ContourToolbar({ source, onEstimateNoise, display, why = null }:
             <input name="fhi" aria-label="First contour" inputMode="decimal" style={styles.num} />
           </label>
           <div style={styles.buttons}>
-            <button type="button" onClick={() => step(1)} title={why ?? "Increment Contour (+): First × Factor"}>
+            <button type="button" onClick={() => step(1)} title={why ?? keyHint("Increment Contour: First × Factor", "contourUp")}>
               (+)
             </button>
-            <button type="button" onClick={() => step(-1)} title={why ?? "Decrement Contour (-): First ÷ Factor"}>
+            <button type="button" onClick={() => step(-1)} title={why ?? keyHint("Decrement Contour: First ÷ Factor", "contourDown")}>
               (-)
             </button>
             <button
@@ -259,7 +262,7 @@ export function ContourToolbar({ source, onEstimateNoise, display, why = null }:
                 settle.current();
                 onEstimateNoise();
               }}
-              title={why ?? "Estimate Noise (T): First = 6 × the noise"}
+              title={why ?? keyHint("Estimate Noise: First = 6 × the noise", "estimateNoise")}
             >
               Noise
             </button>

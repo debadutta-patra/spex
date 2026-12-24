@@ -98,6 +98,20 @@ describe("persistSpexStore", () => {
     expect(c.getState()).toMatchObject({ theme: "light", canvas: null, contour: defaultRamps("light") });
   });
 
+  it("saves the key map", () => {
+    const storage = new MemoryStorage();
+    const a = createSpexStore();
+    persistSpexStore(a, storage);
+    a.getState().actions.setKeymapMode("modern");
+    const b = createSpexStore();
+    persistSpexStore(b, storage);
+    expect(b.getState().keymapMode).toBe("modern");
+    storage.setItem(SPEX_STORAGE_KEY, JSON.stringify({ keymapMode: "emacs" }));
+    const c = createSpexStore();
+    persistSpexStore(c, storage);
+    expect(c.getState().keymapMode).toBe("classic");
+  });
+
   it("starts a panel saved narrower than it may be now at the new width", () => {
     const storage = new MemoryStorage();
     storage.setItem(SPEX_STORAGE_KEY, JSON.stringify({ layout: { ...initialLayout(), leftPanel: { open: false, width: 256 } } }));

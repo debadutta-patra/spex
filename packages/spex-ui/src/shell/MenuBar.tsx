@@ -10,6 +10,7 @@
 import { type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import type { KeymapMode } from "../keymap/bindings";
+import { isMac } from "./key-hint";
 import {
   type Availability,
   keyText,
@@ -55,7 +56,6 @@ interface Row {
   run(): void;
 }
 
-const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 export function MenuBar(props: MenuBarProps) {
   const { keymapMode, available, hidden, checked, dispatch, recentFiles, onOpenRecent, title } = props;

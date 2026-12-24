@@ -4,6 +4,7 @@ import type { ThemeName } from "@spex/canvas";
 import { createContext, createElement, type ReactNode, useCallback, useContext, useState, useSyncExternalStore } from "react";
 import { useStore } from "zustand";
 
+import type { KeymapMode } from "../keymap/bindings";
 import { canvasThemeOf } from "./canvas-theme";
 import { createSpexStore, type SpexData, type SpexState, type SpexStore } from "./store";
 
@@ -40,18 +41,24 @@ export function useSpexStore<T>(selector: (state: SpexState) => T): T {
   return useStore(useSpexStoreApi(), selector);
 }
 
+/** The key map in use; Classic outside a provider. */
+export function useKeymapMode(): KeymapMode {
+  return useOptional((s) => s.keymapMode, "classic");
+}
+
 /** The theme of the interface, for components that draw on a canvas or in an editor. Dark outside a provider. */
 export function useTheme(): ThemeName {
-  return useThemeOf((s) => s.theme);
+  return useOptional((s) => s.theme, "dark");
 }
 
 /** The theme spectra are drawn with: the interface's, or the canvas background the user chose. */
 export function useCanvasTheme(): ThemeName {
-  return useThemeOf(canvasThemeOf);
+  return useOptional(canvasThemeOf, "dark");
 }
 
-function useThemeOf(pick: (s: SpexState) => ThemeName): ThemeName {
+/** A value of the nearest store, or `none` outside a provider. */
+function useOptional<T extends string>(pick: (s: SpexState) => T, none: T): T {
   const store = useOptionalSpexStoreApi();
   const subscribe = useCallback((listener: () => void) => store?.subscribe(listener) ?? (() => undefined), [store]);
-  return useSyncExternalStore(subscribe, () => (store ? pick(store.getState()) : "dark"));
+  return useSyncExternalStore(subscribe, () => (store ? pick(store.getState()) : none));
 }

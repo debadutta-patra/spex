@@ -17,18 +17,21 @@ in Rust + WASM + WebGL2/TypeScript with zero 32-bit or `nmrWish` dependencies.
 ## The screen
 
 - **Menu bar:** `File`, `Draw`, `1D`, `Mouse`, `Peak`, `Proc` (each item shows
-  its nmrDraw key), plus the inline **`Spectrum` | `Overlay` | `Strips` | `Table` | `Series` | `Coupling` | `Stack`**
-  workspace switcher on the right.
+  its nmrDraw key).
+- **Tab row:** **`Spectrum` | `Overlay` | `Strips` | `Table` | `Series` | `Coupling` | `Stack`**,
+  with the open file at its right end.
 - **Command row:** X/Y/Z/A positions with a unit menu (`pts`, `Hz`, `ppm`),
-  then `Plus`, `Minus`, `First`, `Factor`.
+  then the contour levels, `Pos`, `Neg`, `Colours…`, `Full`, `Light` and
+  `Projections`.
 - **Phasing row:** `$` or `Proc ▸ Phasing row`.
 - **Processing panel:** on the left (`Ctrl+Shift+P` or `Proc ▸ Processing Panel`).
 - **Floating windows / dialogs:** Peak Detection (`Peak ▸ Peak Detection…`),
   Calibrate Axis (`C` or `File ▸ Calibrate Axis…`), Print/Export (`P` or
   `File ▸ Print/Export…`), and 2D/1D Settings.
 - **Dock:** at the bottom, with `Script`, `1D trial`, and `Job log` tabs.
-- **Status bar:** cursor chemical-shift/intensity readout, active mouse mode,
-  keymap mode, and job status.
+- **Status bar:** the open file, messages, job status, the mouse mode, the
+  cursor's position with axis names and intensity, `? Shortcuts`, and the key
+  map (`Keys`), which is remembered.
 
 ## 0. Set up a working copy
 

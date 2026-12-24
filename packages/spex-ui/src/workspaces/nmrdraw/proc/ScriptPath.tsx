@@ -1,15 +1,8 @@
 // The script's path: shortened in the middle, whole in the tooltip.
 
-import { baseName, dirname } from "../../../state/paths";
+import { PATH_TEXT } from "../../../shell/path-text";
+import { splitPath } from "../../../state/paths";
 import { styles } from "./styles";
-
-/** `path` in two parts: the second, the last folder and the file, stays when there is no room for all of it. */
-export function splitPath(path: string): [string, string] {
-  const dir = dirname(path);
-  const folder = baseName(dir);
-  const tail = folder && dir !== folder ? `/${folder}/${baseName(path)}` : dir && !dir.endsWith("/") ? `/${baseName(path)}` : baseName(path);
-  return path.endsWith(tail) ? [path.slice(0, path.length - tail.length), tail] : ["", path];
-}
 
 export interface ScriptPathProps {
   path: string;
@@ -32,8 +25,8 @@ export function ScriptPath({ path, isNew, canReload, onReload, flash }: ScriptPa
   };
   return (
     <div style={styles.script} title={path} data-testid="spex-proc-script">
-      <span style={styles.pathHead}>{head}</span>
-      <span style={styles.pathTail}>{tail}</span>
+      <span style={PATH_TEXT.head}>{head}</span>
+      <span style={PATH_TEXT.tail}>{tail}</span>
       {isNew && <span>&nbsp;(new)</span>}
       <button type="button" className="spex-icon" aria-label="Copy path" title={`Copy the path: ${path}`} style={styles.firstIcon} onClick={() => void copy()}>
         ⧉

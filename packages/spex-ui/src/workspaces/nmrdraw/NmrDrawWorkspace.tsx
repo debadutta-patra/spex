@@ -25,11 +25,13 @@ import { ContourToolbar, ToolbarGroup, ToolbarToggle } from "../../shell/Contour
 import { Dock } from "../../shell/Dock";
 import { LeftPanel } from "../../shell/LeftPanel";
 import { MenuBar } from "../../shell/MenuBar";
-import { type Availability, keyText, type MenuCommand, menuKey, SHELL_TOOLTIP } from "../../shell/menu-table";
+import { type Availability, type MenuCommand, SHELL_TOOLTIP } from "../../shell/menu-table";
 import { loadOver, useConfirm } from "../../shell/ConfirmDialog";
 import { OpenDialog } from "../../shell/OpenDialog";
 import { focusIsElsewhere } from "../../shell/page";
 import { SpectrumTitle } from "../../shell/SpectrumTitle";
+import { useKeyHint } from "../../shell/key-hint";
+import { PATH_TEXT } from "../../shell/path-text";
 import { StatusBar } from "../../shell/StatusBar";
 import { TabRow } from "../../shell/TabRow";
 import { axisPoints } from "../../shell/title";
@@ -40,7 +42,7 @@ import { hasScriptEdits, keptDraft, useKeptState } from "../../state/drafts";
 import type { DockTab } from "../../state/layout";
 import { commandLimit, useLimits } from "../../state/limits";
 import type { PhaseAxis } from "../../state/nmrdraw";
-import { dirname, joinPath } from "../../state/paths";
+import { dirname, joinPath, splitPath } from "../../state/paths";
 import { SpexStoreProvider, useCanvasTheme, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
 import { activeSpectrum, initialPlane, type PlaneSelection, type SpexStore } from "../../state/store";
 import { buildTrialScript } from "./com-script";
@@ -57,7 +59,8 @@ import { ScriptJobs } from "./script-jobs";
 import { Colors2DWindow, Limits2DWindow, Settings1DWindow, Settings2DWindow } from "./SettingsWindows";
 import { ProcPanel } from "./ProcPanel";
 import { PLANE_AXES, type PlaneChoice, planeChoiceOf, planeChoices } from "./proc-form";
-import type { MouseMode } from "./mouse-modes";
+import { modeName, type MouseMode } from "./mouse-modes";
+import { ShortcutsWindow } from "./ShortcutsWindow";
 import { PLOT_MARGINS, PlaneController } from "./plane-controller";
 import { clampSelection, PlaneStepper } from "./plane-stepper";
 import type { Slice } from "./slice-overlay";
@@ -270,6 +273,9 @@ function Shell({
   const jobs = useMemo(() => ScriptJobs.of(store), [store]);
 
   const [status, setStatus] = useState<Status>(initialPath ? { kind: "loading" } : { kind: "idle" });
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  /** The mouse mode's text in the Shortcuts window. */
+  const shortcutsMouseRef = useRef<HTMLParagraphElement | null>(null);
   /** The phasing row ($): mounted on first open, kept while collapsed. */
   const [phaseOpen, setPhaseOpen] = useState(false);
   const [mounted, setMounted] = useState<Record<DockTool, boolean>>(() => {
@@ -296,6 +302,7 @@ function Shell({
   const theme = useSpexStore((s) => s.theme);
   const canvas = useCanvasTheme();
   const keymapMode = useSpexStore((s) => s.keymapMode);
+  const keyHint = useKeyHint();
   const aspectLock = useSpexStore((s) => s.aspectLock);
   const recentFiles = useSpexStore((s) => s.recentFiles);
   const layout = useSpexStore((s) => s.layout);
@@ -345,6 +352,18 @@ function Shell({
   const flash = useCallback((text: string) => {
     if (messageRef.current) {
       messageRef.current.textContent = text;
+      messageRef.current.title = text;
+    }
+  }, []);
+
+  /** The mouse mode, in the status bar and in the Shortcuts window. */
+  const showMode = useCallback((title: string) => {
+    if (hintRef.current) {
+      hintRef.current.textContent = modeName(title);
+      hintRef.current.title = title;
+    }
+    if (shortcutsMouseRef.current) {
+      shortcutsMouseRef.current.textContent = title;
     }
   }, []);
 
@@ -551,7 +570,7 @@ function Shell({
         hudCanvas,
         store,
         readout: readoutRef.current,
-        modeHint: hintRef.current,
+        onMode: showMode,
         onSlicePick: (point, axes) => {
           // h or v: the phasing row follows the picked slice's axis (H-Axis / V-Axis), keeping
           // the panel's phase of that axis. b (both) keeps the axis being phased.
@@ -652,7 +671,7 @@ function Shell({
         delete window.spexNmrDraw;
       }
     };
-  }, [store, provider, debugHandle, tools, pickSlices, cursorSlot, flash]);
+  }, [store, provider, debugHandle, tools, pickSlices, cursorSlot, flash, showMode]);
 
   // Keep the keymap engine's mode in step with the store.
   useEffect(() => keymap.setMode(keymapMode), [keymap, keymapMode]);
@@ -1453,6 +1472,7 @@ function Shell({
       extract2DZA: () => void extract2D(EXTRACT_COMMANDS.extract2DZA),
       parameters: () => void showParameters(),
       infoWindow: () => setInfo((t) => t ?? ""),
+      help: () => setShortcutsOpen((open) => !open),
       write: openWrite,
       previousData: () => {
         if (previousRef.current) {
@@ -1617,7 +1637,8 @@ function Shell({
   useEffect(() => {
     jobs.log.attach({
       pre: logRef.current,
-      statuses: [jobStatusRef.current, logStatusRef.current],
+      status: logStatusRef.current,
+      brief: jobStatusRef.current,
       badge: jobBadgeRef.current,
       bar: jobBarRef.current,
     });
@@ -1731,11 +1752,19 @@ function Shell({
   const meta = status.kind === "ready" ? status.meta : null;
   /** A 1D file is shown: the windows and fields of planes and peaks have nothing to act on. */
   const oneD = isVector(activeMeta);
-  const withKey = (text: string, command: MenuCommand) => {
-    const key = menuKey(command, keymapMode);
-    return key ? `${text} (${keyText(key, false)})` : text;
+  const describe = (m: SpectrumMetadata) => {
+    const [head, tail] = splitPath(m.path);
+    const sizes = m.axes.map((a) => `${a.label} ${axisPoints(a)}`).join(" × ");
+    const whole = `${m.path}: ${sizes}`;
+    return (
+      <>
+        <span style={PATH_TEXT.head} title={whole}>
+          {head}
+        </span>
+        <span style={PATH_TEXT.tail} title={whole}>{`${tail}: ${sizes}`}</span>
+      </>
+    );
   };
-  const describe = (m: SpectrumMetadata) => `${m.path}: ${m.axes.map((a) => `${a.label} ${axisPoints(a)}`).join(" × ")}`;
 
   return (
     <section
@@ -1764,12 +1793,13 @@ function Shell({
           <ContourToolbar
             source={contourSource}
             onEstimateNoise={estimateNoise}
+            keyHint={keyHint}
             display={
               <button
                 type="button"
                 aria-expanded={colorsOpen}
                 onClick={() => setColorsOpen((open) => !open)}
-                title={oneD ? NEEDS_PLANE : "2D Colors (Draw ▸ 2D Colors…, k)"}
+                title={oneD ? NEEDS_PLANE : keyHint("Contour and PixMap colours: Draw ▸ 2D Colors…", "colors2D")}
               >
                 Colours…
               </button>
@@ -1779,7 +1809,7 @@ function Shell({
           {!(["fullView", "lightCanvas", "edgeProjections"] as const).every((c) => hiddenCommands?.has(c)) && (
             <ToolbarGroup label="View">
               {!hiddenCommands?.has("fullView") && (
-                <button type="button" onClick={commands.fullView} title={withKey("Show the whole plot", "fullView")}>
+                <button type="button" onClick={commands.fullView} title={keyHint("Show the whole plot", "fullView")}>
                   Full
                 </button>
               )}
@@ -1845,6 +1875,19 @@ function Shell({
                 setInfo(null);
                 viewerRef.current?.focus({ preventScroll: true });
               }}
+            />
+          )}
+          {shortcutsOpen && (
+            <ShortcutsWindow
+              mode={keymapMode}
+              works={(action) => action in commands && action !== "shellCommand" && !hiddenCommands?.has(action) && !commandLimit(action, limits)}
+              mouseRef={(el) => {
+                shortcutsMouseRef.current = el;
+                if (el) {
+                  el.textContent = hintRef.current?.title ?? "";
+                }
+              }}
+              onClose={() => closeWindow(() => setShortcutsOpen(false))}
             />
           )}
           {nmrPipeCmd && (
@@ -2054,7 +2097,7 @@ function Shell({
           {
             id: "script",
             label: "Script",
-            title: "Macro Edit (m)",
+            title: keyHint("Macro Edit", "macroEdit"),
             content:
               mounted.script && layout.editor.docked ? (
                 <MacroEditor
@@ -2068,7 +2111,7 @@ function Shell({
           {
             id: "trial",
             label: "1D trial",
-            title: "Auto-Process 1D (p)",
+            title: keyHint("Auto-Process 1D", "autoProcess1D"),
             content: mounted.trial ? <TrialPanel tools={tools} onClose={() => closeTool("trial")} /> : null,
           },
           {
@@ -2093,6 +2136,9 @@ function Shell({
         jobStatusRef={jobStatusRef}
         modeHintRef={hintRef}
         readoutRef={readoutRef}
+        shortcuts={shortcutsOpen}
+        shortcutsTitle={keyHint("Keys and mouse buttons", "help")}
+        onShortcuts={() => runMenuCommand("help")}
         keymapMode={keymapMode}
         onKeymapMode={actions.setKeymapMode}
       />

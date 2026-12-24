@@ -89,7 +89,7 @@ async function dragSlider(page: Page, label: string, fraction: number, during?: 
 async function phaseMiddleRow(page: Page) {
   await hoverPlot(page, 0.5, 0.5);
   await page.keyboard.press("h");
-  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/^Horizontal 1D\. /);
+  await expect(page.getByTestId("spex-mouse-mode")).toHaveAttribute("title", /^Horizontal 1D\. /);
   await page.mouse.down();
   await page.mouse.up();
   await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.traces())).toContain("slice-x");
