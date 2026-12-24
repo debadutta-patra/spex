@@ -15,7 +15,7 @@
     "dev:desktop": "SPEX_DATA_ROOT=\"$PWD/fixtures/golden\" pnpm --filter @spex/desktop tauri dev",
     "bundle:desktop": "pnpm --filter @spex/desktop run bundle",
     "test:rust": "node scripts/test-rust.mjs",
-    "audit:deps": "node scripts/audit-npm.mjs && cargo audit",
+    "audit:deps": "node scripts/third-party-notices.mjs --check && node scripts/audit-npm.mjs && cargo audit",
     "verify:rust": "node scripts/prune-target.mjs && cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && pnpm run test:rust && cargo check -p spex-core --target wasm32-unknown-unknown --no-default-features",
     "verify:all": "pnpm run verify:rust && pnpm run build:wasm && pnpm run typecheck && pnpm run lint && pnpm run test && pnpm run test:e2e && pnpm run test:e2e:build && pnpm run test:e2e:host",
     "prune:target": "node scripts/prune-target.mjs",

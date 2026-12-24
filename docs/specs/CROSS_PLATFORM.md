@@ -69,12 +69,11 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 
 ## 5. What is left
 
-1. **New packages:** started 2026-12-24 for commit `621ebec` ([run](https://github.com/debadutta-patra/spex/actions/runs/51552950524)); the hand tests use these. A later change to the app needs a new set ([`apps/desktop/README.md`](../../apps/desktop/README.md)).
+1. **New packages:** built 2026-12-24, with the licence notices. The hand tests use those of the newest "Desktop bundle" run that was started by hand. A later change to the app needs a new set ([`apps/desktop/README.md`](../../apps/desktop/README.md)).
 2. **Windows 11 PC:** `docs/MANUAL_TEST_PROCESSING.md` §13 (W-4).
 3. **ARM Mac with NMRPipe:** §13 there; M-2 to M-5.
 4. **WSL 2** (W-6, W-7), independent of the rest.
 5. Change the README's table, this status and the limits in [`docs/releases/v0.1.0.md`](../releases/v0.1.0.md), and tag a version: `v0.1.0`, the version in `tauri.conf.json`. That makes a draft release with that text, every package, `@spex/viewer` and the checksums. The release job has never run on GitHub; its script was tried with made-up files.
-6. **Licence notices:** the packages hold about 320 Rust crates and the npm libraries of the interface, under MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0, CC0 and MPL-2.0. Most of these ask for their notices to come with a copy, and the packages have none yet.
 
 ## 6. Releases without a signing budget
 

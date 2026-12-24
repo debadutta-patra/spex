@@ -151,6 +151,8 @@ spex is licensed under either the [MIT licence](LICENSE-MIT) or the [Apache Lice
 
 This covers spex's own code and documentation. It does not cover the test data under `fixtures/`, `crates/*/tests/data/` and `e2e/real-data/` that came from elsewhere: NMR data recorded in laboratories, cuts of the NMRPipe demo data, and files written by NMRPipe. Those remain with their owners, and no spex build includes them.
 
+The packages contain libraries of others under their own licences: MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0 and similar, and in the AppImage also system libraries under the LGPL. The notices come with each package: in `/usr/share/doc/spex/` on Linux (inside the AppImage too), in `spex.app/Contents/Resources/licenses/` on macOS, and in the `licenses` folder beside `spex.exe` on Windows.
+
 NMRPipe is separate software with its own terms. spex does not include it.
 
 Unless you state otherwise, any contribution you submit for inclusion in spex is licensed under both, without additional terms.

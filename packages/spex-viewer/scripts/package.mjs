@@ -17,6 +17,8 @@ import { fileURLToPath } from "node:url";
 import { generateDtsBundle } from "dts-bundle-generator";
 import { build } from "vite";
 
+import { writeNotices } from "../../../scripts/third-party-notices.mjs";
+
 const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const root = path.resolve(here, "../..");
 const dist = path.join(here, "dist");
@@ -89,9 +91,8 @@ Object.keys(ENTRIES).forEach((name, i) => writeFileSync(path.join(out, `${name}.
 
 copyFileSync(wasm, path.join(out, WASM));
 copyFileSync(path.join(here, "README.md"), path.join(out, "README.md"));
-for (const licence of ["LICENSE-MIT", "LICENSE-APACHE"]) {
-  copyFileSync(path.join(root, licence), path.join(out, licence));
-}
+// The licences of spex, and of the crates in the WASM file.
+writeNotices(out, { viewer: true });
 writeFileSync(
   path.join(out, "package.json"),
   `${JSON.stringify(

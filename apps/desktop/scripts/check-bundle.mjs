@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Checks what `pnpm bundle:desktop` built on this system: the packages are
 // there, and the app unpacked or installed from them starts, says what it
-// found, stays up and ends when asked.
+// found, stays up and ends when asked. Each holds the licence notices.
 //
 // - Linux: the AppImage is executable; the app from the .deb and from the .rpm
 //   starts and finds its `spex-nus` sidecar. Needs `dpkg-deb`, `bsdtar`
@@ -14,11 +14,13 @@
 //
 // Usage: node apps/desktop/scripts/check-bundle.mjs [--target <triple>]
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+
+import { NOTICES, RUST_NOTICES } from "../../../scripts/third-party-notices.mjs";
 
 const START_MS = 30_000;
 const STAY_MS = 5_000;
@@ -39,6 +41,21 @@ function only(kind, suffix) {
   const file = join(dir, found[0]);
   console.log(`${found[0]}: ${(statSync(file).size / 1e6).toFixed(1)} MB`);
   return file;
+}
+
+/** The licences of spex and of the libraries in it are in `dir`. */
+function hasNotices(dir) {
+  const text = readFileSync(join(dir, NOTICES), "utf8");
+  for (const library of ["tauri", "rustfft", "react", "@tauri-apps/api"]) {
+    if (!text.includes(`\n${library} `)) {
+      throw new Error(`${join(dir, NOTICES)} does not name ${library}`);
+    }
+  }
+  for (const name of [RUST_NOTICES, "LICENSE-MIT", "LICENSE-APACHE"]) {
+    if (statSync(join(dir, name)).size === 0) {
+      throw new Error(`${join(dir, name)} is empty`);
+    }
+  }
 }
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -99,6 +116,8 @@ async function linux(work) {
   if (!(statSync(appImage).mode & 0o100)) {
     throw new Error(`${appImage} is not executable`);
   }
+  execFileSync(appImage, ["--appimage-extract", "usr/share/doc/spex/*"], { cwd: work, stdio: "ignore" });
+  hasNotices(join(work, "squashfs-root", "usr", "share", "doc", "spex"));
   const unpack = {
     deb: (file, dir) => execFileSync("dpkg-deb", ["-x", file, dir]),
     rpm: (file, dir) => execFileSync("bsdtar", ["-xf", file, "-C", dir]),
@@ -107,6 +126,7 @@ async function linux(work) {
     const root = join(work, kind);
     mkdirSync(root);
     unpack[kind](only(kind, `.${kind}`), root);
+    hasNotices(join(root, "usr", "share", "doc", "spex"));
     const bin = join(root, "usr", "bin");
     await starts(join(bin, "spex"), `spex-nus stand-in: ${join(bin, "spex-nus")}`, work);
   }
@@ -123,6 +143,7 @@ async function macos(work) {
     execFileSync("hdiutil", ["detach", mount, "-force"]);
   }
   execFileSync("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app], { stdio: "inherit" });
+  hasNotices(join(app, "Contents", "Resources", "licenses"));
   const bin = join(app, "Contents", "MacOS");
   for (const signed of [app, join(bin, "spex-nus")]) {
     // codesign prints what it knows on stderr.
@@ -146,6 +167,7 @@ async function windows(work) {
   nsis(only("nsis", "-setup.exe"), "/S", `/D=${dir}`);
   const exe = join(dir, "spex.exe");
   try {
+    hasNotices(join(dir, "licenses"));
     await starts(exe, "spex runs as a viewer: ", work);
   } finally {
     // `_?=` makes the uninstaller work in place, so that this waits for it.
