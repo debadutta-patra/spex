@@ -135,3 +135,23 @@ export function defaultContourLevels(
 export function stepContourLevels(levels: ContourLevels, steps: number): ContourLevels {
   return { ...levels, fhi: levels.fhi * levels.mult ** steps };
 }
+
+/** Most levels of one sign. */
+export const MAX_LEVELS = 64;
+
+/**
+ * The same range of heights with `count` levels: First and the highest level
+ * stay, and `mult` changes. `count` is for the sign with more levels; the other
+ * one goes on reaching about as high as before. Without a range (at most one
+ * level) `mult` stays and the levels are added on top.
+ */
+export function respaceContourLevels(levels: ContourLevels, count: number): ContourLevels {
+  const n = Math.min(MAX_LEVELS, Math.max(2, Math.floor(count)));
+  const most = Math.max(levels.plev, levels.nlev);
+  if (most < 2) {
+    return { ...levels, plev: levels.plev || !most ? n : 0, nlev: levels.nlev || !most ? n : 0 };
+  }
+  const ratio = (n - 1) / (most - 1);
+  const spread = (levelsOfSign: number) => (levelsOfSign > 0 ? Math.round((levelsOfSign - 1) * ratio) + 1 : 0);
+  return { ...levels, mult: levels.mult ** (1 / ratio), plev: spread(levels.plev), nlev: spread(levels.nlev) };
+}

@@ -128,6 +128,45 @@ test("Pos and Neg hide one sign and keep Plus and Minus; the keys stay with the 
   expect(problems).toEqual([]);
 });
 
+test("Contours changes how many there are between First and the highest level", async ({ page }) => {
+  const problems = await openSpectrum(page);
+  const count = page.getByLabel("Number of contours");
+  const start = await drawn(page);
+  const highest = (l: Levels) => l.fhi * l.mult ** (Math.max(l.plev, l.nlev) - 1);
+  const most = Math.max(start.plev, start.nlev);
+  await expect(count).toHaveValue(String(most));
+  const before = await pixels(page);
+
+  await count.fill(String(2 * most));
+  // Drawn while typing.
+  expect(Math.max((await drawn(page)).plev, (await drawn(page)).nlev)).toBe(2 * most);
+  await count.press("Enter");
+  await settle(page);
+  const more = await drawn(page);
+  expect(more.fhi).toBe(start.fhi);
+  expect(more.mult).toBeLessThan(start.mult);
+  expect(highest(more) / highest(start)).toBeCloseTo(1, 6);
+  await expect(page.getByLabel("Positive levels")).toHaveValue(String(more.plev));
+  await expect(page.getByLabel("Contour factor")).toHaveValue(String(Number(more.mult.toPrecision(4))));
+  expect(await pixels(page)).not.toBe(before);
+
+  // Few contours and back again: nothing is lost on the way.
+  for (const n of [2, 3, most]) {
+    await count.fill(String(n));
+    await count.press("Enter");
+  }
+  await settle(page);
+  expect(await drawn(page)).toEqual(start);
+  expect(await pixels(page)).toBe(before);
+
+  // One contour has no range: the kept number comes back.
+  await count.fill("1");
+  await count.press("Tab");
+  await expect(count).toHaveValue(String(most));
+  expect(await drawn(page)).toEqual(start);
+  expect(problems).toEqual([]);
+});
+
 test("Full and Projections do what their Draw menu items do", async ({ page }) => {
   const problems = await openSpectrum(page);
   const view = () => page.evaluate(() => (window as unknown as W).spexNmrDraw!.view());
