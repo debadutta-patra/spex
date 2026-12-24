@@ -90,6 +90,13 @@ test("every enabled menu item fires its command", async ({ page }) => {
       } else if (command === "hardCopyPlot") {
         await expect(page.getByTestId("spex-export-dialog")).toBeVisible();
         await page.getByTestId("spex-export-dialog").getByRole("button", { name: "Done" }).click();
+      } else if (command === "write") {
+        // Left open, it can cover the × of the peaks panel: how far it reaches depends on the fonts.
+        await page.getByTestId("spex-write-dialog").getByRole("button", { name: "Cancel" }).click();
+      } else if (command === "infoWindow") {
+        await page.getByTestId("spex-info-window").getByRole("button", { name: "Done" }).click();
+      } else if (command === "nmrPipeCommand") {
+        await page.getByTestId("spex-nmrpipe-command").getByRole("button", { name: "Done" }).click();
       } else if (command === "macroEdit") {
         await page.getByTestId("spex-script-window").getByRole("button", { name: "Close macro editor" }).click();
       } else if (command === "peakDetection" || command === "peakEdit" || command === "peakPick") {
