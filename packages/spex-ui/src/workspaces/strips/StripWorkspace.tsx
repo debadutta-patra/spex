@@ -8,6 +8,7 @@
 import {
   CANVAS_THEMES,
   ContextManager,
+  type ContourLevels,
   defaultContourLevels,
   STRIP_MARGINS,
   StripGridPane,
@@ -15,10 +16,15 @@ import {
 import type { GdbTable, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { CommandRow } from "../../shell/CommandRow";
+import { ContourToolbar, ToolbarGroup } from "../../shell/ContourToolbar";
 import { FileChooserButton } from "../../shell/FileChooser";
 import { color, font, radius, space } from "../../shell/tokens";
+import { BOTH_SIGNS, type ContourSigns, ContourSlot, drawnLevels } from "../../state/contour";
 import { baseName, dirname } from "../../state/paths";
 import { useTheme } from "../../state/react";
+import { estimateNoiseLevels } from "../nmrdraw/mouse-modes";
+import { madNoise } from "../nmrdraw/plane-controller";
 import {
   availablePermutations,
   type AxisPermutation,
@@ -108,6 +114,36 @@ export function StripWorkspace({
   const managerRef = useRef<ContextManager | null>(null);
   const gridRef = useRef<StripGridPane | null>(null);
   const inflightRef = useRef<Set<string>>(new Set());
+
+  // The contours of all strips. The first strip of a spectrum sets the levels;
+  // from then on they are the user's, whatever strips scrolling brings in.
+  const [levels, setLevels] = useState<ContourLevels | null>(null);
+  const [signs, setSigns] = useState<ContourSigns>(BOTH_SIGNS);
+  const contourRef = useRef({ levels, signs });
+  /** The noise of each strip of the spectrum that has been shown. */
+  const noiseRef = useRef<Map<string, number>>(new Map());
+  const applyContours = useCallback(() => {
+    const { levels, signs } = contourRef.current;
+    if (levels) {
+      gridRef.current?.setDefaultLevels(drawnLevels(levels, signs));
+    }
+  }, []);
+  const [contours] = useState(() => new ContourSlot());
+  useEffect(() => {
+    contourRef.current = { levels, signs };
+    contours.show(
+      { levels, signs },
+      { preview: (next) => gridRef.current?.setDefaultLevels(drawnLevels(next, signs)), setLevels, setSigns },
+    );
+    applyContours();
+  }, [levels, signs, contours, applyContours]);
+  const estimateNoise = () => {
+    const noises = [...noiseRef.current.values()].sort((a, b) => a - b);
+    const next = levels && estimateNoiseLevels(levels, noises[Math.floor(noises.length / 2)] ?? 0);
+    if (next) {
+      setLevels(next);
+    }
+  };
 
   const rows = useMemo(() => extractStripRows(table), [table]);
   const filteredRows = useMemo(
@@ -230,15 +266,19 @@ export function StripWorkspace({
           widthPpm: widthRef.current,
           rowIndices: entries.map((e) => e.row.rowIndex),
         });
-        let setDefault = false;
         frames.forEach((frame, idx) => {
           const entry = entries[idx];
           if (!entry) {
             return;
           }
-          if (!setDefault && frame.data.length > 0) {
-            grid.setDefaultLevels(defaultContourLevels(frame));
-            setDefault = true;
+          if (entry.source === "primary" && frame.data.length > 0 && primaryMetaRef.current?.id === meta.id) {
+            noiseRef.current.set(entry.meta.key, frame.noiseMad || madNoise(frame.data));
+            if (!contourRef.current.levels) {
+              const first = defaultContourLevels(frame);
+              contourRef.current = { ...contourRef.current, levels: first };
+              applyContours();
+              setLevels(first);
+            }
           }
           grid.setStripData(entry.meta.key, frame);
         });
@@ -257,7 +297,7 @@ export function StripWorkspace({
     manager.render();
     drawHudNow();
     syncResidentAttr();
-  }, [provider, drawHudNow, syncResidentAttr]);
+  }, [provider, drawHudNow, syncResidentAttr, applyContours]);
 
   const loadData = useCallback(
     async (specPath: string, tPath: string, enablePair = pairMode, pPath = pairPath) => {
@@ -265,6 +305,11 @@ export function StripWorkspace({
       setError(null);
       try {
         const [meta, gdb] = await Promise.all([provider.openSpectrum(specPath), provider.readGdbTable(tPath)]);
+        if (meta.id !== primaryMetaRef.current?.id) {
+          contourRef.current = { ...contourRef.current, levels: null };
+          noiseRef.current.clear();
+          setLevels(null);
+        }
         setPrimaryMeta(meta);
         setTable(gdb);
         setSpectrumPath(specPath);
@@ -308,6 +353,7 @@ export function StripWorkspace({
     manager.addPane(grid);
     managerRef.current = manager;
     gridRef.current = grid;
+    applyContours();
 
     const resize = () => {
       const w = Math.max(1, stage.clientWidth);
@@ -437,7 +483,7 @@ export function StripWorkspace({
         delete window.spexStrips;
       }
     };
-  }, [drawHudNow, fillVisibleWindow, debugHandle, loadData, pairPath, provider]);
+  }, [drawHudNow, fillVisibleWindow, debugHandle, loadData, pairPath, provider, applyContours]);
 
   // Synchronize slots, Y axis calibration, and scroll offset into StripGridPane.
   useEffect(() => {
@@ -528,25 +574,6 @@ export function StripWorkspace({
 
         <div style={styles.row}>
           <label style={styles.field}>
-            <span>Axes</span>
-            <select aria-label="Strip axes" style={styles.select} value={perm} onChange={(e) => setPerm(e.target.value as AxisPermutation)}>
-              {perms.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label style={styles.field}>
-            <span>Width (ppm)</span>
-            <input
-              aria-label="Strip width ppm"
-              style={styles.numInput}
-              value={widthPpm}
-              onChange={(e) => setWidthPpm(e.target.value)}
-            />
-          </label>
-          <label style={styles.field}>
             <span>Sort</span>
             <select aria-label="Sort column" style={styles.select} value={sortColumn} onChange={(e) => setSortColumn(e.target.value)}>
               {columns.map((c) => (
@@ -582,17 +609,6 @@ export function StripWorkspace({
             <input aria-label="Range min" placeholder="min" style={styles.numInput} value={rangeMin} onChange={(e) => setRangeMin(e.target.value)} />
             <input aria-label="Range max" placeholder="max" style={styles.numInput} value={rangeMax} onChange={(e) => setRangeMax(e.target.value)} />
           </label>
-          <button
-            type="button"
-            style={styles.btn}
-            onClick={() => {
-              gridRef.current?.resetYView();
-              managerRef.current?.render();
-              drawHudNow();
-            }}
-          >
-            Full Y
-          </button>
           <span style={styles.metaText}>{slots.length} strips</span>
         </div>
 
@@ -602,6 +618,39 @@ export function StripWorkspace({
           </div>
         )}
       </div>
+
+      <CommandRow>
+        <ToolbarGroup label="Strip axes and width" first>
+          <label style={styles.field}>
+            Axes
+            <select aria-label="Strip axes" value={perm} onChange={(e) => setPerm(e.target.value as AxisPermutation)}>
+              {perms.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label style={styles.field}>
+            Width (ppm)
+            <input aria-label="Strip width ppm" style={styles.widthInput} value={widthPpm} onChange={(e) => setWidthPpm(e.target.value)} />
+          </label>
+        </ToolbarGroup>
+        <ContourToolbar source={contours} onEstimateNoise={estimateNoise} why={levels ? null : "Load strips first"} />
+        <ToolbarGroup label="View">
+          <button
+            type="button"
+            title="Show the whole Y axis"
+            onClick={() => {
+              gridRef.current?.resetYView();
+              managerRef.current?.render();
+              drawHudNow();
+            }}
+          >
+            Full
+          </button>
+        </ToolbarGroup>
+      </CommandRow>
 
       <div ref={stageRef} style={styles.stage} data-testid="spex-strip-stage">
         <canvas ref={glRef} data-testid="spex-strip-canvas" data-state="idle" data-resident-textures="0" style={styles.canvas} />
@@ -633,6 +682,7 @@ const styles = {
   pathInput: { width: 160, padding: "2px 6px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, fontFamily: font.mono, fontSize: font.size.sm },
   filterInput: { width: 88, padding: "2px 6px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, fontFamily: font.mono, fontSize: font.size.sm },
   numInput: { width: 52, padding: "2px 4px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, fontFamily: font.mono, fontSize: font.size.sm },
+  widthInput: { width: 46, fontFamily: font.mono },
   select: { padding: "2px 4px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, fontSize: font.size.sm },
   btn: { padding: "2px 8px", background: color.chrome, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, cursor: "pointer", fontSize: font.size.sm },
   btnPrimary: { padding: "2px 10px", background: color.accent, color: color.onAccent, border: `1px solid ${color.accent}`, borderRadius: radius.sm, cursor: "pointer", fontWeight: 600, fontSize: font.size.sm },

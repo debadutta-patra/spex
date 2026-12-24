@@ -9,7 +9,7 @@ Agreed with the user on 2026-12-24, from their list of wishes for the interface.
 | 1 | Script editor as nmrDraw's Edit Script ([`SCRIPT_EDITOR.md`](SCRIPT_EDITOR.md)) | done (2026-12-24) |
 | 2 | Processing sidebar and hotkeys (§1) | done (2026-12-24) |
 | 3 | Job log (§2) | done (2026-12-24) |
-| 4 | Tab row and contour toolbar (§3) | open |
+| 4 | Tab row and contour toolbar (§3) | done (2026-12-24) |
 | 5 | Canvas background (§4) | open |
 | 6 | Status bar, shortcuts, tooltips, saved settings (§5) | open |
 
@@ -61,9 +61,22 @@ Whether a script ran is known only for runs in this session: spex does not guess
 
 ## 3. Tab row and contour toolbar
 
-- The workspace tabs get a row of their own above the plot, with the file's title at its right end. This costs about 28 px of height.
-- The contour toolbar is the same in every workspace that draws contours, in groups: axes, levels, display, view.
-- `(+)`, `(-)` and `Noise` stay push buttons, as in nmrDraw: the first two step the level by `Factor`, `Noise` sets `First`. They move next to `First`, which also follows the wheel (finer with Shift). Showing positive and negative contours are two new toggles.
+- **Tabs:** a row of their own (`shell/TabRow.tsx`), 28 px high, under the menu bar and under the header of the other workspaces, so the tabs stay in place when another one is shown. In the Spectrum workspace the open file stands at the right end, with the whole path in its tooltip. An embedded viewer with one workspace has no tabs, and its title stays in the menu bar.
+- **One contour toolbar** (`shell/ContourToolbar.tsx`) for Spectrum, Overlay and Strips, in groups with a line between them:
+
+| Group | Spectrum | Overlay | Strips |
+| :--- | :--- | :--- | :--- |
+| Axes | X, Y, Z, A and units | the layer the toolbar works on | strip axes and width |
+| Levels | Plus, Minus, First, `(+)`, `(-)`, Noise, Factor | the same, for the chosen layer | the same, for all strips |
+| Display | Pos, Neg, Colours… | Pos, Neg | Pos, Neg |
+| View | Full, Projections | Full | Full (the Y axis) |
+
+- **`(+)`, `(-)` and `Noise`** stay push buttons, as in nmrDraw: the first two step the level by `Factor`, `Noise` sets `First`. They stand next to `First`.
+- **The wheel over `First`** steps it by `Factor`, with Shift by a tenth of that step. It is drawn at once and kept when the wheel rests.
+- **Pos and Neg** show or hide the positive and the negative contours. Plus and Minus keep their numbers, and an export leaves out what is hidden.
+- **Overlay:** a click on a layer's card chooses it too. `First` is the height that is drawn: the layer's own times its multiplier. A saved session keeps Pos and Neg.
+- **Strips:** the first strip of a spectrum sets the levels, and they stay. Before, every strip that scrolled in set them anew for all.
+- The groups fit in one line from about 1,250 px of width (Spectrum); in a narrower window they go on in a second line.
 
 ## 4. Canvas background
 

@@ -4,7 +4,8 @@
 
 import { Component, type CSSProperties, type ReactNode } from "react";
 
-import { color, font, size, space } from "./tokens";
+import { TabRow } from "./TabRow";
+import { color, font, space } from "./tokens";
 
 export interface ErrorScreenProps {
   /** The way to the other workspaces. */
@@ -26,7 +27,7 @@ export class ErrorScreen extends Component<ErrorScreenProps, { error: Error | nu
     }
     return (
       <div style={styles.root} data-testid="spex-error-screen">
-        <header style={styles.header}>{this.props.nav}</header>
+        {this.props.nav && <TabRow nav={this.props.nav} />}
         <div role="alert" style={styles.body}>
           <h1 style={styles.title}>This workspace stopped working</h1>
           <pre style={styles.message}>{error.message}</pre>
@@ -42,16 +43,6 @@ export class ErrorScreen extends Component<ErrorScreenProps, { error: Error | nu
 
 const styles = {
   root: { display: "flex", flexDirection: "column", height: "100%", minHeight: 0, background: color.bg, color: color.text, fontFamily: font.ui },
-  header: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "flex-end",
-    height: size.menuBar + 4,
-    flexShrink: 0,
-    padding: `0 ${space.md}px`,
-    background: color.chrome,
-    borderBottom: `1px solid ${color.border}`,
-  },
   body: { padding: space.xl, maxWidth: "48rem" },
   title: { margin: 0, fontSize: font.size.lg, fontWeight: 600 },
   message: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", color: color.danger },

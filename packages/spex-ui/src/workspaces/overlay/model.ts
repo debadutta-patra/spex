@@ -9,6 +9,8 @@ import {
   type ThemeName,
 } from "@spex/canvas";
 
+import { type ContourSigns, drawnLevels } from "../../state/contour";
+
 export type OverlayZoomMode = "linked" | "independent";
 
 export interface OverlayLayerConfig {
@@ -19,6 +21,8 @@ export interface OverlayLayerConfig {
   /** Negative contour hex colour. */
   negColor: string;
   levels: ContourLevels | null;
+  /** Which contours of the layer are drawn. */
+  signs: ContourSigns;
   thresholdMultiplier: number;
   opacity: number;
   visible: boolean;
@@ -42,6 +46,7 @@ export interface OverlaySessionJson {
     z: number;
     a: number;
     levels?: ContourLevels | null;
+    signs?: ContourSigns;
   }>;
 }
 
@@ -136,6 +141,16 @@ export function stepLayerLevels(layer: OverlayLayerConfig, steps: number): Overl
   return { ...layer, levels: stepContourLevels(layer.levels, steps) };
 }
 
+/** The levels of a layer as drawn, before its multiplier: null while it has none. */
+export function layerLevels(layer: Pick<OverlayLayerConfig, "levels" | "signs">): ContourLevels | null {
+  return layer.levels && drawnLevels(layer.levels, layer.signs);
+}
+
+/** `levels` with First multiplied by a layer's multiplier. */
+export function scaledLevels(levels: ContourLevels, multiplier: number): ContourLevels {
+  return { ...levels, fhi: levels.fhi * multiplier };
+}
+
 export function serializeOverlaySession(
   layers: readonly OverlayLayerConfig[],
   zoomMode: OverlayZoomMode,
@@ -156,6 +171,7 @@ export function serializeOverlaySession(
       z: l.z,
       a: l.a,
       levels: l.levels,
+      signs: l.signs,
     })),
   };
   return JSON.stringify(doc, null, 2);
@@ -183,6 +199,7 @@ export function parseOverlaySession(text: string): OverlaySessionJson {
         z: typeof l.z === "number" ? Math.max(0, Math.trunc(l.z)) : 0,
         a: typeof l.a === "number" ? Math.max(0, Math.trunc(l.a)) : 0,
         levels: l.levels ?? null,
+        signs: { positive: l.signs?.positive !== false, negative: l.signs?.negative !== false },
       };
     }),
   };

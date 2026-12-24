@@ -50,6 +50,7 @@ import {
 import type { AxisMetadata, PlaneFrame, Slice1DFrame, SpectrumMetadata } from "@spex/protocol";
 
 import type { KeymapMode } from "../../keymap/bindings";
+import { drawnLevels } from "../../state/contour";
 import { colorRgba, type Settings1D, x11Color } from "../../state/display";
 import type { PhaseAxis } from "../../state/nmrdraw";
 import { activeSpectrum, type ContourSettings, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
@@ -685,9 +686,9 @@ export class PlaneController {
 
   /** Uniform-only preview of contour settings (slider drags); commit through the store. */
   previewContour(patch: Partial<ContourLevels>): void {
-    const levels = this.pane.contour.getLevels();
-    const next = { ...levels, ...patch };
-    this.pane.setContourLevels(next);
+    const { levels, signs } = this.store.getState().contour;
+    const next = { ...(levels ?? this.pane.contour.getLevels()), ...patch };
+    this.pane.setContourLevels(drawnLevels(next, signs));
     this.pane.pixmap.setScale({ threshold: next.fhi });
   }
 
@@ -789,8 +790,8 @@ export class PlaneController {
     if (ramps) {
       this.pane.contour.setStyle({ positiveRamp: s.contour.positiveRamp, negativeRamp: s.contour.negativeRamp });
     }
-    if (s.contour.levels && (!prev || s.contour.levels !== prev.contour.levels)) {
-      this.pane.setContourLevels(s.contour.levels);
+    if (s.contour.levels && (!prev || s.contour.levels !== prev.contour.levels || s.contour.signs !== prev.contour.signs)) {
+      this.pane.setContourLevels(drawnLevels(s.contour.levels, s.contour.signs));
     }
     if (theme || ramps || s.pixmap.lut !== prev.pixmap.lut) {
       this.pane.pixmap.setLut(lutByName(s.pixmap.lut, s.contour, s.theme));

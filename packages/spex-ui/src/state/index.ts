@@ -4,6 +4,7 @@ export {
   type ContourSettings,
   contourLevelsSet,
   contourRampsSet,
+  contourSignsSet,
   createSpexStore,
   DEFAULT_PLANE,
   initialSpexData,
@@ -22,6 +23,7 @@ export {
   spectrumOpened,
   viewCommitted,
 } from "./store";
+export { BOTH_SIGNS, type ContourSigns, ContourSlot, type ContourSource, type ContourView, drawnLevels, formatLevel } from "./contour";
 export { type Limits, LimitsProvider, limitsOf, NO_LIMITS } from "./limits";
 export {
   SpexStoreProvider,

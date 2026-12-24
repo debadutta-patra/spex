@@ -34,10 +34,8 @@ export interface MenuBarProps {
   /** File ▸ Recent. */
   recentFiles: readonly string[];
   onOpenRecent(path: string): void;
-  /** Right of the menus: what is open. */
+  /** Right of the menus: what is open, where there is no tab row for it. */
   title?: ReactNode;
-  /** Optional workspace switcher rendered inline inside the menu bar (zero extra height). */
-  workspaces?: ReactNode;
 }
 
 interface Row {
@@ -60,7 +58,7 @@ interface Row {
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 export function MenuBar(props: MenuBarProps) {
-  const { keymapMode, available, hidden, checked, dispatch, recentFiles, onOpenRecent, title, workspaces } = props;
+  const { keymapMode, available, hidden, checked, dispatch, recentFiles, onOpenRecent, title } = props;
   const [open, setOpen] = useState<MenuId | null>(null);
   const [focusMenu, setFocusMenu] = useState<MenuId>("file");
   const barRef = useRef<HTMLDivElement>(null);
@@ -320,7 +318,6 @@ export function MenuBar(props: MenuBarProps) {
           );
         })}
       </div>
-      {workspaces !== undefined && <div style={styles.workspaces}>{workspaces}</div>}
       {title !== undefined && (
         <div style={styles.title} data-testid="spex-title">
           {title}
@@ -413,15 +410,6 @@ const styles = {
   shortcut: { marginLeft: space.xl, color: color.textMuted, fontSize: font.size.md },
   separator: { height: 1, margin: `${space.sm}px 0`, background: color.border },
   heading: { padding: `2px ${space.lg}px 2px 40px`, fontSize: font.size.sm, color: color.textMuted },
-  workspaces: {
-    display: "flex",
-    alignItems: "center",
-    gap: space.xs,
-    marginLeft: space.md,
-    paddingLeft: space.md,
-    borderLeft: `1px solid ${color.border}`,
-    height: "100%",
-  },
   title: {
     marginLeft: "auto",
     paddingLeft: space.lg,

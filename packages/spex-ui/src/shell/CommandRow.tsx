@@ -1,6 +1,6 @@
-// CommandRow: the row under the menu bar, where nmrDraw keeps its command
-// panel: the X/Y/Z/A position fields, then the contour fields (children:
-// Plus, Minus, First, Factor, (+), (-)).
+// CommandRow: the row above the plot, where nmrDraw keeps its command
+// panel: the X/Y/Z/A position fields, then the contour toolbar
+// and the view buttons (children: ContourToolbar, ToolbarGroup).
 //
 // Positions are point numbers, 1-based as nmrDraw shows them. X and Y follow
 // the cursor over the plot; typing one places the crosshair there. Z and A
@@ -17,7 +17,7 @@ import { type CSSProperties, type ReactNode, useEffect, useRef } from "react";
 
 import { activeSpectrum, type PlaneSelection, type SpexData, type SpexStore } from "../state/store";
 import { availableUnits, planeUnits } from "../state/units";
-import { color, font, size, space } from "./tokens";
+import { color, font, radius, size, space } from "./tokens";
 
 /** Receives the point under the cursor (0-based plane indices). */
 export type CursorListener = (point: { x: number; y: number } | null) => void;
@@ -211,7 +211,8 @@ export function CommandRow({ children, store, previewPlane, placeCursor, shownPo
   }, [store, previewPlane, placeCursor, shownPoints, cursorSink]);
 
   return (
-    <section aria-label="Command row" data-testid="spex-command-row" style={styles.row}>
+    <section aria-label="Command row" data-testid="spex-command-row" className="spex-command-row" style={styles.row}>
+      <style>{ROW_CSS}</style>
       {store && (
         <div role="group" aria-label="Position" style={styles.group}>
           {FIELDS.map((field) => (
@@ -255,14 +256,25 @@ export function CommandRow({ children, store, previewPlane, placeCursor, shownPo
   );
 }
 
+/** The buttons of the row, and the toggles among them (ToolbarToggle). */
+const ROW_CSS = `
+[data-spex-root] .spex-command-row button { font-family: ${font.ui}; font-size: ${font.size.md}px; line-height: 18px; padding: 0 7px; border: 1px solid ${color.border}; border-radius: ${radius.sm}px; background: ${color.surface}; color: ${color.text}; }
+[data-spex-root] .spex-command-row button:not(:disabled):hover { border-color: ${color.accent}; }
+[data-spex-root] .spex-command-row button.spex-toggle[aria-pressed="false"] { background: transparent; color: ${color.textMuted}; }
+[data-spex-root] .spex-command-row button.spex-toggle[aria-pressed="true"] { background: ${color.badgeBg}; color: ${color.onBadge}; border-color: ${color.accent}; }
+[data-spex-root] .spex-command-row button:disabled { opacity: 0.5; }
+`;
+
 const styles = {
   row: {
     display: "flex",
     alignItems: "center",
-    gap: space.lg,
+    // In a narrow window the groups go on in a second line.
+    flexWrap: "wrap",
+    gap: `${space.sm}px ${space.md}px`,
     minHeight: size.commandRow,
     flexShrink: 0,
-    padding: `0 ${space.md}px`,
+    padding: `${space.xs}px ${space.md}px`,
     background: color.chrome,
     borderBottom: `1px solid ${color.border}`,
     fontSize: font.size.md,

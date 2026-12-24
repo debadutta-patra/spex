@@ -39,7 +39,8 @@ import { useConfirm } from "./ConfirmDialog";
 import { ErrorScreen } from "./ErrorScreen";
 import type { MenuCommand } from "./menu-table";
 import { PAGE_CSS } from "./page";
-import { color, font, radius, size, space, themeVars } from "./tokens";
+import { TabRow } from "./TabRow";
+import { color, font, size, space, themeVars } from "./tokens";
 import { offeredWorkspaces, type SpexWorkspaceId, switcherWorkspaces, windowTitle, WORKSPACES } from "./workspaces";
 
 export interface SpexViewerProps {
@@ -163,8 +164,8 @@ function Framed({ view, onBack, nav, padded = false, children }: FramedProps) {
           </button>
         )}
         <h1 style={styles.title}>{WORKSPACES[view].title}</h1>
-        <div style={styles.headerRight}>{nav}</div>
       </header>
+      {nav && <TabRow nav={nav} />}
       <div style={padded ? styles.paddedBody : styles.body}>{children}</div>
     </div>
   );
@@ -506,31 +507,31 @@ const styles = {
     display: "flex",
     alignItems: "center",
     gap: space.lg,
-    height: size.menuBar + 4,
+    height: size.menuBar,
+    boxSizing: "border-box",
     flexShrink: 0,
     padding: `0 ${space.md}px`,
     background: color.chrome,
     borderBottom: `1px solid ${color.border}`,
   },
-  headerRight: { marginLeft: "auto", display: "flex", alignItems: "center" },
   title: { margin: 0, fontSize: font.size.lg, fontWeight: 600 },
   paddedBody: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: `${space.md}px ${space.xl}px` },
   body: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" },
-  nav: { display: "flex", alignItems: "center", gap: space.xs },
+  nav: { display: "flex", alignItems: "stretch", flexShrink: 0 },
   navButton: {
     background: "transparent",
     color: color.textMuted,
-    border: `1px solid transparent`,
-    borderRadius: radius.sm,
-    padding: `1px 5px`,
-    fontSize: font.size.sm,
+    border: "none",
+    borderBottom: "2px solid transparent",
+    borderRadius: 0,
+    padding: `2px ${space.lg}px 0`,
+    fontSize: font.size.md,
     fontFamily: font.ui,
     cursor: "pointer",
-    lineHeight: "18px",
   },
   navButtonActive: {
     background: color.surface,
     color: color.text,
-    border: `1px solid ${color.border}`,
+    borderBottom: `2px solid ${color.accent}`,
   },
 } satisfies Record<string, CSSProperties>;
