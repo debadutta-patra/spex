@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { presetRamps } from "./canvas-theme";
 import { initialLayout, LAYOUT_LIMITS, mergeLayout } from "./layout";
 import { loadPersistedState, persistSpexStore, SPEX_STORAGE_KEY } from "./persist";
 import { createSpexStore, defaultRamps } from "./store";
@@ -96,6 +97,28 @@ describe("persistSpexStore", () => {
     const c = createSpexStore();
     persistSpexStore(c, storage);
     expect(c.getState()).toMatchObject({ theme: "light", canvas: null, contour: defaultRamps("light") });
+  });
+
+  it("saves the contour colours: a set with its shades for the canvas, and the user's own", () => {
+    const storage = new MemoryStorage();
+    const a = createSpexStore();
+    persistSpexStore(a, storage);
+    a.getState().actions.setContourRamps(presetRamps("nmrdraw", "dark"));
+    a.getState().actions.setTheme("light");
+    const b = createSpexStore();
+    persistSpexStore(b, storage);
+    expect(b.getState().contour).toMatchObject(presetRamps("nmrdraw", "light"));
+
+    const mine = { hueStart: 0.1, hueEnd: 0.2, saturation: 0.5, value: 0.5 };
+    b.getState().actions.setContourRamps({ negativeRamp: mine });
+    const c = createSpexStore();
+    persistSpexStore(c, storage);
+    expect(c.getState().contour).toMatchObject({ positiveRamp: presetRamps("nmrdraw", "light").positiveRamp, negativeRamp: mine });
+
+    storage.setItem(SPEX_STORAGE_KEY, JSON.stringify({ contourColours: "pink" }));
+    const d = createSpexStore();
+    persistSpexStore(d, storage);
+    expect(d.getState().contour).toMatchObject(defaultRamps("dark"));
   });
 
   it("saves the key map", () => {

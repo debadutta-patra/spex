@@ -95,7 +95,7 @@ A `ref` gives `openFile(path)`, `showWorkspace(id)`, `unsavedWork()` and `focus(
 | `webSocketUrl` | Gives the address of the event stream before each connection. A browser sends no extra headers with a WebSocket: add a short-lived ticket here. Not needed if your login is a cookie. |
 | `fetch`, `webSocket` | Your own functions instead of the browser's. |
 
-**Unsaved work.** Peaks, scripts and tables that are not saved, and running jobs, belong to the store. Without a `store` they are gone when the component goes. Create one outside the component to keep them while the user is on another page, and use `onUnsavedChange` for your own "leave this page?" question. `persistSpexStore(store, localStorage, key)` also remembers recent files, panel sizes, the theme, the canvas background and the key map between visits; put the user into `key`.
+**Unsaved work.** Peaks, scripts and tables that are not saved, and running jobs, belong to the store. Without a `store` they are gone when the component goes. Create one outside the component to keep them while the user is on another page, and use `onUnsavedChange` for your own "leave this page?" question. `persistSpexStore(store, localStorage, key)` also remembers recent files, panel sizes, the theme, the canvas background, the contour colours and the key map between visits; put the user into `key`.
 
 **One login, one store and one provider.** They hold file names, open spectra and unsaved work. Load the page again, or create new ones, when another user logs in.
 

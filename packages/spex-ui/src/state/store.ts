@@ -38,7 +38,7 @@ import {
   settings1DSet,
   settings2DSet,
 } from "./display";
-import { canvasThemeOf, type ContourRamps, presetRamps, rampsOn } from "./canvas-theme";
+import { canvasThemeOf, type ContourRamps, DEFAULT_PRESET, presetRamps, rampsOn } from "./canvas-theme";
 import { BOTH_SIGNS, type ContourSigns } from "./contour";
 import { initialLayout, type LayoutPatch, type LayoutSettings, layoutSet } from "./layout";
 import {
@@ -268,9 +268,9 @@ export function contourSignsSet(state: SpexData, signs: ContourSigns): Partial<S
   return { contour: { ...state.contour, signs: { ...signs } } };
 }
 
-/** The contour colours a canvas starts with: nmrDraw's, darker on a light one. */
+/** The contour colours a canvas starts with. */
 export function defaultRamps(theme: ThemeName): ContourRamps {
-  return presetRamps("nmrdraw", theme);
+  return presetRamps(DEFAULT_PRESET, theme);
 }
 
 /** Changes what decides on the canvas background; the contour colours go to their shades for the new one. */

@@ -18,6 +18,8 @@ export interface HsvRamp {
   value: number;
   saturationEnd?: number;
   valueEnd?: number;
+  /** Opacity of level 0; the last level is solid, and so is a single one. Every level is solid without it. */
+  opacityStart?: number;
 }
 
 /**
@@ -53,6 +55,30 @@ export function hsvToRgb(h: number, s: number, v: number): Rgb {
     return v - v * s * Math.max(0, Math.min(k, 4 - k, 1));
   };
   return [f(5), f(3), f(1)];
+}
+
+/** RGB to HSV, the inverse of `hsvToRgb`. A grey has hue 0. */
+export function rgbToHsv([r, g, b]: Rgb): [number, number, number] {
+  const v = Math.max(r, g, b);
+  const d = v - Math.min(r, g, b);
+  if (d <= 0) {
+    return [0, 0, v];
+  }
+  const sector = v === r ? ((g - b) / d + 6) % 6 : v === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [sector / 6, d / v, v];
+}
+
+/** One colour (`#rrggbb`) at every level, told apart by opacity: `opacityStart` at the first, solid at the last. */
+export function fadedRamp(hex: string, opacityStart: number): HsvRamp {
+  const channel = (i: number) => parseInt(hex.slice(i, i + 2), 16) / 255;
+  const [h, s, v] = rgbToHsv([channel(1), channel(3), channel(5)]);
+  return { hueStart: h, hueEnd: h, saturation: s, saturationEnd: s, value: v, valueEnd: v, opacityStart };
+}
+
+/** Opacity of contour level k (0-based) out of `count` levels of one sign; the shader does the same. */
+export function levelOpacity(ramp: HsvRamp, k: number, count: number): number {
+  const start = ramp.opacityStart ?? 1;
+  return count > 1 ? start + ((1 - start) * k) / (count - 1) : 1;
 }
 
 /** Colour of ramp position t in [0, 1]. */
@@ -100,13 +126,19 @@ export function buildLut(positive: (t: number) => Rgb, negative: (t: number) => 
   return { size, rgba };
 }
 
-/** HSV ramps as a pixmap LUT. */
+/**
+ * HSV ramps as a pixmap LUT. A ramp that fades (`opacityStart`) has one colour
+ * for all intensities, so it comes out of `background` instead.
+ */
 export function hsvLut(
   positive: HsvRamp = DEFAULT_POSITIVE_RAMP,
   negative: HsvRamp = DEFAULT_NEGATIVE_RAMP,
   size = 256,
+  [r, g, b]: Rgba = [0, 0, 0, 1],
 ): ColorLut {
-  return buildLut((t) => rampColor(positive, t), (t) => rampColor(negative, t), size);
+  const of = (ramp: HsvRamp) => (t: number) =>
+    ramp.opacityStart === undefined ? rampColor(ramp, t) : mixRgb([r, g, b], rampColor(ramp, t), t);
+  return buildLut(of(positive), of(negative), size);
 }
 
 /** Linear blends from `lo` to `hi` per sign. */

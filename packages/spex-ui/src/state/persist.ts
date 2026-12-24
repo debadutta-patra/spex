@@ -1,5 +1,5 @@
 // Keeps the user's shell preferences between sessions: recent files, the
-// panel layout, the theme, the canvas background
+// panel layout, the theme, the canvas background, the contour colours
 // and the key map. Opt-in: a host calls `persistSpexStore` with a Storage
 // (`window.localStorage` in the apps); an embedded viewer that does not call
 // it writes nothing.
@@ -7,8 +7,9 @@
 import type { ThemeName } from "@spex/canvas";
 
 import type { KeymapMode } from "../keymap/bindings";
+import { canvasThemeOf, readColours, type SavedContourColours, savedColours } from "./canvas-theme";
 import { LAYOUT_LIMITS, type LayoutPatch, type LayoutSettings, mergeLayout } from "./layout";
-import { canvasSet, MAX_RECENT_FILES, type SpexStore } from "./store";
+import { canvasSet, MAX_RECENT_FILES, type SpexData, type SpexStore } from "./store";
 
 export const SPEX_STORAGE_KEY = "spex.ui.v1";
 
@@ -18,6 +19,7 @@ export interface PersistedState {
   theme: ThemeName;
   /** The canvas background, where it is set apart from the theme. */
   canvas: ThemeName | null;
+  contourColours: SavedContourColours;
   keymapMode: KeymapMode;
 }
 
@@ -35,7 +37,7 @@ export function loadPersistedState(storage: KeyValueStorage, key = SPEX_STORAGE_
     return {};
   }
   const out: Partial<PersistedState> = {};
-  const { recentFiles, layout, theme, canvas, keymapMode } = raw as Record<string, unknown>;
+  const { recentFiles, layout, theme, canvas, contourColours, keymapMode } = raw as Record<string, unknown>;
   if (Array.isArray(recentFiles)) {
     out.recentFiles = recentFiles.filter((f): f is string => typeof f === "string" && f.trim() !== "").slice(0, MAX_RECENT_FILES);
   }
@@ -47,6 +49,9 @@ export function loadPersistedState(storage: KeyValueStorage, key = SPEX_STORAGE_
   }
   if (canvas === "dark" || canvas === "light") {
     out.canvas = canvas;
+  }
+  if (readColours(contourColours, "dark")) {
+    out.contourColours = contourColours as SavedContourColours;
   }
   if (keymapMode === "classic" || keymapMode === "modern") {
     out.keymapMode = keymapMode;
@@ -61,26 +66,35 @@ function savedLayout(layout: LayoutSettings): LayoutPatch {
 }
 
 /**
- * Loads saved recent files, layout, theme, canvas background and key map into
- * `store`, then saves them whenever they change. Returns an unsubscribe function.
+ * Loads saved recent files, layout, theme, canvas background, contour colours
+ * and key map into `store`, then saves them whenever they change. Returns an unsubscribe function.
  */
 export function persistSpexStore(store: SpexStore, storage: KeyValueStorage, key = SPEX_STORAGE_KEY): () => void {
   const saved = loadPersistedState(storage, key);
-  store.setState((s) => ({
-    ...(saved.recentFiles ? { recentFiles: saved.recentFiles } : {}),
-    ...(saved.layout ? { layout: mergeLayout(s.layout, savedLayout(saved.layout)) } : {}),
-    ...canvasSet(s, { theme: saved.theme ?? s.theme, canvas: saved.canvas ?? s.canvas }),
-    ...(saved.keymapMode ? { keymapMode: saved.keymapMode } : {}),
-  }));
-  const write = ({ recentFiles, layout, theme, canvas, keymapMode }: PersistedState) => {
+  store.setState((s) => {
+    const drawn = { ...s, ...canvasSet(s, { theme: saved.theme ?? s.theme, canvas: saved.canvas ?? s.canvas }) };
+    const colours = readColours(saved.contourColours, canvasThemeOf(drawn));
+    return {
+      ...(saved.recentFiles ? { recentFiles: saved.recentFiles } : {}),
+      ...(saved.layout ? { layout: mergeLayout(s.layout, savedLayout(saved.layout)) } : {}),
+      theme: drawn.theme,
+      canvas: drawn.canvas,
+      contour: { ...drawn.contour, ...colours },
+      ...(saved.keymapMode ? { keymapMode: saved.keymapMode } : {}),
+    };
+  });
+  const write = (s: SpexData) => {
+    const { recentFiles, layout, theme, canvas, keymapMode } = s;
+    const contourColours = savedColours(s.contour, canvasThemeOf(s));
     try {
-      storage.setItem(key, JSON.stringify({ recentFiles, layout, theme, canvas, keymapMode }));
+      storage.setItem(key, JSON.stringify({ recentFiles, layout, theme, canvas, contourColours, keymapMode } satisfies PersistedState));
     } catch {
       // Storage full or denied (private mode): preferences are not kept.
     }
   };
   return store.subscribe((s, prev) => {
-    if ((["recentFiles", "layout", "theme", "canvas", "keymapMode"] as const).some((k) => s[k] !== prev[k])) {
+    const colours = (["positiveRamp", "negativeRamp"] as const).some((k) => s.contour[k] !== prev.contour[k]);
+    if (colours || (["recentFiles", "layout", "theme", "canvas", "keymapMode"] as const).some((k) => s[k] !== prev[k])) {
       write(s);
     }
   });

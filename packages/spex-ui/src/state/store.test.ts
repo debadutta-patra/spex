@@ -1,6 +1,7 @@
 import type { SpectrumMetadata } from "@spex/protocol";
 import { describe, expect, it } from "vitest";
 
+import { presetOf, presetRamps } from "./canvas-theme";
 import { createSpexStore, initialPlane, initialSpexData, MAX_RECENT_FILES, planeSelected, recentFileAdded } from "./store";
 
 const axis = (label: string, size: number) => ({ label, size, swHz: 1000, origHz: 0, obsMhz: 600 });
@@ -99,10 +100,11 @@ describe("P1-26 store defaults", () => {
     expect(initialPlane(axes("freq", "freq", "freq", "time"))).toMatchObject({ z: 5, a: 0 });
   });
 
-  it("starts with nmrDraw's 2D colours and display settings", () => {
+  it("starts with the Okabe-Ito contour colours and nmrDraw's display settings", () => {
     const s = initialSpexData();
-    expect(s.contour.positiveRamp).toMatchObject({ hueStart: 0.5, hueEnd: 0.69, saturation: 1, value: 0.8, valueEnd: 1 });
-    expect(s.contour.negativeRamp).toMatchObject({ hueStart: 0, hueEnd: 0.2, value: 0.8, valueEnd: 1 });
+    expect(presetOf(s.contour, "dark")).toBe("okabe-ito");
+    expect(presetRamps("nmrdraw", "dark").positiveRamp).toMatchObject({ hueStart: 0.5, hueEnd: 0.69, saturation: 1, value: 0.8, valueEnd: 1 });
+    expect(presetRamps("nmrdraw", "dark").negativeRamp).toMatchObject({ hueStart: 0, hueEnd: 0.2, value: 0.8, valueEnd: 1 });
     expect(s.display.settings2D).toMatchObject({ autoRead: true, gridLines: false, freezeZoom: "sometimes" });
     expect(s.display.settings1D).toMatchObject({ vertical1D: true, cursorBars: true, zeroLine: true, phasePivotBar: false });
     expect(s.display.settings1D.colors).toMatchObject({ cursorBar: "magenta", active1D: "yellow", zeroLine: "orange" });

@@ -23,7 +23,17 @@ export {
   spectrumOpened,
   viewCommitted,
 } from "./store";
-export { canvasThemeOf, CONTOUR_PRESETS, type ContourPresetId, type ContourRamps, presetOf, presetRamps, rampsOn } from "./canvas-theme";
+export {
+  canvasThemeOf,
+  CONTOUR_PRESETS,
+  type ContourPreset,
+  type ContourPresetId,
+  type ContourRamps,
+  DEFAULT_PRESET,
+  presetOf,
+  presetRamps,
+  rampsOn,
+} from "./canvas-theme";
 export { BOTH_SIGNS, type ContourSigns, ContourSlot, type ContourSource, type ContourView, drawnLevels, formatLevel } from "./contour";
 export { type Limits, LimitsProvider, limitsOf, NO_LIMITS } from "./limits";
 export {

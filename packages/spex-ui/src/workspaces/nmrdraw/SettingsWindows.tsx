@@ -10,7 +10,7 @@ import { type AxisUnit, type HsvRamp, pointToUnit, unitText, unitToPoint } from 
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { color, font, space } from "../../shell/tokens";
-import { canvasThemeOf, CONTOUR_PRESETS, type ContourPresetId, presetOf, presetRamps } from "../../state/canvas-theme";
+import { canvasThemeOf, CONTOUR_PRESETS, CONTOUR_SCHEMES, type ContourPresetId, DEFAULT_PRESET, presetOf, presetRamps, SHADED_PRESETS } from "../../state/canvas-theme";
 import { formatLevel } from "../../state/contour";
 import {
   type Color1D,
@@ -181,19 +181,18 @@ export function rampEnd(ramp: HsvRamp, end: End): [number, number, number] {
     : [r(ramp.hueEnd), r(ramp.saturationEnd ?? ramp.saturation), r(ramp.valueEnd ?? ramp.value)];
 }
 
-/** `ramp` with one end's H, S, V (0–100) replaced. */
-export function withRampEnd(ramp: HsvRamp, end: End, hsv: [number, number, number]): HsvRamp {
-  const [h, s, v] = hsv.map((x) => x / 100) as [number, number, number];
-  return end === "origin" ? { ...ramp, hueStart: h, saturation: s, value: v } : { ...ramp, hueEnd: h, saturationEnd: s, valueEnd: v };
-}
+const RAMP_VALUES = {
+  origin: { H: "hueStart", S: "saturation", V: "value" },
+  endpoint: { H: "hueEnd", S: "saturationEnd", V: "valueEnd" },
+} as const satisfies Record<End, Record<(typeof HSV)[number], keyof HsvRamp>>;
 
 export interface Colors2DWindowProps extends WindowProps {
   controller(): PlaneController | null;
 }
 
 /**
- * 2D Colors (`k`): hue, saturation and value of the first (origin) and last
- * (endpoint) contour level of each sign, 0–100, with nmrDraw's defaults; and
+ * 2D Colors (`k`): sets of contour colours; hue, saturation and value of the
+ * first (origin) and last (endpoint) contour level of each sign, 0–100; and
  * spex's PixMap colour options.
  */
 export function Colors2DWindow({ store, controller, onClose }: Colors2DWindowProps) {
@@ -242,13 +241,10 @@ export function Colors2DWindow({ store, controller, onClose }: Colors2DWindowPro
         }
       }
     };
-    const read = (key: RampKey): HsvRamp => {
-      let ramp = store.getState().contour[key];
-      for (const end of ["origin", "endpoint"] as const) {
-        const hsv = HSV.map((c) => Number(field(`${key}.${end}.${c}`)?.value ?? 0)) as [number, number, number];
-        ramp = withRampEnd(ramp, end, hsv);
-      }
-      return ramp;
+    // Only the value of the slider that moved: the others show whole numbers, and a scheme's colours are not.
+    const moved = (el: HTMLInputElement): Partial<Record<RampKey, HsvRamp>> => {
+      const [key, end, c] = el.name.split(".") as [RampKey, End, (typeof HSV)[number]];
+      return { [key]: { ...store.getState().contour[key], [RAMP_VALUES[end][c]]: Number(el.value) / 100 } };
     };
     const onInput = (e: Event) => {
       const el = e.target as HTMLInputElement;
@@ -257,14 +253,14 @@ export function Colors2DWindow({ store, controller, onClose }: Colors2DWindowPro
         if (out) {
           out.textContent = el.value;
         }
-        controller()?.previewRamps({ positiveRamp: read("positiveRamp"), negativeRamp: read("negativeRamp") });
+        controller()?.previewRamps(moved(el));
       }
     };
     const onChange = (e: Event) => {
       const el = e.target as HTMLInputElement | HTMLSelectElement;
       const { actions } = store.getState();
       if (el instanceof HTMLInputElement && el.type === "range") {
-        actions.setContourRamps({ positiveRamp: read("positiveRamp"), negativeRamp: read("negativeRamp") });
+        actions.setContourRamps(moved(el));
       } else if (el.name === "lut") {
         actions.setPixmap({ lut: el.value as PixmapLutName });
       } else if (el.name === "log" && el instanceof HTMLInputElement) {
@@ -295,7 +291,7 @@ export function Colors2DWindow({ store, controller, onClose }: Colors2DWindowPro
 
   return (
     <Frame label="2D Colors" testId="spex-colours" onClose={onClose} style={styles.window}>
-      <label style={styles.row} title="Each set has shades for a dark and for a light canvas">
+      <label style={styles.row} title="The colours of positive and negative contours, in Spectrum and Strips">
         Contours
         <select aria-label="Contour colours" value={preset ?? ""} onChange={(e) => choose(e.target.value as ContourPresetId)}>
           {!preset && (
@@ -303,13 +299,23 @@ export function Colors2DWindow({ store, controller, onClose }: Colors2DWindowPro
               Your own
             </option>
           )}
-          {CONTOUR_PRESETS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label}
-            </option>
+          {[
+            { label: "One colour for each sign", sets: CONTOUR_SCHEMES },
+            { label: "Colours that change with the level", sets: SHADED_PRESETS },
+          ].map(({ label, sets }) => (
+            <optgroup key={label} label={label}>
+              {sets.map((p) => (
+                <option key={p.id} value={p.id} title={p.hint}>
+                  {p.label}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
       </label>
+      <p data-testid="spex-colours-hint" style={styles.hint}>
+        {CONTOUR_PRESETS.find((p) => p.id === preset)?.hint ?? "Colours of your own: they stay as they are on either canvas."}
+      </p>
       <form ref={formRef} onSubmit={(e) => e.preventDefault()} style={styles.colors}>
         {(["positiveRamp", "negativeRamp"] as const).map((key) =>
           (["origin", "endpoint"] as const).map((end) => {
@@ -357,7 +363,7 @@ export function Colors2DWindow({ store, controller, onClose }: Colors2DWindowPro
         </fieldset>
       </form>
       <div style={styles.buttons}>
-        <button type="button" onClick={() => choose("nmrdraw")} title="nmrDraw's colours">
+        <button type="button" onClick={() => choose(DEFAULT_PRESET)} title="Back to the contour colours spex starts with">
           Defaults
         </button>
         <button type="button" onClick={onClose}>
@@ -520,6 +526,7 @@ const styles = {
   fieldset: { border: `1px solid ${color.border}`, borderRadius: 4, margin: 0, padding: "4px 8px 8px", display: "grid", gap: 4 },
   row: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: space.sm },
   disabled: { opacity: 0.5 },
+  hint: { margin: 0, color: color.textMuted },
   range: { width: 110 },
   value: { width: "2.5em", textAlign: "right", fontFamily: font.mono },
   num: { width: 96, fontFamily: font.mono },

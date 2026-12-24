@@ -311,6 +311,8 @@ test("2D Settings, 1D Settings, 2D Colors and 2D Limits open with nmrDraw's defa
   await hoverPlot(page, 0.5, 0.5);
   await page.keyboard.press("k");
   const k = page.getByTestId("spex-colours");
+  // nmrDraw's own colours are a choice, not the default.
+  await k.getByLabel("Contour colours").selectOption("nmrdraw");
   const hsv: [string, [number, number, number]][] = [
     ["Positive Origin", [50, 100, 80]],
     ["Positive Endpoint", [69, 100, 100]],

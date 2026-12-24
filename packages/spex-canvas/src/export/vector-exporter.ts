@@ -350,7 +350,7 @@ export function prepareVectorScene(scene: VectorExportScene | TraceVectorExportS
           continue;
         }
         const pts = pl.map(([px, py]) => mapPointToPlot(px, py, layerView, plot));
-        polylines.push({ rgb: lvl.rgb, opacity, points: pts });
+        polylines.push({ rgb: lvl.rgb, opacity: opacity * lvl.opacity, points: pts });
       }
     }
     totalPolylines += polylines.length;
@@ -513,7 +513,7 @@ export function exportPdf(scene: AnyVectorExportScene): Uint8Array {
   stream.push(`${f(s.lineWidth)} w`);
   for (const grp of s.contourGroups) {
     for (const pl of grp.polylines) {
-      const [r, g, b] = pl.rgb;
+      const [r, g, b] = overBackground([...pl.rgb, pl.opacity], hexToRgb(s.bg));
       stream.push(`${f(r)} ${f(g)} ${f(b)} RG`);
       const [x0, y0] = pl.points[0]!;
       let cmd = `${f(x0)} ${f(py(y0))} m`;
@@ -646,7 +646,7 @@ export function exportEps(scene: AnyVectorExportScene): string {
 
   for (const grp of s.contourGroups) {
     for (const pl of grp.polylines) {
-      const [r, g, b] = pl.rgb;
+      const [r, g, b] = overBackground([...pl.rgb, pl.opacity], hexToRgb(s.bg));
       lines.push(`${f(r)} ${f(g)} ${f(b)} setrgbcolor`);
       const [x0, y0] = pl.points[0]!;
       const parts = [`newpath ${f(x0)} ${f(py(y0))} moveto`];

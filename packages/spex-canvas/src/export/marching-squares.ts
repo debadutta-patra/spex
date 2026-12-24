@@ -2,7 +2,7 @@
 // level heights (`contourLevelHeights`) and HSV color ramps (`rampColor`, P2-04).
 
 import type { ViewRect } from "../camera";
-import { type HsvRamp, rampColor, type Rgb } from "../color";
+import { type HsvRamp, levelOpacity, rampColor, type Rgb } from "../color";
 import { type ContourLevels, contourLevelHeights } from "../levels";
 import type { PlaneSource } from "../texture-pool";
 
@@ -16,6 +16,8 @@ export interface ContourLevelPolylines {
   levelIndex: number;
   negative: boolean;
   rgb: Rgb;
+  /** 1 for a solid line. */
+  opacity: number;
   polylines: Polyline[];
 }
 
@@ -279,6 +281,7 @@ export function extractContours(
       levelIndex: k,
       negative: false,
       rgb: rampColor(positiveRamp, t),
+      opacity: levelOpacity(positiveRamp, k, positive.length),
       polylines,
     });
   }
@@ -292,6 +295,7 @@ export function extractContours(
       levelIndex: k,
       negative: true,
       rgb: rampColor(negativeRamp, t),
+      opacity: levelOpacity(negativeRamp, k, negative.length),
       polylines,
     });
   }

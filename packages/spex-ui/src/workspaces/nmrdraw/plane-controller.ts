@@ -129,7 +129,7 @@ export function lutByName(name: PixmapLutName, ramps: Pick<ContourSettings, "pos
     case "grayscale":
       return grayscaleLut(CANVAS_THEMES[theme].background);
     default:
-      return hsvLut(ramps.positiveRamp, ramps.negativeRamp);
+      return hsvLut(ramps.positiveRamp, ramps.negativeRamp, undefined, CANVAS_THEMES[theme].background);
   }
 }
 

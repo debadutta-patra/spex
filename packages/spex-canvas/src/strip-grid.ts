@@ -7,7 +7,7 @@ import { Camera2D } from "./camera";
 import { type ContextManager, type Pane, type PaneRect, type PaneRenderContext, paneToDevice } from "./context-manager";
 import { formatTick } from "./hud";
 import { type ContourLevels } from "./levels";
-import { Contour2DShader } from "./plane-shaders";
+import { Contour2DShader, type ContourStyle } from "./plane-shaders";
 import type { PlaneSource, PlaneTexture } from "./texture-pool";
 
 export interface StripSlotMeta {
@@ -71,6 +71,8 @@ export class StripGridPane implements Pane {
   private stripWidthPx = 92;
   private gapPx = 4;
   private matchLineY: number | null = null;
+  /** The theme's until set; the second strip of a pair keeps its green and orange. */
+  private ramps: Pick<ContourStyle, "positiveRamp" | "negativeRamp"> | null = null;
   private defaultLevels: ContourLevels = { fhi: 5, mult: 1.4, plev: 14, nlev: 14 };
 
   constructor(
@@ -98,6 +100,11 @@ export class StripGridPane implements Pane {
 
   get stripCount(): number {
     return this.slots.length;
+  }
+
+  setContourRamps({ positiveRamp, negativeRamp }: Pick<ContourStyle, "positiveRamp" | "negativeRamp">): void {
+    this.ramps = { positiveRamp, negativeRamp };
+    this.manager.requestRender();
   }
 
   setRect(rect: PaneRect): void {
@@ -272,8 +279,8 @@ export class StripGridPane implements Pane {
 
       this.shader.setLevels(slot.levels ?? this.defaultLevels);
       this.shader.setStyle({
-        positiveRamp: slot.pairSlot === 1 ? theme.pairedPositiveRamp : theme.positiveRamp,
-        negativeRamp: slot.pairSlot === 1 ? theme.pairedNegativeRamp : theme.negativeRamp,
+        positiveRamp: slot.pairSlot === 1 ? theme.pairedPositiveRamp : (this.ramps ?? theme).positiveRamp,
+        negativeRamp: slot.pairSlot === 1 ? theme.pairedNegativeRamp : (this.ramps ?? theme).negativeRamp,
         opacity: 1,
       });
       this.viewBuf[0] = -0.5;

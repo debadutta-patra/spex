@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { classicLut, hsvLut, hsvToRgb, levelColor, rampColor } from "./color";
+import { classicLut, fadedRamp, hsvLut, hsvToRgb, levelColor, levelOpacity, rampColor, rgbToHsv } from "./color";
 import { paneToDevice } from "./context-manager";
 import { formatTick } from "./hud";
 import {
@@ -89,6 +89,26 @@ describe("colour ramps", () => {
     expect(levelColor(ramp, 2, 3)).toEqual(rampColor(ramp, 1));
     expect(levelColor(ramp, 0, 1)).toEqual(rampColor(ramp, 0));
     expect(rampColor(ramp, 5)).toEqual(rampColor(ramp, 1)); // clamped
+  });
+
+  it("converts RGB back to HSV", () => {
+    for (const rgb of [[1, 0, 0], [0.2, 0.7, 0.4], [0.1, 0.3, 0.9], [0.9, 0.1, 0.5], [0.5, 0.5, 0.5], [0, 0, 0]] as [number, number, number][]) {
+      hsvToRgb(...rgbToHsv(rgb)).forEach((v, i) => expect(v).toBeCloseTo(rgb[i]!, 9));
+    }
+  });
+
+  it("fades one colour from the first level to the last; a single level is solid", () => {
+    const ramp = fadedRamp("#0072B2", 0.6);
+    expect(levelColor(ramp, 0, 5)).toEqual(levelColor(ramp, 4, 5));
+    expect([0, 1, 2].map((k) => levelOpacity(ramp, k, 3))).toEqual([0.6, 0.8, 1]);
+    expect(levelOpacity(ramp, 0, 1)).toBe(1);
+    expect(levelOpacity({ hueStart: 0, hueEnd: 1, saturation: 1, value: 1 }, 0, 3)).toBe(1);
+  });
+
+  it("lets a fading ramp come out of the background in a LUT", () => {
+    const { rgba } = hsvLut(fadedRamp("#0072B2", 0.6), undefined, 16, [1, 1, 1, 1]);
+    expect(Array.from(rgba.slice(0, 3))).toEqual([255, 255, 255]);
+    expect(Array.from(rgba.slice(15 * 4, 15 * 4 + 3))).toEqual([0, 0x72, 0xb2]);
   });
 
   it("builds two-row RGBA8 LUTs", () => {
