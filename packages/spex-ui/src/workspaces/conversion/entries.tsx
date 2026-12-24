@@ -35,13 +35,13 @@ export interface Choice {
   label: string;
 }
 
-/** `bruker`'s button beside an entry: common values to pick from. */
+/** `bruker`'s button beside an entry: values to pick from. */
 function Values({ name, choices, onPick }: { name: string; choices: readonly Choice[]; onPick(value: string): void }) {
   return (
     <select
       className="spex-values"
       aria-label={`${name} values`}
-      title={`Common values for ${name}`}
+      title={`Values for ${name}`}
       value=""
       onChange={(e) => e.target.value && onPick(e.target.value)}
     >
@@ -90,7 +90,7 @@ export function NumberEntry(
     value: number;
     format?: (v: number) => string;
     onValue(v: number): void;
-    /** A picked common value, when it is not simply entered. */
+    /** A picked value, when it is not simply entered. */
     onPick?: (value: string) => void;
   },
 ) {
@@ -100,8 +100,11 @@ export function NumberEntry(
   /** The text while it is typed: "120." must not become "120". */
   const [typing, setTyping] = useState<string | null>(null);
   const whole = isWholeEntry(path);
+  const parse = whole ? parseWhole : parseNumber;
+  /** It is out of date once a menu, here or beside another entry, has set the value. */
+  const typed = typing !== null && (parse(typing) ?? typing) === (drafts[path] ?? value) ? typing : null;
   const enter = (text: string) => {
-    const v = whole ? parseWhole(text) : parseNumber(text);
+    const v = parse(text);
     setDraft(path, v === null ? text : null);
     if (v !== null && v !== value) {
       onValue(v);
@@ -121,7 +124,7 @@ export function NumberEntry(
         {...field}
         inputMode={whole ? "numeric" : "decimal"}
         spellCheck={false}
-        value={typing ?? drafts[path] ?? format(value)}
+        value={typed ?? drafts[path] ?? format(value)}
         onChange={(e) => {
           setTyping(e.target.value);
           enter(e.target.value);

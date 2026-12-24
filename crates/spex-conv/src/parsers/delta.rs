@@ -13,7 +13,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::ConvError;
-use crate::model::{Aq2D, AxisMode, ConversionSpec, DeltaOptions, DimSpec, Vendor, VendorOptions};
+use crate::model::{
+    Aq2D, AxisMode, ConversionSpec, DeltaOptions, DimSpec, ValueChoices, Vendor, VendorOptions,
+};
 
 pub const JDF_MAGIC: &[u8; 8] = b"JEOL.NMR";
 /// Size of the fixed header region read by [`JdfHeader::parse`].
@@ -363,6 +365,7 @@ impl DeltaFile {
             tau_list: None,
             temperature: None,
             notes,
+            choices: ValueChoices::default(),
         })
     }
 }

@@ -101,6 +101,10 @@ describe("calibration", () => {
 
   it("leaves a temperature that is being typed, unless none is used any more", () => {
     const s = after(bruker3d(), (x) => conversionDraftSet(x, "temperature", "31x"));
+    // The menus have the new centers, and this is not a change by the user.
+    const choices = { swHz: [], obsMhz: [], carPpm: [{ value: 4.65, source: "(H2O)" }] };
+    const menus = conversionCalibrated(s, "h2o", { ...bruker3d(), choices });
+    expect([menus.spec!.choices, menus.inspected!.choices]).toEqual([choices, choices]);
     expect(conversionCalibrated(s, "h2o", { ...bruker3d(), temperature: 31 }).drafts).toEqual({ temperature: "31x" });
     expect(conversionCalibrated(s, "o1", { ...bruker3d(), temperature: null })).toMatchObject({ calibration: "o1", drafts: {} });
   });

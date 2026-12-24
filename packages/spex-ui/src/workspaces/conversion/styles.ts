@@ -77,6 +77,7 @@ export const CONVERSION_CSS = `
 .spex-conv.spex-conv .spex-entry > :focus { outline: 2px solid ${color.accent}; outline-offset: -1px; }
 .spex-conv.spex-conv .spex-entry > :disabled { opacity: 0.55; }
 .spex-conv.spex-conv .spex-entry > select.spex-values { flex: none; width: 1.7em; margin-left: 2px; padding: 0 2px; color: ${color.textMuted}; }
+.spex-conv.spex-conv select.spex-values > option { color: ${color.text}; font-family: ${font.mono}; }
 .spex-conv.spex-conv .spex-entry[data-mark="changed"] > :first-child { border-color: ${color.accent}; }
 .spex-conv.spex-conv .spex-entry[data-mark="derived"] > :first-child { background: ${color.warningBg}; color: ${color.onWarning}; }
 .spex-conv.spex-conv .spex-entry[data-mark="warning"] > :first-child { border-color: ${color.warning}; }

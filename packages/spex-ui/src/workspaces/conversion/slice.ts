@@ -145,7 +145,8 @@ export function conversionDimCountSet(s: ConversionState, count: number): Partia
 
 /**
  * The same data was read with another calibration or temperature: the
- * carriers are the new ones on every axis, all other entries stay.
+ * carriers are the new ones on every axis and in the menus, all other
+ * entries stay.
  */
 export function conversionCalibrated(
   s: ConversionState,
@@ -166,12 +167,14 @@ export function conversionCalibrated(
       ...s.inspected,
       temperature,
       notes: read.notes,
+      ...(read.choices && { choices: read.choices }),
       dims: s.inspected.dims.map((d, i) => ({ ...d, carPpm: read.dims[i]?.carPpm ?? d.carPpm })),
     },
     spec: {
       ...s.spec,
       temperature,
       notes: read.notes,
+      ...(read.choices && { choices: read.choices }),
       dims: s.spec.dims.map((d, i) => ({ ...d, carPpm: read.dims[s.order[i] ?? -1]?.carPpm ?? d.carPpm })),
     },
   };

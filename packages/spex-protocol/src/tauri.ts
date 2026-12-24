@@ -246,6 +246,11 @@ export function toConversionSpec(spec: TauriConversionSpec): ConversionSpec {
       carPpm: finite(carPpm, `Dimension ${rest.label} carrier`),
     })),
     tauList: spec.tauList?.map((tau, i) => finite(tau, `Tau value ${i + 1}`)) ?? null,
+    choices: spec.choices && {
+      swHz: spec.choices.swHz.map((c) => ({ ...c, value: finite(c.value, c.source) })),
+      obsMhz: spec.choices.obsMhz.map((c) => ({ ...c, value: finite(c.value, c.source) })),
+      carPpm: spec.choices.carPpm.map((c) => ({ ...c, value: finite(c.value, c.source) })),
+    },
   };
 }
 

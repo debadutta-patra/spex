@@ -2879,6 +2879,52 @@
           "Sequential"
         ]
       },
+      "ConversionChoice": {
+        "type": "object",
+        "description": "A value and the parameter it comes from (`(O2/BF2) 13C`).",
+        "required": [
+          "value",
+          "source"
+        ],
+        "properties": {
+          "value": {
+            "type": "number",
+            "format": "double"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "ConversionChoices": {
+        "type": "object",
+        "description": "The widths, frequencies and centers that NMRPipe's `bruker` and `varian`\noffer for the axes, read from the parameter files; the same ones for\nevery axis. Empty for JEOL data.",
+        "required": [
+          "swHz",
+          "obsMhz",
+          "carPpm"
+        ],
+        "properties": {
+          "swHz": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversionChoice"
+            }
+          },
+          "obsMhz": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversionObserveChoice"
+            }
+          },
+          "carPpm": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversionChoice"
+            }
+          }
+        }
+      },
       "ConversionDim": {
         "type": "object",
         "description": "Conversion parameters of one axis.",
@@ -2921,6 +2967,34 @@
           },
           "label": {
             "type": "string"
+          }
+        }
+      },
+      "ConversionObserveChoice": {
+        "type": "object",
+        "description": "An observe frequency with its nucleus and center, which go with it when\nit is chosen.",
+        "required": [
+          "value",
+          "source",
+          "nucleus"
+        ],
+        "properties": {
+          "value": {
+            "type": "number",
+            "format": "double"
+          },
+          "source": {
+            "type": "string"
+          },
+          "nucleus": {
+            "type": "string"
+          },
+          "carPpm": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
           }
         }
       },
@@ -3073,6 +3147,10 @@
               "type": "string"
             },
             "description": "Notes about defaults or fallbacks the parser applied."
+          },
+          "choices": {
+            "$ref": "#/components/schemas/ConversionChoices",
+            "description": "The values to choose from where the parameter files leave a choice.\nNot in the script, and need not be sent back."
           }
         }
       },

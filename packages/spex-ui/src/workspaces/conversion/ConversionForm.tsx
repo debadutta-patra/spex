@@ -28,6 +28,7 @@ import {
   withSeries,
 } from "./spec-edit";
 import { styles } from "./styles";
+import { valueChoices } from "./value-choices";
 
 export interface ConversionFormProps {
   scriptName: string;
@@ -352,12 +353,6 @@ function Choices({ calibration, onCalibrate, openAfter, onOpenAfter }: Conversio
 
 const SIZES = [2048, 1024, 512, 256, 128, 64, 32, 2, 1];
 const LABELS = ["HN", "H", "H-acq", "H-ind", "HA", "HAHB", "N", "CO", "CA", "CACB", "C", "1H", "13C", "15N", "31P", "TAU", "ID"];
-const COMMON: Partial<Record<keyof ConversionDim, readonly number[]>> = {
-  n: SIZES,
-  swHz: [8000, 5000, 2000, 1250],
-  obsMhz: [750, 600, 500, 150, 60, 1],
-  carPpm: [4.7, 4.71, 4.72, 4.73, 4.74, 4.75, 4.76, 0],
-};
 
 /** The parameter table: one row for each parameter, one column for each axis. */
 function AxisTable() {
@@ -419,8 +414,8 @@ function AxisEntry({
   entry: { key: keyof ConversionDim; flag: string; title: string };
   derived: boolean;
 }) {
-  const { inspected, edit } = useForm();
-  const read = inspected?.dims[index]?.[key];
+  const { spec, inspected, edit, setDraft } = useForm();
+  const readDim = inspected?.dims[index] ?? null;
   const set = (patch: Partial<ConversionDim>) => edit((s) => withDim(s, index, patch));
   const shared = { path: `dims.${index}.${key}`, name: `${AXIS_NAMES[index]} ${flag}`, title, derived };
   if (key === "mode") {
@@ -444,8 +439,28 @@ function AxisEntry({
       />
     );
   }
-  const common = key === "t" ? [convertedSize(dim), Math.floor(convertedSize(dim) / 2)].filter((n) => n > 0) : (COMMON[key] ?? []);
-  const asRead = typeof read === "number" ? [{ value: String(read), label: `${Number(read.toFixed(3))} (as read)` }] : [];
+  if (key === "swHz" || key === "obsMhz" || key === "carPpm") {
+    const choices = valueChoices(spec, key, readDim);
+    return (
+      <NumberEntry
+        {...shared}
+        value={dim[key]}
+        // By place: two parameters often hold the same value.
+        choices={choices.map(({ label }, i) => ({ value: String(i), label }))}
+        onPick={(i) => {
+          const { patch } = choices[Number(i)]!;
+          for (const entry of Object.keys(patch)) {
+            setDraft(`dims.${index}.${entry}`, null);
+          }
+          set(patch);
+        }}
+        onValue={(v) => set({ [key]: v })}
+      />
+    );
+  }
+  const read = readDim?.[key];
+  const common = key === "t" ? [convertedSize(dim), Math.floor(convertedSize(dim) / 2)].filter((n) => n > 0) : SIZES;
+  const asRead = read === undefined ? [] : [{ value: String(read), label: `${read} (as read)` }];
   return (
     <NumberEntry
       {...shared}

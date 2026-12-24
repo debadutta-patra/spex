@@ -163,6 +163,71 @@ pub struct ConversionSpec {
     pub temperature: Option<f64>,
     /// Notes about defaults or fallbacks the parser applied.
     pub notes: Vec<String>,
+    /// The values to choose from where the parameter files leave a choice.
+    /// Not in the script, and need not be sent back.
+    #[serde(default)]
+    pub choices: ConversionChoices,
+}
+
+/// The widths, frequencies and centers that NMRPipe's `bruker` and `varian`
+/// offer for the axes, read from the parameter files; the same ones for
+/// every axis. Empty for JEOL data.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionChoices {
+    pub sw_hz: Vec<ConversionChoice>,
+    pub obs_mhz: Vec<ConversionObserveChoice>,
+    pub car_ppm: Vec<ConversionChoice>,
+}
+
+/// A value and the parameter it comes from (`(O2/BF2) 13C`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionChoice {
+    pub value: f64,
+    pub source: String,
+}
+
+/// An observe frequency with its nucleus and center, which go with it when
+/// it is chosen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionObserveChoice {
+    pub value: f64,
+    pub source: String,
+    pub nucleus: String,
+    pub car_ppm: Option<f64>,
+}
+
+impl From<conv::ValueChoices> for ConversionChoices {
+    fn from(c: conv::ValueChoices) -> Self {
+        let plain = |list: Vec<conv::ValueChoice>| {
+            list.into_iter()
+                .map(|c| ConversionChoice {
+                    value: c.value,
+                    source: c.source,
+                })
+                .collect()
+        };
+        Self {
+            sw_hz: plain(c.sw_hz),
+            obs_mhz: (c.obs_mhz.into_iter())
+                .map(|c| ConversionObserveChoice {
+                    value: c.value,
+                    source: c.source,
+                    nucleus: c.nucleus,
+                    car_ppm: c.car_ppm,
+                })
+                .collect(),
+            car_ppm: plain(c.car_ppm),
+        }
+    }
 }
 
 /// Body of `POST /conversion/expand-nus` and `POST /conversion/nus-mask`.
@@ -340,6 +405,7 @@ impl From<conv::ConversionSpec> for ConversionSpec {
             tau_list: s.tau_list,
             temperature: s.temperature,
             notes: s.notes,
+            choices: s.choices.into(),
         }
     }
 }
@@ -387,6 +453,8 @@ impl From<ConversionSpec> for conv::ConversionSpec {
             tau_list: s.tau_list,
             temperature: s.temperature,
             notes: s.notes,
+            // Only for the interface.
+            choices: Default::default(),
         }
     }
 }
@@ -572,6 +640,7 @@ mod tests {
             tau_list: None,
             temperature: None,
             notes: vec![],
+            choices: Default::default(),
         };
         let m = write_nus_mask(&dir, &spec).unwrap();
         assert_eq!(m.file, "./mask/test%03d.fid");
@@ -670,7 +739,11 @@ mod tests {
         let spec = inspect(&dir).unwrap();
         assert_eq!(spec.vendor, ConversionVendor::Bruker);
         assert_eq!(spec.dims.len(), 2);
-        let raw = spex_conv::spec_from_path(&dir).unwrap();
+        let mut raw = spex_conv::spec_from_path(&dir).unwrap();
+        // The menu values go to the interface only: no script needs them.
+        let choices = std::mem::take(&mut raw.choices);
+        assert!(!choices.car_ppm.is_empty());
+        assert_eq!(spec.choices, choices.into());
         assert_eq!(conv::ConversionSpec::from(spec.clone()), raw);
         assert_eq!(
             emit(&spec).unwrap().text,

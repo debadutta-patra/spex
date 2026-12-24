@@ -454,6 +454,7 @@ mod tests {
             tau_list: None,
             temperature: None,
             notes: vec![],
+            choices: Default::default(),
         };
         let script = emit_fid_com(&spec).unwrap();
         assert_eq!(script, emit_fid_com(&spec.clone()).unwrap());

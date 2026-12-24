@@ -897,6 +897,22 @@ export interface components {
          * @enum {string}
          */
         ConversionAxisMode: "DQD" | "Complex" | "Real" | "TPPI" | "States" | "States-TPPI" | "Echo-AntiEcho" | "Rance-Kay" | "Sequential";
+        /** @description A value and the parameter it comes from (`(O2/BF2) 13C`). */
+        ConversionChoice: {
+            /** Format: double */
+            value: number;
+            source: string;
+        };
+        /**
+         * @description The widths, frequencies and centers that NMRPipe's `bruker` and `varian`
+         *     offer for the axes, read from the parameter files; the same ones for
+         *     every axis. Empty for JEOL data.
+         */
+        ConversionChoices: {
+            swHz: components["schemas"]["ConversionChoice"][];
+            obsMhz: components["schemas"]["ConversionObserveChoice"][];
+            carPpm: components["schemas"]["ConversionChoice"][];
+        };
         /** @description Conversion parameters of one axis. */
         ConversionDim: {
             /**
@@ -917,6 +933,18 @@ export interface components {
             /** Format: double */
             carPpm: number;
             label: string;
+        };
+        /**
+         * @description An observe frequency with its nucleus and center, which go with it when
+         *     it is chosen.
+         */
+        ConversionObserveChoice: {
+            /** Format: double */
+            value: number;
+            source: string;
+            nucleus: string;
+            /** Format: double */
+            carPpm?: number | null;
         };
         /** @description Vendor-specific options, tagged by `vendor`. */
         ConversionOptions: (components["schemas"]["BrukerOptions"] & {
@@ -959,6 +987,11 @@ export interface components {
             temperature?: number | null;
             /** @description Notes about defaults or fallbacks the parser applied. */
             notes: string[];
+            /**
+             * @description The values to choose from where the parameter files leave a choice.
+             *     Not in the script, and need not be sent back.
+             */
+            choices?: components["schemas"]["ConversionChoices"];
         };
         /**
          * @description Spectrometer vendor; selects `bruk2pipe`, `var2pipe` or `delta2pipe`.

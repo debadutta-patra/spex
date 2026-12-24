@@ -204,6 +204,11 @@ Fixtures are in `fixtures/nmrdraw-probes-2026-12-19/` (README there). spex write
 
 - **Layout:** Spectrometer Input, Output Template, Output Script and Other Options on the left; protocols, Dimension Count, 2D Mode, Intensity Scale and Temperature on the right; rows of choices for Digital Oversampling Correction (During Conversion `-DMX`, During Processing `-AMX`, the default), Chemical Shift Calibration (From H2O and Temperature, the default, or From O1/BF1) and, for a series, Pseudo-ND Loop; then the table of axis parameters, each entry with a menu of common values. The button of the next step is green.
 - **Yellow entries** after Read Parameters: the centers of all axes, and Spectral Width and Observe Freq of all but X.
+- **The value menus** (`nih.tcl`, printed from its lists; the same list for every axis). They start with general values and are filled from the parameter files by Read Parameters:
+  - Spectral Width: `1/(2*INk)`, then `1/(1*INk)`, for each increment the pulse program uses (only the last one of a line); then `SW_h` of `acqus`, `acqu2s`, …
+  - Observe Freq: `SFO1`–`SFO8` of the channels that are on, then `SFO1` of `acqu2s` and `acqu3s` when their `FnMODE` is not 0 (`acqu4s` is left out, by an oversight in the file). Choosing one also sets the center that belongs to it and the label.
+  - Center Position: `H2O`; the direct center `(User)`; water at the temperature; the center of each of those frequencies calculated from the direct one; then `O/BF` as the spectrometer had it.
+  - `varian` does the same with `sw…`, `sfrq`/`dfrq…` and `tof/sfrq+5`, and fills in channels that `procpar` does not have with copies of others.
 - **`bruker` checks nothing.** With `7500.abc` as a spectral width its script stops after the MODE row, and can be saved and run.
 - **`bruk2pipe` checks little.** Exit status 0 and a wrong header: a spectral width of `0` or `7500.abc`, an observe frequency of 0, `H2O` as center, a filter value that is no number. More valid points than half the total: X is padded with zeros. Sizes beyond the end of the file: `Error Reading Input` and status 1; at the head of a pipeline (3D data, or with an intensity scale) the pipeline then waits for ever. A missing input or a size that is no number: the same.
 

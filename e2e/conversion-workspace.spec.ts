@@ -198,6 +198,37 @@ test("an entry that is not valid is marked, explained and stops the script", asy
   expect(problems).toEqual([]);
 });
 
+test("the value menus come from the data's parameter files", async ({ page }) => {
+  const problems = watchProblems(page);
+  await scan(page);
+  const menu = (name: string) => page.getByLabel(`${name} values`);
+  const labels = async (name: string) =>
+    (await menu(name).locator("option").allTextContents()).slice(1).map((l) => l.replaceAll("\u00a0", " ").trim());
+  const water = (kelvin: number) => (-0.009552 * (kelvin - 273) + 5.011718).toFixed(3);
+
+  // As in the menus of bruker's window: the value, then the parameter it is from.
+  await page.getByLabel("Temperature (K)", { exact: true }).fill("298");
+  await expect.poll(() => labels("Y CAR")).toContain(`${water(298)} (H2O)`);
+  const centers = await labels("Y CAR");
+  expect(centers.some((l) => /^\d+\.\d{3} \(SFO1\/acqu2s\) 15N from 1H \d\.\d{3}ppm$/.test(l)), centers.join("\n")).toBe(true);
+  expect(await labels("X CAR")).toEqual(centers);
+  expect(await labels("X SW")).toEqual(["11160.714 acqus(SW_h)", "2432.794 acqu2s(SW_h)"]);
+
+  // The centers follow the temperature.
+  await page.getByLabel("Temperature (K)", { exact: true }).fill("310");
+  await expect.poll(() => labels("Y CAR")).toContain(`${water(310)} (H2O)`);
+
+  // A frequency brings its nucleus and its center.
+  const [freq, center] = [(await labels("X OBS")).findIndex((l) => l.includes("acqu2s")), (await labels("X CAR")).findIndex((l) => l.includes("SFO1/acqu2s"))];
+  await page.getByLabel("X CAR", { exact: true }).fill("4.7x");
+  await menu("X OBS").selectOption({ index: freq + 1 });
+  await expect(page.getByLabel("X LAB", { exact: true })).toHaveValue("15N");
+  const car = page.getByLabel("X CAR", { exact: true });
+  expect(Number(await car.inputValue()).toFixed(3)).toBe((await labels("X CAR"))[center]!.split(" ")[0]);
+  await expect(page.getByTestId("spex-conv-preview")).toContainText("-xOBS         81.086");
+  expect(problems).toEqual([]);
+});
+
 test("the choices of bruker change the script", async ({ page }) => {
   const problems = watchProblems(page);
   await scan(page);

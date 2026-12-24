@@ -422,6 +422,41 @@ export type ConversionAq2D = "Complex" | "States" | "Real" | "TPPI" | "Magnitude
 /**  NMRPipe acquisition mode keyword of one axis (`-xMODE` ...). */
 export type ConversionAxisMode = "DQD" | "Complex" | "Real" | "TPPI" | "States" | "States-TPPI" | "Echo-AntiEcho" | "Rance-Kay" | "Sequential";
 
+/**  A value and the parameter it comes from (`(O2/BF2) 13C`). */
+export type ConversionChoice = {
+	value: number | null,
+	source: string,
+};
+
+/**
+ *  The widths, frequencies and centers that NMRPipe's `bruker` and `varian`
+ *  offer for the axes, read from the parameter files; the same ones for
+ *  every axis. Empty for JEOL data.
+ */
+export type ConversionChoices = ConversionChoices_Serialize | ConversionChoices_Deserialize;
+
+/**
+ *  The widths, frequencies and centers that NMRPipe's `bruker` and `varian`
+ *  offer for the axes, read from the parameter files; the same ones for
+ *  every axis. Empty for JEOL data.
+ */
+export type ConversionChoices_Deserialize = {
+	swHz: ConversionChoice[],
+	obsMhz: ConversionObserveChoice_Deserialize[],
+	carPpm: ConversionChoice[],
+};
+
+/**
+ *  The widths, frequencies and centers that NMRPipe's `bruker` and `varian`
+ *  offer for the axes, read from the parameter files; the same ones for
+ *  every axis. Empty for JEOL data.
+ */
+export type ConversionChoices_Serialize = {
+	swHz: ConversionChoice[],
+	obsMhz: ConversionObserveChoice_Serialize[],
+	carPpm: ConversionChoice[],
+};
+
 /**  Conversion parameters of one axis. */
 export type ConversionDim = {
 	/**  `-xN`: total stored points (real + imaginary). */
@@ -433,6 +468,34 @@ export type ConversionDim = {
 	obsMhz: number | null,
 	carPpm: number | null,
 	label: string,
+};
+
+/**
+ *  An observe frequency with its nucleus and center, which go with it when
+ *  it is chosen.
+ */
+export type ConversionObserveChoice = ConversionObserveChoice_Serialize | ConversionObserveChoice_Deserialize;
+
+/**
+ *  An observe frequency with its nucleus and center, which go with it when
+ *  it is chosen.
+ */
+export type ConversionObserveChoice_Deserialize = {
+	value: number | null,
+	source: string,
+	nucleus: string,
+	carPpm?: number | null,
+};
+
+/**
+ *  An observe frequency with its nucleus and center, which go with it when
+ *  it is chosen.
+ */
+export type ConversionObserveChoice_Serialize = {
+	value: number | null,
+	source: string,
+	nucleus: string,
+	carPpm: number | null,
 };
 
 /**  Vendor-specific options, tagged by `vendor`. */
@@ -489,6 +552,11 @@ export type ConversionSpec_Deserialize = {
 	temperature?: number | null,
 	/**  Notes about defaults or fallbacks the parser applied. */
 	notes: string[],
+	/**
+	 *  The values to choose from where the parameter files leave a choice.
+	 *  Not in the script, and need not be sent back.
+	 */
+	choices?: ConversionChoices_Deserialize,
 };
 
 /**  Everything needed to render a deterministic `fid.com`. */
@@ -521,6 +589,11 @@ export type ConversionSpec_Serialize = {
 	temperature: number | null,
 	/**  Notes about defaults or fallbacks the parser applied. */
 	notes: string[],
+	/**
+	 *  The values to choose from where the parameter files leave a choice.
+	 *  Not in the script, and need not be sent back.
+	 */
+	choices: ConversionChoices_Serialize,
 };
 
 /**  Spectrometer vendor; selects `bruk2pipe`, `var2pipe` or `delta2pipe`. */
