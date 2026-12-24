@@ -275,16 +275,16 @@ pub async fn proc1d(
     path = "/processing/templates",
     tag = "processing",
     responses(
-        (status = 200, description = "The menus and help texts", body = ScriptTemplates),
-        (status = 404, description = "This NMRPipe has no templates", body = ErrorResponse),
-        (status = 503, description = "NMRPipe is not configured", body = ErrorResponse),
+        (status = 200, description = "The menus and help texts, or why there are none", body = ScriptTemplates),
     )
 )]
 pub async fn script_templates(
     State(state): State<AppState>,
 ) -> Result<Json<ScriptTemplates>, ApiError> {
     let service = state.service.clone();
-    Ok(Json(blocking(move || service.script_templates()).await?))
+    Ok(Json(
+        blocking(move || Ok(service.script_templates())).await?,
+    ))
 }
 
 /// nmrDraw's Macro Header: script text that sets the phases and the file

@@ -168,8 +168,8 @@ export function MacroEditor({ tools, onClose, docked = true, onMove, nmrPipe = 0
       (t) => {
         if (!stale) {
           helpNames.current = new Set(t.help.map((h) => h.name));
-          setTemplates(t);
-          setTemplatesError(null);
+          setTemplates(t.unavailable === null ? t : null);
+          setTemplatesError(t.unavailable);
         }
       },
       (e: unknown) => {

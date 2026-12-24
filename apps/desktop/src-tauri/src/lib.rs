@@ -500,7 +500,7 @@ async fn spex_proc1d(service: Svc<'_>, req: Proc1dRequest) -> Result<Proc1dScrip
 #[tauri::command]
 async fn spex_script_templates(service: Svc<'_>) -> Result<ScriptTemplates, String> {
     let service = Arc::clone(&service);
-    blocking(move || service.script_templates().map_err(err)).await
+    blocking(move || Ok(service.script_templates())).await
 }
 
 /// nmrDraw's Macro Header: the phases and file names as script variables.

@@ -23,7 +23,7 @@ The first part of the interface work agreed on 2026-12-24. The window it follows
 
 - `spex-runner::templates` reads `proc.tab` and the files it names from `$NMRBASE/nmrtxt`, each time they are asked for. **Nothing of them is copied into this repository**: they belong to NMRPipe, and the user's version is the right one.
 - `GET /api/v1/processing/templates` (level `view`) returns all menus and help texts at once. It takes no argument, so it can read nothing else. A name in the table that is not a plain file name is ignored.
-- Without NMRPipe (or on Windows) the call fails with the reason, which the editor shows in place of the menus. The rest of the editor works.
+- Without NMRPipe (or on Windows) the answer has no menus but the reason (`unavailable`), which the editor shows in their place. The rest of the editor works. It is not an error status, since browsers log each of those.
 - A template spex cannot run is listed greyed out, with the reason: one that runs `nmrWish`, or a program of NMRPipe that is not on the allowlist (invariant 1). In NMRPipe 2026 these are the two NMRWish headers and the two parallel 3D schemes (`waitFor`, for `nmrShell`). The GE and FTNMR conversions run since `bin2pipe` joined the allowlist (2026-12-24, the user's decision). They expect big-endian data, as those spectrometers wrote it: on a PC `bin2pipe` swaps the bytes unless it gets `-noswap`, although its help calls `-noswap` the default (tried with NMRPipe's `linux239_64` build).
 - Two slips of `proc.tab` are put right: "4D Input/Output" is a menu of its own (its predecessor is not closed, so nmrDraw lists it inside "3D Input/Output"), and `.hel` is read as `.help`.
 

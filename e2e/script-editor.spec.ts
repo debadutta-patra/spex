@@ -39,6 +39,7 @@ const TEMPLATES = {
     { name: "nmrPipe", text: "general help\n" },
     { name: "nmrPipe.MULT", text: "help of MULT\n" },
   ],
+  unavailable: null,
 };
 
 async function open(page: Page, templates: object | null = TEMPLATES): Promise<void> {
@@ -180,10 +181,7 @@ test.describe("script editor", () => {
   });
 
   test("without templates the editor says why and still works", async ({ page }) => {
-    await page.route("**/api/v1/processing/templates", (route) =>
-      route.fulfill({ status: 503, json: { error: "NMRPipe not configured: no folder" } }),
-    );
-    await open(page, null);
+    await open(page, { menus: [], help: [], unavailable: "NMRPipe not configured: no folder" });
     await emptyScript(page);
     await expect(page.getByTestId("spex-script-templates-error")).toContainText("NMRPipe not configured");
     await win(page).locator(".cm-content").click();

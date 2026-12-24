@@ -2388,6 +2388,8 @@ export type ScriptTemplates_Deserialize = {
 	menus: ScriptTemplateMenu_Deserialize[],
 	/**  Every help text of the installation. */
 	help: ScriptHelp[],
+	/**  Why there are none, such as no NMRPipe; null when they were read. */
+	unavailable?: string | null,
 };
 
 /**  NMRPipe's script templates and help texts, as the installation has them. */
@@ -2396,6 +2398,8 @@ export type ScriptTemplates_Serialize = {
 	menus: ScriptTemplateMenu_Serialize[],
 	/**  Every help text of the installation. */
 	help: ScriptHelp[],
+	/**  Why there are none, such as no NMRPipe; null when they were read. */
+	unavailable: string | null,
 };
 
 /**  How series intensities are measured. */

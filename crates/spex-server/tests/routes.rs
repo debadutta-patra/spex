@@ -657,12 +657,16 @@ async fn jobs_report_missing_nmrpipe_and_unknown_ids() {
 }
 
 #[tokio::test]
-async fn script_templates_need_nmrpipe_and_the_macro_header_does_not() {
+async fn script_templates_say_why_there_are_none_and_the_macro_header_works() {
     let f = Fixture::new("templates");
     let (status, body) = f
         .json(Method::GET, "/api/v1/processing/templates", None)
         .await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    // No error: a browser would log each one, and the editor works without.
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["menus"], json!([]));
+    let reason = body["unavailable"].as_str().unwrap();
+    assert!(reason.contains("NMRPipe"), "{reason}");
 
     let uri = "/api/v1/processing/macro-header";
     let ask =
@@ -706,6 +710,7 @@ async fn script_templates_come_from_the_installation() {
         .json(Method::GET, "/api/v1/processing/templates", None)
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["unavailable"], Value::Null);
     let entries = &body["menus"][0]["entries"];
     assert_eq!(body["menus"][0]["label"], "Mine");
     assert_eq!(entries[0]["text"], "| nmrPipe -fn ZF \\\n");

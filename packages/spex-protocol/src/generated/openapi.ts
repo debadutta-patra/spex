@@ -1986,7 +1986,7 @@ export interface components {
             /** @description Names of its texts in `ScriptTemplates.help`. */
             help: string[];
             /** @description Why spex cannot run it; null when it can. */
-            unavailable?: string | null;
+            unavailable: string | null;
         };
         /** @description One menu of templates. */
         ScriptTemplateMenu: {
@@ -1999,6 +1999,8 @@ export interface components {
             menus: components["schemas"]["ScriptTemplateMenu"][];
             /** @description Every help text of the installation. */
             help: components["schemas"]["ScriptHelp"][];
+            /** @description Why there are none, such as no NMRPipe; null when they were read. */
+            unavailable: string | null;
         };
         /**
          * @description How series intensities are measured.
@@ -3381,31 +3383,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The menus and help texts */
+            /** @description The menus and help texts, or why there are none */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["ScriptTemplates"];
-                };
-            };
-            /** @description This NMRPipe has no templates */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description NMRPipe is not configured */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

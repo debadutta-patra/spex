@@ -20,6 +20,9 @@ pub struct ScriptTemplates {
     pub menus: Vec<ScriptTemplateMenu>,
     /// Every help text of the installation.
     pub help: Vec<ScriptHelp>,
+    /// Why there are none, such as no NMRPipe; null when they were read.
+    #[cfg_attr(feature = "openapi", schema(required = true))]
+    pub unavailable: Option<String>,
 }
 
 /// One menu of templates.
@@ -44,6 +47,7 @@ pub struct ScriptTemplate {
     /// Names of its texts in `ScriptTemplates.help`.
     pub help: Vec<String>,
     /// Why spex cannot run it; null when it can.
+    #[cfg_attr(feature = "openapi", schema(required = true))]
     pub unavailable: Option<String>,
 }
 
@@ -75,13 +79,29 @@ pub struct MacroHeaderRequest {
 }
 
 impl SpexService {
-    /// The templates of the configured NMRPipe. Blocking.
-    pub fn script_templates(&self) -> Result<ScriptTemplates, ServiceError> {
-        let toolchain = self.jobs().toolchain()?;
-        let found = templates::read_templates(&toolchain).map_err(|e| {
-            ServiceError::NotFound(format!("the script templates of this NMRPipe: {e}"))
-        })?;
-        Ok(ScriptTemplates {
+    /// The templates of the configured NMRPipe. Blocking. To have no NMRPipe
+    /// is no error: the editor works without, and shows the reason.
+    pub fn script_templates(&self) -> ScriptTemplates {
+        let found = self
+            .jobs()
+            .toolchain()
+            .map_err(|e| e.to_string())
+            .and_then(|t| {
+                templates::read_templates(&t)
+                    .map_err(|e| format!("the script templates of this NMRPipe: {e}"))
+            });
+        let found = match found {
+            Ok(found) => found,
+            Err(reason) => {
+                return ScriptTemplates {
+                    menus: Vec::new(),
+                    help: Vec::new(),
+                    unavailable: Some(reason),
+                };
+            }
+        };
+        ScriptTemplates {
+            unavailable: None,
             menus: found
                 .menus
                 .into_iter()
@@ -107,7 +127,7 @@ impl SpexService {
                     text: h.text,
                 })
                 .collect(),
-        })
+        }
     }
 }
 

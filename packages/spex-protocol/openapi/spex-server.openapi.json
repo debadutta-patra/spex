@@ -1513,31 +1513,11 @@
         "operationId": "script_templates",
         "responses": {
           "200": {
-            "description": "The menus and help texts",
+            "description": "The menus and help texts, or why there are none",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ScriptTemplates"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "This NMRPipe has no templates",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "NMRPipe is not configured",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -5879,7 +5859,8 @@
         "required": [
           "label",
           "text",
-          "help"
+          "help",
+          "unavailable"
         ],
         "properties": {
           "label": {
@@ -5929,7 +5910,8 @@
         "description": "NMRPipe's script templates and help texts, as the installation has them.",
         "required": [
           "menus",
-          "help"
+          "help",
+          "unavailable"
         ],
         "properties": {
           "menus": {
@@ -5945,6 +5927,13 @@
               "$ref": "#/components/schemas/ScriptHelp"
             },
             "description": "Every help text of the installation."
+          },
+          "unavailable": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why there are none, such as no NMRPipe; null when they were read."
           }
         }
       },
