@@ -7,7 +7,7 @@ A 64-bit replacement for NMRPipe's `nmrDraw`, for Linux, macOS and Windows. One 
 | System | Viewing, peaks, fits, export | Processing with NMRPipe | Packages | How far it is tested |
 | :--- | :--- | :--- | :--- | :--- |
 | Linux (x86-64) | yes | yes | AppImage, `.deb`, `.rpm` | everything |
-| macOS 13 or newer (ARM and Intel) | yes | yes | `.dmg`, ad-hoc signed | tests pass and the app starts on GitHub's Macs; **not yet used by hand, nor with NMRPipe on a Mac** |
+| macOS 13 or newer (ARM and Intel) | yes | yes | `.dmg`, ad-hoc signed | tests pass and the app starts on GitHub's Macs, ARM and Intel; used by hand on a Mac, with NMRPipe |
 | Windows 10 and 11 (x86-64) | yes | no: NMRPipe has no Windows version | installer, unsigned | tests pass, and the installer and the app work on GitHub's Windows Server 2025; **not yet used by hand** |
 
 On Windows spex opens, reads and writes spectra, tables and scripts, but does not run scripts or conversions: the menu commands for that are greyed out, and the buttons answer with the reason. What is left to do is in [CROSS_PLATFORM.md](docs/specs/CROSS_PLATFORM.md).

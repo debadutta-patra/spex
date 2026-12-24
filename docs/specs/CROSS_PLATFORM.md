@@ -1,6 +1,6 @@
 # spex on macOS and Windows
 
-Status (2026-12-23): **the tests pass, and the packages build and start, on GitHub's ARM and Intel Macs and on Windows. Nobody has used spex by hand there yet, and no NMRPipe job has run on a Mac.** §1 says what was checked and how, §5 what is left. The step names (X-1, M-1, W-1, …) are kept so that commits and notes can refer to them.
+Status (2026-12-25): **the tests pass, and the packages build and start, on GitHub's ARM and Intel Macs and on Windows. The maintainer tested the packaged app with NMRPipe on a Mac: processing works. Nobody has used spex by hand on Windows yet.** §1 says what was checked and how, §5 what is left. The step names (X-1, M-1, W-1, …) are kept so that commits and notes can refer to them.
 
 Decided by the maintainer (2026-12-23): all three systems; no money for signing; on Linux an AppImage, a `.deb` and an `.rpm`; on macOS an ad-hoc signed `.dmg`; on Windows an unsigned installer.
 
@@ -19,11 +19,11 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 | Rust tests | 432 pass, 44 skip themselves (no NMRPipe or reference data), on ARM and Intel (commit `b26af78`) | 382 pass, 36 skip themselves (commit `b26af78`); the desktop crate is only compiled |
 | TypeScript tests | pass | pass |
 | File access | `read_exact_at` | `seek_read` in a loop; a shortened file is an error |
-| Jobs | as on Linux: pass with a stand-in for `nmrPipe`, **untested with NMRPipe**; clean-up after a power cut uses the Mac's boot and host identity | refused with a reason (`spex_runner::sys::JOBS_UNSUPPORTED`); the interface greys the commands out |
+| Jobs | as on Linux: the tests pass with a stand-in for `nmrPipe`, and processing with NMRPipe works by hand (2026-12-25); clean-up after a power cut uses the Mac's boot and host identity | refused with a reason (`spex_runner::sys::JOBS_UNSUPPORTED`); the interface greys the commands out |
 | Default bin type | `mac_arm64`, `mac11_64` | not needed |
 | Paths in the interface | `/` | the backend shows `C:/data/a.ft2` and takes either slash (`spex-service::paths`, `spex-ui/src/state/paths.ts`) |
 | File watcher (`notify`) | FSEvents; its tests pass | `ReadDirectoryChangesW`; its tests pass |
-| Window | WKWebView: the app starts and stays up; what it draws, WebGL2 and the security policy **not looked at yet** | WebView2 (Chromium): opens and closes; what it draws **not looked at yet** |
+| Window | WKWebView: the app starts and stays up, and was used by hand (2026-12-25); the security policy was not checked separately (M-4) | WebView2 (Chromium): opens and closes; what it draws **not looked at yet** |
 | Package | `.dmg`, 6 MB: signature valid, the app starts and finds `spex-nus` | NSIS installer, 4 MB: installs, the app starts as a viewer, uninstalls |
 
 **The Linux packages** were built and started (2026-12-23): the AppImage and the `.deb` on Ubuntu 26.04, the `.rpm` there and, installed with `dnf`, on Fedora 42. The `.rpm` names the libraries it needs by file, not by package, so it should also install on openSUSE; not tried.
@@ -43,12 +43,12 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 ## 3. macOS
 
 - **M-1 Backend. Done:** its tests pass on ARM and Intel.
-- **M-2 Jobs with the Mac NMRPipe.** Run the `SPEX_NMRPIPE=1` gates on a real Mac: conversion, processing, IST and SMILE, `seriesTab`, `pcaNMR`. Compare the output with the Linux reference numbers, allowing for the last digits on ARM. Check that the job's environment reaches the tools: macOS removes `DYLD_*` variables when a system program such as `/bin/csh` starts.
+- **M-2 Jobs with the Mac NMRPipe. They work in the packaged app** (by hand, 2026-12-25). Not done: run the `SPEX_NMRPIPE=1` gates on a real Mac: conversion, processing, IST and SMILE, `seriesTab`, `pcaNMR`. Compare the output with the Linux reference numbers, allowing for the last digits on ARM. Check that the job's environment reaches the tools: macOS removes `DYLD_*` variables when a system program such as `/bin/csh` starts.
 - **M-3 Ending jobs.** Cancel, quit, and `kill -9` of spex must leave no process and no `.spex-*` file, as on Linux. `leftovers.rs` has the Mac's boot and host identity now; to be tried there.
 - **M-4 The window.** Go through every workspace in WKWebView: `R32F` textures, contours, live phasing, exports, and the content security policy (the way it was checked on Linux: a build whose policy reports to a local listener, and a stricter one to prove that reports arrive). The minimum is macOS 13: `'wasm-unsafe-eval'` needs Safari 16 (§8).
 - **M-5 Mac habits.** Cmd+Q closes the window, which asks about unsaved work and running jobs (written, to be tried). Right click with a trackpad, Cmd shortcuts, and copy and paste in text fields. An app started from the Finder has a short `PATH`: choose the NMRPipe folder in Proc ▸ NMRPipe folder… (written, to be tried on a Mac).
 - **M-6 Bundle. Done** (`tauri.macos.conf.json`, `bundle.mjs`, `check-bundle.mjs`). `.app` and `.dmg`, an `.icns` icon, the `spex-nus` sidecar for each processor, and a check of the signature and the start. ARM and Intel are separate downloads.
-- **M-7 Signing without paying** (§6)**. Done**, except that nobody has gone through "Open Anyway" with it yet. Tauri's ad-hoc signature (`signingIdentity: "-"`), which ARM Macs need to run the app at all. It covers the sidecar too. The first start still needs "Open Anyway"; the README shows how.
+- **M-7 Signing without paying** (§6)**. Done.** Tauri's ad-hoc signature (`signingIdentity: "-"`), which ARM Macs need to run the app at all. It covers the sidecar too. The first start still needs "Open Anyway"; the README shows how.
 
 **Done when** `docs/MANUAL_TEST_PROCESSING.md` passes on an ARM Mac with NMRPipe, the CI job is required, and the `.dmg` opens on a Mac that never had the source.
 
@@ -71,7 +71,7 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 
 1. **New packages:** built 2026-12-24, with the licence notices. The hand tests use those of the newest "Desktop bundle" run that was started by hand. A later change to the app needs a new set ([`apps/desktop/README.md`](../../apps/desktop/README.md)).
 2. **Windows 11 PC:** `docs/MANUAL_TEST_PROCESSING.md` §13 (W-4).
-3. **ARM Mac with NMRPipe:** §13 there; M-2 to M-5.
+3. **Mac:** the app and processing with NMRPipe were tested by hand (2026-12-25). Not confirmed one by one: the automatic NMRPipe gates (M-2), `kill -9` (M-3), the security policy (M-4).
 4. **WSL 2** (W-6, W-7), independent of the rest.
 5. Change the README's table, this status and the limits in [`docs/releases/v0.1.0.md`](../releases/v0.1.0.md), and tag a version: `v0.1.0`, the version in `tauri.conf.json`. That makes a draft release with that text, every package, `@spex/viewer` and the checksums. The release job has never run on GitHub; its script was tried with made-up files.
 
