@@ -1,6 +1,7 @@
 // ContourToolbar: the contour fields of the command row, the same in every
 // workspace that draws contours. Groups, with a line between them: levels
-// (nmrDraw's Plus, Minus, First, (+), (-), Noise and Factor) and display (which
+// (how many contours, and nmrDraw's Plus, Minus, First, (+), (-), Noise and
+// Factor) and display (which
 // signs are drawn, and what the workspace adds). The workspace puts its axes
 // group before it and its view group after it, with ToolbarGroup.
 //
@@ -9,7 +10,7 @@
 // preview the change (uniforms only); the settled value goes to the source.
 
 import type { ContourLevels } from "@spex/canvas";
-import { stepContourLevels } from "@spex/canvas";
+import { MAX_LEVELS, respaceContourLevels, stepContourLevels } from "@spex/canvas";
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef } from "react";
 
 import { type ContourSigns, type ContourSource, formatLevel } from "../state/contour";
@@ -22,29 +23,44 @@ const WHEEL_SETTLE_MS = 150;
 /** Shift+wheel: this part of a whole step. */
 const FINE_STEP = 0.1;
 
-type LevelName = "fhi" | "mult" | "plev" | "nlev";
-const LEVEL_NAMES: readonly LevelName[] = ["plev", "nlev", "fhi", "mult"];
+/** The fields; `count` stands for Plus, Minus and Factor together. */
+type LevelName = "count" | "fhi" | "mult" | "plev" | "nlev";
+const LEVEL_NAMES: readonly LevelName[] = ["count", "plev", "nlev", "fhi", "mult"];
 
-const fieldText = (name: LevelName, levels: ContourLevels) => (name === "fhi" ? formatLevel(levels.fhi) : String(levels[name]));
+function fieldText(name: LevelName, levels: ContourLevels): string {
+  switch (name) {
+    case "count":
+      return String(Math.max(levels.plev, levels.nlev));
+    case "fhi":
+      return formatLevel(levels.fhi);
+    case "mult":
+      return String(Number(levels.mult.toPrecision(4)));
+    default:
+      return String(levels[name]);
+  }
+}
 
-/** Parses a level field; null when it is not a usable value. */
-export function levelPatch(name: string, raw: string): Partial<Record<LevelName, number>> | null {
+/** `levels` with the value typed in a field; null when it is not a usable one. */
+export function withField(name: LevelName, raw: string, levels: ContourLevels): ContourLevels | null {
   const v = Number(raw);
   if (raw.trim() === "" || !Number.isFinite(v)) {
     return null;
   }
   switch (name) {
+    case "count":
+      return v >= 2 ? respaceContourLevels(levels, v) : null;
     case "fhi":
-      return v > 0 ? { fhi: v } : null;
+      return v > 0 ? { ...levels, fhi: v } : null;
     case "mult":
-      return v > 1 ? { mult: v } : null;
-    case "plev":
-    case "nlev":
-      return v >= 0 ? { [name]: Math.min(64, Math.floor(v)) } : null;
+      return v > 1 ? { ...levels, mult: v } : null;
     default:
-      return null;
+      return v >= 0 ? { ...levels, [name]: Math.min(MAX_LEVELS, Math.floor(v)) } : null;
   }
 }
+
+/** Equal but for rounding: an overlay layer multiplies First and divides it again. */
+const sameLevels = (a: ContourLevels, b: ContourLevels) =>
+  a.plev === b.plev && a.nlev === b.nlev && a.mult === b.mult && Math.abs(a.fhi / b.fhi - 1) < 1e-9;
 
 export interface ToolbarGroupProps {
   label: string;
@@ -147,14 +163,26 @@ export function ContourToolbar({ source, onEstimateNoise, keyHint = (text) => te
     };
     settle.current = keep;
 
+    /**
+     * Contours, changed several times in a row, counts from the levels before
+     * the first change. Counting from the rounded ones would lose levels.
+     */
+    let respaced: { from: ContourLevels; to: ContourLevels } | null = null;
+    /** What the field stands for now; null when its value is not usable. */
+    const read = (el: HTMLInputElement, levels: ContourLevels) => {
+      const name = el.name as LevelName;
+      const from = name === "count" && respaced && sameLevels(respaced.to, levels) ? respaced.from : levels;
+      return { from, to: withField(name, el.value, from) };
+    };
+
     const onInput = (event: Event) => {
       typing = event.target;
       keep();
       const el = event.target as HTMLInputElement;
-      const patch = levelPatch(el.name, el.value);
       const { levels } = source.get();
-      if (patch && levels) {
-        source.preview({ ...levels, ...patch });
+      const next = levels && read(el, levels).to;
+      if (next) {
+        source.preview(next);
       }
     };
     const onChange = (event: Event) => {
@@ -164,9 +192,10 @@ export function ContourToolbar({ source, onEstimateNoise, keyHint = (text) => te
       if (!levels || el.value === fieldText(el.name as LevelName, levels)) {
         return;
       }
-      const patch = levelPatch(el.name, el.value);
-      if (patch) {
-        source.setLevels({ ...levels, ...patch });
+      const { from, to } = read(el, levels);
+      if (to) {
+        respaced = el.name === "count" ? { from, to } : null;
+        source.setLevels(to);
         return;
       }
       // An unusable value: show and draw the kept one again.
@@ -237,13 +266,20 @@ export function ContourToolbar({ source, onEstimateNoise, keyHint = (text) => te
     <form ref={formRef} style={styles.form} aria-label="Contour settings" onSubmit={(e) => e.preventDefault()}>
       <fieldset style={why ? { ...styles.fieldset, opacity: 0.5 } : styles.fieldset} disabled={!!why} title={why ?? undefined}>
         <ToolbarGroup label="Contour levels">
-          <label style={styles.field} title={why ?? "Number of positive levels"}>
-            Plus
-            <input name="plev" aria-label="Positive levels" type="number" step="1" min="0" max="64" style={styles.count} />
+          <label
+            style={styles.field}
+            title={why ?? "Number of contours between First and the highest level: more of them lie closer together (changes Plus, Minus and Factor)"}
+          >
+            Contours
+            <input name="count" aria-label="Number of contours" type="number" step="1" min="2" max={MAX_LEVELS} style={styles.count} />
           </label>
-          <label style={styles.field} title={why ?? "Number of negative levels"}>
+          <label style={styles.field} title={why ?? "Number of positive levels, from First upwards by Factor"}>
+            Plus
+            <input name="plev" aria-label="Positive levels" type="number" step="1" min="0" max={MAX_LEVELS} style={styles.count} />
+          </label>
+          <label style={styles.field} title={why ?? "Number of negative levels, from First upwards by Factor"}>
             Minus
-            <input name="nlev" aria-label="Negative levels" type="number" step="1" min="0" max="64" style={styles.count} />
+            <input name="nlev" aria-label="Negative levels" type="number" step="1" min="0" max={MAX_LEVELS} style={styles.count} />
           </label>
           <label style={styles.field} title={why ?? "First (lowest) contour level. The wheel changes it by Factor, finer with Shift"}>
             First
@@ -300,8 +336,8 @@ const styles = {
   group: { display: "flex", alignItems: "center", gap: space.sm + 2, flexShrink: 0 },
   divided: { borderLeft: `1px solid ${color.border}`, paddingLeft: space.md },
   field: { display: "flex", alignItems: "center", gap: space.sm },
-  num: { width: 80, fontFamily: font.mono },
-  count: { width: 36, fontFamily: font.mono },
-  small: { width: 46, fontFamily: font.mono },
+  num: { width: 72, fontFamily: font.mono },
+  count: { width: 34, fontFamily: font.mono },
+  small: { width: 54, fontFamily: font.mono },
   buttons: { display: "flex", gap: space.sm },
 } satisfies Record<string, CSSProperties>;

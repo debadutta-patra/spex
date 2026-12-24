@@ -67,16 +67,17 @@ Whether a script ran is known only for runs in this session: spex does not guess
 | Group | Spectrum | Overlay | Strips |
 | :--- | :--- | :--- | :--- |
 | Axes | X, Y, Z, A and units | the layer the toolbar works on | strip axes and width |
-| Levels | Plus, Minus, First, `(+)`, `(-)`, Noise, Factor | the same, for the chosen layer | the same, for all strips |
+| Levels | Contours, Plus, Minus, First, `(+)`, `(-)`, Noise, Factor | the same, for the chosen layer | the same, for all strips |
 | Display | Pos, Neg, Colours… | Pos, Neg | Pos, Neg |
 | View | Full, Projections | Full | Full (the Y axis) |
 
+- **Contours** (2026-12-24) is the number of contours between `First` and the highest level. It keeps both and changes Plus, Minus and `Factor`, so more contours lie closer together. nmrDraw has no such field: there Plus adds levels on top, and the levels a spectrum opens with already reach its highest peak. Changed several times in a row, it counts from the levels before the first change.
 - **`(+)`, `(-)` and `Noise`** stay push buttons, as in nmrDraw: the first two step the level by `Factor`, `Noise` sets `First`. They stand next to `First`.
 - **The wheel over `First`** steps it by `Factor`, with Shift by a tenth of that step. It is drawn at once and kept when the wheel rests.
 - **Pos and Neg** show or hide the positive and the negative contours. Plus and Minus keep their numbers, and an export leaves out what is hidden.
 - **Overlay:** a click on a layer's card chooses it too. `First` is the height that is drawn: the layer's own times its multiplier. A saved session keeps Pos and Neg.
 - **Strips:** the first strip of a spectrum sets the levels, and they stay. Before, every strip that scrolled in set them anew for all.
-- The groups fit in one line from about 1,250 px of width (Spectrum); in a narrower window they go on in a second line.
+- The groups fit in one line from about 1,365 px of width (Spectrum); in a narrower window they go on in a second line.
 
 ## 4. Canvas background
 

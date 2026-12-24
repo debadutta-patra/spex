@@ -117,7 +117,9 @@ export {
   defaultLevels,
   levelsToReach,
   MAX_DEFAULT_LEVELS,
+  MAX_LEVELS,
   type PlaneLevels,
+  respaceContourLevels,
   stepContourLevels,
   validContourLevels,
 } from "./levels";

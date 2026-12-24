@@ -10,6 +10,7 @@ import {
   type ContourLevels,
   defaultContourLevels,
   levelsToReach,
+  respaceContourLevels,
   stepContourLevels,
 } from "./levels";
 import { planTileSpans, TILE_OVERLAP } from "./texture-pool";
@@ -71,6 +72,22 @@ describe("contour level math", () => {
     expect(stepContourLevels(LEVELS, 1).fhi).toBeCloseTo(20, 12);
     expect(stepContourLevels(LEVELS, -2).fhi).toBeCloseTo(2.5, 12);
     expect(stepContourLevels(LEVELS, 1).plev).toBe(4);
+  });
+
+  it("fits another number of levels into the same range", () => {
+    const from = { fhi: 10, mult: 1.3, plev: 16, nlev: 5 };
+    const top = (l: typeof from) => l.fhi * l.mult ** (l.plev - 1);
+    for (const n of [2, 6, 31, 64]) {
+      const to = respaceContourLevels(from, n);
+      expect(to).toMatchObject({ fhi: 10, plev: n });
+      expect(top(to) / top(from)).toBeCloseTo(1, 9);
+    }
+    expect(respaceContourLevels(from, 31).nlev).toBe(9);
+    expect(respaceContourLevels({ ...from, nlev: 0 }, 31).nlev).toBe(0);
+    expect(respaceContourLevels(from, 1000).plev).toBe(64);
+    // No range to divide: the levels are added on top.
+    expect(respaceContourLevels({ ...from, plev: 1, nlev: 0 }, 4)).toEqual({ ...from, plev: 4, nlev: 0 });
+    expect(respaceContourLevels({ ...from, plev: 0, nlev: 0 }, 4)).toEqual({ ...from, plev: 4, nlev: 4 });
   });
 });
 
