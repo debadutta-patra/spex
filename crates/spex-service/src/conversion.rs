@@ -92,6 +92,10 @@ pub struct BrukerOptions {
     pub big_endian: bool,
     pub digital_filter: Option<DigitalFilter>,
     pub float64: bool,
+    /// Correct the digital filter during the conversion (`-DMX`), not when
+    /// the data is processed (`-AMX`).
+    #[serde(default)]
+    pub dmx: bool,
 }
 
 /// `var2pipe` options.
@@ -154,8 +158,76 @@ pub struct ConversionSpec {
     /// Pseudo-3D data: the tau value of each 2D plane, as recorded. The
     /// series is the `Real` one of Y (inner loop) and Z (outer loop).
     pub tau_list: Option<Vec<f64>>,
+    /// The sample temperature (kelvin) the ¹H carrier was calculated from;
+    /// `null` when the carriers come from `O1/BF1`. Not in the script.
+    pub temperature: Option<f64>,
     /// Notes about defaults or fallbacks the parser applied.
     pub notes: Vec<String>,
+    /// The values to choose from where the parameter files leave a choice.
+    /// Not in the script, and need not be sent back.
+    #[serde(default)]
+    pub choices: ConversionChoices,
+}
+
+/// The widths, frequencies and centers that NMRPipe's `bruker` and `varian`
+/// offer for the axes, read from the parameter files; the same ones for
+/// every axis. Empty for JEOL data.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionChoices {
+    pub sw_hz: Vec<ConversionChoice>,
+    pub obs_mhz: Vec<ConversionObserveChoice>,
+    pub car_ppm: Vec<ConversionChoice>,
+}
+
+/// A value and the parameter it comes from (`(O2/BF2) 13C`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionChoice {
+    pub value: f64,
+    pub source: String,
+}
+
+/// An observe frequency with its nucleus and center, which go with it when
+/// it is chosen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionObserveChoice {
+    pub value: f64,
+    pub source: String,
+    pub nucleus: String,
+    pub car_ppm: Option<f64>,
+}
+
+impl From<conv::ValueChoices> for ConversionChoices {
+    fn from(c: conv::ValueChoices) -> Self {
+        let plain = |list: Vec<conv::ValueChoice>| {
+            list.into_iter()
+                .map(|c| ConversionChoice {
+                    value: c.value,
+                    source: c.source,
+                })
+                .collect()
+        };
+        Self {
+            sw_hz: plain(c.sw_hz),
+            obs_mhz: (c.obs_mhz.into_iter())
+                .map(|c| ConversionObserveChoice {
+                    value: c.value,
+                    source: c.source,
+                    nucleus: c.nucleus,
+                    car_ppm: c.car_ppm,
+                })
+                .collect(),
+            car_ppm: plain(c.car_ppm),
+        }
+    }
 }
 
 /// Body of `POST /conversion/expand-nus` and `POST /conversion/nus-mask`.
@@ -188,6 +260,32 @@ pub struct NusMask {
     pub file: String,
 }
 
+/// `bruker`'s Chemical Shift Calibration: where Bruker carriers come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum CarrierCalibration {
+    /// Water at the sample temperature, the other nuclei by frequency ratio.
+    #[default]
+    H2o,
+    /// `O1/BF1` of each dimension (`conv.tcl -topspin`).
+    O1,
+}
+
+/// How the values are filled in that the data does not state itself. Varian
+/// and JEOL data have no such choice.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct InspectOptions {
+    #[serde(default)]
+    pub calibration: CarrierCalibration,
+    /// Sample temperature, kelvin; the recorded one when left out.
+    #[serde(default)]
+    pub temperature: Option<f64>,
+}
+
 /// Body of `POST /conversion/inspect`.
 #[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -195,6 +293,28 @@ pub struct NusMask {
 pub struct InspectConversionRequest {
     /// Spectrometer directory (or JEOL `.jdf` file).
     pub dir: String,
+    #[serde(default)]
+    pub options: InspectOptions,
+}
+
+/// Body of `POST /conversion/file-size`.
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FileSizeRequest {
+    /// Spectrometer directory.
+    pub dir: String,
+    /// A file name as the script has it, relative to the directory.
+    pub file: String,
+}
+
+/// The size of a file of a spectrometer directory.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FileSize {
+    /// Bytes; `null` when there is no such file.
+    pub bytes: Option<u64>,
 }
 
 /// A rendered `fid.com`.
@@ -271,6 +391,7 @@ impl From<conv::ConversionSpec> for ConversionSpec {
                         grpdly: f.grpdly,
                     }),
                     float64: o.float64,
+                    dmx: o.dmx,
                 }),
                 conv::VendorOptions::Varian(o) => ConversionOptions::Varian(VarianOptions {
                     aq_order: o.aq_order,
@@ -282,7 +403,9 @@ impl From<conv::ConversionSpec> for ConversionSpec {
             nus: s.nus.map(|n| NusSchedule { rows: n.rows }),
             scale: s.scale,
             tau_list: s.tau_list,
+            temperature: s.temperature,
             notes: s.notes,
+            choices: s.choices.into(),
         }
     }
 }
@@ -316,6 +439,7 @@ impl From<ConversionSpec> for conv::ConversionSpec {
                         grpdly: f.grpdly,
                     }),
                     float64: o.float64,
+                    dmx: o.dmx,
                 }),
                 ConversionOptions::Varian(o) => conv::VendorOptions::Varian(conv::VarianOptions {
                     aq_order: o.aq_order,
@@ -327,14 +451,56 @@ impl From<ConversionSpec> for conv::ConversionSpec {
             nus: s.nus.map(|n| conv::NusSchedule { rows: n.rows }),
             scale: s.scale,
             tau_list: s.tau_list,
+            temperature: s.temperature,
             notes: s.notes,
+            // Only for the interface.
+            choices: Default::default(),
         }
     }
 }
 
 /// Parses a spectrometer directory (or `.jdf` file). Blocking.
 pub fn inspect(dir: &Path) -> Result<ConversionSpec, ServiceError> {
-    Ok(spex_conv::spec_from_path(dir)?.into())
+    inspect_with(dir, &InspectOptions::default())
+}
+
+/// [`inspect`] with another calibration or temperature. Blocking.
+pub fn inspect_with(dir: &Path, options: &InspectOptions) -> Result<ConversionSpec, ServiceError> {
+    if let Some(t) = options.temperature
+        && !(t.is_finite() && t > 0.0)
+    {
+        return Err(ServiceError::BadRequest(format!(
+            "the temperature must be a number of kelvin above 0, got {t}"
+        )));
+    }
+    let opts = conv::ConvOptions {
+        topspin: options.calibration == CarrierCalibration::O1,
+        temperature: options.temperature,
+        ..conv::ConvOptions::default()
+    };
+    Ok(spex_conv::spec_from_path_with(dir, &opts)?.into())
+}
+
+/// The size of the file at `path`, which may be missing. Blocking.
+pub fn file_size(path: &Path) -> Result<FileSize, ServiceError> {
+    match std::fs::metadata(path) {
+        Ok(m) => Ok(FileSize {
+            bytes: m.is_file().then_some(m.len()),
+        }),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(FileSize { bytes: None })
+        }
+        Err(e) => Err(spex_conv::ConvError::Io {
+            path: path.to_path_buf(),
+            source: e,
+        }
+        .into()),
+    }
 }
 
 /// Expands a Bruker NUS `ser` into `ser_full` next to it, the step `conv.tcl`
@@ -467,11 +633,14 @@ mod tests {
                 big_endian: false,
                 digital_filter: None,
                 float64: false,
+                dmx: false,
             }),
             nus: Some(NusSchedule { rows }),
             scale: None,
             tau_list: None,
+            temperature: None,
             notes: vec![],
+            choices: Default::default(),
         };
         let m = write_nus_mask(&dir, &spec).unwrap();
         assert_eq!(m.file, "./mask/test%03d.fid");
@@ -539,13 +708,42 @@ mod tests {
         assert!(filter.starts_with(r#"DECIM "$x" "#), "{filter}");
     }
 
+    /// `entries.json` lists entries of the conversion form, on the golden
+    /// Bruker 2D, that must be refused or taken. The interface's checker is
+    /// held to the same list (`conversion/check.test.ts` in spex-ui).
+    #[test]
+    fn refuses_the_entries_the_interface_refuses() {
+        #[derive(Deserialize)]
+        struct Entry {
+            /// JSON pointer into the spec.
+            at: String,
+            value: serde_json::Value,
+            ok: bool,
+        }
+        let list = include_str!("../../spex-conv/tests/data/entries.json");
+        let entries: Vec<Entry> = serde_json::from_str(list).unwrap();
+        assert!(entries.iter().any(|e| e.ok) && entries.iter().any(|e| !e.ok));
+        let spec = serde_json::to_value(inspect(&golden("bruker_2d")).unwrap()).unwrap();
+        for Entry { at, value, ok } in entries {
+            let mut edited = spec.clone();
+            *edited.pointer_mut(&at).unwrap_or_else(|| panic!("{at}")) = value.clone();
+            // What does not even fit the type is refused with the request.
+            let taken = serde_json::from_value(edited).is_ok_and(|s| emit(&s).is_ok());
+            assert_eq!(taken, ok, "{at} = {value}");
+        }
+    }
+
     #[test]
     fn inspects_bruker_and_emits_what_spex_conv_emits() {
         let dir = golden("bruker_2d");
         let spec = inspect(&dir).unwrap();
         assert_eq!(spec.vendor, ConversionVendor::Bruker);
         assert_eq!(spec.dims.len(), 2);
-        let raw = spex_conv::spec_from_path(&dir).unwrap();
+        let mut raw = spex_conv::spec_from_path(&dir).unwrap();
+        // The menu values go to the interface only: no script needs them.
+        let choices = std::mem::take(&mut raw.choices);
+        assert!(!choices.car_ppm.is_empty());
+        assert_eq!(spec.choices, choices.into());
         assert_eq!(conv::ConversionSpec::from(spec.clone()), raw);
         assert_eq!(
             emit(&spec).unwrap().text,

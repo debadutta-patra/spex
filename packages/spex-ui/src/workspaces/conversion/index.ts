@@ -27,13 +27,8 @@ export {
 } from "./slice";
 export {
   AQ2D_MODES,
-  AXIS_MODES,
   AXIS_NAMES,
-  canRun,
   changedFields,
-  type ConversionMessage,
-  type ConversionMessageLevel,
-  conversionMessages,
   convertedSize,
   CONVERTER,
   expectedOrigHz,
@@ -41,3 +36,10 @@ export {
   withDim,
   withOptions,
 } from "./spec-edit";
+export {
+  canRun,
+  checkConversion,
+  type ConversionMessage,
+  type ConversionMessageLevel,
+  type Drafts,
+} from "./check";

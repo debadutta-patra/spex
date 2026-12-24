@@ -102,3 +102,14 @@ Whether a script ran is known only for runs in this session: spex does not guess
 - **Tooltips** take their key from the key map in use (`useKeyHint`), so in Modern none names a Classic key. Every control of the toolbar, the processing panel, the phasing row and the status bar has one (`e2e/status-shortcuts.spec.ts` checks it).
 - **The key map is saved,** as sizes, theme and canvas background are.
 - At the end the user's checklist on real data, at 1280×720 and 2560×1440.
+
+## 6. Conversion page (after the six steps, 2026-12-24)
+
+- **Laid out as `bruker`** (`NMRDRAW_BEHAVIOR.md` §6d): the same names, rows, buttons and value menus, yellow entries included. The next step's button has the accent colour. New with it: `-DMX`, the temperature, From O1/BF1, Dimension Count, Swap YZ and YA, Save Script, and opening the result in Process Mode. The scripts are the same as before for the same values.
+- **The value menus** beside Spectral Width, Observe Freq and Center Position have `bruker`'s entries, each with the parameter it comes from: `44.695 (SFO2) 13C from 1H 4.740ppm`. The readers collect them (`ConversionSpec.choices`, `spex-conv`'s `ValueChoices`); the centers follow the calibration and the temperature. An Observe Freq brings its center and label along. Compared with NMRPipe's own lists for 149 Bruker and 92 Varian folders: the same values in the same order. Left out are the direct center's second and third name (`H2O`, `(User)`) and `varian`'s copies for channels that `procpar` does not have; the value as read is added when no parameter gives it. JEOL data has conv.tcl's general values, as in NMRPipe.
+- **Different on purpose:** no free text for Other Options (each option has a control of its own, so that it can be checked); no Input and Output Protocol, Use SW_h, Clear Script or Update Script (the script follows the entries at once).
+- **The checker** (`conversion/check.ts`): an entry whose text is not a value of its type keeps the text and is marked, instead of silently going back. Errors stop Save Script and Execute Script, each with a reason that leads to its entry; unusual values are warnings.
+  - Errors: numbers, ranges, labels, names that would replace recorded data, sizes beyond the end of the data file, a NUS schedule that does not fit, tau values that do not match the planes, a missing input.
+  - Warnings: part of the file not converted, an odd size of a complex axis, equal labels, a center or frequency that does not fit the nucleus, an unusual temperature.
+- **Two checkers, one list:** `emit_fid_com` refuses the same values, whoever asks. `crates/spex-conv/tests/data/entries.json` is read by the tests of both; add a case there when a rule changes.
+- **A script that this page did not write** is replaced only after a question.

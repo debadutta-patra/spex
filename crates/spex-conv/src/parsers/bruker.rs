@@ -23,7 +23,8 @@ use super::{read_text, round_up};
 use crate::ConvError;
 use crate::model::{
     Aq2D, AxisMode, BrukerOptions, ConvOptions, ConversionSpec, DigitalFilter, DimSpec,
-    NusSchedule, Vendor, VendorOptions, is_n15, is_proton, suffix_shared_labels, xi_ratio,
+    NusSchedule, ValueChoices, Vendor, VendorOptions, is_n15, is_proton, suffix_shared_labels,
+    xi_ratio,
 };
 
 /// Bruker `FnMODE` (indirect acquisition mode).
@@ -94,6 +95,9 @@ impl BrukerDim {
     }
 }
 
+/// The sample temperature (kelvin) when `acqus` has none.
+const NO_TEMPERATURE: f64 = 273.0;
+
 /// Water 1H shift (ppm) at `t` kelvin, as `conv.tcl`'s `getH2Oppm`.
 pub fn h2o_ppm(t: f64) -> f64 {
     -0.009552 * (t - 273.0) + 5.011718
@@ -137,6 +141,79 @@ pub struct BrukerDataset {
     pub aqseq: Option<String>,
     /// The delay (or offset, or counter) list of an arrayed dimension.
     pub tau: Option<TauFile>,
+    /// The channels of `acqus` that were on, up to eight.
+    pub channels: Vec<BrukerChannel>,
+    /// The increments (`IN` of `acqus`: number, seconds) that the pulse
+    /// program adds to or takes from a delay.
+    pub increments: Vec<(usize, f64)>,
+}
+
+/// One channel (`NUC2`, `SFO2`, `O2`, `BF2`) of `acqus`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrukerChannel {
+    pub number: usize,
+    pub nucleus: String,
+    pub sfo: f64,
+    /// `O/BF`, the center the spectrometer had.
+    pub carrier_ppm: f64,
+}
+
+/// No nucleus on this channel.
+fn is_off(nucleus: &str) -> bool {
+    nucleus.eq_ignore_ascii_case("off") || nucleus.eq_ignore_ascii_case("none")
+}
+
+fn channels(acqus: &JcampFile) -> Vec<BrukerChannel> {
+    (1..=8)
+        .filter_map(|number| {
+            let of = |name: &str| acqus.f64(&format!("{name}{number}")).unwrap_or(0.0);
+            let nucleus = acqus.scalar(&format!("NUC{number}"))?.trim();
+            let sfo = of("SFO");
+            if nucleus.is_empty() || is_off(nucleus) || sfo == 0.0 {
+                return None;
+            }
+            let bf = match of("BF") {
+                0.0 => sfo - of("O") * 1.0e-6,
+                bf => bf,
+            };
+            Some(BrukerChannel {
+                number,
+                nucleus: nucleus.to_ascii_uppercase(),
+                sfo,
+                carrier_ppm: of("O") / bf,
+            })
+        })
+        .collect()
+}
+
+/// The numbers `k` of the `INk` that a pulse program uses (`id0`, `dd30`),
+/// found as NMRPipe finds them (`pprog.tcl`): the last increment of a line.
+fn used_increments(pulse_program: &str) -> Vec<usize> {
+    let increment = |word: &str| -> Option<(bool, usize)> {
+        let (rest, is_delay) = [("id", true), ("dd", true), ("ipu", false), ("dpu", false)]
+            .iter()
+            .find_map(|(p, delay)| Some((word.strip_prefix(p)?, *delay)))?;
+        let end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        Some((is_delay, rest[..end].parse().ok()?))
+    };
+    pulse_program
+        .lines()
+        .filter(|line| !line.trim_start().starts_with(['#', '"']))
+        .filter_map(|line| {
+            let mut words = line.split(';').next()?.split_whitespace().peekable();
+            words.next_if(|w| w.bytes().all(|b| b.is_ascii_digit()));
+            let first = words.next()?;
+            if first == "lo" {
+                return None;
+            }
+            match words.filter_map(increment).next_back()? {
+                (true, k) => Some(k),
+                _ => None,
+            }
+        })
+        .collect()
 }
 
 /// A list file and its values.
@@ -338,6 +415,22 @@ impl BrukerDataset {
             _ => None,
         };
 
+        let program = ["pulseprogram", "pulseprogram.precomp"]
+            .iter()
+            .map(|n| dir.join(n))
+            .find(|p| p.is_file())
+            .and_then(|p| read_text(&p).ok())
+            .unwrap_or_default();
+        let used = used_increments(&program);
+        let increments = acqus
+            .array("IN")
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| used.contains(k))
+            .filter_map(|(k, s)| Some((k, s.parse().ok()?)))
+            .collect();
+
         Ok(BrukerDataset {
             dir: dir.to_path_buf(),
             dims,
@@ -354,13 +447,11 @@ impl BrukerDataset {
             te: acqus.f64("TE"),
             topspin: topspin_version(acqus.scalar("TITLE").unwrap_or("")),
             pulprog: acqus.scalar("PULPROG").map(str::to_string),
-            aqseq: ["pulseprogram", "pulseprogram.precomp"]
-                .iter()
-                .map(|n| dir.join(n))
-                .find(|p| p.is_file())
-                .and_then(|p| aqseq(&read_text(&p).ok()?))
+            aqseq: aqseq(&program)
                 .or_else(|| (acqus.i64("AQSEQ") == Some(1)).then(|| "312".into())),
             tau: find_tau_file(dir, &acqus),
+            channels: channels(&acqus),
+            increments,
         })
     }
 
@@ -418,20 +509,93 @@ impl BrukerDataset {
         if opts.topspin {
             return d.carrier_ppm();
         }
-        let direct_is_1h = matches!(x.nucleus.to_ascii_uppercase().as_str(), "1H" | "H1");
-        let car_x = if direct_is_1h {
-            h2o_ppm(self.te.unwrap_or(273.0))
-        } else {
-            x.carrier_ppm()
+        let car_x = match self.temperature(opts) {
+            Some(t) => h2o_ppm(t),
+            None => x.carrier_ppm(),
         };
         if i == 0 {
             return car_x;
         }
-        let off = d.nucleus.eq_ignore_ascii_case("off") || d.nucleus.eq_ignore_ascii_case("none");
-        if d.fn_mode == FnMode::Undefined || d.sfo1 == 0.0 || off {
+        if d.fn_mode == FnMode::Undefined || d.sfo1 == 0.0 || is_off(&d.nucleus) {
             return d.carrier_ppm();
         }
         ratio_carrier(d.sfo1, &d.nucleus, x.sfo1, &x.nucleus, car_x)
+    }
+
+    /// The temperature the direct ¹H carrier is calculated from, if it is.
+    fn temperature(&self, opts: &ConvOptions) -> Option<f64> {
+        let direct_is_1h = matches!(
+            self.dims[0].nucleus.to_ascii_uppercase().as_str(),
+            "1H" | "H1"
+        );
+        (direct_is_1h && !opts.topspin).then(|| self.sample_temperature(opts))
+    }
+
+    fn sample_temperature(&self, opts: &ConvOptions) -> f64 {
+        opts.temperature.or(self.te).unwrap_or(NO_TEMPERATURE)
+    }
+
+    /// What `bruker` offers for the widths, frequencies and centers
+    /// (`nih.tcl`, "Update the menus associated with the ambiguous values").
+    /// Left out: the direct center under a second name (`(User)`, `H2O`).
+    /// Unlike there, `acqu4s` has its frequency in the list, too.
+    fn choices(&self, opts: &ConvOptions) -> ValueChoices {
+        let mut c = ValueChoices::default();
+        let file = |i: usize| {
+            format!(
+                "acqu{}s",
+                if i == 0 {
+                    "".into()
+                } else {
+                    (i + 1).to_string()
+                }
+            )
+        };
+        for scale in [2.0, 1.0] {
+            for &(k, seconds) in &self.increments {
+                c.sw(1.0 / (scale * seconds), format!("1/({scale}*IN{k})"));
+            }
+        }
+        for (i, d) in self.dims.iter().enumerate() {
+            c.sw(d.sw_h, format!("{}(SW_h)", file(i)));
+        }
+
+        let x = &self.dims[0];
+        let nuc_x = x.nucleus.to_ascii_uppercase();
+        let car_x = self.carrier(0, opts);
+        let ratio = |sfo: f64, nucleus: &str| ratio_carrier(sfo, nucleus, x.sfo1, &nuc_x, car_x);
+        let from = |nucleus: &str| format!("{nucleus} from {nuc_x} {car_x:.3}ppm");
+        // Where an indirect axis says itself which nucleus it is.
+        let indirect: Vec<(String, String, &BrukerDim)> = (self.dims.iter().enumerate().skip(1))
+            .filter(|(_, d)| d.fn_mode != FnMode::Undefined && d.sfo1 != 0.0 && !is_off(&d.nucleus))
+            .map(|(i, d)| (file(i), d.nucleus.to_ascii_uppercase(), d))
+            .collect();
+
+        if matches!(nuc_x.as_str(), "1H" | "H1") {
+            c.car(h2o_ppm(self.sample_temperature(opts)), "(H2O)");
+        }
+        for ch in &self.channels {
+            let (n, nucleus) = (ch.number, &ch.nucleus);
+            let car = ratio(ch.sfo, nucleus);
+            c.obs(ch.sfo, format!("(SFO{n}) {nucleus}"), nucleus, Some(car));
+            c.car(car, format!("(SFO{n}) {}", from(nucleus)));
+        }
+        for (file, nucleus, d) in &indirect {
+            let car = ratio(d.sfo1, nucleus);
+            let source = format!("(SFO1/{file}) {nucleus}");
+            c.obs(d.sfo1, source, nucleus, Some(car));
+            c.car(car, format!("(SFO1/{file}) {}", from(nucleus)));
+        }
+        for ch in self.channels.iter().filter(|ch| ch.carrier_ppm != 0.0) {
+            c.car(
+                ch.carrier_ppm,
+                format!("(O{0}/BF{0}) {1}", ch.number, ch.nucleus),
+            );
+        }
+        for (file, nucleus, d) in indirect.iter().filter(|(_, _, d)| d.o1 != 0.0) {
+            c.car(d.carrier_ppm(), format!("(O1/BF1/{file}) {nucleus}"));
+        }
+        c
     }
 
     /// `1000 * 2^NC / NS`, or `None` when it is 1 or scaling is off.
@@ -537,6 +701,12 @@ impl BrukerDataset {
                  enter them if the data was recorded with a digital filter"
             ));
         }
+        if self.te.is_none() && opts.temperature.is_none() && self.temperature(opts).is_some() {
+            notes.push(format!(
+                "acqus has no sample temperature, so the 1H carrier is that of water at {NO_TEMPERATURE} K: \
+                 enter the right temperature"
+            ));
+        }
         let tau_list = self.series(&mut out_dims, &mut notes);
         if ndim > 1
             && is_proton(&out_dims[0].label)
@@ -567,11 +737,14 @@ impl BrukerDataset {
                 big_endian: self.bytorda == 1,
                 digital_filter: self.digital_filter(),
                 float64: self.dtypa == 2,
+                dmx: false,
             }),
             nus: self.nuslist.clone(),
             scale: self.scale(opts),
             tau_list,
+            temperature: self.temperature(opts),
             notes,
+            choices: self.choices(opts),
         })
     }
 

@@ -37,6 +37,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/conversion/file-size": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The size of a file the conversion names, or `null` when there is none. */
+        post: operations["conversion_file_size"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/conversion/inspect": {
         parameters: {
             query?: never;
@@ -811,6 +828,11 @@ export interface components {
             bigEndian: boolean;
             digitalFilter?: components["schemas"]["DigitalFilter"] | null;
             float64: boolean;
+            /**
+             * @description Correct the digital filter during the conversion (`-DMX`), not when
+             *     the data is processed (`-AMX`).
+             */
+            dmx?: boolean;
         };
         /** @description Request body of `POST /spectra/{id}/calibrate`. */
         CalibrateSpectrumRequest: {
@@ -827,6 +849,11 @@ export interface components {
              */
             filesUpdated: number;
         };
+        /**
+         * @description `bruker`'s Chemical Shift Calibration: where Bruker carriers come from.
+         * @enum {string}
+         */
+        CarrierCalibration: "h2o" | "o1";
         /** @description Request body of `POST /spectra/{id}/peaks/center`. */
         CenterPeakRequest: {
             /** @description 0-based coordinates `[x, y, z, a]`. */
@@ -870,6 +897,22 @@ export interface components {
          * @enum {string}
          */
         ConversionAxisMode: "DQD" | "Complex" | "Real" | "TPPI" | "States" | "States-TPPI" | "Echo-AntiEcho" | "Rance-Kay" | "Sequential";
+        /** @description A value and the parameter it comes from (`(O2/BF2) 13C`). */
+        ConversionChoice: {
+            /** Format: double */
+            value: number;
+            source: string;
+        };
+        /**
+         * @description The widths, frequencies and centers that NMRPipe's `bruker` and `varian`
+         *     offer for the axes, read from the parameter files; the same ones for
+         *     every axis. Empty for JEOL data.
+         */
+        ConversionChoices: {
+            swHz: components["schemas"]["ConversionChoice"][];
+            obsMhz: components["schemas"]["ConversionObserveChoice"][];
+            carPpm: components["schemas"]["ConversionChoice"][];
+        };
         /** @description Conversion parameters of one axis. */
         ConversionDim: {
             /**
@@ -890,6 +933,18 @@ export interface components {
             /** Format: double */
             carPpm: number;
             label: string;
+        };
+        /**
+         * @description An observe frequency with its nucleus and center, which go with it when
+         *     it is chosen.
+         */
+        ConversionObserveChoice: {
+            /** Format: double */
+            value: number;
+            source: string;
+            nucleus: string;
+            /** Format: double */
+            carPpm?: number | null;
         };
         /** @description Vendor-specific options, tagged by `vendor`. */
         ConversionOptions: (components["schemas"]["BrukerOptions"] & {
@@ -924,8 +979,19 @@ export interface components {
              *     series is the `Real` one of Y (inner loop) and Z (outer loop).
              */
             tauList?: number[] | null;
+            /**
+             * Format: double
+             * @description The sample temperature (kelvin) the ¹H carrier was calculated from;
+             *     `null` when the carriers come from `O1/BF1`. Not in the script.
+             */
+            temperature?: number | null;
             /** @description Notes about defaults or fallbacks the parser applied. */
             notes: string[];
+            /**
+             * @description The values to choose from where the parameter files leave a choice.
+             *     Not in the script, and need not be sent back.
+             */
+            choices?: components["schemas"]["ConversionChoices"];
         };
         /**
          * @description Spectrometer vendor; selects `bruk2pipe`, `var2pipe` or `delta2pipe`.
@@ -1025,6 +1091,21 @@ export interface components {
         FidComText: {
             text: string;
         };
+        /** @description The size of a file of a spectrometer directory. */
+        FileSize: {
+            /**
+             * Format: int64
+             * @description Bytes; `null` when there is no such file.
+             */
+            bytes?: number | null;
+        };
+        /** @description Body of `POST /conversion/file-size`. */
+        FileSizeRequest: {
+            /** @description Spectrometer directory. */
+            dir: string;
+            /** @description A file name as the script has it, relative to the directory. */
+            file: string;
+        };
         /**
          * @description A file was replaced (by a job's atomic swap, or an external edit). Open
          *     spectra under `path` were reloaded under the same ids; clients refetch
@@ -1097,6 +1178,19 @@ export interface components {
         InspectConversionRequest: {
             /** @description Spectrometer directory (or JEOL `.jdf` file). */
             dir: string;
+            options?: components["schemas"]["InspectOptions"];
+        };
+        /**
+         * @description How the values are filled in that the data does not state itself. Varian
+         *     and JEOL data have no such choice.
+         */
+        InspectOptions: {
+            calibration?: components["schemas"]["CarrierCalibration"];
+            /**
+             * Format: double
+             * @description Sample temperature, kelvin; the recorded one when left out.
+             */
+            temperature?: number | null;
         };
         /**
          * @description One step in a job's life. `started` comes first; exactly one of
@@ -2219,6 +2313,39 @@ export interface operations {
             };
             /** @description Not expandable NUS data */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    conversion_file_size: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileSizeRequest"];
+            };
+        };
+        responses: {
+            /** @description The size, if the file exists */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileSize"];
+                };
+            };
+            /** @description Path outside the workspace roots */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -14,11 +14,12 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::bruker::{h2o_ppm, ratio_carrier};
 use super::read_text;
 use crate::ConvError;
 use crate::model::{
-    Aq2D, AxisMode, ConversionSpec, DimSpec, VarianOptions, Vendor, VendorOptions, is_proton,
-    xi_ratio,
+    Aq2D, AxisMode, ConversionSpec, DimSpec, ValueChoices, VarianOptions, Vendor, VendorOptions,
+    is_proton,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -244,6 +245,53 @@ impl VarianDataset {
             })
     }
 
+    /// What `varian` offers for the widths, frequencies and centers
+    /// (`varian.tcl`). The centers follow from water at the recorded
+    /// temperature, which the entries themselves do not (`to_spec`).
+    fn choices(&self, sfrq: f64, tn: &str) -> ValueChoices {
+        let p = &self.procpar;
+        let mut c = ValueChoices::default();
+        for name in ["sw", "sw1", "sw2", "sw3", "sw4", "sw5"] {
+            c.sw(p.real(name).unwrap_or(0.0), name);
+        }
+        let water = is_proton(tn).then(|| match p.real("temp") {
+            Some(celsius) => h2o_ppm(celsius + 273.0),
+            None => DEFAULT_PROTON_CARRIER_PPM,
+        });
+        if let Some(x) = water {
+            c.car(x, format!("(sfrq) {tn}/H2O"));
+        }
+        let channels = [
+            ("sfrq", "tn"),
+            ("dfrq", "dn"),
+            ("dfrq1", "dn1"),
+            ("dfrq2", "dn2"),
+            ("dfrq3", "dn3"),
+            ("dfrq4", "dn4"),
+            ("dfrq5", "dn5"),
+            ("dfrq6", "dn6"),
+        ];
+        for (frq, nuc) in channels {
+            let obs = p.real(frq).unwrap_or(0.0);
+            let nucleus = p.string(nuc).unwrap_or("").trim();
+            if obs == 0.0 || nucleus.is_empty() || nucleus.eq_ignore_ascii_case("none") {
+                continue;
+            }
+            let car = water
+                .map(|x| (x, ratio_carrier(obs, nucleus, sfrq, tn, x)))
+                .filter(|&(_, car)| car > 0.0);
+            let source = format!("({frq}) {nucleus}");
+            c.obs(obs, source.as_str(), nucleus, car.map(|(_, car)| car));
+            if let Some((x, car)) = car.filter(|_| frq != "sfrq") {
+                c.car(car, format!("{source} from {tn} {x:.3}ppm"));
+            }
+        }
+        if let (Some(_), Some(tof)) = (water, p.real("tof")) {
+            c.car(5.0 + tof / sfrq, format!("(tof/sfrq+5) {tn}"));
+        }
+        c
+    }
+
     pub fn to_spec(&self) -> Result<ConversionSpec, ConvError> {
         let p = &self.procpar;
         let mut notes = Vec::new();
@@ -283,10 +331,9 @@ impl VarianDataset {
             let obs = self.req(dfrq)?;
             let nuc = p.string(dn).unwrap_or("").to_string();
             let mut car = 0.0;
-            let g = xi_ratio(&nuc);
             if proton && obs != 0.0 {
                 // conv.tcl: indirect carrier from the ¹H carrier via Ξ ratios.
-                let c = (1.0e6 * obs - (sfrq * 1.0e6 - sfrq * x_car) * g) / obs;
+                let c = ratio_carrier(obs, &nuc, sfrq, &tn, x_car);
                 if c > 0.0 {
                     car = c;
                 }
@@ -346,7 +393,9 @@ impl VarianDataset {
             nus: None,
             scale: None,
             tau_list: None,
+            temperature: None,
             notes,
+            choices: self.choices(sfrq, &tn),
         })
     }
 }

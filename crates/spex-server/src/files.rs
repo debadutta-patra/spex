@@ -5,8 +5,8 @@ use axum::extract::{Query, State};
 use serde::Deserialize;
 use spex_service::WriteComRequest;
 use spex_service::conversion::{
-    self, ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, InspectConversionRequest,
-    NusMask,
+    self, ConversionSpec, ExpandNusRequest, ExpandedNus, FidComText, FileSize, FileSizeRequest,
+    InspectConversionRequest, NusMask,
 };
 use spex_service::files::{
     self, ComScriptDoc, DirectoryEntry, DirectoryListing, GdbTableDoc, PatchPsRequest,
@@ -16,6 +16,7 @@ use utoipa::IntoParams;
 
 use crate::AppState;
 use crate::error::{ApiError, ErrorResponse, blocking};
+use crate::sandbox::SandboxError;
 
 /// A file path, relative to the first workspace root or absolute inside one.
 #[derive(Debug, Deserialize, IntoParams)]
@@ -155,7 +156,32 @@ pub async fn inspect_conversion(
     Json(req): Json<InspectConversionRequest>,
 ) -> Result<Json<ConversionSpec>, ApiError> {
     let dir = state.sandbox.resolve(&req.dir)?;
-    Ok(Json(blocking(move || conversion::inspect(&dir)).await?))
+    Ok(Json(
+        blocking(move || conversion::inspect_with(&dir, &req.options)).await?,
+    ))
+}
+
+/// The size of a file the conversion names, or `null` when there is none.
+#[utoipa::path(
+    post,
+    path = "/conversion/file-size",
+    tag = "conversion",
+    request_body = FileSizeRequest,
+    responses(
+        (status = 200, description = "The size, if the file exists", body = FileSize),
+        (status = 403, description = "Path outside the workspace roots", body = ErrorResponse),
+    )
+)]
+pub async fn conversion_file_size(
+    State(state): State<AppState>,
+    Json(req): Json<FileSizeRequest>,
+) -> Result<Json<FileSize>, ApiError> {
+    let path = std::path::Path::new(&req.dir).join(&req.file);
+    match state.sandbox.resolve(&path.to_string_lossy()) {
+        Ok(path) => Ok(Json(blocking(move || conversion::file_size(&path)).await?)),
+        Err(SandboxError::NotFound(_)) => Ok(Json(FileSize { bytes: None })),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Expand a Bruker NUS `ser` into `ser_full` before its `fid.com` runs.

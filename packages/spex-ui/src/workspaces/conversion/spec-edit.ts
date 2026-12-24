@@ -1,5 +1,5 @@
-// Pure helpers for editing a `ConversionSpec` (conv.tcl's parameter table),
-// listing what was edited, and the messages shown above the table.
+// Pure helpers for editing a `ConversionSpec` (conv.tcl's parameter table)
+// and listing what was edited. What is wrong with one is check.ts's part.
 
 import type { ConversionSpec } from "@spex/protocol";
 
@@ -10,18 +10,24 @@ export type ConversionOptions = ConversionSpec["options"];
 export type BrukerOptions = Extract<ConversionOptions, { vendor: "bruker" }>;
 export type DigitalFilter = NonNullable<BrukerOptions["digitalFilter"]>;
 
-/** `-xMODE` keywords, in conv.tcl's menu order. */
-export const AXIS_MODES: readonly ConversionAxisMode[] = [
-  "DQD",
+/** `-xMODE` keywords of the direct axis, as in conv.tcl's menu. */
+const DIRECT_MODES: readonly ConversionAxisMode[] = ["DQD", "Complex", "Real", "Sequential"];
+/** Those of the indirect axes. */
+const INDIRECT_MODES: readonly ConversionAxisMode[] = [
   "Complex",
   "Real",
+  "Rance-Kay",
+  "Echo-AntiEcho",
   "TPPI",
   "States",
   "States-TPPI",
-  "Echo-AntiEcho",
-  "Rance-Kay",
-  "Sequential",
 ];
+
+/** What the mode menu of axis `index` offers; `current` too when the data came with another. */
+export function axisModes(index: number, current: ConversionAxisMode): readonly ConversionAxisMode[] {
+  const modes = index === 0 ? DIRECT_MODES : INDIRECT_MODES;
+  return modes.includes(current) ? modes : [current, ...modes];
+}
 
 export const AQ2D_MODES: readonly ConversionAq2D[] = ["Complex", "States", "Real", "TPPI", "Magnitude"];
 
@@ -39,15 +45,63 @@ export const CONVERTER: Record<ConversionSpec["vendor"], string> = {
 export const DEFAULT_DIGITAL_FILTER: DigitalFilter = { decim: "1", dspfvs: "20", grpdly: "0" };
 
 /**
- * `spec` with axis `index` patched. Out-of-range indices return `spec`. A
+ * `spec` with axis `index` patched. Out-of-range indices return `spec`. The
+ * valid points follow the size and the mode while they are all there are. A
  * series whose axis is no longer `Real` is none.
  */
 export function withDim(spec: ConversionSpec, index: number, patch: Partial<ConversionDim>): ConversionSpec {
   if (index < 0 || index >= spec.dims.length) {
     return spec;
   }
-  const next = { ...spec, dims: spec.dims.map((d, i) => (i === index ? { ...d, ...patch } : d)) };
+  const old = spec.dims[index]!;
+  const dim = { ...old, ...patch };
+  if (patch.t === undefined && old.t === convertedSize(old)) {
+    dim.t = convertedSize(dim);
+  }
+  const next = { ...spec, dims: spec.dims.map((d, i) => (i === index ? dim : d)) };
   return next.tauList && seriesAxis(next) === 0 ? { ...next, tauList: null } : next;
+}
+
+/** `spec` with two axes exchanged (`bruker`'s Swap YZ and Swap YA). */
+export function swapDims(spec: ConversionSpec, a: number, b: number): ConversionSpec {
+  if (!spec.dims[a] || !spec.dims[b]) {
+    return spec;
+  }
+  const dims = [...spec.dims];
+  [dims[a], dims[b]] = [dims[b]!, dims[a]!];
+  const next = { ...spec, dims };
+  return next.tauList && seriesAxis(next) === 0 ? { ...next, tauList: null } : next;
+}
+
+/** Axis `index` as one of numbered experiments, as conv.tcl does when its label becomes TAU or ID. */
+export function asCount(spec: ConversionSpec, index: number, label: string): ConversionSpec {
+  const n = spec.dims[index]?.n ?? 0;
+  return withDim(spec, index, { label, mode: "Real", t: n, swHz: n, obsMhz: 1, carPpm: 0 });
+}
+
+/** The output conv.tcl proposes for `ndim` dimensions. */
+function defaultOutput(ndim: number): string {
+  return ndim < 3 ? "./test.fid" : ndim === 3 ? "./fid/test%03d.fid" : "./fid/test%02d%03d.fid";
+}
+
+/** An axis the data does not describe: one point, so that the sizes still fit the file. */
+export function emptyDim(index: number): ConversionDim {
+  return { n: 1, t: 1, mode: "Real", swHz: 1, obsMhz: 1, carPpm: 0, label: AXIS_NAMES[index]! };
+}
+
+/**
+ * `spec` with `count` (1 to 4) dimensions: the last ones go, or `added` come,
+ * or axes of one point. An output name that was the proposed one stays that.
+ */
+export function withDimCount(spec: ConversionSpec, count: number, added: readonly ConversionDim[] = []): ConversionSpec {
+  const old = spec.dims.length;
+  const dims = Array.from({ length: count }, (_, i) => spec.dims[i] ?? added[i - old] ?? emptyDim(i));
+  return {
+    ...spec,
+    dims,
+    output: spec.output === defaultOutput(old) ? defaultOutput(count) : spec.output,
+    tauList: count === old ? (spec.tauList ?? null) : null,
+  };
 }
 
 /** The axis of a pseudo-3D series: 1 (Y, the inner loop), 2 (Z, the outer loop), or 0 for other data. */
@@ -98,7 +152,11 @@ export function parseTauList(text: string): number[] | null {
     if (!m) {
       return null;
     }
-    out.push(Number(m[1]) * { "": 1, s: 1000, m: 1, u: 0.001 }[m[2]!.toLowerCase() as "" | "s" | "m" | "u"]);
+    const value = Number(m[1]) * { "": 1, s: 1000, m: 1, u: 0.001 }[m[2]!.toLowerCase() as "" | "s" | "m" | "u"];
+    if (!Number.isFinite(value)) {
+      return null;
+    }
+    out.push(value);
   }
   return out;
 }
@@ -109,6 +167,11 @@ export function withOptions<O extends ConversionOptions>(
   patch: Partial<Omit<O, "vendor">>,
 ): ConversionSpec {
   return { ...spec, options: { ...spec.options, ...patch, vendor: spec.options.vendor } as ConversionOptions };
+}
+
+/** An intensity scale as the script has it, to six digits: 0.9765625 is 0.976562. */
+export function shortScale(v: number): string {
+  return String(Number(v.toPrecision(6)));
 }
 
 /** Points per axis in the converted file: complex modes store N/2 complex points. */
@@ -155,100 +218,7 @@ export function changedFields(original: ConversionSpec | null, edited: Conversio
   return out;
 }
 
-export type ConversionMessageLevel = "error" | "warning" | "info";
-
 /** True when the script reads `ser_full`, which spex writes from `ser` + `nuslist`. */
 export function needsNusExpansion(spec: ConversionSpec): boolean {
   return spec.nus != null && spec.input.replace(/^\.\//, "") === "ser_full";
-}
-
-export interface ConversionMessage {
-  level: ConversionMessageLevel;
-  text: string;
-}
-
-/**
- * What the user should know before running: cases the converter cannot
- * handle, parser notes, and fields that would make the script fail.
- * Errors block "Write and run".
- */
-export function conversionMessages(spec: ConversionSpec): ConversionMessage[] {
-  const out: ConversionMessage[] = [];
-  if (spec.nus) {
-    const rows = spec.nus.rows.length;
-    out.push(
-      needsNusExpansion(spec)
-        ? {
-            level: "info",
-            text:
-              `NUS data (${rows} sampled increments): Write and run first expands ser into ser_full, ` +
-              "with zeros where nothing was sampled, as conv.tcl does with nusExpand.tcl. " +
-              "Reconstruct the spectrum afterwards with NUS processing (SMILE or IST).",
-          }
-        : {
-            level: "warning",
-            text:
-              `NUS data (${rows} sampled increments): spex converts it unexpanded, ` +
-              "because the schedule does not match the indirect dimensions.",
-          },
-    );
-  }
-  if (spec.vendor === "delta") {
-    out.push({
-      level: "warning",
-      text: "JEOL Delta conversion is unverified: the emitted script has not been checked against delta2pipe output yet.",
-    });
-  }
-  for (const note of spec.notes) {
-    out.push({ level: "info", text: note });
-  }
-  spec.dims.forEach((d, i) => {
-    const axis = AXIS_NAMES[i] ?? String(i + 1);
-    if (!Number.isInteger(d.n) || d.n < 1) {
-      out.push({ level: "error", text: `${axis} N must be a positive integer.` });
-    }
-    if (!Number.isInteger(d.t) || d.t < 1) {
-      out.push({ level: "error", text: `${axis} T must be a positive integer.` });
-    } else if (d.t > d.n) {
-      out.push({ level: "warning", text: `${axis} T (${d.t}) exceeds N (${d.n}).` });
-    }
-    if (!(d.swHz > 0)) {
-      out.push({ level: "error", text: `${axis} SW must be positive.` });
-    }
-    if (!(d.obsMhz > 0)) {
-      out.push({ level: "error", text: `${axis} OBS must be positive.` });
-    }
-    if (!Number.isFinite(d.carPpm)) {
-      out.push({ level: "error", text: `${axis} CAR must be a number.` });
-    }
-    if (!d.label.trim() || /\s/.test(d.label.trim())) {
-      out.push({ level: "error", text: `${axis} LAB must be one word.` });
-    }
-  });
-  const series = seriesAxis(spec);
-  if (series && spec.tauList && spec.tauList.length !== spec.dims[series]!.n) {
-    out.push({
-      level: "error",
-      text:
-        `The tau list has ${spec.tauList.length} values for ${spec.dims[series]!.n} planes. ` +
-        "Empty it to number the planes.",
-    });
-  }
-  if (!spec.output.trim() || /\s/.test(spec.output.trim())) {
-    out.push({ level: "error", text: "Output must be one path without spaces." });
-  } else if (spec.dims.length >= 3 && !spec.output.includes("%")) {
-    out.push({
-      level: "warning",
-      text: "3D/4D output is usually a plane series template such as ./fid/test%03d.fid.",
-    });
-  }
-  if (!spec.input.trim()) {
-    out.push({ level: "error", text: "Input must not be empty." });
-  }
-  return out;
-}
-
-/** True when nothing in `messages` blocks running the script. */
-export function canRun(messages: readonly ConversionMessage[]): boolean {
-  return messages.every((m) => m.level !== "error");
 }

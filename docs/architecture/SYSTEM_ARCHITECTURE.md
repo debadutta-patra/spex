@@ -205,7 +205,8 @@ export interface SpectrumDataProvider {
   readComScript(path: string): Promise<ComScript>;
   writeComScript(path: string, text: string): Promise<ComScript>;
   patchComPs(req: PatchPsRequest): Promise<PatchPsResponse>;
-  inspectConversionDir(dir: string): Promise<ConversionSpec>;
+  inspectConversionDir(dir: string, options?: InspectOptions): Promise<ConversionSpec>;
+  conversionFileSize(dir: string, file: string): Promise<number | null>;
   emitFidCom(spec: ConversionSpec): Promise<string>;
   expandNus(dir: string, spec: ConversionSpec): Promise<string>;
   writeNusMask(dir: string, spec: ConversionSpec): Promise<string>;
@@ -278,7 +279,7 @@ Pure TypeScript, zero React/Zustand/Tauri imports.
 
 ### 5.2 Workspaces (Phases 1–3)
 1. **`NmrDrawWorkspace`** (`nmrDraw`): 2D contour/pixmap viewport, 3D/4D Z/A stepping, X/Y/Z/A slice overlays, live WASM P0/P1/pivot phasing + `-zfht` Hilbert toggle, 1D trial `Proc` runner, CodeMirror 6 `.com` script editor (a window or the dock) with `PS` sync and NMRPipe's own templates and help (`docs/specs/SCRIPT_EDITOR.md`), 2D Limits/Calibration modal, Peak Picker & `.tab` editor, Vector Export dialog.
-2. **`ConversionWorkspace`** (`conv.tcl`): Bruker/Varian/Delta scanner, editable dimension table, pseudo-3D loop and tau list, live `fid.com` preview & runner.
+2. **`ConversionWorkspace`** (`conv.tcl`): Bruker/Varian/Delta scanner in the layout of NMRPipe's `bruker` window, with calibration, digital filter, pseudo-3D loop and tau list, live `fid.com` preview & runner. Every entry is checked (`conversion/check.ts`); a script with an invalid one is neither saved nor run.
 3. **`OverlayWorkspace`** (`view2D.tcl`, `specView.tcl`): Multi-spectrum layer stack, per-layer palette/scale/visibility, linked vs. independent zoom.
 4. **`StripWorkspace`** (`scroll.tcl`, `stripPlot.tcl`): Root `.tab` navigator, multi-strip WebGL2 grid (single or `-pair` backbone walks), XY/XZ/YZ axis permutation, strip sorting & export.
 5. **`PlotTabWorkspace`** (`plotTab.tcl`): GDB `.tab` data grid + multi-column XY scatter/line plotter with error bars and summary stats.
