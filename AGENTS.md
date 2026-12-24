@@ -31,6 +31,7 @@ spex/
 │   ├── reference/NMRDRAW_BEHAVIOR.md   # What the real nmrDraw 12.6 does (observed by hand); spex's parity reference
 │   ├── EMBEDDING.md                    # For developers of applications that embed spex
 │   ├── MANUAL_TEST_PROCESSING.md       # Hand walkthrough on the real Bruker data in test-data/
+│   ├── releases/                       # The text of each release, v<version>.md
 │   └── specs/                          # ROADMAP_PHASES_1_TO_3.md + per-phase specs (P0_*, P1_*, P2_*, P3_*)
 ├── fixtures/
 │   ├── golden/                         # Verified .fid, .ft2, %03d.ft3, .tab + P3 series_fit/ipap/imagestack fixtures
@@ -129,7 +130,7 @@ Backend logic that both transports need (registries, jobs, metadata, the API typ
 - **Status bar, shortcuts, tooltips** (2026-12-24, `docs/specs/INTERFACE_WORK.md` §5; the last step of the interface work): a tooltip that names a key gets it from `useKeyHint` (`shell/key-hint.ts`), never as text, since the two key maps differ. A new control needs a `title`. The Shortcuts window fills itself from `KEYMAPS`; the controller reports the mouse mode with `onMode`.
 - **What is left** (checked against the code 2026-12-23; remove each when done):
   - **By hand, the user's** (`docs/MANUAL_TEST_PROCESSING.md`): the Phase 3 workspaces in web and desktop (§8–§11), the installed desktop app (§12), Windows 11 as a viewer and an ARM Mac with NMRPipe (§13).
-  - **First release:** no version is tagged yet. The last packages for all systems (2026-12-23, commit `b26af78`) lack only the NMRPipe folder window (`CROSS_PLATFORM.md` §5).
+  - **First release:** no version is tagged yet. The text is ready (`docs/releases/v0.1.0.md`; a tag `v<version>` needs such a file) and packages were built from `621ebec` (2026-12-24). Still missing: the hand tests, and the licence notices of the bundled libraries (`CROSS_PLATFORM.md` §5).
   - **Embedding:** the work in the host application itself (its route, login and one server for each user: `docs/EMBEDDING.md` §3) is not in this repository. Here: the npm registry (left for later, the user's decision), ready-made `spex-server` downloads.
   - **Processing on Windows through WSL 2:** not tried (`CROSS_PLATFORM.md` W-6, W-7).
   - **Data spex does not convert or reconstruct:** NUS data with a series axis (converted unexpanded), Varian NUS (its schedules are read), 4D NUS, `nusCompress.tcl`'s compress mode; hmsIST, NESTA and MaxEnt only where they are installed. Averaging a duplicate increment of integer Bruker data may round differently from NMRPipe (`P1_CLOSEOUT.md` §3).

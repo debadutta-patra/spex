@@ -389,6 +389,7 @@ relative to `~/spex-try`.
    - Terminal startup prints `spex-nus stand-in: /tmp/.mount_…/usr/bin/spex-nus` (from AppImage) or `/usr/bin/spex-nus` (from `.deb`).
    - Proc ▸ NMRPipe folder…: `/tmp` is refused with a reason and changes nothing. After `/softwares/nmrpipe` is saved, a script runs at once, and again after a restart from the menu.
    - Native OS file chooser dialogs open from `File ▸ Open…`, `Settings ▸ …`, Peaks `.tab` load/save, and Overlay/Strips path pickers.
+   - The interface of 2026-12-24: change **Contours**, switch **Light** (canvas) and choose another scheme in **Colours…**; after a restart the canvas and the scheme are as you left them. `? Shortcuts` lists the keys, and `Ctrl+J` opens the dock.
    - Run one quick NUS IST job (§1b or §3) from the AppImage window to confirm the bundled `spex-nus` sidecar executes end to end.
    - Spot-check `Spectrum` (peaks + calibration + vector export), `Overlay`, `Strips`, `Table`, `Series`, `Coupling`, and `Stack` over Tauri binary IPC. `Table`, `Series`, `Coupling` and `Stack` start empty in an installed app.
 
