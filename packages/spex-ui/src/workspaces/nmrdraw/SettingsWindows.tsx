@@ -10,6 +10,7 @@ import { type AxisUnit, type HsvRamp, pointToUnit, unitText, unitToPoint } from 
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { color, font, space } from "../../shell/tokens";
+import { canvasThemeOf, CONTOUR_PRESETS, type ContourPresetId, presetOf, presetRamps } from "../../state/canvas-theme";
 import { formatLevel } from "../../state/contour";
 import {
   type Color1D,
@@ -21,8 +22,8 @@ import {
   x11Color,
   X11_COLORS,
 } from "../../state/display";
-import { useSpexStore, useTheme } from "../../state/react";
-import { activeSpectrum, defaultRamps, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
+import { useCanvasTheme, useSpexStore } from "../../state/react";
+import { activeSpectrum, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
 import { availableUnits, resolveAxisUnit } from "../../state/units";
 import { Frame } from "./MenuWindows";
 import type { PlaneController } from "./plane-controller";
@@ -126,13 +127,13 @@ export function Settings2DWindow({ store, onClose }: WindowProps) {
 }
 
 const COLOR_DISABLED: Partial<Record<Color1D, string>> = {
-  erase: "The plot background follows spex's theme",
+  erase: "The plot background is Draw ▸ Light canvas",
 };
 
 /** 1D Settings (`s`): nmrDraw's "1D Drawing", with its twelve colours. */
 export function Settings1DWindow({ store, onClose }: WindowProps) {
   const d = useSpexStore((s) => s.display.settings1D);
-  const theme = useTheme();
+  const theme = useCanvasTheme();
   const set = (patch: Partial<Omit<Settings1D, "colors">> & { colors?: Partial<Record<Color1D, string>> }) =>
     store.getState().actions.setSettings1D(patch);
   return (
@@ -286,11 +287,29 @@ export function Colors2DWindow({ store, controller, onClose }: Colors2DWindowPro
     };
   }, [store, controller]);
 
-  const reset = () =>
-    store.getState().actions.setContourRamps(defaultRamps(store.getState().theme));
+  const preset = useSpexStore((s) => presetOf(s.contour, canvasThemeOf(s)));
+  const choose = (id: ContourPresetId) => {
+    const s = store.getState();
+    s.actions.setContourRamps(presetRamps(id, canvasThemeOf(s)));
+  };
 
   return (
     <Frame label="2D Colors" testId="spex-colours" onClose={onClose} style={styles.window}>
+      <label style={styles.row} title="Each set has shades for a dark and for a light canvas">
+        Contours
+        <select aria-label="Contour colours" value={preset ?? ""} onChange={(e) => choose(e.target.value as ContourPresetId)}>
+          {!preset && (
+            <option value="" disabled>
+              Your own
+            </option>
+          )}
+          {CONTOUR_PRESETS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+      </label>
       <form ref={formRef} onSubmit={(e) => e.preventDefault()} style={styles.colors}>
         {(["positiveRamp", "negativeRamp"] as const).map((key) =>
           (["origin", "endpoint"] as const).map((end) => {
@@ -338,7 +357,7 @@ export function Colors2DWindow({ store, controller, onClose }: Colors2DWindowPro
         </fieldset>
       </form>
       <div style={styles.buttons}>
-        <button type="button" onClick={reset} title="nmrDraw's colours">
+        <button type="button" onClick={() => choose("nmrdraw")} title="nmrDraw's colours">
           Defaults
         </button>
         <button type="button" onClick={onClose}>

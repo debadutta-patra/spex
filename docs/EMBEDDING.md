@@ -79,7 +79,7 @@ const Spectrum = lazy(() => import("./Spectrum"));
 | `onUnsavedChange` | What closing the viewer would lose, in words, each time that changes. | |
 | `confirmUnload` | Whether closing or reloading the page asks while work is unsaved. | `true` |
 | `documentTitle`, `appName` | Whether spex sets the page's title, and the name it uses there and in questions. | `false`, `"spex"` |
-| `theme` | `"dark"`, `"light"`, or `"auto"` for the system's setting. Without it spex starts dark and has a menu item, Draw ▸ Light theme. | the user's choice |
+| `theme` | `"dark"`, `"light"`, or `"auto"` for the system's setting. Without it spex starts dark and has a menu item, Draw ▸ Light theme. Spectra are drawn on the same background until the user changes that (Draw ▸ Light canvas). | the user's choice |
 | `className`, `style` | For the root element. | |
 
 A `ref` gives `openFile(path)`, `showWorkspace(id)`, `unsavedWork()` and `focus()`.
@@ -95,7 +95,7 @@ A `ref` gives `openFile(path)`, `showWorkspace(id)`, `unsavedWork()` and `focus(
 | `webSocketUrl` | Gives the address of the event stream before each connection. A browser sends no extra headers with a WebSocket: add a short-lived ticket here. Not needed if your login is a cookie. |
 | `fetch`, `webSocket` | Your own functions instead of the browser's. |
 
-**Unsaved work.** Peaks, scripts and tables that are not saved, and running jobs, belong to the store. Without a `store` they are gone when the component goes. Create one outside the component to keep them while the user is on another page, and use `onUnsavedChange` for your own "leave this page?" question. `persistSpexStore(store, localStorage, key)` also remembers recent files, panel sizes and the theme between visits; put the user into `key`.
+**Unsaved work.** Peaks, scripts and tables that are not saved, and running jobs, belong to the store. Without a `store` they are gone when the component goes. Create one outside the component to keep them while the user is on another page, and use `onUnsavedChange` for your own "leave this page?" question. `persistSpexStore(store, localStorage, key)` also remembers recent files, panel sizes, the theme and the canvas background between visits; put the user into `key`.
 
 **One login, one store and one provider.** They hold file names, open spectra and unsaved work. Load the page again, or create new ones, when another user logs in.
 

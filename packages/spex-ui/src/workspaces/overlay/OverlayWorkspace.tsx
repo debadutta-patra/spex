@@ -25,12 +25,13 @@ import type { PlaneFrame, SpectrumDataProvider, SpectrumMetadata } from "@spex/p
 import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { CommandRow } from "../../shell/CommandRow";
+import { CanvasToggle } from "../../shell/CanvasToggle";
 import { ContourToolbar, ToolbarGroup } from "../../shell/ContourToolbar";
 import { FileChooserButton } from "../../shell/FileChooser";
-import { color, font, radius, space } from "../../shell/tokens";
+import { color, font, PALETTE, radius, space } from "../../shell/tokens";
 import { BOTH_SIGNS, ContourSlot, drawnLevels } from "../../state/contour";
 import { baseName, dirname } from "../../state/paths";
-import { useSpexStore, useTheme } from "../../state/react";
+import { useCanvasTheme, useSpexStore } from "../../state/react";
 import type { SpexStore } from "../../state/store";
 import { ExportDialog } from "../nmrdraw/ExportDialog";
 import { estimateNoiseLevels } from "../nmrdraw/mouse-modes";
@@ -99,7 +100,7 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
   const spectraMap = useSpexStore((s) => s.spectra);
   const openSpectra = Object.values(spectraMap);
   const zoomGroup = useId();
-  const theme = useTheme();
+  const theme = useCanvasTheme();
   const [layers, setLayers] = useState<OverlayLayerConfig[]>([]);
   const [zoomMode, setZoomMode] = useState<OverlayZoomMode>("linked");
   const [linkCrosshair, setLinkCrosshair] = useState(true);
@@ -626,6 +627,7 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
           <button type="button" onClick={fullView} disabled={layers.length === 0} title="Show the whole plot">
             Full
           </button>
+          <CanvasToggle />
         </ToolbarGroup>
       </CommandRow>
       <div style={styles.columns}>
@@ -896,7 +898,7 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
         </aside>
 
         <div style={styles.main}>
-          <div ref={stageRef} style={styles.stage} data-testid="spex-overlay-stage">
+          <div ref={stageRef} data-canvas={theme} style={{ ...styles.stage, background: PALETTE[theme].bg }} data-testid="spex-overlay-stage">
             <canvas ref={glRef} data-testid="spex-overlay-canvas" data-state="idle" style={styles.canvas} />
             <canvas ref={hudRef} data-testid="spex-overlay-hud" style={styles.canvas} />
           </div>

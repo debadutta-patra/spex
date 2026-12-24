@@ -17,12 +17,13 @@ import type { GdbTable, SpectrumDataProvider, SpectrumMetadata } from "@spex/pro
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CommandRow } from "../../shell/CommandRow";
+import { CanvasToggle } from "../../shell/CanvasToggle";
 import { ContourToolbar, ToolbarGroup } from "../../shell/ContourToolbar";
 import { FileChooserButton } from "../../shell/FileChooser";
-import { color, font, radius, space } from "../../shell/tokens";
+import { color, font, PALETTE, radius, space } from "../../shell/tokens";
 import { BOTH_SIGNS, type ContourSigns, ContourSlot, drawnLevels } from "../../state/contour";
 import { baseName, dirname } from "../../state/paths";
-import { useTheme } from "../../state/react";
+import { useCanvasTheme } from "../../state/react";
 import { estimateNoiseLevels } from "../nmrdraw/mouse-modes";
 import { madNoise } from "../nmrdraw/plane-controller";
 import {
@@ -331,7 +332,7 @@ export function StripWorkspace({
     [provider, pairMode, pairPath],
   );
 
-  const theme = useTheme();
+  const theme = useCanvasTheme();
   const themeRef = useRef(theme);
   useEffect(() => {
     themeRef.current = theme;
@@ -649,10 +650,11 @@ export function StripWorkspace({
           >
             Full
           </button>
+          <CanvasToggle />
         </ToolbarGroup>
       </CommandRow>
 
-      <div ref={stageRef} style={styles.stage} data-testid="spex-strip-stage">
+      <div ref={stageRef} data-canvas={theme} style={{ ...styles.stage, background: PALETTE[theme].bg }} data-testid="spex-strip-stage">
         <canvas ref={glRef} data-testid="spex-strip-canvas" data-state="idle" data-resident-textures="0" style={styles.canvas} />
         <canvas ref={hudRef} data-testid="spex-strip-hud" style={styles.canvas} />
       </div>

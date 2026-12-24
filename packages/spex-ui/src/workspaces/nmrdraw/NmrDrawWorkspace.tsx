@@ -20,6 +20,7 @@ import { type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode,
 
 import { isEditableTarget, KeymapEngine } from "../../keymap/engine";
 import { CommandRow, type CursorListener } from "../../shell/CommandRow";
+import { CanvasToggle } from "../../shell/CanvasToggle";
 import { ContourToolbar, ToolbarGroup, ToolbarToggle } from "../../shell/ContourToolbar";
 import { Dock } from "../../shell/Dock";
 import { LeftPanel } from "../../shell/LeftPanel";
@@ -32,14 +33,15 @@ import { SpectrumTitle } from "../../shell/SpectrumTitle";
 import { StatusBar } from "../../shell/StatusBar";
 import { TabRow } from "../../shell/TabRow";
 import { axisPoints } from "../../shell/title";
-import { color, font, SHELL_CSS, space } from "../../shell/tokens";
+import { color, font, PALETTE, SHELL_CSS, space } from "../../shell/tokens";
+import { canvasThemeOf } from "../../state/canvas-theme";
 import { type ContourSource, formatLevel } from "../../state/contour";
 import { hasScriptEdits, keptDraft, useKeptState } from "../../state/drafts";
 import type { DockTab } from "../../state/layout";
 import { commandLimit, useLimits } from "../../state/limits";
 import type { PhaseAxis } from "../../state/nmrdraw";
 import { dirname, joinPath } from "../../state/paths";
-import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
+import { SpexStoreProvider, useCanvasTheme, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
 import { activeSpectrum, initialPlane, type PlaneSelection, type SpexStore } from "../../state/store";
 import { buildTrialScript } from "./com-script";
 import { JobBadge, JobLogPanel, JobProgress } from "./job-log";
@@ -292,6 +294,7 @@ function Shell({
 
   const drawMode = useSpexStore((s) => s.drawMode);
   const theme = useSpexStore((s) => s.theme);
+  const canvas = useCanvasTheme();
   const keymapMode = useSpexStore((s) => s.keymapMode);
   const aspectLock = useSpexStore((s) => s.aspectLock);
   const recentFiles = useSpexStore((s) => s.recentFiles);
@@ -879,7 +882,7 @@ function Shell({
           controllerRef.current.traces.setTrace("proj-x", {
             axis: "x",
             data: px.data,
-            color: CANVAS_THEMES[store.getState().theme].projection,
+            color: CANVAS_THEMES[canvasThemeOf(store.getState())].projection,
             orientation: "horizontal",
             along: "camera-x",
             valueRange: [-mx * 6.0, mx * 1.15],
@@ -888,7 +891,7 @@ function Shell({
           controllerRef.current.traces.setTrace("proj-y", {
             axis: "y",
             data: py.data,
-            color: CANVAS_THEMES[store.getState().theme].projection,
+            color: CANVAS_THEMES[canvasThemeOf(store.getState())].projection,
             orientation: "vertical",
             along: "camera-y",
             valueRange: [-my * 0.15, my * 6.5],
@@ -951,7 +954,7 @@ function Shell({
   useEffect(() => {
     edgeProjectionsOnRef.current = edgeProjectionsOn;
     syncEdgeProjections(edgeProjectionsOn, store.getState().plane, activeMeta);
-  }, [edgeProjectionsOn, activeMeta, store, syncEdgeProjections, theme]);
+  }, [edgeProjectionsOn, activeMeta, store, syncEdgeProjections, canvas]);
 
   // Keep PeakLayer synchronized with the cold PeakSession and active spectrum.
   useEffect(() => {
@@ -1376,6 +1379,7 @@ function Shell({
       estimateNoise,
       units: () => store.getState().actions.cycleAxisUnits(),
       lightTheme: () => store.getState().actions.setTheme(store.getState().theme === "light" ? "dark" : "light"),
+      lightCanvas: () => store.getState().actions.toggleCanvas(),
       updateDisplay: () => controllerRef.current?.requestRender(),
       toggleAspectLock: () => store.getState().actions.setAspectLock(!store.getState().aspectLock),
       panLeft: () => controllerRef.current?.panByFraction(-0.1, 0),
@@ -1654,6 +1658,8 @@ function Shell({
         return aspectLock;
       case "lightTheme":
         return theme === "light";
+      case "lightCanvas":
+        return canvas === "light";
       case "edgeProjections":
         return edgeProjectionsOn;
       case "phaseSettings":
@@ -1770,13 +1776,14 @@ function Shell({
             }
             why={oneD ? NEEDS_PLANE : null}
           />
-          {!(hiddenCommands?.has("fullView") && hiddenCommands.has("edgeProjections")) && (
+          {!(["fullView", "lightCanvas", "edgeProjections"] as const).every((c) => hiddenCommands?.has(c)) && (
             <ToolbarGroup label="View">
               {!hiddenCommands?.has("fullView") && (
                 <button type="button" onClick={commands.fullView} title={withKey("Show the whole plot", "fullView")}>
                   Full
                 </button>
               )}
+              {!hiddenCommands?.has("lightCanvas") && <CanvasToggle />}
               {!hiddenCommands?.has("edgeProjections") && (
                 <ToolbarToggle
                   label="Projections"
@@ -1887,7 +1894,8 @@ function Shell({
           )}
           <div
             ref={viewerRef}
-            style={styles.viewer}
+            style={{ ...styles.viewer, background: PALETTE[canvas].bg }}
+            data-canvas={canvas}
             tabIndex={0}
             aria-label="Spectrum view"
             data-testid="spex-viewer"

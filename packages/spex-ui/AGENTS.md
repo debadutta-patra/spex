@@ -1,6 +1,6 @@
 # @spex/ui Agent Rules
 
-- **Two Themes:** Never write a colour into a style: take `color` from `src/shell/tokens.ts` (CSS variables the viewer's root sets). A canvas or an editor cannot use those: it takes `PALETTE[theme]` or `CANVAS_THEMES[theme]` with `useTheme()` and draws again when the theme changes. `tokens.test.ts` checks that text can be read in both.
+- **Two Themes:** Never write a colour into a style: take `color` from `src/shell/tokens.ts` (CSS variables the viewer's root sets). A canvas or an editor cannot use those: it takes `PALETTE[theme]` or `CANVAS_THEMES[theme]` with `useTheme()` and draws again when the theme changes. Spectra (Spectrum, Overlay, Strips) are drawn with the canvas background, which the user can set apart from the theme: `useCanvasTheme()`, or `canvasThemeOf(state)` outside React. `tokens.test.ts` checks that text can be read in both.
 - **Transport Agnostic:** NEVER import `@tauri-apps/api` or call `fetch()` / `WebSocket` directly. All backend I/O MUST go through the injected `SpectrumDataProvider` from `@spex/protocol`.
 - **Hot vs. Cold State:** Keep 60 FPS continuous interactions (cursor readout, zoom box, contour scroll, P0/P1/pivot drag) on the imperative interaction bus—only commit settled values to Zustand.
 - **Nothing Lost on Unmount:** A workspace unmounts when another is shown. Edits no file holds and the results of a running job live in kept state (`state/drafts.ts`: `useKeptState`, with a description when unsaved), not in `useState`. Ask (`useConfirm`) before replacing them.

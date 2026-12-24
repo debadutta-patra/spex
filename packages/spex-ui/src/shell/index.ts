@@ -1,3 +1,4 @@
+export { CanvasToggle } from "./CanvasToggle";
 export { CommandRow, type CommandRowProps, type CursorListener } from "./CommandRow";
 export { ContourToolbar, type ContourToolbarProps, ToolbarGroup, type ToolbarGroupProps, ToolbarToggle, type ToolbarToggleProps } from "./ContourToolbar";
 export { Dock, type DockPanel, type DockProps } from "./Dock";

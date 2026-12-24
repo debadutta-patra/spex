@@ -21,8 +21,8 @@ async function toggle(page: Page) {
   await page.getByRole("menuitemcheckbox", { name: "Light theme" }).click();
 }
 
-/** The shares of a canvas that are nearly white and nearly black. */
-async function shares(page: Page, testId: string): Promise<{ white: number; black: number }> {
+/** The shares of a canvas that are nearly white, nearly black, and yellow (nmrDraw's highest negative levels). */
+async function shares(page: Page, testId: string): Promise<{ white: number; black: number; yellow: number }> {
   const png = (await page.getByTestId(testId).screenshot()).toString("base64");
   return page.evaluate(async (data) => {
     const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
@@ -30,14 +30,15 @@ async function shares(page: Page, testId: string): Promise<{ white: number; blac
     const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
     ctx.drawImage(image, 0, 0);
     const { data: rgba } = ctx.getImageData(0, 0, image.width, image.height);
-    let [white, black] = [0, 0];
+    let [white, black, yellow] = [0, 0, 0];
     for (let i = 0; i < rgba.length; i += 4) {
       const v = [rgba[i]!, rgba[i + 1]!, rgba[i + 2]!];
       white += Math.min(...v) > 240 ? 1 : 0;
       black += Math.max(...v) < 32 ? 1 : 0;
+      yellow += v[0]! > 120 && v[1]! > 110 && v[2]! < 70 ? 1 : 0;
     }
     const n = rgba.length / 4;
-    return { white: white / n, black: black / n };
+    return { white: white / n, black: black / n, yellow: yellow / n };
   }, png);
 }
 
@@ -74,6 +75,82 @@ test("Draw ▸ Light theme changes page, plot and contours, and is remembered", 
   await toggle(page);
   await expect(viewer(page)).toHaveAttribute("data-theme", "dark");
   expect(await ramps()).toMatchObject({ positiveRamp: dark.positiveRamp, negativeRamp: { hueStart: 0.8, value: 0.7 } });
+});
+
+/** The colour behind the axis labels: the plot's edge, outside the spectrum. */
+const behindLabels = (page: Page, testId: string) => page.getByTestId(testId).evaluate((el) => getComputedStyle(el).backgroundColor);
+const toggleCanvas = (page: Page) => page.getByTestId("spex-command-row").getByRole("button", { name: "Light canvas" });
+const WHITE = "rgb(255, 255, 255)";
+
+test("a light canvas in the dark interface, and a dark one in the light interface", async ({ page }) => {
+  await open(page, "file=2d_real.ft2");
+  await toggleCanvas(page).click();
+  await expect(toggleCanvas(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(viewer(page)).toHaveAttribute("data-theme", "dark");
+  await expect.poll(async () => (await shares(page, "spex-plane-canvas")).white).toBeGreaterThan(0.8);
+  // The axes are part of the canvas; what lies around it is not.
+  expect(await behindLabels(page, "spex-viewer")).toBe(WHITE);
+  await expect(viewer(page)).not.toHaveCSS("background-color", WHITE);
+  // The same picture as in the light interface.
+  await expect(canvas(page)).toHaveScreenshot("light-theme.png");
+
+  // Overlay and Strips are drawn on it too, and can change it.
+  await page.locator('[data-workspace="overlay"]').click();
+  await expect.poll(async () => (await shares(page, "spex-overlay-canvas")).white).toBeGreaterThan(0.8);
+  await page.locator('[data-workspace="strips"]').click();
+  expect(await behindLabels(page, "spex-strip-stage")).toBe(WHITE);
+  await toggleCanvas(page).click();
+  await expect.poll(() => behindLabels(page, "spex-strip-stage")).not.toBe(WHITE);
+  await page.locator('[data-workspace="nmrDraw"]').click();
+  await expect.poll(async () => (await shares(page, "spex-plane-canvas")).black).toBeGreaterThan(0.8);
+
+  // Draw ▸ Light canvas does the same, here for a dark canvas in the light interface.
+  await toggle(page);
+  await expect.poll(async () => (await shares(page, "spex-plane-canvas")).white).toBeGreaterThan(0.8);
+  await page.getByRole("menubar", { name: "Menu bar" }).getByRole("menuitem", { name: "Draw", exact: true }).click();
+  const item = page.getByRole("menuitemcheckbox", { name: "Light canvas" });
+  await expect(item).toHaveAttribute("aria-checked", "true");
+  await item.click();
+  await expect.poll(async () => (await shares(page, "spex-plane-canvas")).black).toBeGreaterThan(0.8);
+  await expect(viewer(page)).toHaveAttribute("data-theme", "light");
+  expect(await behindLabels(page, "spex-viewer")).not.toBe(WHITE);
+
+  // Remembered, apart from the theme.
+  await open(page, "file=2d_real.ft2");
+  await expect(viewer(page)).toHaveAttribute("data-theme", "light");
+  expect((await shares(page, "spex-plane-canvas")).black).toBeGreaterThan(0.8);
+});
+
+test("2D Colors offers sets of contour colours with shades for both canvases", async ({ page }) => {
+  await open(page, "file=2d_real.ft2");
+  const yellow = async () => (await shares(page, "spex-plane-canvas")).yellow;
+  expect(await yellow()).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Colours…" }).click();
+  const set = page.getByLabel("Contour colours");
+  await expect(set.locator("option:checked")).toHaveText("nmrDraw");
+  const hue = () => page.getByLabel("Positive Origin H").inputValue();
+  await set.selectOption("blue-red");
+  await expect.poll(hue).toBe("60");
+  await toggleCanvas(page).click();
+  await expect.poll(hue).toBe("61");
+  await expect(set.locator("option:checked")).toHaveText("Blue and red");
+
+  // Drawn in them: no yellow is left on the dark canvas.
+  await toggleCanvas(page).click();
+  await page.getByTestId("spex-colours").getByRole("button", { name: "Done" }).click();
+  await expect.poll(yellow).toBe(0);
+  await toggleCanvas(page).click();
+  await page.getByRole("button", { name: "Colours…" }).click();
+
+  // A slider makes the colours the user's own: they stay when the canvas changes.
+  await page.getByLabel("Positive Origin H").fill("30");
+  await expect(set.locator("option:checked")).toHaveText("Your own");
+  await toggleCanvas(page).click();
+  await expect(page.getByLabel("Negative Origin H")).toHaveValue("0");
+  expect(await hue()).toBe("30");
+  await page.getByRole("button", { name: "Defaults" }).click();
+  await expect(set.locator("option:checked")).toHaveText("nmrDraw");
+  expect(await hue()).toBe("50");
 });
 
 test("the script editor can be read in both themes", async ({ page }) => {

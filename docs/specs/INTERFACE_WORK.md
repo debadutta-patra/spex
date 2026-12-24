@@ -10,7 +10,7 @@ Agreed with the user on 2026-12-24, from their list of wishes for the interface.
 | 2 | Processing sidebar and hotkeys (§1) | done (2026-12-24) |
 | 3 | Job log (§2) | done (2026-12-24) |
 | 4 | Tab row and contour toolbar (§3) | done (2026-12-24) |
-| 5 | Canvas background (§4) | open |
+| 5 | Canvas background (§4) | done (2026-12-24) |
 | 6 | Status bar, shortcuts, tooltips, saved settings (§5) | open |
 
 ## 1. Processing sidebar and hotkeys
@@ -80,13 +80,16 @@ Whether a script ran is known only for runs in this session: spex does not guess
 
 ## 4. Canvas background
 
-- Dark or light, independent of the interface's theme.
-- nmrDraw's contour colours stay the default. Cyan/magenta and blue/red are presets in Colours….
+- **Dark or light, independent of the interface's theme:** **Light** in the toolbar of Spectrum, Overlay and Strips, and Draw ▸ Light canvas. All three draw on the same background, and so does the compare pane.
+- **Until it is set apart, the canvas follows the theme,** as before. Switched back to the theme's own background, it follows again. It is saved with the theme.
+- **The plots of Table, Series, Coupling and Stack** stay with the theme.
+- **nmrDraw's contour colours stay the default.** 2D Colors (Colours…, `k`) offers two more sets, Cyan and magenta, and Blue and red (`state/canvas-theme.ts`). Each set has shades for both backgrounds, and changes to the others with the canvas; at every level the two new sets have a contrast of at least 4.5. Colours of the user's own stay as they are.
+- **An export** keeps its own choice of background (Export dialog), and draws contours in the colours on screen.
 
 ## 5. Status bar, shortcuts, tooltips, saved settings
 
 - The cursor's position with axis names and intensity; long paths shortened in the middle.
 - A Shortcuts button in place of the long hints, filled from the key map in use.
 - Tooltips with the key of each command.
-- The key map mode and the canvas background are saved, as sizes and theme are now.
+- The key map mode is saved, as sizes, theme and canvas background are now.
 - At the end the user's checklist on real data, at 1280×720 and 2560×1440.
