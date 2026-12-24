@@ -403,7 +403,8 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
         hud.setCursor({ x: px, y: py });
         const ppm = compositor.camera.screenToPpm(px, py);
         if (readoutRef.current && Number.isFinite(ppm.x) && Number.isFinite(ppm.y)) {
-          const parts: string[] = [`${ppm.x.toFixed(3)}, ${ppm.y.toFixed(2)} ppm`];
+          const nuclei = layersRef.current.map((cfg) => loadedRef.current.get(cfg.id)?.nuclei).find((n) => n) ?? ["X", "Y"];
+          const parts: string[] = [`${nuclei[0]}: ${ppm.x.toFixed(3)} ppm | ${nuclei[1]}: ${ppm.y.toFixed(2)} ppm`];
           for (const cfg of layersRef.current) {
             if (!cfg.visible) {
               continue;
@@ -417,7 +418,7 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
               parts.push(`${cfg.path}: ${val.toExponential(2)}`);
             }
           }
-          readoutRef.current.textContent = parts.join("  |  ");
+          readoutRef.current.textContent = parts.join(" | ");
         }
       } else if (zoomModeRef.current === "independent") {
         const sx = e.clientX - rect.left;

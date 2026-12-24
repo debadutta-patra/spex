@@ -131,6 +131,7 @@ function WorkspaceNav({ tabs, active, onSelect }: WorkspaceNavProps) {
             key={id}
             type="button"
             aria-pressed={current}
+            title={WORKSPACES[id].hint}
             data-workspace={id}
             style={{ ...styles.navButton, ...(current ? styles.navButtonActive : {}) }}
             onClick={() => onSelect(id)}

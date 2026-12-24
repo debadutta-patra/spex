@@ -36,8 +36,6 @@ export const styles = {
     minWidth: 0,
   },
   // The head gives way first: /home/me/da…/N-HSQC/nmrproc.com.
-  pathHead: { flex: "0 1000 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" },
-  pathTail: { flex: "0 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" },
   firstIcon: { marginLeft: "auto" },
   warning: { margin: 0, color: color.warning, fontSize: font.size.sm },
   error: { margin: 0, color: color.danger, fontSize: font.size.sm, whiteSpace: "pre-wrap" },

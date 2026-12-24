@@ -133,7 +133,7 @@ function axesDrawn(page: Page): Promise<{ left: boolean; bottom: boolean }> {
 test("a 1D spectrum opens as one trace over the plot, with its X axis and nmrDraw's title", async ({ page }) => {
   const problems = await openWorkspace(page, SPECTRUM);
   await expect(page.getByText("1D File: ./1d_real.ft1 (512x1)")).toBeVisible();
-  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/^Horizontal 1D\. /);
+  await expect(page.getByTestId("spex-mouse-mode")).toHaveAttribute("title", /^Horizontal 1D\. /);
   expect((await traces(page)).sort()).toEqual(["slice-x", "zero-x"]);
 
   const data = await traceData(page);
@@ -152,11 +152,11 @@ test("a 1D spectrum opens as one trace over the plot, with its X axis and nmrDra
   const readout = page.getByTestId("spex-cursor-readout");
   const p = await page.evaluate((x) => (window as unknown as W).spexNmrDraw.clientOfPoint(x, 0), PEAK.point);
   await page.mouse.move(p.x, (await at(page, 0, 0.5))[1]);
-  await expect(readout).toHaveText(/^11\.9\d\d ppm, 9\.\d{4}e\+1$/);
+  await expect(readout).toHaveText(/^\w+: 11\.9\d\d ppm \| Int: 9\.\d{4}e\+1$/);
   await expect(page.getByTestId("spex-x-point")).toHaveValue("129");
   await page.getByTestId("spex-x-unit").selectOption("pts");
   await page.mouse.move(p.x, (await at(page, 0, 0.6))[1]);
-  await expect(readout).toHaveText(/^129 pts, 9\.9816e\+1$/);
+  await expect(readout).toHaveText(/^\w+: 129 pts \| Int: 9\.9816e\+1$/);
 
   // 2D Location prints position and intensity, without a Y.
   await page.keyboard.press("l");
@@ -502,7 +502,7 @@ test("Auto-Process 1D shows the FID's spectrum on its own axis and scale; Delete
   const top = Math.max(...spectrum.map(Math.abs));
   expect(heightOf(top, await range(page))).toBeCloseTo(0.8, 4);
   await page.mouse.move(...(await at(page, 0.4, 0.4)));
-  await expect(page.getByTestId("spex-cursor-readout")).toHaveText(/ ppm, /);
+  await expect(page.getByTestId("spex-cursor-readout")).toHaveText(/ ppm \| Int: /);
 
   await page.keyboard.press("#");
   expect(await traceData(page)).toEqual(raw);
@@ -522,7 +522,7 @@ test("another workspace and back: the 1D file is shown again", async ({ page }) 
   expect((await traces(page)).sort()).toEqual(["slice-x", "zero-x"]);
   expect(await range(page)).toEqual(full);
   expect(await axesDrawn(page)).toEqual({ left: false, bottom: true });
-  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/^Horizontal 1D\. /);
+  await expect(page.getByTestId("spex-mouse-mode")).toHaveAttribute("title", /^Horizontal 1D\. /);
   expect(problems).toEqual([]);
 });
 

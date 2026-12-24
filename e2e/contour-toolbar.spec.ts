@@ -48,7 +48,7 @@ test("the tabs stay in place in every workspace, with the open file at their rig
   await expect(page.getByTestId("spex-menubar").locator("nav")).toHaveCount(0);
   const title = page.getByTestId("spex-tab-row").getByTestId("spex-title");
   await expect(title).toHaveText("2D, Plane: ./2d_real.ft2 (128)(64)");
-  await expect(title.locator("span")).toHaveAttribute("title", /2d_real\.ft2$/);
+  await expect(title.locator("span").first()).toHaveAttribute("title", /2d_real\.ft2$/);
   for (const workspace of ["overlay", "strips", "plotTab", "seriesFit", "coupling", "imageStack"]) {
     await show(page, workspace);
     await expect(nav.locator(`[data-workspace="${workspace}"]`)).toHaveAttribute("aria-pressed", "true");

@@ -1,10 +1,12 @@
 // Keeps the user's shell preferences between sessions: recent files, the
-// panel layout, the theme and the canvas background. Opt-in: a host calls `persistSpexStore` with a Storage
+// panel layout, the theme, the canvas background
+// and the key map. Opt-in: a host calls `persistSpexStore` with a Storage
 // (`window.localStorage` in the apps); an embedded viewer that does not call
 // it writes nothing.
 
 import type { ThemeName } from "@spex/canvas";
 
+import type { KeymapMode } from "../keymap/bindings";
 import { LAYOUT_LIMITS, type LayoutPatch, type LayoutSettings, mergeLayout } from "./layout";
 import { canvasSet, MAX_RECENT_FILES, type SpexStore } from "./store";
 
@@ -16,6 +18,7 @@ export interface PersistedState {
   theme: ThemeName;
   /** The canvas background, where it is set apart from the theme. */
   canvas: ThemeName | null;
+  keymapMode: KeymapMode;
 }
 
 type KeyValueStorage = Pick<Storage, "getItem" | "setItem">;
@@ -32,7 +35,7 @@ export function loadPersistedState(storage: KeyValueStorage, key = SPEX_STORAGE_
     return {};
   }
   const out: Partial<PersistedState> = {};
-  const { recentFiles, layout, theme, canvas } = raw as Record<string, unknown>;
+  const { recentFiles, layout, theme, canvas, keymapMode } = raw as Record<string, unknown>;
   if (Array.isArray(recentFiles)) {
     out.recentFiles = recentFiles.filter((f): f is string => typeof f === "string" && f.trim() !== "").slice(0, MAX_RECENT_FILES);
   }
@@ -45,6 +48,9 @@ export function loadPersistedState(storage: KeyValueStorage, key = SPEX_STORAGE_
   if (canvas === "dark" || canvas === "light") {
     out.canvas = canvas;
   }
+  if (keymapMode === "classic" || keymapMode === "modern") {
+    out.keymapMode = keymapMode;
+  }
   return out;
 }
 
@@ -55,8 +61,8 @@ function savedLayout(layout: LayoutSettings): LayoutPatch {
 }
 
 /**
- * Loads saved recent files, layout, theme and canvas background into `store`, then saves them
- * whenever they change. Returns an unsubscribe function.
+ * Loads saved recent files, layout, theme, canvas background and key map into
+ * `store`, then saves them whenever they change. Returns an unsubscribe function.
  */
 export function persistSpexStore(store: SpexStore, storage: KeyValueStorage, key = SPEX_STORAGE_KEY): () => void {
   const saved = loadPersistedState(storage, key);
@@ -64,16 +70,17 @@ export function persistSpexStore(store: SpexStore, storage: KeyValueStorage, key
     ...(saved.recentFiles ? { recentFiles: saved.recentFiles } : {}),
     ...(saved.layout ? { layout: mergeLayout(s.layout, savedLayout(saved.layout)) } : {}),
     ...canvasSet(s, { theme: saved.theme ?? s.theme, canvas: saved.canvas ?? s.canvas }),
+    ...(saved.keymapMode ? { keymapMode: saved.keymapMode } : {}),
   }));
-  const write = ({ recentFiles, layout, theme, canvas }: PersistedState) => {
+  const write = ({ recentFiles, layout, theme, canvas, keymapMode }: PersistedState) => {
     try {
-      storage.setItem(key, JSON.stringify({ recentFiles, layout, theme, canvas }));
+      storage.setItem(key, JSON.stringify({ recentFiles, layout, theme, canvas, keymapMode }));
     } catch {
       // Storage full or denied (private mode): preferences are not kept.
     }
   };
   return store.subscribe((s, prev) => {
-    if (s.recentFiles !== prev.recentFiles || s.layout !== prev.layout || s.theme !== prev.theme || s.canvas !== prev.canvas) {
+    if ((["recentFiles", "layout", "theme", "canvas", "keymapMode"] as const).some((k) => s[k] !== prev[k])) {
       write(s);
     }
   });

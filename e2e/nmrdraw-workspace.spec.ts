@@ -71,7 +71,7 @@ test("2D Zoom box (z, then right click) and history back restore the image", asy
     await page.mouse.up();
   };
   // Classic, no mouse mode: a left-drag does nothing (nmrDraw).
-  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/^Mouse Wheel Enabled/);
+  await expect(page.getByTestId("spex-mouse-mode")).toHaveAttribute("title", /^Mouse Wheel Enabled/);
   await drag(0.3, 0.25, 0.7, 0.75);
   await settle(page);
   expect(await view(page)).toEqual(fullView);
@@ -100,7 +100,7 @@ test("2D Zoom box (z, then right click) and history back restore the image", asy
 
   // Modern keymap: a left-drag zooms at once; Backspace goes back.
   await page.getByLabel("Keymap mode").selectOption("modern");
-  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/^2D Zoom: drag a box/);
+  await expect(page.getByTestId("spex-mouse-mode")).toHaveAttribute("title", /^2D Zoom: drag a box/);
   await drag(0.2, 0.2, 0.6, 0.6);
   expect(await pixels(page)).not.toBe(before);
   await page.keyboard.press("Backspace");
@@ -160,9 +160,9 @@ test("keymap mode switching changes which keys act", async ({ page }) => {
   await expect(page.getByTestId("spex-message")).toHaveText("2) 2D Toggle: not available yet");
   // Classic mouse modes: "l" 2D Location, "z" 2D Zoom.
   await page.keyboard.press("l");
-  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/^Location and Intensity\. /);
+  await expect(page.getByTestId("spex-mouse-mode")).toHaveAttribute("title", /^Location and Intensity\. /);
   await page.keyboard.press("z");
-  await expect(page.getByTestId("spex-mouse-mode")).toHaveText(/^2D Zoom\. Inside: \[Corner\/Edge\]/);
+  await expect(page.getByTestId("spex-mouse-mode")).toHaveAttribute("title", /^2D Zoom\. Inside: \[Corner\/Edge\]/);
 
   await page.getByLabel("Keymap mode").selectOption("modern");
   await expect(root).toHaveAttribute("data-keymap", "modern");

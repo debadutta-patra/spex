@@ -142,12 +142,13 @@ test.describe("dock", () => {
     await expect(page.getByRole("tab", { name: "Job log" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId("spex-job-log")).toBeVisible();
 
-    // The status shows in the Job log tab and in the status bar, with the same text.
+    // The status shows in the Job log tab and in the status bar, there with the script's file name only.
     const bar = page.getByTestId("spex-job-status");
     const tab = page.getByTestId("spex-job-log-status");
     await expect(bar).toHaveAttribute("data-state", "failed", { timeout: 60_000 });
     await expect(tab).toHaveAttribute("data-state", (await bar.getAttribute("data-state"))!);
-    expect(await tab.textContent()).toBe(await bar.textContent());
+    expect(await bar.getAttribute("title")).toBe(await tab.textContent());
+    expect(await tab.textContent()).toBe(`${SCRATCH}/${await bar.textContent()}`);
     expect(await tab.textContent()).toMatch(new RegExp(`^${SCRATCH}/nmrproc.com: `));
     // Missing NMRPipe reports through the job log, not the console.
     expect(problems.filter((p) => !/status of 503/.test(p))).toEqual([]);
@@ -160,7 +161,7 @@ test.describe("dock", () => {
     const bar = page.getByTestId("spex-job-status");
     await procMenu(page, /Execute script/);
     await expect(bar).toHaveAttribute("data-state", NMRPIPE ? "finished" : /finished|failed/, { timeout: 60_000 });
-    const before = { text: await log.textContent(), html: await log.innerHTML(), status: await bar.textContent() };
+    const before = { text: await log.textContent(), html: await log.innerHTML(), status: await bar.textContent(), whole: await bar.getAttribute("title") };
     expect(before.text).not.toBe("");
 
     await page.locator('[data-workspace="overlay"]').click();
@@ -169,7 +170,7 @@ test.describe("dock", () => {
     await expect(log).toHaveText(before.text!);
     expect(await log.innerHTML()).toBe(before.html);
     await expect(bar).toHaveText(before.status!);
-    await expect(page.getByTestId("spex-job-log-status")).toHaveText(before.status!);
+    await expect(page.getByTestId("spex-job-log-status")).toHaveText(before.whole!);
     await expect(bar).toHaveAttribute("data-state", /finished|failed/);
   });
 
@@ -197,7 +198,7 @@ test.describe("dock", () => {
     // Nothing counts, so the bar only says that it runs.
     await expect(page.getByTestId("spex-job-badge")).toHaveAttribute("data-state", "running");
     await expect(page.getByTestId("spex-job-progress")).toHaveAttribute("data-unknown", "");
-    await expect(bar).toHaveText(`${SCRATCH}/nmrproc.com: running`);
+    await expect(bar).toHaveAttribute("title", `${SCRATCH}/nmrproc.com: running`);
 
     // It is not started a second time beside itself.
     await procMenu(page, /Execute script/);

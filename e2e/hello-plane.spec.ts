@@ -41,7 +41,7 @@ test("renders the 2D golden plane with WebGL2", async ({ page }, testInfo) => {
     throw new Error("canvas has no layout box");
   }
   await page.mouse.move(box.x + box.width * ((32 + 0.5) / nx), box.y + box.height * (1 - (16 + 0.5) / ny));
-  await expect(page.getByTestId("spex-cursor-readout")).toHaveText(/^10\.4\d\d ppm, 126\.\d\d ppm$/);
+  await expect(page.getByTestId("spex-cursor-readout")).toHaveText(/^HN: 10\.4\d\d ppm \| N15: 126\.\d\d ppm \| Int: \d\.\d\de\+\d$/);
   await page.mouse.move(0, 0);
 
   await expect(canvas).toHaveScreenshot("hello-plane.png");

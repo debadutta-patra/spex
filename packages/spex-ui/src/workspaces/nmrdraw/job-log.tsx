@@ -83,7 +83,9 @@ function keep<T>(list: T[], item: T): boolean {
 
 export interface JobLogElements {
   pre?: HTMLElement | null;
-  statuses?: (HTMLElement | null)[];
+  /** What runs and how it ended: in the Job log tab, and in brief in the status bar. */
+  status?: HTMLElement | null;
+  brief?: HTMLElement | null;
   /** The sign on the tab. */
   badge?: HTMLElement | null;
   /** The progress bar; its first child is the part done. */
@@ -103,7 +105,7 @@ export class JobLog {
   private countingElement: HTMLElement | null = null;
   private showsRaw = false;
   /** Null until a job has run. */
-  private status: { text: string; state: string } | null = null;
+  private status: { text: string; brief: string; state: string } | null = null;
 
   /** Attaches the elements and fills them; those left out are detached. */
   attach(els: JobLogElements): void {
@@ -138,7 +140,7 @@ export class JobLog {
     this.stages = new JobStages();
     this.counting = null;
     this.fill();
-    this.setStatus(`${title}: running`, "running");
+    this.setStatus(title, "running", "running");
   }
 
   append(text: string, stream: LogLine["stream"] = "info"): void {
@@ -252,17 +254,18 @@ export class JobLog {
     this.append(`[${describeJobEvent(ev)}]`);
     if (ev.kind !== "started") {
       const ok = ev.kind === "finished" && ev.exitCode === 0;
-      this.setStatus(`${title}: ${describeJobEvent(ev)}`, ok ? "finished" : ev.kind === "finished" ? "failed" : ev.kind);
+      this.setStatus(title, describeJobEvent(ev), ok ? "finished" : ev.kind === "finished" ? "failed" : ev.kind);
     }
   }
 
   error(title: string, message: string): void {
     this.append(message, "stderr");
-    this.setStatus(`${title}: ${message}`, "failed");
+    this.setStatus(title, message, "failed");
   }
 
-  private setStatus(text: string, state: string): void {
-    this.status = { text, state };
+  private setStatus(title: string, outcome: string, state: string): void {
+    // A script's job is named after its path: the file name is enough for the status bar.
+    this.status = { text: `${title}: ${outcome}`, brief: `${title.slice(title.lastIndexOf("/") + 1)}: ${outcome}`, state };
     this.showStatus();
   }
 
@@ -270,10 +273,14 @@ export class JobLog {
     if (!this.status) {
       return;
     }
-    const { text, state } = this.status;
-    for (const el of this.els.statuses ?? []) {
+    const { text, brief, state } = this.status;
+    for (const [el, shown] of [
+      [this.els.status, text],
+      [this.els.brief, brief],
+    ] as const) {
       if (el) {
-        el.textContent = text;
+        el.textContent = shown;
+        el.title = text;
         el.dataset.state = state;
         el.style.color = STATE_COLOR[state] ?? "";
       }

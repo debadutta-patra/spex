@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { splitPath } from "./ScriptPath";
+import { splitPath } from "../../../state/paths";
 
 it("keeps the last folder and the file in one piece, and loses nothing", () => {
   const cases: [string, string][] = [
