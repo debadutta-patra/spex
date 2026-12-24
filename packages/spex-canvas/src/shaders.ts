@@ -81,6 +81,7 @@ uniform vec4 u_posRamp;     // hueStart, hueEnd, saturation, value
 uniform vec4 u_negRamp;
 uniform vec2 u_posRampEnd;  // saturation, value of the last level
 uniform vec2 u_negRampEnd;
+uniform vec2 u_rampOpacity; // of the lowest positive and negative level; the last is solid
 uniform float u_lineWidth;  // device pixels
 uniform float u_opacity;
 
@@ -99,13 +100,15 @@ void main() {
     discard;
   }
   float dist = abs(s - k) / max(grad, 1e-6);
-  float alpha = clamp(0.5 * u_lineWidth + 0.5 - dist, 0.0, 1.0) * u_opacity;
+  float t = count > 1.0 ? k / (count - 1.0) : 1.0;
+  float fade = mix(positive ? u_rampOpacity.x : u_rampOpacity.y, 1.0, t);
+  float alpha = clamp(0.5 * u_lineWidth + 0.5 - dist, 0.0, 1.0) * u_opacity * fade;
   if (alpha <= 0.0) {
     discard;
   }
   vec4 ramp = positive ? u_posRamp : u_negRamp;
   vec2 rampEnd = positive ? u_posRampEnd : u_negRampEnd;
-  float t = count > 1.0 ? k / (count - 1.0) : 0.0;
+  t = count > 1.0 ? t : 0.0; // a single level has the first level's colour, but is solid
   outColor = vec4(hsv2rgb(mix(ramp.x, ramp.y, t), mix(ramp.z, rampEnd.x, t), mix(ramp.w, rampEnd.y, t)), alpha);
 }
 `;

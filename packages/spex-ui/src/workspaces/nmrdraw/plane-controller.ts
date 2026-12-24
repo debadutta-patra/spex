@@ -50,7 +50,7 @@ import {
 import type { AxisMetadata, PlaneFrame, Slice1DFrame, SpectrumMetadata } from "@spex/protocol";
 
 import type { KeymapMode } from "../../keymap/bindings";
-import { canvasThemeOf } from "../../state/canvas-theme";
+import { canvasThemeOf, contourStyle } from "../../state/canvas-theme";
 import { drawnLevels } from "../../state/contour";
 import { colorRgba, type Settings1D, x11Color } from "../../state/display";
 import type { PhaseAxis } from "../../state/nmrdraw";
@@ -129,7 +129,7 @@ export function lutByName(name: PixmapLutName, ramps: Pick<ContourSettings, "pos
     case "grayscale":
       return grayscaleLut(CANVAS_THEMES[theme].background);
     default:
-      return hsvLut(ramps.positiveRamp, ramps.negativeRamp);
+      return hsvLut(ramps.positiveRamp, ramps.negativeRamp, undefined, CANVAS_THEMES[theme].background);
   }
 }
 
@@ -792,8 +792,8 @@ export class PlaneController {
       this.camera.setAspectLock(s.aspectLock && !this.vector);
     }
     const ramps = !prev || s.contour.positiveRamp !== prev.contour.positiveRamp || s.contour.negativeRamp !== prev.contour.negativeRamp;
-    if (ramps) {
-      this.pane.contour.setStyle({ positiveRamp: s.contour.positiveRamp, negativeRamp: s.contour.negativeRamp });
+    if (theme || ramps) {
+      this.pane.contour.setStyle(contourStyle(s.contour, canvas));
     }
     if (s.contour.levels && (!prev || s.contour.levels !== prev.contour.levels || s.contour.signs !== prev.contour.signs)) {
       this.pane.setContourLevels(drawnLevels(s.contour.levels, s.contour.signs));

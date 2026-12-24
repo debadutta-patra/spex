@@ -87,6 +87,7 @@ const CONTOUR_UNIFORMS = [
   "u_negRamp",
   "u_posRampEnd",
   "u_negRampEnd",
+  "u_rampOpacity",
   "u_lineWidth",
   "u_opacity",
 ] as const;
@@ -141,6 +142,7 @@ export class Contour2DShader {
     gl.uniform4f(u.u_negRamp, n.hueStart, n.hueEnd, n.saturation, n.value);
     gl.uniform2f(u.u_posRampEnd, p.saturationEnd ?? p.saturation, p.valueEnd ?? p.value);
     gl.uniform2f(u.u_negRampEnd, n.saturationEnd ?? n.saturation, n.valueEnd ?? n.value);
+    gl.uniform2f(u.u_rampOpacity, p.opacityStart ?? 1, n.opacityStart ?? 1);
     gl.uniform1f(u.u_lineWidth, style.lineWidth * ctx.devicePixelRatio);
     gl.uniform1f(u.u_opacity, style.opacity);
     gl.enable(gl.BLEND);

@@ -24,7 +24,7 @@ import {
 } from "@spex/canvas";
 import type { AxisMetadata, PlaneFrame, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
 
-import { canvasThemeOf } from "../../state/canvas-theme";
+import { canvasThemeOf, contourStyle } from "../../state/canvas-theme";
 import { drawnLevels } from "../../state/contour";
 import type { SpexData, SpexStore } from "../../state/store";
 import { NMRDRAW_FACTOR, PLOT_MARGINS } from "./plane-controller";
@@ -128,12 +128,13 @@ export class CompareView {
     this.unbind?.();
     const apply = (s: SpexData, prev: SpexData | null) => {
       const canvas = canvasThemeOf(s);
-      if (!prev || canvas !== canvasThemeOf(prev)) {
+      const theme = !prev || canvas !== canvasThemeOf(prev);
+      if (theme) {
         this.manager.setTheme(CANVAS_THEMES[canvas]);
         this.hud.setTheme(CANVAS_THEMES[canvas]);
       }
-      if (!prev || s.contour.positiveRamp !== prev.contour.positiveRamp || s.contour.negativeRamp !== prev.contour.negativeRamp) {
-        this.pane.contour.setStyle({ positiveRamp: s.contour.positiveRamp, negativeRamp: s.contour.negativeRamp });
+      if (theme || s.contour.positiveRamp !== prev.contour.positiveRamp || s.contour.negativeRamp !== prev.contour.negativeRamp) {
+        this.pane.contour.setStyle(contourStyle(s.contour, canvas));
         this.manager.requestRender();
       }
       if (s.contour.levels && (!prev || s.contour.levels !== prev.contour.levels || s.contour.signs !== prev.contour.signs)) {

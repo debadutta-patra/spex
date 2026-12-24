@@ -58,8 +58,8 @@ test("Draw ▸ Light theme changes page, plot and contours, and is remembered", 
   await expect(viewer(page)).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect.poll(async () => (await shares(page, "spex-plane-canvas")).white).toBeGreaterThan(0.8);
   await expect(canvas(page)).toHaveScreenshot("light-theme.png");
-  const light = await ramps();
-  expect(light.positiveRamp).not.toEqual(dark.positiveRamp);
+  // The default scheme has the same colours on both.
+  expect(await ramps()).toEqual(dark);
 
   // Remembered; the next start is light at once.
   await open(page, "file=2d_real.ft2");
@@ -124,10 +124,14 @@ test("a light canvas in the dark interface, and a dark one in the light interfac
 test("2D Colors offers sets of contour colours with shades for both canvases", async ({ page }) => {
   await open(page, "file=2d_real.ft2");
   const yellow = async () => (await shares(page, "spex-plane-canvas")).yellow;
-  expect(await yellow()).toBeGreaterThan(0);
-  await page.getByRole("button", { name: "Colours…" }).click();
+  const colours = page.getByRole("button", { name: "Colours…" });
+  const done = page.getByTestId("spex-colours").getByRole("button", { name: "Done" });
+  await colours.click();
   const set = page.getByLabel("Contour colours");
-  await expect(set.locator("option:checked")).toHaveText("nmrDraw");
+  await set.selectOption("nmrdraw");
+  await done.click();
+  await expect.poll(yellow).toBeGreaterThan(0);
+  await colours.click();
   const hue = () => page.getByLabel("Positive Origin H").inputValue();
   await set.selectOption("blue-red");
   await expect.poll(hue).toBe("60");
@@ -137,10 +141,10 @@ test("2D Colors offers sets of contour colours with shades for both canvases", a
 
   // Drawn in them: no yellow is left on the dark canvas.
   await toggleCanvas(page).click();
-  await page.getByTestId("spex-colours").getByRole("button", { name: "Done" }).click();
+  await done.click();
   await expect.poll(yellow).toBe(0);
   await toggleCanvas(page).click();
-  await page.getByRole("button", { name: "Colours…" }).click();
+  await colours.click();
 
   // A slider makes the colours the user's own: they stay when the canvas changes.
   await page.getByLabel("Positive Origin H").fill("30");
@@ -149,8 +153,8 @@ test("2D Colors offers sets of contour colours with shades for both canvases", a
   await expect(page.getByLabel("Negative Origin H")).toHaveValue("0");
   expect(await hue()).toBe("30");
   await page.getByRole("button", { name: "Defaults" }).click();
-  await expect(set.locator("option:checked")).toHaveText("nmrDraw");
-  expect(await hue()).toBe("50");
+  await expect(set.locator("option:checked")).toHaveText("Okabe-Ito");
+  expect(await hue()).toBe("56");
 });
 
 test("the script editor can be read in both themes", async ({ page }) => {

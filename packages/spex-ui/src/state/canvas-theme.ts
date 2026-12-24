@@ -1,9 +1,9 @@
 // The background the spectra are drawn on, and the contour colours that go
 // with it. The canvas is as light or dark as the interface until the user sets
-// it apart (Draw ▸ Light canvas). Every set of contour colours has shades for
-// both backgrounds; colours of the user's own stay as they are on either.
+// it apart (Draw ▸ Light canvas). A scheme has the same colours on both, a
+// shaded set its shades for each; colours of the user's own stay as they are.
 
-import { CANVAS_THEMES, type HsvRamp, nmrDrawRamp, type ThemeName } from "@spex/canvas";
+import { CANVAS_THEMES, type ContourStyle, DEFAULT_CONTOUR_STYLE, fadedRamp, type HsvRamp, nmrDrawRamp, type ThemeName } from "@spex/canvas";
 
 /** The theme the Spectrum, Overlay and Strips plots are drawn with. */
 export function canvasThemeOf(s: { theme: ThemeName; canvas: ThemeName | null }): ThemeName {
@@ -17,12 +17,50 @@ export interface ContourRamps {
 
 const both = (positiveRamp: HsvRamp, negativeRamp: HsvRamp): ContourRamps => ({ positiveRamp, negativeRamp });
 
-/** The sets of contour colours 2D Colors offers; the first is the default. */
-export const CONTOUR_PRESETS = [
-  { id: "nmrdraw", label: "nmrDraw", ramps: CANVAS_THEMES },
+/** How strong the lowest level of a scheme is: weaker ones disappear on both canvases. */
+export const FADE_START = 0.6;
+/** Bright lines look thicker on a dark background: a scheme's are drawn this much thinner there. */
+const DARK_LINE_SCALE = 0.82;
+
+export interface ContourPreset {
+  id: string;
+  label: string;
+  /** What it is for. */
+  hint: string;
+  ramps: Readonly<Record<ThemeName, Readonly<ContourRamps>>>;
+}
+
+/** One colour for each sign on both canvases, with levels told apart by opacity. `colourBlind`: whether the signs can be told apart. */
+function scheme<Id extends string>(id: Id, label: string, positive: string, negative: string, use: string, colourBlind?: boolean) {
+  const ramps = both(fadedRamp(positive, FADE_START), fadedRamp(negative, FADE_START));
+  const sight = { true: " Safe for colour-blind readers.", false: " Hard to tell apart with red-green colour blindness." };
+  const hint = colourBlind === undefined ? use : use + sight[`${colourBlind}`];
+  return { id, label, hint, ramps: { dark: ramps, light: ramps } };
+}
+
+/** The schemes of "Dual-Theme NMR Contour Color Specification"; the first is the default. */
+export const CONTOUR_SCHEMES = [
+  scheme("okabe-ito", "Okabe-Ito", "#0072B2", "#D55E00", "The common choice for publications: blue and vermilion.", true),
+  scheme("teal-rose", "Teal and rose", "#0D9488", "#D81B60", "For crowded 2D spectra (HSQC, NOESY).", false),
+  scheme("sky-coral", "Sky and coral", "#1D8FE1", "#E64553", "Bright, for grey and slate interfaces."),
+  scheme("indigo-amber", "Indigo and amber", "#6366F1", "#D97706", "Easy on the eyes in long peak-picking sessions.", true),
+  scheme("violet-tangerine", "Violet and tangerine", "#8B5CF6", "#EA580C", "Stands apart from the usual blue and red.", true),
+  scheme("slate-ruby", "Slate and ruby", "#64748B", "#E11D48", "Grey positive peaks, so that negative ones stand out: phase errors, aliased peaks, CH2 groups."),
+  scheme("modern-nmr", "Modern NMR", "#2573E8", "#E03E3E", "The usual blue and red, legible on a dark canvas."),
+  scheme("cyan-orchid", "Cyan and orchid", "#0891B2", "#C026D3", "For strips with signs that alternate, such as HNCACB.", false),
+  scheme("jade-plum", "Jade and plum", "#109868", "#C93B8B", "Strong diagonal peaks against weaker negative cross peaks.", false),
+  scheme("sapphire-rust", "Sapphire and rust", "#209FB5", "#EA6227", "Restrained colours without glare.", true),
+] as const satisfies readonly ContourPreset[];
+
+const own = (theme: ThemeName) => both(CANVAS_THEMES[theme].positiveRamp, CANVAS_THEMES[theme].negativeRamp);
+
+/** The sets whose levels differ in colour, with shades for each canvas. */
+export const SHADED_PRESETS = [
+  { id: "nmrdraw", label: "nmrDraw", hint: "nmrDraw's own: cyan to blue, and red to yellow.", ramps: { dark: own("dark"), light: own("light") } },
   {
     id: "cyan-magenta",
     label: "Cyan and magenta",
+    hint: "The highest contrast at every level.",
     ramps: {
       dark: both(nmrDrawRamp([50, 100, 75], [50, 45, 100]), nmrDrawRamp([84, 100, 90], [84, 40, 100])),
       light: both(nmrDrawRamp([52, 100, 58], [53, 100, 35]), nmrDrawRamp([85, 100, 75], [86, 100, 45])),
@@ -31,12 +69,18 @@ export const CONTOUR_PRESETS = [
   {
     id: "blue-red",
     label: "Blue and red",
+    hint: "Blue and red from strong to pale, or to dark on a light canvas.",
     ramps: {
       dark: both(nmrDrawRamp([60, 70, 100], [57, 35, 100]), nmrDrawRamp([0, 75, 100], [4, 40, 100])),
       light: both(nmrDrawRamp([61, 100, 85], [65, 100, 45]), nmrDrawRamp([96, 90, 80], [97, 100, 45])),
     },
   },
-] as const satisfies readonly { id: string; label: string; ramps: Readonly<Record<ThemeName, Readonly<ContourRamps>>> }[];
+] as const satisfies readonly ContourPreset[];
+
+/** The sets of contour colours 2D Colors offers. */
+export const CONTOUR_PRESETS = [...CONTOUR_SCHEMES, ...SHADED_PRESETS] as const;
+
+export const DEFAULT_PRESET = CONTOUR_SCHEMES[0].id;
 
 export type ContourPresetId = (typeof CONTOUR_PRESETS)[number]["id"];
 
@@ -47,7 +91,15 @@ export function presetRamps(id: ContourPresetId, theme: ThemeName): ContourRamps
 }
 
 function sameRamp(a: HsvRamp, b: HsvRamp): boolean {
-  const values = (r: HsvRamp) => [r.hueStart, r.hueEnd, r.saturation, r.value, r.saturationEnd ?? r.saturation, r.valueEnd ?? r.value];
+  const values = (r: HsvRamp) => [
+    r.hueStart,
+    r.hueEnd,
+    r.saturation,
+    r.value,
+    r.saturationEnd ?? r.saturation,
+    r.valueEnd ?? r.value,
+    r.opacityStart ?? 1,
+  ];
   const other = values(b);
   return values(a).every((v, i) => v === other[i]);
 }
@@ -67,4 +119,39 @@ export function rampsOn(ramps: ContourRamps, from: ThemeName, to: ThemeName): Co
     return set ? { ...set.ramps[to][key] } : ramps[key];
   };
   return both(shade("positiveRamp"), shade("negativeRamp"));
+}
+
+/** How `ramps` are drawn on `theme`. */
+export function contourStyle({ positiveRamp, negativeRamp }: ContourRamps, theme: ThemeName): Pick<ContourStyle, "positiveRamp" | "negativeRamp" | "lineWidth"> {
+  const thin = theme === "dark" && positiveRamp.opacityStart !== undefined && negativeRamp.opacityStart !== undefined;
+  return { positiveRamp, negativeRamp, lineWidth: DEFAULT_CONTOUR_STYLE.lineWidth * (thin ? DARK_LINE_SCALE : 1) };
+}
+
+/** Contour colours as they are saved: a set by its name, the user's own as they are. */
+export type SavedContourColours = ContourPresetId | ContourRamps;
+
+export function savedColours(ramps: ContourRamps, theme: ThemeName): SavedContourColours {
+  return presetOf(ramps, theme) ?? both(ramps.positiveRamp, ramps.negativeRamp);
+}
+
+/** Reads saved contour colours for `theme`; null when they are malformed. */
+export function readColours(saved: unknown, theme: ThemeName): ContourRamps | null {
+  if (typeof saved === "string") {
+    const set = CONTOUR_PRESETS.find((p) => p.id === saved);
+    return set ? presetRamps(set.id, theme) : null;
+  }
+  const { positiveRamp, negativeRamp } = (saved ?? {}) as Partial<Record<keyof ContourRamps, unknown>>;
+  const [positive, negative] = [readRamp(positiveRamp), readRamp(negativeRamp)];
+  return positive && negative ? both(positive, negative) : null;
+}
+
+function readRamp(raw: unknown): HsvRamp | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const from = raw as Record<string, unknown>;
+  const share = (key: keyof HsvRamp) => typeof from[key] === "number" && from[key] >= 0 && from[key] <= 1;
+  const optional = (["saturationEnd", "valueEnd", "opacityStart"] as const).filter((key) => from[key] !== undefined);
+  const keys = ["hueStart", "hueEnd", "saturation", "value", ...optional] as const;
+  return keys.every(share) ? (Object.fromEntries(keys.map((key) => [key, from[key]])) as unknown as HsvRamp) : null;
 }

@@ -83,7 +83,13 @@ Whether a script ran is known only for runs in this session: spex does not guess
 - **Dark or light, independent of the interface's theme:** **Light** in the toolbar of Spectrum, Overlay and Strips, and Draw ▸ Light canvas. All three draw on the same background, and so does the compare pane.
 - **Until it is set apart, the canvas follows the theme,** as before. Switched back to the theme's own background, it follows again. It is saved with the theme.
 - **The plots of Table, Series, Coupling and Stack** stay with the theme.
-- **nmrDraw's contour colours stay the default.** 2D Colors (Colours…, `k`) offers two more sets, Cyan and magenta, and Blue and red (`state/canvas-theme.ts`). Each set has shades for both backgrounds, and changes to the others with the canvas; at every level the two new sets have a contrast of at least 4.5. Colours of the user's own stay as they are.
+- **Contour colours** (Colours…, `k`; `state/canvas-theme.ts`). The chosen set is remembered.
+  - **Ten schemes** of the user's "Dual-Theme NMR Contour Color Specification" (2026-12-24): one colour for each sign, the same on both canvases. Levels differ in opacity, from 0.6 at the lowest to solid at the highest (a single level is solid); on a dark canvas the lines are 0.82 as wide. **Okabe-Ito is the default** (the user's decision; nmrDraw's colours were until then).
+  - The specification starts the fade at 0.35. That leaves the lowest level a contrast of 1.4 to 1.8, where weak peaks disappear; 0.6 gives 1.9 to 2.9. Its four canvas backgrounds were not taken over either.
+  - Three schemes it calls safe or partly safe for colour-blind readers are not, by the calculation in `canvas-theme.test.ts`; their hint says so.
+  - **Three sets of shades**, whose colour changes with the level: nmrDraw's own, Cyan and magenta, Blue and red. Each has shades for both backgrounds, and changes to the others with the canvas; at every level the last two have a contrast of at least 4.5.
+  - Colours of the user's own stay as they are.
+  - Used in Spectrum, its compare pane and exports, and in Strips (the second strip of a pair stays green and orange). Overlay's layers have colours of their own. PixMap's HSV colours come out of the background with a scheme.
 - **An export** keeps its own choice of background (Export dialog), and draws contours in the colours on screen.
 
 ## 5. Status bar, shortcuts, tooltips, saved settings

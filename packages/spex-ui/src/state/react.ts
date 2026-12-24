@@ -1,11 +1,11 @@
 // React bindings for the cold-state store.
 
 import type { ThemeName } from "@spex/canvas";
-import { createContext, createElement, type ReactNode, useCallback, useContext, useState, useSyncExternalStore } from "react";
+import { createContext, createElement, type ReactNode, useCallback, useContext, useMemo, useState, useSyncExternalStore } from "react";
 import { useStore } from "zustand";
 
 import type { KeymapMode } from "../keymap/bindings";
-import { canvasThemeOf } from "./canvas-theme";
+import { canvasThemeOf, contourStyle, DEFAULT_PRESET, presetRamps } from "./canvas-theme";
 import { createSpexStore, type SpexData, type SpexState, type SpexStore } from "./store";
 
 const SpexStoreContext = createContext<SpexStore | null>(null);
@@ -56,8 +56,18 @@ export function useCanvasTheme(): ThemeName {
   return useOptional(canvasThemeOf, "dark");
 }
 
+const DEFAULT_RAMPS = presetRamps(DEFAULT_PRESET, "dark");
+
+/** How spectra's contours are drawn: in the colours chosen in 2D Colors, for the canvas background. */
+export function useContourStyle(): ReturnType<typeof contourStyle> {
+  const canvas = useCanvasTheme();
+  const positiveRamp = useOptional((s) => s.contour.positiveRamp, DEFAULT_RAMPS.positiveRamp);
+  const negativeRamp = useOptional((s) => s.contour.negativeRamp, DEFAULT_RAMPS.negativeRamp);
+  return useMemo(() => contourStyle({ positiveRamp, negativeRamp }, canvas), [positiveRamp, negativeRamp, canvas]);
+}
+
 /** A value of the nearest store, or `none` outside a provider. */
-function useOptional<T extends string>(pick: (s: SpexState) => T, none: T): T {
+function useOptional<T>(pick: (s: SpexState) => T, none: T): T {
   const store = useOptionalSpexStoreApi();
   const subscribe = useCallback((listener: () => void) => store?.subscribe(listener) ?? (() => undefined), [store]);
   return useSyncExternalStore(subscribe, () => (store ? pick(store.getState()) : none));

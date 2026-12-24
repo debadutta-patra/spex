@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { type AxisCalibration, axisTicksInRange, niceTickStep } from "../axis";
-import { NMRDRAW_NEGATIVE_RAMP, NMRDRAW_POSITIVE_RAMP } from "../color";
+import { fadedRamp, NMRDRAW_NEGATIVE_RAMP, NMRDRAW_POSITIVE_RAMP } from "../color";
 import { formatTick } from "../hud";
 import { type ContourLevels, contourLevelHeights, contourLevelIndex } from "../levels";
 import { extractContours } from "./marching-squares";
@@ -76,6 +76,23 @@ describe("P2-04 VectorExporter (marching-squares, SVG, PDF, EPS)", () => {
         }
       }
     }
+  });
+
+  it("writes a scheme's levels as opacity in SVG, and as they look on the page in PDF and EPS", () => {
+    const faded: VectorExportScene = {
+      ...scene,
+      background: "#ffffff",
+      layers: [{ ...scene.layers[0]!, positiveRamp: fadedRamp("#0000ff", 0.6), negativeRamp: fadedRamp("#ff0000", 0.6) }],
+    };
+    const svg = exportSvg(faded);
+    expect(svg).toContain('stroke="#0000ff" stroke-opacity="0.60"');
+    expect(svg).toMatch(/stroke="#0000ff" points/);
+    // Negative contours are drawn over positive ones.
+    expect(svg.indexOf('stroke="#ff0000"')).toBeGreaterThan(svg.lastIndexOf('stroke="#0000ff"'));
+    const pdf = new TextDecoder("latin1").decode(exportPdf(faded));
+    expect(pdf).toContain("0.40 0.40 1.00 RG");
+    expect(pdf).toContain("0.00 0.00 1.00 RG");
+    expect(exportEps(faded)).toContain("0.40 0.40 1.00 setrgbcolor");
   });
 
   it("exports SVG with exact axisTicksInRange labels, clipped polylines, and matching PDF/EPS polyline counts", () => {

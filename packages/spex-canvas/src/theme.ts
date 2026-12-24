@@ -37,7 +37,7 @@ export interface CanvasTheme {
   peaks: { positiveColor: Rgba; negativeColor: Rgba; selectedColor: Rgba; hoveredColor: Rgba };
   /** The Dot Plot: nmrDraw's blue and grey, in shades that can be read on the background. */
   dots: { positive: Rgba; negative: Rgba };
-  /** What contours are drawn in until the user chooses. */
+  /** nmrDraw's contour colours, in shades for this background. */
   positiveRamp: HsvRamp;
   negativeRamp: HsvRamp;
   /** The second strip of a pair: green and orange. */
