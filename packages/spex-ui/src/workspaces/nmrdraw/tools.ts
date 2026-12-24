@@ -10,6 +10,7 @@ import type { PhaseAxis } from "../../state/nmrdraw";
 import type { SpexStore } from "../../state/store";
 import type { JobLog } from "./job-log";
 import type { PlaneController } from "./plane-controller";
+import type { ScriptJobs } from "./script-jobs";
 
 /** The macro editor as other drawers see it. */
 export interface EditorBridge {
@@ -48,9 +49,10 @@ export interface NmrDrawTools {
    * `options.showLog` is false (the 1D trial keeps its own tab in view).
    */
   runJob(title: string, req: JobRequest, options?: RunJobOptions): Promise<JobEvent | null>;
-  /** Shows a dock tab (`"script"`, `"trial"` or `"log"`), mounting its panel and expanding the dock. */
+  /** Shows a dock tab, mounting its panel and expanding the dock. */
   openDockTab(tab: DockTab): void;
   log: JobLog;
+  jobs: ScriptJobs;
   /** The open macro editor, if any. */
   editor: Slot<EditorBridge>;
   /** The processing panel, while it is mounted. */

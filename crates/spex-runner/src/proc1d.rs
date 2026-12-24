@@ -113,6 +113,26 @@ pub fn header_lines(phases: &Proc1dPhases, input: &str, output: &str) -> String 
     )
 }
 
+/// Macro Edit's Macro Header, as nmrDraw writes it: the `#!` line and the
+/// variables. Refuses names that cannot stand in a script.
+pub fn macro_header(
+    phases: &Proc1dPhases,
+    input: &str,
+    output: &str,
+) -> Result<String, RunnerError> {
+    if [input, output]
+        .iter()
+        .any(|n| n.is_empty() || n.chars().any(char::is_control))
+    {
+        return Err(RunnerError::Script(
+            "the input and output need names without control characters".into(),
+        ));
+    }
+    let lines = header_lines(phases, input, output);
+    let (values, names) = lines.split_at(lines.find("set INNAME").unwrap_or(0));
+    Ok(format!("#!/bin/csh\n\n{values}\n{names}"))
+}
+
 /// The script spex runs for Auto-Process 1D: nmrDraw's variables, the
 /// macro's arguments, then the macro with its standard input and output
 /// bound to `input` and `output`. Refuses a macro that runs a forbidden
@@ -178,6 +198,21 @@ else
      -tty -verb -inc 1
 endif
 "#;
+
+    #[test]
+    fn macro_header_is_nmrdraws() {
+        let mut phases = Proc1dPhases::default();
+        phases.p0[0] = -98.0;
+        assert_eq!(
+            macro_header(&phases, "./test.fid", "my out.ft2").unwrap(),
+            "#!/bin/csh\n\n\
+             set XP0 = -98.00; set YP0 =   0.00; set ZP0 =   0.00; set AP0 =   0.00\n\
+             set XP1 =   0.00; set YP1 =   0.00; set ZP1 =   0.00; set AP1 =   0.00\n\n\
+             set INNAME  = ./test.fid\nset OUTNAME = 'my out.ft2'\n"
+        );
+        assert!(macro_header(&phases, "a\nrm b", "c").is_err());
+        assert!(macro_header(&phases, "a", "").is_err());
+    }
 
     #[test]
     fn header_matches_nmrdraws_format() {

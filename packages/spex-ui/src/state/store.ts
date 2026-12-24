@@ -328,7 +328,7 @@ export interface SpexActions {
   addRecentFile(path: string): void;
   setPhase(phase: Partial<PhaseSettings>): void;
   setComPath(path: string | null): void;
-  /** The Script tab on `path`, while phasing keeps the processing script. */
+  /** The script editor on `path`, while phasing keeps the processing script. */
   setEditPath(path: string | null): void;
   setTrial(trial: Partial<TrialSettings>): void;
   /** Resizes, opens or closes the left panel and the dock. */

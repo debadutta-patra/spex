@@ -50,7 +50,7 @@ export function TrialPanel({ tools, onClose }: TrialPanelProps) {
 
   const fromScript = async () => {
     if (!comPath) {
-      setError("Set the .com script in the Script tab first");
+      setError("Set the .com script in the script editor first");
       return;
     }
     try {
@@ -83,7 +83,7 @@ export function TrialPanel({ tools, onClose }: TrialPanelProps) {
 
   const run = async () => {
     if (!comPath) {
-      setError("Set the .com script in the Script tab first");
+      setError("Set the .com script in the script editor first");
       return;
     }
     setBusy(true);

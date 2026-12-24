@@ -19,6 +19,7 @@ export class ScriptJobs {
   readonly log = new JobLog();
   /** Oldest first. A 1D trial may run beside a script. */
   private readonly entries: Entry[] = [];
+  private readonly listeners = new Set<() => void>();
 
   /** The jobs of `store`. */
   static of(store: SpexStore): ScriptJobs {
@@ -34,6 +35,12 @@ export class ScriptJobs {
     return this.entries.some((e) => e.scriptPath === path);
   }
 
+  /** Calls `listener` when a job starts or ends; returns how to stop that. */
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
   /** Runs a job into the log; resolves with its last event, or null when it did not start. */
   async run(
     provider: SpectrumDataProvider,
@@ -43,6 +50,7 @@ export class ScriptJobs {
   ): Promise<JobEvent | null> {
     const entry: Entry = { scriptPath: "scriptPath" in req ? req.scriptPath : null, handle: null, cancelled: false };
     this.entries.push(entry);
+    this.changed();
     this.log.start(title);
     try {
       entry.handle = await provider.runJob(req, (ev) => {
@@ -58,18 +66,23 @@ export class ScriptJobs {
       return null;
     } finally {
       this.entries.splice(this.entries.indexOf(entry), 1);
+      this.changed();
     }
   }
 
-  /** Cancels the job started last. */
-  cancel(): void {
-    const entry = this.entries.at(-1);
+  /** Cancels the job started last, or the one of the script file at `path`. */
+  cancel(path?: string): void {
+    const entry = path === undefined ? this.entries.at(-1) : this.entries.filter((e) => e.scriptPath === path).at(-1);
     if (entry) {
       entry.cancelled = true;
       if (entry.handle) {
         this.stop(entry.handle);
       }
     }
+  }
+
+  private changed(): void {
+    this.listeners.forEach((l) => l());
   }
 
   private stop(handle: JobHandle): void {

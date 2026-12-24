@@ -71,6 +71,22 @@ describe("ScriptJobs", () => {
     expect(started[0]!.cancel).toHaveBeenCalledOnce();
   });
 
+  it("cancels the job of one script and tells when jobs start and end", async () => {
+    const jobs = new ScriptJobs();
+    const { p, started } = manual();
+    const seen: boolean[] = [];
+    const stop = jobs.subscribe(() => seen.push(jobs.running("a.com")));
+    const a = jobs.run(p, "a.com", { scriptPath: "a.com" });
+    void jobs.run(p, "b.com", { scriptPath: "b.com" });
+    await vi.waitFor(() => expect(started).toHaveLength(2));
+    jobs.cancel("a.com");
+    expect(await a).toEqual({ kind: "cancelled" });
+    expect(started.map((s) => s.cancel.mock.calls.length)).toEqual([1, 0]);
+    expect([seen[0], jobs.running("a.com"), jobs.running("b.com")]).toEqual([true, false, true]);
+    expect(seen.at(-1)).toBe(false);
+    stop();
+  });
+
   it("logs why a job did not start, and drops the oldest lines", async () => {
     const jobs = new ScriptJobs();
     const p = { runJob: vi.fn(async () => Promise.reject(new Error("no NMRPipe"))) } as unknown as SpectrumDataProvider;

@@ -13,12 +13,17 @@ export interface FrameProps {
   onClose(): void;
   children: ReactNode;
   style?: CSSProperties;
+  /** Stays behind the other windows, the Open dialog and the menus: for one as large as the plot. */
+  behind?: boolean;
 }
+
+/** Above the peaks panel (35), below the Open dialog (40). */
+const BEHIND = 36;
 
 /** Stacking order of the windows: the last one opened or clicked is on top, as X windows are. */
 let topWindow = 40;
 
-export function Frame({ label, testId, onClose, children, style }: FrameProps) {
+export function Frame({ label, testId, onClose, children, style, behind }: FrameProps) {
   const [z, setZ] = useState(() => ++topWindow);
   const raise = () => {
     if (z !== topWindow) {
@@ -37,7 +42,7 @@ export function Frame({ label, testId, onClose, children, style }: FrameProps) {
       role="dialog"
       aria-label={label}
       data-testid={testId}
-      style={{ ...styles.dialog, ...style, zIndex: z }}
+      style={{ ...styles.dialog, ...style, zIndex: behind ? BEHIND : z }}
       onKeyDown={onKeyDown}
       onPointerDownCapture={raise}
     >

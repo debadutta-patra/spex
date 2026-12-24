@@ -277,7 +277,7 @@ Pure TypeScript, zero React/Zustand/Tauri imports.
 - **`KeymapEngine`**: Supports **Classic `nmrDraw` Mode** (`r` redraw, `f` full view, `z` zoom, `h`/`v` slices, `m` macro editor, `e` exit mode, `P` hard-copy plot, `+`/`-` contour height, 3-button mouse actions) and **Modern Mode**.
 
 ### 5.2 Workspaces (Phases 1–3)
-1. **`NmrDrawWorkspace`** (`nmrDraw`): 2D contour/pixmap viewport, 3D/4D Z/A stepping, X/Y/Z/A slice overlays, live WASM P0/P1/pivot phasing + `-zfht` Hilbert toggle, 1D trial `Proc` runner, CodeMirror 6 `.com` macro editor with `PS` sync, 2D Limits/Calibration modal, Peak Picker & `.tab` editor, Vector Export dialog.
+1. **`NmrDrawWorkspace`** (`nmrDraw`): 2D contour/pixmap viewport, 3D/4D Z/A stepping, X/Y/Z/A slice overlays, live WASM P0/P1/pivot phasing + `-zfht` Hilbert toggle, 1D trial `Proc` runner, CodeMirror 6 `.com` script editor (a window or the dock) with `PS` sync and NMRPipe's own templates and help (`docs/specs/SCRIPT_EDITOR.md`), 2D Limits/Calibration modal, Peak Picker & `.tab` editor, Vector Export dialog.
 2. **`ConversionWorkspace`** (`conv.tcl`): Bruker/Varian/Delta scanner, editable dimension table, pseudo-3D loop and tau list, live `fid.com` preview & runner.
 3. **`OverlayWorkspace`** (`view2D.tcl`, `specView.tcl`): Multi-spectrum layer stack, per-layer palette/scale/visibility, linked vs. independent zoom.
 4. **`StripWorkspace`** (`scroll.tcl`, `stripPlot.tcl`): Root `.tab` navigator, multi-strip WebGL2 grid (single or `-pair` backbone walks), XY/XZ/YZ axis permutation, strip sorting & export.

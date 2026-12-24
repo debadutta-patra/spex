@@ -97,6 +97,12 @@ export type ExtractWritten = Schemas["ExtractWritten"];
 /** nmrDraw's Auto-Process 1D (`proc1d.com`): P1-25. */
 export type Proc1dRequest = Schemas["Proc1dRequest"];
 export type Proc1dScript = Schemas["Proc1dScript"];
+/** The script editor's templates and help texts, from the NMRPipe installation. */
+export type ScriptTemplates = Schemas["ScriptTemplates"];
+export type ScriptTemplateMenu = Schemas["ScriptTemplateMenu"];
+export type ScriptTemplate = Schemas["ScriptTemplate"];
+export type ScriptHelp = Schemas["ScriptHelp"];
+export type MacroHeaderRequest = Schemas["MacroHeaderRequest"];
 /** Phase 3 fitting and image jobs on NMRPipe's 64-bit tools. */
 export type QuantRequest = Schemas["QuantRequest"];
 export type QuantPlan = Schemas["QuantPlan"];
@@ -245,6 +251,10 @@ export interface SpectrumDataProvider {
    * `runJob({ text, cwd })`) and the files it will write.
    */
   quantPlan(req: QuantRequest): Promise<QuantPlan>;
+  /** nmrDraw's Macro Edit menus and help texts, as the NMRPipe installation has them. Fails without NMRPipe. */
+  scriptTemplates(): Promise<ScriptTemplates>;
+  /** nmrDraw's Macro Header: script lines that set the phases and file names as variables. */
+  macroHeader(req: MacroHeaderRequest): Promise<string>;
   /** The `nmrproc.com` text for processing parameters. */
   emitProcScript(params: ProcParams): Promise<string>;
   /** Parameters of a basicFT-form script; null when it was edited by hand. */

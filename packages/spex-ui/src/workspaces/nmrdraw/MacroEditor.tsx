@@ -1,6 +1,9 @@
-// The `.com` macro editor (m Macro Edit): CodeMirror 6 with the NMRPipe
-// `.com` mode, two-way `PS` sync with the phasing sliders, staged save, and
-// Run with the job log streamed into the Job log tab.
+// The `.com` macro editor (Edit Script, m Macro Edit): CodeMirror 6 with the
+// NMRPipe `.com` mode, two-way `PS` sync with the phasing sliders, staged
+// save, Execute with the job log streamed into the Job log tab, and nmrDraw's
+// template menus, Macro Header and help beside the text
+// (docs/specs/SCRIPT_EDITOR.md). It is shown in a window over the plot or in
+// the dock's Script tab.
 //
 // A script path with no file yet shows a prompt, not an error: create the
 // script from the processing defaults of the open FID (`processingDefaults`
@@ -20,10 +23,12 @@ import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting } from "@code
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers } from "@codemirror/view";
 import type { ThemeName } from "@spex/canvas";
-import { type CSSProperties, type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import type { MacroHeaderRequest, ScriptTemplate, ScriptTemplates } from "@spex/protocol";
+import { type CSSProperties, type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { color, font, space } from "../../shell/tokens";
 import { dropDraft, keepDraft, keptDraft, type ScriptDraft, scriptDraftKey } from "../../state/drafts";
+import { dirname, relativePath } from "../../state/paths";
 import { useSpexStore, useTheme } from "../../state/react";
 import { activeSpectrum } from "../../state/store";
 import { unless, useLimits } from "../../state/limits";
@@ -31,11 +36,21 @@ import { comLanguage } from "./com-language";
 import { psForDim } from "./com-script";
 import { drawerStyles } from "./drawer-styles";
 import { fromScriptPs, phaseMoved, toScriptPs } from "./phase-sync";
+import { phaseOf } from "./proc-form";
+import { helpAt, insertMacroHeader, insertTemplate, type ScriptChange } from "./script-insert";
+import { HelpPane, TemplatePane } from "./ScriptTemplates";
 import { errorText, type NmrDrawTools, phaseDim } from "./tools";
 
 export interface MacroEditorProps {
   tools: NmrDrawTools;
+  /** Done: the unsaved text is kept. */
   onClose(): void;
+  /** In the dock (default), else in its window. */
+  docked?: boolean;
+  /** Moves the editor to the other place. */
+  onMove?(): void;
+  /** Changes when another NMRPipe is used: the templates are read again. */
+  nmrPipe?: number;
 }
 
 /** Edits settle into the sliders after this many ms without typing. */
@@ -75,10 +90,44 @@ const EDITOR_THEME: Record<ThemeName, Extension> = {
   light: EditorView.theme(EDITOR_RULES, { dark: false }),
 };
 
-export function MacroEditor({ tools, onClose }: MacroEditorProps) {
+/** What the Macro Header of the script at `path` says: the processing form's phases and files, else the shown data's. */
+function headerValues(tools: NmrDrawTools, path: string): MacroHeaderRequest {
+  const { store } = tools;
+  const dir = dirname(path);
+  const form = tools.procForm.get();
+  const params = form?.params();
+  const formScript = form?.script();
+  const p0 = [0, 0, 0, 0];
+  const p1 = [0, 0, 0, 0];
+  if (params) {
+    for (const dim of [0, 1, 2, 3]) {
+      const ps = phaseOf(params, dim);
+      p0[dim] = ps?.p0 ?? 0;
+      p1[dim] = ps?.p1 ?? 0;
+    }
+    if (formScript && dirname(formScript) === dir) {
+      return { p0, p1, input: params.input, output: params.output };
+    }
+  } else {
+    const phase = store.getState().nmrdraw.phase;
+    const row = tools.controller()?.slices.ps(phase);
+    if (row) {
+      const ps = toScriptPs(store, phase.axis, row);
+      p0[phaseDim(store, phase.axis)] = ps.p0;
+      p1[phaseDim(store, phase.axis)] = ps.p1;
+    }
+  }
+  const shown = activeSpectrum(store.getState())?.path;
+  const input = shown ? relativePath(dir, shown) : "test.fid";
+  // Never the input itself, as in nmrDraw: `-out $OUTNAME` would replace the data.
+  const stem = input.replace(/\.[^./]*$/, "");
+  return { p0, p1, input, output: input === `${stem}.dat` ? `${stem}_out.dat` : `${stem}.dat` };
+}
+
+export function MacroEditor({ tools, onClose, docked = true, onMove, nmrPipe = 0 }: MacroEditorProps) {
   const limits = useLimits();
   const { store, provider } = tools;
-  // The Script tab's file: Edit NUS's nmr_nus.com, else the processing script.
+  // The editor's file: Edit NUS's nmr_nus.com, else the processing script.
   const comPath = useSpexStore((s) => s.nmrdraw.editPath ?? s.nmrdraw.comPath);
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -102,6 +151,38 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
     const meta = activeSpectrum(s);
     return meta && meta.axes[0]?.domain === "time" ? meta.path : null;
   });
+
+  const [templates, setTemplates] = useState<ScriptTemplates | null>(null);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
+  // The dock is low: its panes open on request.
+  const [showTemplates, setShowTemplates] = useState(!docked);
+  const [showHelp, setShowHelp] = useState(false);
+  /** The help text shown: the template inserted last, then the function on the cursor's line. */
+  const [helpName, setHelpName] = useState<string | null>(null);
+  const helpNames = useRef<ReadonlySet<string>>(new Set());
+  const running = useSyncExternalStore(tools.jobs.subscribe, () => comPath !== null && tools.jobs.running(comPath));
+
+  useEffect(() => {
+    let stale = false;
+    provider.scriptTemplates().then(
+      (t) => {
+        if (!stale) {
+          helpNames.current = new Set(t.help.map((h) => h.name));
+          setTemplates(t.unavailable === null ? t : null);
+          setTemplatesError(t.unavailable);
+        }
+      },
+      (e: unknown) => {
+        if (!stale) {
+          setTemplates(null);
+          setTemplatesError(errorText(e));
+        }
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [provider, nmrPipe]);
 
   const theme = useTheme();
   const [themeSlot] = useState(() => new Compartment());
@@ -158,6 +239,12 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
           themeSlot.of(EDITOR_THEME[store.getState().theme]),
           EditorView.lineWrapping,
           EditorView.updateListener.of((u) => {
+            if (u.selectionSet || u.docChanged) {
+              const name = helpAt(u.state.doc.toString(), u.state.selection.main.head, helpNames.current);
+              if (name) {
+                setHelpName(name);
+              }
+            }
             if (!u.docChanged) {
               return;
             }
@@ -342,6 +429,60 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
     setBusy(false);
   };
 
+  /** Puts templates and the header in as typed text: one undo step, and `PS` values reach the sliders. */
+  const change = (c: ScriptChange) => {
+    const view = viewRef.current;
+    if (!view) {
+      return;
+    }
+    if (missing !== null) {
+      setMissing(null);
+    }
+    view.dispatch({
+      changes: { from: c.from, to: c.to, insert: c.insert },
+      selection: { anchor: c.cursor },
+      scrollIntoView: true,
+      userEvent: "input.template",
+    });
+    view.focus();
+  };
+
+  const insert = (template: ScriptTemplate) => {
+    const view = viewRef.current;
+    if (!view) {
+      return;
+    }
+    const c = insertTemplate(view.state.doc.toString(), view.state.selection.main.head, template.text);
+    if (c) {
+      change(c);
+    } else {
+      tools.flash("The script already begins with that line");
+    }
+    if (template.help[0]) {
+      setHelpName(template.help[0]);
+    }
+  };
+
+  const addHeader = async () => {
+    const path = loadedPath.current;
+    const view = viewRef.current;
+    if (!path || !view) {
+      return;
+    }
+    try {
+      const header = await provider.macroHeader(headerValues(tools, path));
+      change(insertMacroHeader(view.state.doc.toString(), header));
+      setError(null);
+    } catch (e) {
+      setError(errorText(e));
+    }
+  };
+
+  const clear = () => {
+    tools.editor.get()?.setText("", false);
+    viewRef.current?.focus();
+  };
+
   const onOpen = (event: FormEvent) => {
     event.preventDefault();
     store.getState().actions.setComPath(pathField);
@@ -353,9 +494,9 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
   };
 
   return (
-    <section style={styles.drawer} aria-label="Macro editor" data-testid="spex-macro-editor">
-      <form style={drawerStyles.header} onSubmit={onOpen}>
-        <strong>Macro</strong>
+    <section style={docked ? styles.drawer : styles.window} aria-label="Macro editor" data-testid="spex-macro-editor">
+      <form style={styles.header} onSubmit={onOpen}>
+        {docked && <strong>Macro</strong>}
         <input
           aria-label="Script path"
           value={pathField}
@@ -369,12 +510,47 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
         <button type="button" onClick={() => void save()} {...unless(limits.edit, !dirty)} data-testid="spex-com-save">
           Save{dirty ? " *" : ""}
         </button>
-        <button type="button" onClick={() => void run()} {...unless(limits.jobs, busy || !comPath || missing !== null)} data-testid="spex-com-run">
-          Run
+        <button
+          type="button"
+          onClick={() => void run()}
+          {...unless(limits.jobs, busy || running || !comPath || missing !== null, "Saves the script, then runs it")}
+          data-testid="spex-com-run"
+        >
+          Execute
         </button>
-        <button type="button" onClick={onClose} aria-label="Close macro editor" style={drawerStyles.close}>
-          ×
+        <button
+          type="button"
+          onClick={() => comPath && tools.jobs.cancel(comPath)}
+          {...unless(limits.jobs, !running, "Stops this script")}
+          data-testid="spex-com-kill"
+        >
+          Kill
         </button>
+        <button type="button" onClick={clear} disabled={missing !== null || !comPath} title="Empties the editor, not the file (Ctrl+Z brings the text back)">
+          Clear
+        </button>
+        <span style={styles.right}>
+          <button type="button" aria-pressed={showTemplates} style={showTemplates ? styles.pressed : undefined} onClick={() => setShowTemplates((v) => !v)}>
+            Templates
+          </button>
+          <button
+            type="button"
+            aria-pressed={showHelp}
+            style={showHelp ? styles.pressed : undefined}
+            onClick={() => setShowHelp((v) => !v)}
+            title="NMRPipe's help for the function on the cursor's line"
+          >
+            Help
+          </button>
+          {onMove && (
+            <button type="button" onClick={onMove} title={docked ? "Show the editor in a window over the plot" : "Move the editor below the plot"}>
+              {docked ? "Window" : "Dock"}
+            </button>
+          )}
+          <button type="button" onClick={onClose} aria-label="Close macro editor" title="Closes the editor; unsaved text is kept">
+            Done
+          </button>
+        </span>
       </form>
       {missing !== null && (
         <div style={styles.prompt} data-testid="spex-com-missing">
@@ -396,11 +572,31 @@ export function MacroEditor({ tools, onClose }: MacroEditorProps) {
           </div>
         </div>
       )}
-      <div
-        ref={hostRef}
-        style={{ ...styles.editor, ...(missing !== null ? styles.hidden : {}) }}
-        data-testid="spex-com-editor"
-      />
+      <div style={docked ? styles.bodyDocked : styles.body}>
+        {showTemplates && (
+          <TemplatePane
+            templates={templates}
+            error={templatesError}
+            headerWhy={comPath ? null : "Name a script first"}
+            onHeader={() => void addHeader()}
+            onInsert={insert}
+          />
+        )}
+        <div style={{ ...styles.editor, ...(missing !== null ? styles.hidden : {}) }}>
+          <div
+            ref={hostRef}
+            style={styles.host}
+            data-testid="spex-com-editor"
+            onKeyDown={(e) => {
+              // Escape belongs to the text here; it does not close the window.
+              if (e.key === "Escape") {
+                e.stopPropagation();
+              }
+            }}
+          />
+        </div>
+        {showHelp && <HelpPane templates={templates} name={helpName} onName={setHelpName} />}
+      </div>
       {notes.length > 0 && (
         <ul style={styles.notes} data-testid="spex-com-notes">
           {notes.map((n) => (
@@ -423,8 +619,15 @@ function sameValue(a: number, b: number): boolean {
 
 const styles = {
   drawer: { ...drawerStyles.drawer, flex: "2 1 28rem" },
-  path: { flex: 1, minWidth: 0, fontFamily: "monospace" },
-  editor: { height: "11rem", overflow: "hidden", border: `1px solid ${color.border}`, borderRadius: 4 },
+  window: { display: "flex", flexDirection: "column", gap: space.sm, flex: 1, minWidth: 0, minHeight: 0, fontSize: font.size.lg },
+  header: { ...drawerStyles.header, flexWrap: "wrap" },
+  right: { display: "flex", gap: space.md, marginLeft: "auto" },
+  path: { flex: "1 1 10rem", minWidth: 0, fontFamily: "monospace" },
+  body: { display: "flex", gap: space.md, flex: 1, minHeight: "6rem" },
+  bodyDocked: { display: "flex", gap: space.md, flex: "1 0 9rem", minHeight: "9rem" },
+  editor: { position: "relative", flex: "1 1 20rem", minWidth: 0, border: `1px solid ${color.border}`, borderRadius: 4 },
+  pressed: { outline: `1px solid ${color.accent}` },
+  host: { position: "absolute", inset: 0, overflow: "hidden" },
   hidden: { display: "none" },
   prompt: {
     display: "flex",

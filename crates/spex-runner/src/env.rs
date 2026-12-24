@@ -31,6 +31,8 @@ pub const ALLOWED_TOOLS: &[&str] = &[
     "bruk2pipe",
     "var2pipe",
     "delta2pipe",
+    // Raw binary data (GE, FTNMR): only in scripts, such as nmrDraw's templates.
+    "bin2pipe",
     "xyz2pipe",
     "pipe2xyz",
     "addNMR",

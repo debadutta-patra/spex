@@ -27,6 +27,7 @@ pub mod quant_tools;
 pub mod runner;
 pub mod script_ast;
 mod sys;
+pub mod templates;
 
 pub use atomic_io::FileUpdatedEvent;
 pub use env::{BinaryClass, Toolchain};

@@ -21,7 +21,7 @@
 // NUS (P1-29, docs/specs/P1_NUS.md): a FID with a sampling mask or schedule
 // beside it (or named in Settings) opens in nmrDraw's NUS mode: Update writes
 // the FT script and `nmr_nus.com` (one reconstruction command, from the
-// service's `nusScript`); Edit FT / Edit NUS open them in the Script tab;
+// service's `nusScript`); Edit FT / Edit NUS open them in the script editor;
 // Execute NUS asks first, shows IST progress from the job's `istProgress`
 // events, then writes `nusproj/proj*.dat` natively (nmrDraw's script ends
 // with proj3D.tcl). Show Mask, Show NUS and Show NUS XY/XZ/YZ open the mask,
@@ -192,7 +192,7 @@ export interface ProcPanelProps {
   tools: NmrDrawTools;
   /** Opens a file in the view (Show FID, Show FT). */
   onOpen(path: string): void;
-  /** Shows the dock's Script tab (Edit Script). */
+  /** Shows the script editor (Edit Script). */
   onEditScript(): void;
   /** Opens `path` in the view with `beside` next to it (NUS Resampling's Compare). */
   onCompare?(path: string, beside: string): void;
@@ -499,7 +499,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
             : null,
         );
         if (defaults) {
-          // Phasing, the Script tab and Proc ▸ Execute script use the same file.
+          // Phasing, the script editor and Proc ▸ Execute script use the same file.
           store.getState().actions.setComPath(script);
         }
         if (resampled && loaded) {
@@ -646,7 +646,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
     const updated = shown === target.path ? res.text : nus && shown === nusTarget?.path ? nus.text : null;
     if (editor && updated !== null) {
       if (editor.dirty()) {
-        setMessage({ kind: "info", text: `${wrote}. The Script tab still has unsaved edits of ${shown}.` });
+        setMessage({ kind: "info", text: `${wrote}. The script editor still has unsaved edits of ${shown}.` });
         return;
       }
       editor.setText(updated, true);
@@ -760,7 +760,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
   };
 
   /**
-   * Edit FT / Edit NUS: the Script tab on that script. Edit NUS leaves the
+   * Edit FT / Edit NUS: the script editor on that script. Edit NUS leaves the
    * processing script (what phasing and Trial follow) as it is.
    */
   const editScript = (path: string, nus = false) => {
@@ -782,7 +782,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
       return;
     }
     if (hasScriptEdits(store, nusTarget.path)) {
-      setMessage({ kind: "error", text: `${nusTarget.path} has unsaved edits in the Script tab: save or run it there.` });
+      setMessage({ kind: "error", text: `${nusTarget.path} has unsaved edits in the script editor: save or execute it there.` });
       onEditScript();
       return;
     }
@@ -1248,7 +1248,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
       return;
     }
     if (hasScriptEdits(store, target.path)) {
-      setMessage({ kind: "error", text: `${target.path} has unsaved edits in the Script tab: save or run it there.` });
+      setMessage({ kind: "error", text: `${target.path} has unsaved edits in the script editor: save or execute it there.` });
       onEditScript();
       return;
     }
@@ -1440,10 +1440,10 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
             </button>
           </div>
           <div style={styles.grid2}>
-            <button type="button" style={styles.small} title={`Edit FT: open ${doc.path} in the Script tab`} onClick={() => editScript(doc.path)}>
+            <button type="button" style={styles.small} title={`Edit FT: open ${doc.path} in the script editor`} onClick={() => editScript(doc.path)}>
               Edit FT
             </button>
-            <button type="button" style={styles.small} title={`Edit NUS: open ${nusDoc.path} in the Script tab`} onClick={() => editScript(nusDoc.path, true)}>
+            <button type="button" style={styles.small} title={`Edit NUS: open ${nusDoc.path} in the script editor`} onClick={() => editScript(nusDoc.path, true)}>
               Edit NUS
             </button>
             <button
@@ -1484,7 +1484,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
             <button
               type="button"
               style={styles.button}
-              title="Edit Script: open the script in the Script tab (m)"
+              title="Edit Script: open the script in the editor (m)"
               onClick={() => (doc ? editScript(doc.path) : onEditScript())}
             >
               Edit Script
