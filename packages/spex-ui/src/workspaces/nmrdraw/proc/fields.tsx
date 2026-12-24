@@ -4,9 +4,22 @@ import type { ReactNode } from "react";
 
 import { styles } from "./styles";
 
-export function Section({ title, testId, open, children }: { title: string; testId: string; open?: boolean; children: ReactNode }) {
+export function Section({
+  title,
+  testId,
+  open,
+  edge,
+  children,
+}: {
+  title: string;
+  testId: string;
+  open?: boolean;
+  /** Colour of the card's left edge, for an axis. */
+  edge?: string;
+  children: ReactNode;
+}) {
   return (
-    <details open={open} style={styles.section} data-testid={testId}>
+    <details open={open} style={edge ? { ...styles.section, borderLeft: `3px solid ${edge}` } : styles.section} data-testid={testId}>
       <summary style={styles.summary}>{title}</summary>
       <div style={styles.sectionBody}>{children}</div>
     </details>

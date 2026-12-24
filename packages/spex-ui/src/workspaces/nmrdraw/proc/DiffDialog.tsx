@@ -6,13 +6,18 @@ import { styles } from "./styles";
 export function DiffDialog({
   diffs,
   busy,
+  run,
   onConfirm,
+  onRunAsItIs,
   onCancel,
 }: {
   /** One per script Update would replace (the FT script, and in NUS mode nmr_nus.com). */
   diffs: { path: string; handEdited: boolean; diff: DiffLine[] }[];
   busy: boolean;
+  /** Asked by Execute: the script runs after either answer but Cancel. */
+  run: boolean;
   onConfirm(): void;
+  onRunAsItIs(): void;
   onCancel(): void;
 }) {
   return (
@@ -36,8 +41,13 @@ export function DiffDialog({
       ))}
       <div style={styles.buttons}>
         <button type="button" onClick={onConfirm} disabled={busy}>
-          Replace script
+          {run ? "Replace and run" : "Replace script"}
         </button>
+        {run && (
+          <button type="button" onClick={onRunAsItIs} disabled={busy} title="Leave the script as it is on disk and run it; the form keeps its changes">
+            Run without replacing
+          </button>
+        )}
         <button type="button" onClick={onCancel}>
           Cancel
         </button>

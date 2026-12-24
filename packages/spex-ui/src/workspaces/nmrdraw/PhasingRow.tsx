@@ -500,6 +500,9 @@ function PhasingRowBody({ tools, open, onClose }: PhasingRowProps) {
         setError(`${path} has no PS stage for this dimension`);
       }
       open?.setText(res.text, true);
+      if (res.diff.length > 0 || (before !== undefined && before !== res.text)) {
+        tools.scriptWritten(path, res.text);
+      }
       // Show what changed on disk (the buffer may already hold the synced PS).
       setDiff(before !== undefined ? (lineDiff(before, res.text) ?? res.diff) : res.diff);
     } catch (e) {

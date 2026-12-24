@@ -2,6 +2,7 @@
 
 import type { ProcAxis, ProcLpMode, ProcParams, ProcSolvent, ProcWindow } from "@spex/protocol";
 
+import { color } from "../../../shell/tokens";
 import {
   type AxisKey,
   axisKeys,
@@ -38,6 +39,9 @@ interface AxisSectionProps {
   editPhase(key: AxisKey, field: "p0" | "p1", value: string): void;
 }
 
+/** An axis keeps its colour while the form scrolls. */
+const AXIS_EDGE: Record<AxisKey, string> = { x: color.series1, y: color.series2, z: color.series3, a: color.series4 };
+
 export function AxisSection({ axisKey: key, label, axis: a, edit, editAxis, editPhase }: AxisSectionProps) {
   const K = key.toUpperCase();
   const direct = key === "x";
@@ -47,7 +51,7 @@ export function AxisSection({ axisKey: key, label, axis: a, edit, editAxis, edit
     return name ? [{ field, name }] : [];
   });
   return (
-    <Section title={`${K} axis${label ? `: ${label}` : ""}`} testId={`spex-proc-axis-${key}`} open>
+    <Section title={`${K} axis${label ? `: ${label}` : ""}`} testId={`spex-proc-axis-${key}`} open edge={AXIS_EDGE[key]}>
       {direct && (
         <Field label="Solvent" title="Solvent Filter: time-domain solvent filter before the window (basicFT -xSOL)">
           <select
@@ -78,10 +82,10 @@ export function AxisSection({ axisKey: key, label, axis: a, edit, editAxis, edit
           ))}
         </select>
       </Field>
-      <div style={styles.triple}>
+      <div style={styles.pairs}>
         {qFields.map(({ field, name }) => (
-          <label key={field} style={styles.mini} title={`${a.apod.window} -${a.apod.window === "SP" ? name : field} (${name})`}>
-            <span style={styles.miniLabel}>{name}</span>
+          <label key={field} style={styles.pair} title={`${a.apod.window} -${a.apod.window === "SP" ? name : field} (${name})`}>
+            <span style={styles.pairLabel}>{name}</span>
             <input
               aria-label={`${K} ${name}`}
               style={styles.input}
@@ -90,8 +94,8 @@ export function AxisSection({ axisKey: key, label, axis: a, edit, editAxis, edit
             />
           </label>
         ))}
-        <label style={styles.mini} title="-c: first-point scale; empty is basicFT's Auto (0.5, or 1.0 when |P1| ≥ 10)">
-          <span style={styles.miniLabel}>c</span>
+        <label style={styles.pair} title="-c: first-point scale; empty is basicFT's Auto (0.5, or 1.0 when |P1| ≥ 10)">
+          <span style={styles.pairLabel}>c</span>
           <input
             aria-label={`${K} first point`}
             style={styles.input}

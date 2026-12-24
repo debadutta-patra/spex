@@ -78,7 +78,7 @@ import {
   withXP0,
 } from "../proc-form";
 import { seriesOf } from "../series-file";
-import { errorText, type NmrDrawTools, phaseDim } from "../tools";
+import { errorText, type NmrDrawTools, phaseDim, type ProcFormBridge } from "../tools";
 import {
   FORM_DRAFT,
   type KeptForm,
@@ -87,6 +87,7 @@ import {
   type MethodStates,
   type NusDoc,
   type PendingWrite,
+  type Run,
   type ScriptDoc,
 } from "./types";
 
@@ -95,6 +96,14 @@ const PHASE_SETTLE_MS = 150;
 
 /** A pattern number typed in the NUS Resampling section resamples after this many ms. */
 const RESAMPLE_SETTLE_MS = 400;
+
+/** NUS mode's script as read; `form` is what the panel shows beside it. */
+function nusDocOf(path: string, disk: string | null, saved: NusScriptParams | null, form: NusForm | null): NusDoc {
+  const handEdited = disk !== null && saved === null;
+  return { path, disk, saved, handEdited, shown: handEdited ? form : null };
+}
+
+const sameNusForm = (a: NusForm, b: NusForm | null) => !!b && (Object.keys(a) as (keyof NusForm)[]).every((k) => a[k] === b[k]);
 
 export type ProcForm = ReturnType<typeof useProcForm>;
 
@@ -238,12 +247,17 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
       void checkMethods(scriptFiles(docRef.current.path, p).fid, docRef.current.path, p, loadRef.current);
     }
   }, [checkMethods]);
+  /** The calls of {@link ProcFormBridge} that need the form as it is now. */
+  const bridgeRef = useRef<Pick<ProcFormBridge, "touched" | "execute" | "scriptWritten"> | null>(null);
   // The phasing row's Auto reads the form's auto-phase options and script.
   useEffect(() => {
     tools.procForm.set({
       params: () => paramsRef.current,
       script: () => docRef.current?.path ?? null,
       nmrPipeChanged: recheckMethods,
+      touched: () => bridgeRef.current?.touched() ?? false,
+      execute: () => bridgeRef.current?.execute() ?? false,
+      scriptWritten: (path, text) => bridgeRef.current?.scriptWritten(path, text),
     });
     return () => tools.procForm.set(null);
   }, [tools, recheckMethods]);
@@ -296,19 +310,22 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
           const path = withScriptName(script, NUS_SCRIPT);
           const text = await readScript(path);
           const saved = text === null ? null : await provider.parseNusScript(text);
-          nus = {
-            doc: { path, disk: text, saved, handEdited: text !== null && saved === null },
-            form: nusFormOf(saved ?? nusDefaults),
-          };
+          const form = nusFormOf(saved ?? nusDefaults);
+          nus = { doc: nusDocOf(path, text, saved, form), form };
         }
         if (request !== loadRef.current) {
           return;
         }
         const handEdited = disk !== null && parsed === null;
-        setDoc({ path: script, disk, saved: parsed, handEdited });
+        const before = docRef.current;
+        if (before && before.path === script && before.disk !== null && before.disk !== disk) {
+          tools.jobs.written(script);
+        }
         setOwner(target.path);
         // A resampling FT script (P1-32): its line belongs to the section.
         const loaded = parsed ? withResampleCall(parsed, null) : defaults;
+        const loadedDoc: ScriptDoc = { path: script, disk, saved: parsed, handEdited, shown: handEdited ? loaded : null };
+        setDoc(loadedDoc);
         if (parsed?.resample) {
           resampled = true;
         }
@@ -334,7 +351,7 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
         if (resampled && loaded) {
           // A nuslist_us beside the data: NUS Resampling mode, as nmrDraw -resample.
           await enterResampleRef.current?.(
-            { path: script, disk, saved: parsed, handEdited },
+            loadedDoc,
             loaded,
             request,
             parsed?.resample ?? null,
@@ -350,7 +367,7 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
         }
       }
     },
-    [provider, store, readScript, checkMethods, setMessage],
+    [provider, store, tools, readScript, checkMethods, setMessage],
   );
 
   // A newly opened spectrum loads its script, unless it is the input or the
@@ -446,13 +463,22 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
   /** Writes the FT script (and, in NUS mode, `nmr_nus.com`), then the parameter file once one was chosen. */
   const write = async (target: ScriptDoc, text: string, written: ProcParams, nus: PendingWrite["nus"]) => {
     const res = await provider.writeComScript(target.path, text);
-    setDoc({ path: target.path, disk: res.text, saved: written, handEdited: false });
+    if (res.text !== target.disk) {
+      tools.jobs.written(target.path);
+    }
+    // At once, for a run that follows.
+    docRef.current = { path: target.path, disk: res.text, saved: written, handEdited: false, shown: null };
+    setDoc(docRef.current);
     setPending(null);
     let wrote = `Wrote ${target.path}`;
     const nusTarget = nusDocRef.current;
     if (nus && nusTarget) {
       const n = await provider.writeComScript(nusTarget.path, nus.text);
-      setNusDoc({ path: nusTarget.path, disk: n.text, saved: nus.params, handEdited: false });
+      if (n.text !== nusTarget.disk) {
+        tools.jobs.written(nusTarget.path);
+      }
+      nusDocRef.current = { path: nusTarget.path, disk: n.text, saved: nus.params, handEdited: false, shown: null };
+      setNusDoc(nusDocRef.current);
     }
     if (parmPath) {
       // As nmrDraw's status line says ("Parameter Output: procParm.txt").
@@ -513,18 +539,19 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
     return { ...p, extrap: withExtrapPlan(p.extrap, plan) };
   };
 
-  const update = async () => {
+  /** Writes the form into its scripts. False when it asks first (then `then` runs after the answer) or fails. */
+  const update = async (then: Run | null = null): Promise<boolean> => {
     const target = docRef.current;
     const nusTarget = nusDocRef.current;
     const nf = nusFormRef.current;
     let p = paramsRef.current;
     if (!target || !p) {
-      return;
+      return false;
     }
     const problems = [...validate(p), ...extrapProblems(p), ...(nusTarget && nf ? nusProblems(nf) : [])];
     if (problems.length) {
       setMessage({ kind: "error", text: problems.join("\n") });
-      return;
+      return false;
     }
     setBusy("update");
     setMessage(null);
@@ -561,12 +588,14 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
       const diff = needsDiff(disk, text, target) ? diffLines(disk ?? "", text) : null;
       if (diff || nus?.diff) {
         // Edited outside the panel: show what Update would replace.
-        setPending({ text, params: written, diff, nus });
-        return;
+        setPending({ text, params: written, diff, nus, then });
+        return false;
       }
       await write(target, text, written, nus);
+      return true;
     } catch (e) {
       setMessage({ kind: "error", text: errorText(e) });
+      return false;
     } finally {
       setBusy(null);
     }
@@ -583,8 +612,89 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
       await write(target, write_.text, write_.params, write_.nus);
     } catch (e) {
       setMessage({ kind: "error", text: errorText(e) });
+      return;
     } finally {
       setBusy(null);
+    }
+    if (write_.then) {
+      await run(write_.then);
+    }
+  };
+
+  /** The other answer to Execute's question: runs the scripts as they are on disk, and does not ask again for this form. */
+  const runAsItIs = async () => {
+    const then = pending?.then;
+    const target = docRef.current;
+    setPending(null);
+    if (!then || !target) {
+      return;
+    }
+    if (target.handEdited) {
+      docRef.current = { ...target, shown: paramsRef.current };
+      setDoc(docRef.current);
+    }
+    const nusTarget = nusDocRef.current;
+    if (nusTarget?.handEdited) {
+      nusDocRef.current = { ...nusTarget, shown: nusFormRef.current };
+      setNusDoc(nusDocRef.current);
+    }
+    await run(then);
+  };
+
+  const run = (what: Run) => (what === "nus" ? runNus() : runFt());
+
+  /** Whether the FT form has changes its script does not hold. A script edited by hand is not one by itself. */
+  const ftTouched = (d: ScriptDoc | null, p: ProcParams | null, rs: ResampleForm | null): boolean =>
+    !!d && !!p && (d.disk === null || (d.handEdited ? formChanged(p, d.shown, autoFound) : formChanged(withResampleCall(p, rs), d.saved, autoFound)));
+
+  /** The same of NUS mode's form. */
+  const nusTouched = (d: NusDoc | null, f: NusForm | null, rs: ResampleForm | null): boolean =>
+    !!d &&
+    !!f &&
+    (d.disk === null || (d.handEdited ? !sameNusForm(f, d.shown) : nusFormChanged(f, d.saved, rs ? resampleCall(rs) : null)));
+
+  const touchedNow = () =>
+    ftTouched(docRef.current, paramsRef.current, resampleRef.current) ||
+    nusTouched(nusDocRef.current, nusFormRef.current, resampleRef.current);
+
+  /**
+   * The script editor or the phasing row wrote one of the form's scripts: a
+   * form without changes of its own takes the new values, one that holds the
+   * same values counts as written. Otherwise Update shows the difference.
+   */
+  const followScript = async (path: string, text: string) => {
+    const d = docRef.current;
+    const n = nusDocRef.current;
+    const rs = resampleRef.current;
+    try {
+      if (d && d.path === path && d.disk !== text) {
+        const parsed = await provider.parseProcScript(text);
+        const p = paramsRef.current;
+        if (docRef.current !== d || !p || (parsed && !!parsed.resample !== !!rs)) {
+          return;
+        }
+        const same = !!parsed && !formChanged(withResampleCall(p, rs), parsed, autoFound);
+        if (same || !ftTouched(d, p, rs)) {
+          setDoc({ path, disk: text, saved: parsed, handEdited: !parsed, shown: parsed ? null : p });
+          if (parsed && !same) {
+            setParams(withResampleCall(parsed, null));
+          }
+        }
+      } else if (n && n.path === path && n.disk !== text && !rs) {
+        const parsed = await provider.parseNusScript(text);
+        const f = nusFormRef.current;
+        if (nusDocRef.current !== n || !f) {
+          return;
+        }
+        const same = !!parsed && !nusFormChanged(f, parsed);
+        if (same || !nusTouched(n, f, rs)) {
+          const next = parsed && !same ? nusFormOf(parsed) : f;
+          setNusDoc(nusDocOf(path, text, parsed, next));
+          setNusForm(next);
+        }
+      }
+    } catch (e) {
+      setMessage({ kind: "error", text: errorText(e) });
     }
   };
 
@@ -615,8 +725,16 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
       onEditScript();
       return;
     }
-    if (nusTarget.disk === null) {
-      setMessage({ kind: "error", text: `${nusTarget.path} does not exist yet: press Update first.` });
+    if (!touchedNow() || (await update("nus"))) {
+      await runNus();
+    }
+  };
+
+  const runNus = async () => {
+    const target = docRef.current;
+    const nusTarget = nusDocRef.current;
+    const nf = nusFormRef.current;
+    if (!target || !nusTarget || !nf) {
       return;
     }
     setBusy("execute");
@@ -679,7 +797,8 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
     }
     const disk = await readScript(path);
     const parsed = disk === null ? null : await provider.parseProcScript(disk);
-    setDoc({ path, disk, saved: parsed, handEdited: disk !== null && parsed === null });
+    const handEdited = disk !== null && parsed === null;
+    setDoc({ path, disk, saved: parsed, handEdited, shown: handEdited ? paramsRef.current : null });
     store.getState().actions.setComPath(path);
     return true;
   };
@@ -702,7 +821,7 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
     }
     const disk = await readScript(path);
     const saved = disk === null ? null : await provider.parseNusScript(disk);
-    setNusDoc({ path, disk, saved, handEdited: disk !== null && saved === null });
+    setNusDoc(nusDocOf(path, disk, saved, nusFormRef.current));
     return true;
   };
 
@@ -730,9 +849,10 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
     const saved = disk === null ? null : await provider.parseNusScript(disk);
     paramsRef.current = plain;
     setParams(plain);
-    setNusDoc({ path, disk, saved, handEdited: disk !== null && saved === null });
     // The plan names only the files its method reads.
-    setNusForm({ ...nusFormOf(plan.nus), ...files });
+    const form = { ...nusFormOf(plan.nus), ...files };
+    setNusDoc(nusDocOf(path, disk, saved, form));
+    setNusForm(form);
   };
 
   /**
@@ -841,8 +961,9 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
       }
       paramsRef.current = plain;
       setParams(plain);
-      setNusDoc({ path, disk, saved, handEdited: disk !== null && saved === null });
-      setNusForm(withResampleFiles(nusFormOf(saved ?? plan.nus, true), r));
+      const nusForm = withResampleFiles(nusFormOf(saved ?? plan.nus, true), r);
+      setNusDoc(nusDocOf(path, disk, saved, nusForm));
+      setNusForm(nusForm);
       setResample(r);
       setMessage({ kind: "info", text: `NUS Resampling Mode. ${resampledText(r)}` });
       void checkMethods(scriptFiles(target.path, plain).fid, target.path, plain, request);
@@ -1081,8 +1202,14 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
       onEditScript();
       return;
     }
-    if (target.disk === null) {
-      setMessage({ kind: "error", text: `${target.path} does not exist yet: press Update Script first.` });
+    if (!touchedNow() || (await update("ft"))) {
+      await runFt();
+    }
+  };
+
+  const runFt = async () => {
+    const target = docRef.current;
+    if (!target) {
       return;
     }
     setBusy("execute");
@@ -1147,7 +1274,8 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
           });
         }
       } else {
-        report(target.path, { kind: "info", text: `Script finished: ${autoNote ? `${autoNote}. ` : ""}Show FT opens the result.` });
+        // The status pill says that it finished.
+        report(target.path, autoNote ? { kind: "info", text: `Script finished: ${autoNote}.` } : null);
       }
     } else if (last) {
       report(target.path, { kind: "error", text: "Script did not finish: see the Job log." });
@@ -1202,6 +1330,21 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
       !!params &&
       (doc.disk === null || doc.handEdited || formChanged(withResampleCall(params, resample), doc.saved, autoFound))) ||
     nusDirty;
+  const touched = ftTouched(doc, params, resample);
+  const nusTouchedNow = nusTouched(nusDoc, nusForm, resample);
+  useEffect(() => {
+    bridgeRef.current = {
+      touched: touchedNow,
+      execute: () => {
+        if (busy !== null || !docRef.current) {
+          return false;
+        }
+        void execute();
+        return true;
+      },
+      scriptWritten: (path, text) => void followScript(path, text),
+    };
+  });
   // A form its script already holds is read from the script again instead.
   useEffect(() => {
     if (dirty && docState && paramsState && owner) {
@@ -1256,6 +1399,7 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
     editPhase,
     update,
     confirmWrite,
+    runAsItIs,
     editScript,
     executeNus,
     renameScript,
@@ -1274,6 +1418,8 @@ export function useProcForm(tools: NmrDrawTools, onEditScript: () => void) {
     files,
     nusMode,
     dirty,
+    touched,
+    nusTouched: nusTouchedNow,
     problems,
   };
 }

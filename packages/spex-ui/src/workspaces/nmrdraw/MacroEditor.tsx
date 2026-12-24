@@ -407,7 +407,11 @@ export function MacroEditor({ tools, onClose, docked = true, onMove, nmrPipe = 0
       return false;
     }
     try {
+      const before = tools.editor.get()?.savedText();
       const doc = await provider.writeComScript(path, view.state.doc.toString());
+      if (doc.text !== before) {
+        tools.scriptWritten(path, doc.text);
+      }
       tools.editor.get()?.setText(doc.text, true);
       setError(null);
       return true;
@@ -625,7 +629,8 @@ const styles = {
   path: { flex: "1 1 10rem", minWidth: 0, fontFamily: "monospace" },
   body: { display: "flex", gap: space.md, flex: 1, minHeight: "6rem" },
   bodyDocked: { display: "flex", gap: space.md, flex: "1 0 9rem", minHeight: "9rem" },
-  editor: { position: "relative", flex: "1 1 20rem", minWidth: 0, border: `1px solid ${color.border}`, borderRadius: 4 },
+  // In a narrow window the templates and the help give way first: a script whose lines all wrap is hard to read.
+  editor: { position: "relative", flex: "1 1 20rem", minWidth: "min(20rem, 50%)", border: `1px solid ${color.border}`, borderRadius: 4 },
   pressed: { outline: `1px solid ${color.accent}` },
   host: { position: "absolute", inset: 0, overflow: "hidden" },
   hidden: { display: "none" },

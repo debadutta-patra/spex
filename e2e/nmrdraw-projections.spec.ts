@@ -1,5 +1,5 @@
 // P1-24: projections. A 3D script's panel shows Show XY / XZ / YZ, which
-// open ftproj/proj*.dat as nmrDraw's do, and Strips, disabled until P2-03.
+// open ftproj/proj*.dat as nmrDraw's do, and Strips.
 // The plane axes of the cube moved to Draw ▸ Plane XY/XZ/YZ.
 //
 // The projections come from POST /processing/projections, the call the
@@ -61,7 +61,7 @@ test.describe("projections", () => {
   });
   test.afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-  test("Show XY/XZ/YZ open ftproj/proj*.dat; Strips waits for P2-03; Draw picks the cube's plane", async ({ page }) => {
+  test("Show XY/XZ/YZ open ftproj/proj*.dat; Draw picks the cube's plane", async ({ page }) => {
     const problems = await openWorkspace(page, CUBE);
 
     // Draw ▸ Plane XZ / YZ / XY choose the plane axes of the cube.
@@ -74,13 +74,13 @@ test.describe("projections", () => {
     await (await openMenu(page, "Draw")).getByRole("menuitemradio", { name: /Plane XY/ }).click();
     await expect.poll(() => plane(page)).toEqual([0, 1]);
 
-    // The panel reads the 3D script: projection buttons and a disabled Strips.
+    // The panel reads the 3D script: a switch for the projections, and Strips.
     const p = page.getByTestId("spex-proc-panel");
     await p.getByRole("button", { name: "Read script" }).click();
     await expect(p.getByTestId("spex-proc-hand-edited")).toHaveCount(0);
     const row = p.getByTestId("spex-proc-projections");
-    await expect(row.getByRole("button")).toHaveText(["Show XY", "Show XZ", "Show YZ", "Strips"]);
-    await expect(row.getByRole("button", { name: "Strips" })).toBeEnabled();
+    await expect(row.getByRole("button")).toHaveText(["XY", "XZ", "YZ"]);
+    await expect(p.getByRole("button", { name: "Strips", exact: true })).toBeEnabled();
 
     // What the panel asks for after Execute: the projections, beside the script.
     const res = await page.request.post("/api/v1/processing/projections", {

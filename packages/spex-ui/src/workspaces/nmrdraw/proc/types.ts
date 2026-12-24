@@ -13,6 +13,8 @@ export interface ScriptDoc {
   /** What that text means as parameters; null when there is no file or it was edited by hand. */
   saved: ProcParams | null;
   handEdited: boolean;
+  /** The form as it was first shown beside a script edited by hand: until it changes, Execute runs that script. */
+  shown: ProcParams | null;
 }
 
 /** NUS mode's `nmr_nus.com`, as last read from or written to disk. */
@@ -22,9 +24,15 @@ export interface NusDoc {
   /** What that text means; null when there is no file or it was edited by hand. */
   saved: NusScriptParams | null;
   handEdited: boolean;
+  shown: NusForm | null;
 }
 
+/** Which script of the form runs: the FT script, or NUS mode's `nmr_nus.com`. */
+export type Run = "ft" | "nus";
+
 export interface PendingWrite {
+  /** What runs once it is written: Execute with a changed form. */
+  then: Run | null;
   text: string;
   params: ProcParams;
   /** The FT script's diff, or null when it is written without asking. */

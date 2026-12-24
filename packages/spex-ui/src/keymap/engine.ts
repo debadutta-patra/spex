@@ -141,12 +141,19 @@ export class KeymapEngine {
   }
 }
 
-/** Whether a keydown target is a text field that should keep the keystroke. */
+/**
+ * Whether a keydown target is a field that should keep the keystroke. A
+ * checkbox is none: like a button it needs only Space, which no key map uses,
+ * so the keys work on after a click on it.
+ */
 export function isEditableTarget(target: EventTarget | null): boolean {
   if (!target || typeof (target as HTMLElement).tagName !== "string") {
     return false;
   }
   const el = target as HTMLElement;
   const tag = el.tagName;
+  if (tag === "INPUT" && (el as HTMLInputElement).type === "checkbox") {
+    return false;
+  }
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable === true;
 }

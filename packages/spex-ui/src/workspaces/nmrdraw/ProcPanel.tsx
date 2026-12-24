@@ -2,10 +2,11 @@
 // Generation" panel as a form over `ProcParams` (`basicFT1–4.com`, and
 // `basicFT2.com -pseudo3D`), in nmrDraw's order:
 //
-//   Update Script / Edit Script / Execute Script
-//   Show FID / Show FT (/ Show XY / Show XZ / Show YZ and Strips for a 3D
-//   script; XA / YA / ZA too for 4D)
-//   Output, Settings…, then per axis X / Y / Z / A: Solvent Filter menu (X),
+//   Execute Script, then Update Script / Edit Script
+//   the switch FID | FT (nmrDraw's Show FID and Show FT; Show XY, XZ and YZ
+//   and Strips for a 3D script; XA / YA / ZA too for 4D)
+//   the script's status and path (docs/specs/INTERFACE_WORK.md §1)
+//   Output, then per axis X / Y / Z / A: Solvent Filter menu (X),
 //   window, Exp/Gauss, zero fill, FT Reverse/Rotate Halves, P0/P1 with the ▷
 //   preset menu (Auto on X only), Region with its ▷ presets (X), Baseline
 //   Correction menu; Linear Prediction per indirect axis (order, mode); and
@@ -13,7 +14,7 @@
 //   data — `basicFT2.com -xy`, spec §5.7; NUS-style extrapolation; Other
 //   Options shown disabled).
 //
-// Settings… is nmrDraw's window: FID Name, NUS Mask and NUS Schedule, Strip
+// Settings…, the gear in the panel's header, is nmrDraw's window: FID Name, NUS Mask and NUS Schedule, Strip
 // Options, FT Script (default `nmrproc.com`, spec §5.6), NUS Script, Read
 // Parameters… and Save Parameters… (nmrDraw's `procParm.txt`). Once a
 // parameter file has been read or saved, Update Script writes it too.
@@ -67,18 +68,23 @@
 //
 // Cold state only: the form is React state changed by typing and by the
 // phasing row's settled phase (the store), never per frame.
+import { useContext } from "react";
+import { createPortal } from "react-dom";
 
+import { PanelHeaderSlot } from "../../shell/LeftPanel";
 import { baseName, dirname } from "../../state/paths";
 import { axisKeys, axisOf, defaultParmPath, isFid, setAutoPhase, shapeOf } from "./proc-form";
 import { AutoPhaseSection } from "./proc/AutoPhaseSection";
 import { AxisSection, LpSection } from "./proc/AxisSection";
 import { DiffDialog } from "./proc/DiffDialog";
 import { ProcActions } from "./proc/ProcActions";
+import { ScriptPath } from "./proc/ScriptPath";
+import { StatusPill } from "./proc/StatusPill";
 import { ResampleSection } from "./proc/ResampleSection";
 import { SettingsDialog } from "./proc/SettingsDialog";
 import { SpecialSection } from "./proc/SpecialSection";
 import { Field } from "./proc/fields";
-import { styles } from "./proc/styles";
+import { PROC_CSS, styles } from "./proc/styles";
 import { useProcForm } from "./proc/use-proc-form";
 import type { NmrDrawTools } from "./tools";
 
@@ -96,6 +102,7 @@ export interface ProcPanelProps {
 
 export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips }: ProcPanelProps) {
   const { provider } = tools;
+  const headerSlot = useContext(PanelHeaderSlot);
   const form = useProcForm(tools, onEditScript);
   const {
     meta,
@@ -124,6 +131,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
     editAxis,
     editPhase,
     confirmWrite,
+    runAsItIs,
     executeNus,
     renameScript,
     renameNusScript,
@@ -136,12 +144,31 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
     chosenSeries,
     nusMode,
     dirty,
+    touched,
+    nusTouched,
     problems,
   } = form;
   const labels = meta?.axes.map((a) => a.label) ?? [];
 
   return (
-    <div style={styles.root} data-testid="spex-proc-panel" data-busy={busy ?? ""} data-dirty={dirty} data-mode={resample ? "resample" : nusMode ? "nus" : "ft"}>
+    <div className="spex-proc" style={styles.root} data-testid="spex-proc-panel" data-busy={busy ?? ""} data-dirty={dirty} data-mode={resample ? "resample" : nusMode ? "nus" : "ft"}>
+      <style>{PROC_CSS}</style>
+      {headerSlot &&
+        doc &&
+        params &&
+        createPortal(
+          <button
+            type="button"
+            aria-label="Settings…"
+            title={`Settings: FID name, FT script name, read and save parameters${parmPath ? ` (Update Script also writes ${parmPath})` : ""}`}
+            style={styles.gear}
+            disabled={busy !== null}
+            onClick={() => setSettingsOpen(true)}
+          >
+            ⚙
+          </button>,
+          headerSlot,
+        )}
       <ProcActions
         form={form}
         onOpen={onOpen}
@@ -153,7 +180,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
         <div style={styles.buttons}>
           <button
             type="button"
-            style={styles.button}
+            className="spex-button"
             title={`Read Script: load ${comPath ?? "nmrproc.com"} into the form`}
             disabled={!comPath}
             onClick={() => void load(meta)}
@@ -166,20 +193,19 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
         <p style={styles.info}>Open a FID to start from its processing defaults, or read the script beside this spectrum.</p>
       )}
       {doc && (
-        <div style={styles.script} title={doc.path} data-testid="spex-proc-script">
-          {doc.path}
-          {doc.disk === null && " (new)"}
-          <button
-            type="button"
-            aria-label="Reload script"
-            title="Read the script from disk again"
-            style={styles.reload}
-            disabled={busy !== null || !meta}
-            onClick={() => meta && void load(meta)}
-          >
-            ↻
-          </button>
-        </div>
+        <>
+          <div style={styles.pills}>
+            <StatusPill tools={tools} path={doc.path} touched={touched} isNew={doc.disk === null} handEdited={doc.handEdited} {...(nusMode ? { name: "FT" } : {})} />
+            {nusDoc && nusMode && <StatusPill tools={tools} path={nusDoc.path} touched={nusTouched} isNew={nusDoc.disk === null} handEdited={nusDoc.handEdited} name="NUS" />}
+          </div>
+          <ScriptPath
+            path={doc.path}
+            isNew={doc.disk === null}
+            canReload={busy === null && !!meta}
+            onReload={() => meta && void load(meta)}
+            flash={tools.flash}
+          />
+        </>
       )}
       {doc?.handEdited && (
         <p role="note" style={styles.warning} data-testid="spex-proc-hand-edited">
@@ -203,9 +229,7 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
           {n}
         </p>
       ))}
-      {dirty && !visibleMessage && params && (
-        <p style={styles.info}>{problems.length ? problems[0] : "Not written yet: press Update."}</p>
-      )}
+      {dirty && !visibleMessage && params && problems.length > 0 && <p style={styles.info}>{problems[0]}</p>}
 
       {params && (
         <>
@@ -233,17 +257,6 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
               <input aria-label="Output" style={styles.input} value={params.output} onChange={(e) => edit((p) => ({ ...p, output: e.target.value }))} />
             </Field>
           )}
-          <div style={styles.buttons}>
-            <button
-              type="button"
-              style={styles.button}
-              title={`Settings: FID name, FT script name, read and save parameters${parmPath ? ` (Update Script also writes ${parmPath})` : ""}`}
-              disabled={busy !== null}
-              onClick={() => setSettingsOpen(true)}
-            >
-              Settings…
-            </button>
-          </div>
           {resample && (
             <ResampleSection
               form={resample}
@@ -324,14 +337,18 @@ export function ProcPanel({ tools, onOpen, onEditScript, onCompare, onOpenStrips
             ...(pending.nus?.diff && nusDoc ? [{ path: nusDoc.path, handEdited: nusDoc.handEdited, diff: pending.nus.diff }] : []),
           ]}
           busy={busy !== null}
+          run={pending.then !== null}
           onConfirm={() => void confirmWrite()}
+          onRunAsItIs={() => void runAsItIs()}
           onCancel={() => setPending(null)}
         />
       )}
       {confirmNus && nusDoc && (
         <div role="dialog" aria-modal="true" aria-label="Execute NUS Script" style={styles.dialog} data-testid="spex-proc-confirm-nus">
           <strong>Execute NUS Script {baseName(nusDoc.path)}</strong>
-          <p style={styles.info}>The reconstruction runs as a job; its progress shows here and in the Job log.</p>
+          <p style={styles.info}>
+            {nusTouched ? "The form's changes are written to the script first. " : ""}The reconstruction runs as a job; its progress shows here and in the Job log.
+          </p>
           <div style={styles.buttons}>
             <button type="button" onClick={() => void executeNus()}>
               Continue

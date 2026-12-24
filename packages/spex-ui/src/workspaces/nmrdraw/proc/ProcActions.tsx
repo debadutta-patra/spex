@@ -45,16 +45,28 @@ export function ProcActions({ form, onOpen, onEditScript, onCompare, onOpenStrip
   /** NUS Resampling: spex's full-data FT and what Compare puts beside the reconstruction. */
   const fullFt = doc && params && resample ? scriptFiles(doc.path, fullDataParams(params)).ft : null;
   const compareBeside = compareWith === "full" ? fullFt : (files?.ft ?? null);
-  const showButton = (label: string, path: string | null, what: string) => (
+  /** One entry of a switch: `Show FT`, drawn as `FT`. The one whose file is shown is marked. */
+  const show = (label: string, path: string | null, what: string, text = label): Segment => ({
+    label: `Show ${label}`,
+    text,
+    title: path ? `Show ${label}: open ${what}, ${path}` : `Show ${label}: open ${what}`,
+    on: !!meta && !!path && samePath(meta.path, path),
+    open: path ? () => onOpen(path) : null,
+  });
+  const ftProjections = (projections ?? []).map((f) => show(f.pair, f.path, `the ${f.pair} projection`));
+  const strips = onOpenStrips && (projections || nusMode) && (
     <button
       type="button"
-      style={{ ...styles.small, ...(meta && path && samePath(meta.path, path) ? styles.pressed : null) }}
-      title={path ? `${label}: open ${what}, ${path}` : `${label}: open ${what}`}
-      aria-pressed={!!meta && !!path && samePath(meta.path, path)}
-      disabled={!path}
-      onClick={() => path && onOpen(path)}
+      className="spex-button"
+      title={STRIPS_TOOLTIP}
+      onClick={() =>
+        onOpenStrips({
+          ...(meta?.path ? { spectrumPath: meta.path } : {}),
+          stripArgs,
+        })
+      }
     >
-      {label}
+      Strips
     </button>
   );
 
@@ -69,182 +81,162 @@ export function ProcActions({ form, onOpen, onEditScript, onCompare, onOpenStrip
       {nusMode ? (
         // nmrDraw's NUS mode: Update writes both scripts; Edit/Execute FT and NUS.
         <>
+          <div style={styles.grid2}>
+            <button
+              type="button"
+              className="spex-button spex-primary"
+              {...unless(limits.jobs, busy !== null, `Execute NUS: run ${nusDoc.path} (the reconstruction); a changed form is written first`)}
+              onClick={() => setConfirmNus(true)}
+            >
+              Execute NUS
+            </button>
+            <button
+              type="button"
+              className="spex-button"
+              {...unless(limits.jobs, busy !== null, `Execute FT: run ${doc.path} (plain FT of the zero-filled data); a changed form is written first`)}
+              onClick={() => void execute()}
+            >
+              Execute FT
+            </button>
+          </div>
           <div style={styles.buttons}>
             <button
               type="button"
-              style={styles.button}
+              className="spex-button"
               {...unless(limits.edit, !params || busy !== null, `Update: write ${baseName(doc.path)} and ${baseName(nusDoc.path)} from this form`)}
               onClick={() => void update()}
             >
               Update{dirty ? " *" : ""}
             </button>
-          </div>
-          <div style={styles.grid2}>
-            <button type="button" style={styles.small} title={`Edit FT: open ${doc.path} in the script editor`} onClick={() => editScript(doc.path)}>
+            <button type="button" className="spex-button" title={`Edit FT: open ${doc.path} in the script editor`} onClick={() => editScript(doc.path)}>
               Edit FT
             </button>
-            <button type="button" style={styles.small} title={`Edit NUS: open ${nusDoc.path} in the script editor`} onClick={() => editScript(nusDoc.path, true)}>
+            <button type="button" className="spex-button" title={`Edit NUS: open ${nusDoc.path} in the script editor`} onClick={() => editScript(nusDoc.path, true)}>
               Edit NUS
             </button>
-            <button
-              type="button"
-              style={styles.small}
-              {...unless(limits.jobs, busy !== null, `Execute FT: run ${doc.path} (plain FT of the zero-filled data)`)}
-              onClick={() => void execute()}
-            >
-              Execute FT
-            </button>
-            <button
-              type="button"
-              style={styles.small}
-              {...unless(limits.jobs, busy !== null, `Execute NUS: run ${nusDoc.path} (the reconstruction)`)}
-              onClick={() => setConfirmNus(true)}
-            >
-              Execute NUS
-            </button>
           </div>
-          <div style={styles.wrap} data-testid="spex-proc-show">
-            {showButton("Show FID", files?.fid ?? null, "the FID")}
-            {showButton("Show Mask", nusPaths?.mask ?? null, "the sampling mask")}
-            {showButton("Show FT", files?.ft ?? null, "the FT script's output")}
-            {resample && showButton("Show Resampled", resampledPath, "the resampled FID (the NUS script's input)")}
-          </div>
+          <Segments
+            label="Show the data"
+            testId="spex-proc-show"
+            items={[
+              show("FID", files?.fid ?? null, "the FID"),
+              show("Mask", nusPaths?.mask ?? null, "the sampling mask"),
+              ...(resample ? [show("Resampled", resampledPath, "the resampled FID (the NUS script's input)")] : []),
+            ]}
+          />
+          <Segments
+            label="Show the FT"
+            testId="spex-proc-projections"
+            items={[
+              show("FT", files?.ft ?? null, "the FT script's output"),
+              ...(resample ? [show("Full FT", fullFt, "spex's full-data FT of the uniform FID (Execute FT writes it)")] : []),
+              ...ftProjections,
+            ]}
+          />
+          <Segments
+            label="Show the reconstruction"
+            testId="spex-proc-nus-show"
+            items={[
+              show("NUS", nusPaths?.output ?? null, "the reconstruction"),
+              ...(nusProjections ?? []).map((f) => show(`NUS ${f.pair}`, f.path, `the reconstruction's ${f.pair} projection`, f.pair)),
+            ]}
+          />
+          {(strips || (resample && onCompare)) && (
+            <div style={styles.buttons}>
+              {resample && onCompare && (
+                <>
+                  <button
+                    type="button"
+                    className="spex-button"
+                    title={
+                      compareBeside && nusPaths
+                        ? `Compare: open the reconstruction ${nusPaths.output} with ${compareBeside} beside it (run Execute FT and Execute NUS first)`
+                        : "Compare: the reconstruction beside the full-data FT or the FT script's output"
+                    }
+                    disabled={!compareBeside || !nusPaths}
+                    onClick={() => compareBeside && nusPaths && onCompare(nusPaths.output, compareBeside)}
+                  >
+                    Compare
+                  </button>
+                  <select
+                    style={styles.compare}
+                    aria-label="Compare with"
+                    title="What Compare shows beside the reconstruction: spex's full-data FT of the uniform FID, or the FT script's output (the FT of the resampled FID)"
+                    value={compareWith}
+                    onChange={(e) => setCompareWith(e.target.value === "ft" ? "ft" : "full")}
+                  >
+                    <option value="full">with full-data FT</option>
+                    <option value="ft">with FT script output</option>
+                  </select>
+                </>
+              )}
+              {strips}
+            </div>
+          )}
         </>
       ) : (
         <>
+          <button
+            type="button"
+            className="spex-button spex-primary"
+            {...unless(limits.jobs, !doc || busy !== null, "Execute Script: run the script; a changed form is written first (Proc ▸ Execute script)")}
+            onClick={() => void execute()}
+          >
+            Execute Script
+          </button>
           <div style={styles.buttons}>
             <button
               type="button"
-              style={styles.button}
-              {...unless(limits.edit, !params || !doc || busy !== null, "Update Script: write nmrproc.com from this form")}
+              className="spex-button"
+              {...unless(limits.edit, !params || !doc || busy !== null, `Update Script: write ${doc ? baseName(doc.path) : "nmrproc.com"} from this form`)}
               onClick={() => void update()}
             >
               Update Script{dirty ? " *" : ""}
             </button>
             <button
               type="button"
-              style={styles.button}
+              className="spex-button"
               title="Edit Script: open the script in the editor (m)"
               onClick={() => (doc ? editScript(doc.path) : onEditScript())}
             >
               Edit Script
             </button>
-            <button
-              type="button"
-              style={styles.button}
-              {...unless(limits.jobs, !doc || busy !== null, "Execute Script: run the script on disk (Proc ▸ Execute script)")}
-              onClick={() => void execute()}
-            >
-              Execute Script
-            </button>
           </div>
           <div style={styles.buttons}>
-            <button
-              type="button"
-              style={styles.small}
-              title={files ? `Show FID: open ${files.fid}` : "Show FID: open the script's input"}
-              disabled={!files}
-              onClick={() => files && onOpen(files.fid)}
-            >
-              Show FID
-            </button>
-            <button
-              type="button"
-              style={styles.small}
-              title={files ? `Show FT: open ${files.ft}` : "Show FT: open the script's output"}
-              disabled={!files}
-              onClick={() => files && onOpen(files.ft)}
-            >
-              Show FT
-            </button>
+            <Segments
+              label="Show"
+              testId="spex-proc-show"
+              items={[show("FID", files?.fid ?? null, "the script's input"), show("FT", files?.ft ?? null, "the script's output")]}
+            />
+            {strips}
           </div>
+          {/* As nmrDraw: a 3D/4D script's panel shows its projections. */}
+          {ftProjections.length > 0 && <Segments label="Show a projection" testId="spex-proc-projections" items={ftProjections} />}
         </>
       )}
-      {/* As nmrDraw: a 3D/4D script's panel shows its projections and Strips. */}
-      {projections && (
-        <div style={styles.wrap} data-testid="spex-proc-projections">
-          {projections.map((f) => (
-            <button
-              key={f.pair}
-              type="button"
-              style={{ ...styles.small, ...(meta && samePath(meta.path, f.path) ? styles.pressed : null) }}
-              title={`Show ${f.pair}: open the ${f.pair} projection, ${f.path}`}
-              aria-pressed={!!meta && samePath(meta.path, f.path)}
-              onClick={() => onOpen(f.path)}
-            >
-              Show {f.pair}
-            </button>
-          ))}
-          {!nusMode && onOpenStrips && (
-            <button
-              type="button"
-              style={styles.small}
-              title={STRIPS_TOOLTIP}
-              onClick={() =>
-                onOpenStrips({
-                  ...(meta?.path ? { spectrumPath: meta.path } : {}),
-                  stripArgs,
-                })
-              }
-            >
-              Strips
-            </button>
-          )}
-        </div>
-      )}
-      {nusMode && (
-        <div style={styles.wrap} data-testid="spex-proc-nus-show">
-          {showButton("Show NUS", nusPaths?.output ?? null, "the reconstruction")}
-          {resample && showButton("Show Full FT", fullFt, "spex's full-data FT of the uniform FID (Execute FT writes it)")}
-          {resample && onCompare && (
-            <span style={styles.cell}>
-              <button
-                type="button"
-                style={styles.small}
-                title={
-                  compareBeside && nusPaths
-                    ? `Compare: open the reconstruction ${nusPaths.output} with ${compareBeside} beside it (run Execute FT and Execute NUS first)`
-                    : "Compare: the reconstruction beside the full-data FT or the FT script's output"
-                }
-                disabled={!compareBeside || !nusPaths}
-                onClick={() => compareBeside && nusPaths && onCompare(nusPaths.output, compareBeside)}
-              >
-                Compare
-              </button>
-              <select
-                style={styles.small}
-                aria-label="Compare with"
-                title="What Compare shows beside the reconstruction: spex's full-data FT of the uniform FID, or the FT script's output (the FT of the resampled FID)"
-                value={compareWith}
-                onChange={(e) => setCompareWith(e.target.value === "ft" ? "ft" : "full")}
-              >
-                <option value="full">with full-data FT</option>
-                <option value="ft">with FT script output</option>
-              </select>
-            </span>
-          )}
-          {(nusProjections ?? []).map((f) => (
-            <span key={f.pair} style={styles.cell}>
-              {showButton(`Show NUS ${f.pair}`, f.path, `the reconstruction's ${f.pair} projection`)}
-            </span>
-          ))}
-          {onOpenStrips && (
-            <button
-              type="button"
-              style={styles.small}
-              title={STRIPS_TOOLTIP}
-              onClick={() =>
-                onOpenStrips({
-                  ...(meta?.path ? { spectrumPath: meta.path } : {}),
-                  stripArgs,
-                })
-              }
-            >
-              Strips
-            </button>
-          )}
-        </div>
-      )}
     </>
+  );
+}
+
+interface Segment {
+  /** Accessible name. */
+  label: string;
+  text: string;
+  title: string;
+  on: boolean;
+  /** Null when there is nothing to open. */
+  open: (() => void) | null;
+}
+
+/** A switch between files: which of them is shown. */
+function Segments({ label, testId, items }: { label: string; testId: string; items: Segment[] }) {
+  return (
+    <div role="group" aria-label={label} className="spex-segments" data-testid={testId}>
+      {items.map((s) => (
+        <button key={s.label} type="button" aria-label={s.label} aria-pressed={s.on} title={s.title} disabled={!s.open} onClick={() => s.open?.()}>
+          {s.text}
+        </button>
+      ))}
+    </div>
   );
 }

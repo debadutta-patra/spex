@@ -174,7 +174,7 @@ test.describe("processing panel, NUS Resampling mode", () => {
     await expect.poll(() => readFileSync(path.join(scratch, "mask2.fid")).equals(readFileSync(path.join(scratch, "mask.fid")))).toBe(true);
     await idle(page);
     await expect(section.getByTestId("spex-proc-resample-count")).toHaveText("256 of 256 sampled");
-    await p.getByRole("button", { name: "Settings…" }).click();
+    await page.getByRole("button", { name: "Settings…", exact: true }).click();
     const settings = page.getByRole("dialog", { name: "Processing settings" });
     await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("mask2.fid");
     await settings.getByRole("button", { name: "Done" }).click();

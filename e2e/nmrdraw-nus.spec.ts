@@ -143,7 +143,7 @@ test.describe("processing panel, NUS mode", () => {
     expect(readFileSync(path.join(scratch, "nmr_nus.com"), "utf8")).toBe(SMILE_SCRIPT);
 
     // Save Parameters in NUS mode writes NUS mode's keys too.
-    await p.getByRole("button", { name: "Settings…" }).click();
+    await page.getByRole("button", { name: "Settings…", exact: true }).click();
     const settings = page.getByRole("dialog", { name: "Processing settings" });
     await settings.getByRole("button", { name: "Save Parameters…" }).click();
     await expect(p.getByTestId("spex-proc-message")).toHaveText(`Saved parameters to ${SCRATCH}/procParm.txt`);
@@ -157,7 +157,7 @@ test.describe("processing panel, NUS mode", () => {
     await p.getByLabel("NUS Reconstruction").selectOption("ist");
     await p.getByLabel("Extrapolate").uncheck();
     await expect(p.getByLabel("Output", { exact: true })).toHaveValue("ist_nonuszf/test%03d.ft3");
-    await p.getByRole("button", { name: "Settings…" }).click();
+    await page.getByRole("button", { name: "Settings…", exact: true }).click();
     await settings.getByRole("button", { name: "Read Parameters…" }).click();
     await expect(p.getByTestId("spex-proc-message")).toHaveText(`Read parameters from ${SCRATCH}/procParm.txt`);
     await expect(p.getByLabel("NUS Reconstruction")).toHaveValue("smile");
@@ -170,7 +170,7 @@ test.describe("processing panel, NUS mode", () => {
     // which is what the script needs (File ▸ Open does the same).
     await settings.getByLabel("NUS Mask", { exact: true }).fill("other.fid");
     await settings.getByRole("button", { name: "Done" }).click();
-    await p.getByRole("button", { name: "Settings…" }).click();
+    await page.getByRole("button", { name: "Settings…", exact: true }).click();
     await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("other.fid");
     await settings.getByRole("button", { name: "Choose NUS Mask" }).click();
     const browser = page.getByRole("dialog", { name: "Choose NUS Mask" });
@@ -190,7 +190,7 @@ test.describe("processing panel, NUS mode", () => {
     await schedule.getByRole("button", { name: "Cancel" }).click();
     await expect(settings.getByLabel("NUS Schedule", { exact: true })).toHaveValue("nuslist");
     await settings.getByRole("button", { name: "Done" }).click();
-    await p.getByRole("button", { name: "Settings…" }).click();
+    await page.getByRole("button", { name: "Settings…", exact: true }).click();
     await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("mask/test%03d.fid");
     // FID Name's "…" too.
     await settings.getByRole("button", { name: "Choose FID Name" }).click();
@@ -226,7 +226,7 @@ test.describe("processing panel, NUS mode", () => {
     await expect(p).toHaveAttribute("data-busy", "", { timeout: 30_000 });
     await expect(p).toHaveAttribute("data-mode", "ft");
 
-    await p.getByRole("button", { name: "Settings…" }).click();
+    await page.getByRole("button", { name: "Settings…", exact: true }).click();
     const settings = page.getByRole("dialog", { name: "Processing settings" });
     await expect(settings.getByLabel("NUS Mask", { exact: true })).toHaveValue("");
     await settings.getByRole("button", { name: "Read Parameters…" }).click();
