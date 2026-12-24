@@ -30,6 +30,12 @@ export interface ProcFormBridge {
   params(): ProcParams | null;
   /** The script the form writes, or null. */
   script(): string | null;
+  /** Whether the form has changes its script does not hold (one edited by hand does not count by itself). */
+  touched(): boolean;
+  /** Execute Script: writes a changed form first. False while the panel is busy. */
+  execute(): boolean;
+  /** The script editor or the phasing row wrote the script at `path`: a form without changes follows it. */
+  scriptWritten(path: string, text: string): void;
   /** Another NMRPipe is used from now on: asks again which NUS methods it has. */
   nmrPipeChanged(): void;
 }
@@ -51,6 +57,8 @@ export interface NmrDrawTools {
   runJob(title: string, req: JobRequest, options?: RunJobOptions): Promise<JobEvent | null>;
   /** Shows a dock tab, mounting its panel and expanding the dock. */
   openDockTab(tab: DockTab): void;
+  /** A script file was written outside the processing panel. */
+  scriptWritten(path: string, text: string): void;
   log: JobLog;
   jobs: ScriptJobs;
   /** The open macro editor, if any. */

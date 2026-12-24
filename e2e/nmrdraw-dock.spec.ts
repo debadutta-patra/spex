@@ -194,11 +194,11 @@ test.describe("dock", () => {
     const bar = page.getByTestId("spex-job-status");
     const show = (workspace: string) => page.locator(`[data-workspace="${workspace}"]`).click();
     const run = async () => {
-      await page.getByTitle(/^Execute Script: run the script on disk/).click();
+      await page.getByRole("button", { name: "Execute Script", exact: true }).click();
       await expect(page.getByTestId("spex-job-log")).toContainText("begun", { timeout: 30_000 });
       await show("overlay");
     };
-    const finished = page.getByText("Script finished: Show FT opens the result.");
+    const finished = page.locator('[data-testid="spex-proc-pill"][data-kind="upToDate"]');
 
     // It ends while the workspace is away.
     await run();

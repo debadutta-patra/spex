@@ -5,7 +5,7 @@
 
 import type { ThemeName } from "@spex/canvas";
 
-import { type LayoutSettings, mergeLayout } from "./layout";
+import { LAYOUT_LIMITS, type LayoutPatch, type LayoutSettings, mergeLayout } from "./layout";
 import { MAX_RECENT_FILES, type SpexStore, themeSet } from "./store";
 
 export const SPEX_STORAGE_KEY = "spex.ui.v1";
@@ -43,6 +43,12 @@ export function loadPersistedState(storage: KeyValueStorage, key = SPEX_STORAGE_
   return out;
 }
 
+/** A panel saved narrower than it may be now (the limit was 160 px, the start 256) starts at its new width. */
+function savedLayout(layout: LayoutSettings): LayoutPatch {
+  const { width, ...left } = layout.leftPanel ?? {};
+  return { ...layout, leftPanel: width >= LAYOUT_LIMITS.leftPanel.min ? { ...left, width } : left };
+}
+
 /**
  * Loads saved recent files, layout and theme into `store`, then saves them
  * whenever they change. Returns an unsubscribe function.
@@ -51,7 +57,7 @@ export function persistSpexStore(store: SpexStore, storage: KeyValueStorage, key
   const saved = loadPersistedState(storage, key);
   store.setState((s) => ({
     ...(saved.recentFiles ? { recentFiles: saved.recentFiles } : {}),
-    ...(saved.layout ? { layout: mergeLayout(s.layout, saved.layout) } : {}),
+    ...(saved.layout ? { layout: mergeLayout(s.layout, savedLayout(saved.layout)) } : {}),
     ...(saved.theme ? themeSet(s, saved.theme) : {}),
   }));
   const write = (state: PersistedState) => {

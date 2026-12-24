@@ -87,11 +87,35 @@ describe("ScriptJobs", () => {
     stop();
   });
 
+  it("knows how the last run of a script file ended, until the file is written again", async () => {
+    const jobs = new ScriptJobs();
+    const { p, started } = manual();
+    const run = async (end: JobEvent, meanwhile = () => {}) => {
+      const last = jobs.run(p, "a.com", { scriptPath: "a.com" });
+      expect(jobs.lastRun("a.com")).toBe("running");
+      await settled();
+      meanwhile();
+      started.at(-1)!.emit(end);
+      await last;
+      return jobs.lastRun("a.com");
+    };
+    expect(jobs.lastRun("a.com")).toBe("unknown");
+    expect(await run({ kind: "finished", exitCode: 0 })).toBe("finished");
+    jobs.written("a.com");
+    expect(jobs.lastRun("a.com")).toBe("notRun");
+    expect(await run({ kind: "finished", exitCode: 1 })).toBe("failed");
+    expect(await run({ kind: "cancelled" })).toBe("cancelled");
+    // Written while it ran: what ran is not what the file holds.
+    expect(await run({ kind: "finished", exitCode: 0 }, () => jobs.written("a.com"))).toBe("notRun");
+    expect(jobs.lastRun("b.com")).toBe("unknown");
+  });
+
   it("logs why a job did not start, and drops the oldest lines", async () => {
     const jobs = new ScriptJobs();
     const p = { runJob: vi.fn(async () => Promise.reject(new Error("no NMRPipe"))) } as unknown as SpectrumDataProvider;
     expect(await jobs.run(p, "a.com", { scriptPath: "a.com" })).toBeNull();
     expect(jobs.active).toBe(false);
+    expect(jobs.lastRun("a.com")).toBe("failed");
     expect(jobs.log.text()).toBe("no NMRPipe\n");
     for (let i = 0; i < JOB_LOG_LINES; i++) {
       jobs.log.append(String(i));

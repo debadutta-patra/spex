@@ -90,13 +90,13 @@ relative to `~/spex-try`.
 
 **Process**
 
-4. The processing panel on the left starts from defaults (`Not written yet: press Update`).
+4. The processing panel on the left starts from defaults (the pill under the buttons says **Not written yet**).
    - X axis: `SOL` on, `SP` `0.5 / 0.95 / 2`, `EXT` `3%` to `47%`, baseline on.
    - Y axis: `SP` `0.5 / 0.95 / 1`.
 5. Set X Phase P0 to `-98.0`, and Y FT to `-alt`.
 6. Click **Update**. `nmrproc.com` is written; **Edit** shows it in the `Script` tab.
 7. Click **Execute**. The dock switches to `Job log`, which finishes with exit `0`.
-8. Click **FT** (or **Show FT**). `hsqc/test.ft2` opens.
+8. Click **FT** in the switch **FID | FT**. `hsqc/test.ft2` opens.
    - Axes are in `ppm`. High ppm is on the left (`1H`) and at the bottom (`15N`).
    - The cursor readout matches expected backbone amide shifts.
 
@@ -154,7 +154,7 @@ relative to `~/spex-try`.
    - Step Z planes with `PageUp` / `PageDown`, mouse wheel, or the `Z` field.
 3. In the processing panel, set X Phase P0 to `92.0`, click **Update**, then **Execute** (~1 min, exit `0`), and click **FT**.
    - `hnco/ft/test%03d.ft3` opens in ppm; `13C` CO peaks appear near `170–180` ppm as you step Z.
-   - **Show XY**, **Show XZ**, and **Show YZ** open `ftproj/proj*.dat`.
+   - **XY**, **XZ** and **YZ** in the panel's switch open `ftproj/proj*.dat`.
    - `Draw ▸ Plane XZ` / `Plane YZ` view orthogonal slices of the 3D cube directly.
    - Optional: enable **One Plane Only** (`XY` or `XZ`) in the panel on `fid/test%03d.fid` to test fast single-plane trial processing (`ext_xy.com` / `ext_xz.com` via `spex-nus`).
 
@@ -188,7 +188,7 @@ relative to `~/spex-try`.
 3. Choose reconstruction method (**IST** or **SMILE**), adjust iteration/threshold settings if desired (e.g., fewer IST iterations for a quick smoke test), click **Update** (`nmr_nus.com`), and click **Execute NUS**.
    - Verify the job finishes with exit `0` using only 64-bit NMRPipe binaries and `spex-nus` stand-ins (`nmrWish` is never invoked).
    - Open the reconstructed `ist/test%03d.ft3` (or `smile/test%03d.ft3`) and step Z planes.
-4. **Settings…** ▸ "…" beside **NUS Mask**: choose any plane, such as `mask/test002.fid`. The field shows its series, `mask/test%03d.fid`. In the desktop app the system's dialog opens in the script's folder.
+4. **Settings…** (the gear in the panel's header) ▸ "…" beside **NUS Mask**: choose any plane, such as `mask/test002.fid`. The field shows its series, `mask/test%03d.fid`. In the desktop app the system's dialog opens in the script's folder.
 5. **Settings…** ▸ **Save Parameters…**, then open a FID that has no mask beside it (`hnco/fid/test%03d.fid`), set **Parameter file** to the file just saved (`nus/procParm.txt`), and click **Read Parameters…**. The panel goes to NUS mode with the saved method, and **NUS Mask** and **NUS Schedule** show the default names.
 
 ---

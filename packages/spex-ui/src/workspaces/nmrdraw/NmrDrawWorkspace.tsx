@@ -16,7 +16,7 @@
 import { CANVAS_THEMES, type ContourLevels, type ContourStyle, type VectorExportProjections } from "@spex/canvas";
 import { type Dsp, loadDsp } from "@spex/dsp-wasm";
 import type { SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
-import { type CSSProperties, type PointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { isEditableTarget, KeymapEngine } from "../../keymap/engine";
 import { CommandRow, type CursorListener } from "../../shell/CommandRow";
@@ -58,7 +58,8 @@ import type { MouseMode } from "./mouse-modes";
 import { PLOT_MARGINS, PlaneController } from "./plane-controller";
 import { clampSelection, PlaneStepper } from "./plane-stepper";
 import type { Slice } from "./slice-overlay";
-import { errorText, LatestQueue, type NmrDrawTools, phaseDim, Slot } from "./tools";
+import { samePath } from "./proc-form";
+import { errorText, LatestQueue, type NmrDrawTools, phaseDim, type ProcFormBridge, Slot } from "./tools";
 import { ExportDialog, type PlaneExportBase, type TraceExportBase } from "./ExportDialog";
 import { TrialPanel } from "./TrialPanel";
 import { isVector, NEEDS_PLANE, vectorCommandLimit } from "./vector-view";
@@ -484,8 +485,9 @@ function Shell({
 
   // ---- tools shared with the drawers ----
 
-  const tools = useMemo<NmrDrawTools>(
-    () => ({
+  const tools = useMemo<NmrDrawTools>(() => {
+    const procForm = new Slot<ProcFormBridge>();
+    return {
       provider,
       store,
       controller: () => controllerRef.current,
@@ -509,16 +511,19 @@ function Shell({
         }
         return jobs.run(provider, title, req, options?.onEvent);
       },
+      scriptWritten: (path, text) => {
+        jobs.written(path);
+        procForm.get()?.scriptWritten(path, text);
+      },
       log: jobs.log,
       jobs,
       editor: new Slot(),
-      procForm: new Slot(),
+      procForm,
       pivotListener: new Slot(),
       flash,
       openDockTab: openTool,
-    }),
-    [provider, store, ensureSlice, jobs, flash, openTool],
-  );
+    };
+  }, [provider, store, ensureSlice, jobs, flash, openTool]);
 
   // ---- the engine: created once per mounted canvas ----
 
@@ -1076,6 +1081,22 @@ function Shell({
       flash(`${path} has unsaved edits: save or execute it in the script editor`);
       openEditor();
       return;
+    }
+    // The form of this script: a changed one is written first, as the panel's button does.
+    const form = tools.procForm.get();
+    if (form && samePath(form.script() ?? "", path)) {
+      if (form.touched() && !store.getState().layout.leftPanel.open) {
+        store.getState().actions.setLayout({ leftPanel: { open: true } });
+        flash("The processing form has changes its script does not hold: Execute Script in the panel writes them first");
+        return;
+      }
+      if (form.execute()) {
+        return;
+      }
+      if (form.touched()) {
+        flash("The processing form has changes its script does not hold, and is busy: execute again when it is done");
+        return;
+      }
     }
     void tools.runJob(path, { scriptPath: path });
   }, [store, tools, flash, openEditor]);
@@ -1651,6 +1672,17 @@ function Shell({
     viewerRef.current?.focus({ preventScroll: true });
   };
 
+  /**
+   * A button of the processing panel was clicked: the keys go to the plot
+   * again. Update and Execute even switch themselves off, which would leave
+   * the focus nowhere. Pressed from the keyboard, a button keeps it.
+   */
+  const afterPanelClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.detail > 0 && (event.target as Element).closest("button")) {
+      viewerRef.current?.focus({ preventScroll: true });
+    }
+  };
+
   /** Closes a window and gives the keys back to the plot. */
   const closeWindow = (close: () => void) => {
     close();
@@ -1699,18 +1731,20 @@ function Shell({
       <PhasingRow tools={tools} open={phaseOpen} onClose={() => setPhaseOpen(false)} />
 
       <div style={styles.middle}>
-        <LeftPanel layout={layout.leftPanel} setLayout={actions.setLayout}>
-          <ProcPanel
-            tools={tools}
-            onOpen={openFile}
-            onEditScript={openEditor}
-            onCompare={(path, beside) => {
-              openFile(path);
-              setCompare(beside);
-            }}
-            {...(onOpenStrips ? { onOpenStrips } : {})}
-          />
-        </LeftPanel>
+        <div style={styles.panelKeys} onClick={afterPanelClick}>
+          <LeftPanel layout={layout.leftPanel} setLayout={actions.setLayout}>
+            <ProcPanel
+              tools={tools}
+              onOpen={openFile}
+              onEditScript={openEditor}
+              onCompare={(path, beside) => {
+                openFile(path);
+                setCompare(beside);
+              }}
+              {...(onOpenStrips ? { onOpenStrips } : {})}
+            />
+          </LeftPanel>
+        </div>
         <div style={styles.plotArea}>
           {openDialog && (
             <OpenDialog
@@ -2003,6 +2037,8 @@ const styles = {
     color: color.text,
     fontFamily: font.ui,
   },
+  // Only listens: its children are laid out as if it were not there.
+  panelKeys: { display: "contents" },
   // The plot keeps at least 240px: a tall dock or phasing row makes the page scroll rather than overlap it.
   middle: { display: "flex", flex: "1 0 240px", minHeight: 240 },
   plotArea: { position: "relative", display: "flex", flex: 1, minWidth: 0 },

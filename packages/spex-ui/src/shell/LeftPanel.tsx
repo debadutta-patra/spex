@@ -2,11 +2,14 @@
 // form as `children`). Collapsible to a rail and resizable; its width and open
 // state are cold state in the store (`layout.leftPanel`).
 
-import { type CSSProperties, type ReactNode, useRef } from "react";
+import { createContext, type CSSProperties, type ReactNode, useRef, useState } from "react";
 
 import { LAYOUT_LIMITS, type LayoutPatch, type LayoutSettings } from "../state/layout";
 import { Splitter } from "./Splitter";
 import { color, font, size, space } from "./tokens";
+
+/** Where the panel's content puts buttons of its own in the header; null while there is no header. */
+export const PanelHeaderSlot = createContext<HTMLElement | null>(null);
 
 export interface LeftPanelProps {
   layout: LayoutSettings["leftPanel"];
@@ -16,6 +19,7 @@ export interface LeftPanelProps {
 
 export function LeftPanel({ layout, setLayout, children }: LeftPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   if (!layout.open) {
     return (
       <aside aria-label="Processing panel" data-testid="spex-left-panel" data-open="false" style={styles.rail}>
@@ -44,6 +48,7 @@ export function LeftPanel({ layout, setLayout, children }: LeftPanelProps) {
       >
         <header style={styles.header}>
           <span>Processing</span>
+          <span ref={setSlot} style={styles.slot} />
           <button
             type="button"
             aria-label="Collapse processing panel"
@@ -54,7 +59,11 @@ export function LeftPanel({ layout, setLayout, children }: LeftPanelProps) {
             ◂
           </button>
         </header>
-        <div style={styles.body}>{children ?? <p style={styles.placeholder}>Processing parameters will appear here.</p>}</div>
+        <div style={styles.body}>
+          <PanelHeaderSlot.Provider value={slot}>
+            {children ?? <p style={styles.placeholder}>Processing parameters will appear here.</p>}
+          </PanelHeaderSlot.Provider>
+        </div>
       </aside>
       <Splitter
         axis="x"
@@ -82,6 +91,7 @@ const styles = {
     letterSpacing: 0.5,
     borderBottom: `1px solid ${color.border}`,
   },
+  slot: { marginLeft: "auto", marginRight: space.sm, display: "inline-flex" },
   collapse: { padding: "0 6px" },
   body: { flex: 1, minHeight: 0, overflow: "auto", padding: space.md },
   placeholder: { margin: 0, color: color.textMuted, fontSize: font.size.md },

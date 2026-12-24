@@ -151,7 +151,7 @@ export function HelpPane({ templates, name, onName }: HelpPaneProps) {
 }
 
 const styles = {
-  pane: { display: "flex", flexDirection: "column", gap: space.sm, width: "14rem", flexShrink: 0, minHeight: 0 },
+  pane: { display: "flex", flexDirection: "column", gap: space.sm, flex: "0 1 14rem", minWidth: "min(9rem, 22%)", minHeight: 0 },
   header: { flexShrink: 0 },
   search: { flexShrink: 0, width: "100%", boxSizing: "border-box" },
   menus: { flex: 1, minHeight: 0, overflowY: "auto", border: `1px solid ${color.border}`, borderRadius: radius.sm, background: color.inset },
@@ -179,7 +179,7 @@ const styles = {
     fontSize: font.size.sm,
   },
   note: { margin: 0, color: color.textMuted, fontSize: font.size.sm },
-  help: { display: "flex", flexDirection: "column", gap: space.sm, flex: "0 1 24rem", minWidth: "12rem", minHeight: 0 },
+  help: { display: "flex", flexDirection: "column", gap: space.sm, flex: "0 1 24rem", minWidth: "min(9rem, 22%)", minHeight: 0 },
   text: {
     flex: 1,
     minHeight: 0,

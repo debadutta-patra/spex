@@ -83,6 +83,14 @@ describe("persistSpexStore", () => {
     expect(b.getState().contour).toMatchObject(defaultRamps("light"));
   });
 
+  it("starts a panel saved narrower than it may be now at the new width", () => {
+    const storage = new MemoryStorage();
+    storage.setItem(SPEX_STORAGE_KEY, JSON.stringify({ layout: { ...initialLayout(), leftPanel: { open: false, width: 256 } } }));
+    const store = createSpexStore();
+    persistSpexStore(store, storage);
+    expect(store.getState().layout.leftPanel).toEqual({ open: false, width: initialLayout().leftPanel.width });
+  });
+
   it("ignores malformed data", () => {
     const storage = new MemoryStorage();
     storage.setItem(SPEX_STORAGE_KEY, "{not json");

@@ -18,13 +18,13 @@ export interface LayoutSettings {
 }
 
 export const LAYOUT_LIMITS = {
-  leftPanel: { min: 160, max: 640 },
+  leftPanel: { min: 280, max: 640 },
   dock: { min: 96, max: 800 },
 } as const;
 
 export function initialLayout(): LayoutSettings {
   return {
-    leftPanel: { open: true, width: 256 },
+    leftPanel: { open: true, width: 310 },
     dock: { open: false, height: 240, tab: "log" },
     editor: { docked: false },
   };
