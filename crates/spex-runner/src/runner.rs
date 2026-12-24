@@ -593,6 +593,7 @@ impl ComRunner {
     /// Validates and stages `script`, writes the patched copy next to the
     /// data in `cwd`, and starts it.
     pub fn start_script(&self, script: &ComScript, cwd: &Path) -> Result<ScriptJob, RunnerError> {
+        let script = &script.with_file_variables();
         let renamed = istname_as_out(script);
         let script = renamed.as_ref().unwrap_or(script);
         // Written out, so that it is the staged copy when this script made it.

@@ -330,7 +330,8 @@ test.describe(".com macro editor", () => {
 
   async function openEditor(page: Page) {
     await hoverPlot(page, 0.5, 0.5);
-    await page.keyboard.press("m");
+    // In the dock: these tests work on the plot beside it.
+    await page.getByRole("tab", { name: "Script" }).click();
     const field = page.getByLabel("Script path");
     await field.fill(`${SCRATCH}/nmrproc.com`);
     await page.getByRole("button", { name: "Load", exact: true }).click();

@@ -24,6 +24,7 @@ pub mod projections;
 pub mod quant;
 pub mod spectra;
 pub mod strips;
+pub mod templates;
 pub mod watch;
 
 use std::collections::HashMap;
@@ -65,6 +66,9 @@ pub use spectra::{
     PlaneRegion, PlaneRequest, Slice1DRequest, SpectrumMetadata, SpectrumService, StripRequest,
 };
 pub use strips::StripsFromTableRequest;
+pub use templates::{
+    MacroHeaderRequest, ScriptHelp, ScriptTemplate, ScriptTemplateMenu, ScriptTemplates,
+};
 
 /// Capacity of the event broadcast channel. A client that falls further
 /// behind misses events and should refetch.

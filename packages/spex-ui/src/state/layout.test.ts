@@ -24,6 +24,13 @@ describe("mergeLayout", () => {
     expect(l.dock).toEqual({ open: true, height: LAYOUT_LIMITS.dock.max, tab: "log" });
   });
 
+  it("remembers where the script editor is, through patches of other parts", () => {
+    const docked = mergeLayout(initialLayout(), { editor: { docked: true } });
+    expect(docked.editor).toEqual({ docked: true });
+    expect(mergeLayout(docked, { dock: { open: true } }).editor).toEqual({ docked: true });
+    expect(mergeLayout(docked, { editor: { docked: "no" as never } }).editor).toEqual({ docked: true });
+  });
+
   it("keeps the old values for non-numbers and non-booleans", () => {
     const base = initialLayout();
     const l = mergeLayout(base, { leftPanel: { width: Number.NaN, open: "yes" as never } });

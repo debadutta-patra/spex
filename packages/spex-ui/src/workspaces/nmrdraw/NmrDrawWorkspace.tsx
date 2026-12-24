@@ -30,7 +30,7 @@ import { focusIsElsewhere } from "../../shell/page";
 import { SpectrumTitle } from "../../shell/SpectrumTitle";
 import { StatusBar } from "../../shell/StatusBar";
 import { axisPoints } from "../../shell/title";
-import { color, font, SHELL_CSS } from "../../shell/tokens";
+import { color, font, SHELL_CSS, space } from "../../shell/tokens";
 import { hasScriptEdits, keptDraft, useKeptState } from "../../state/drafts";
 import type { DockTab } from "../../state/layout";
 import { commandLimit, useLimits } from "../../state/limits";
@@ -45,7 +45,7 @@ import { MacroEditor } from "./MacroEditor";
 import { type ExtractKind, extractAxes, hiddenAxes, parametersText, parseNmrPipeCommand, pointCoords } from "./menu-commands";
 import { ComparePane } from "./ComparePane";
 import type { CompareView } from "./compare-view";
-import { InfoWindow, NmrPipeCommandWindow, WriteDialog } from "./MenuWindows";
+import { Frame, InfoWindow, NmrPipeCommandWindow, WriteDialog } from "./MenuWindows";
 import { hasNmrPipeFolder, NmrPipeFolderWindow } from "./NmrPipeFolderWindow";
 import { rowPhaseForAxis } from "./phase-sync";
 import { PhasingRow } from "./PhasingRow";
@@ -270,6 +270,10 @@ function Shell({
     const { editPath, comPath } = store.getState().nmrdraw;
     return { script: hasScriptEdits(store, editPath ?? comPath), trial: false };
   });
+  /** The script editor's window over the plot; with `layout.editor.docked` it is in the dock's Script tab instead. */
+  const [editorWindow, setEditorWindow] = useKeptState(store, "script-window", false);
+  /** Counts the changes of the NMRPipe folder. */
+  const [nmrPipeChanges, setNmrPipeChanges] = useState(0);
   const [openDialog, setOpenDialog] = useState(false);
   const [colorsOpen, setColorsOpen] = useState(false);
   /** 2D Settings (t), 1D Settings (s) or 2D Limits (L), or null. */
@@ -371,6 +375,27 @@ function Shell({
     },
     [store],
   );
+
+  /** Edit Script and Macro Edit: the editor where it was last. */
+  const openEditor = useCallback(() => {
+    if (store.getState().layout.editor.docked) {
+      openTool("script");
+    } else {
+      setEditorWindow(true);
+    }
+  }, [store, openTool, setEditorWindow]);
+
+  /** The Script tab was chosen, or the window's Dock button. */
+  const dockEditor = useCallback(() => {
+    setEditorWindow(false);
+    store.getState().actions.setLayout({ editor: { docked: true } });
+    openTool("script");
+  }, [store, openTool, setEditorWindow]);
+
+  const undockEditor = useCallback(() => {
+    store.getState().actions.setLayout({ editor: { docked: false }, dock: { open: false, tab: "log" } });
+    setEditorWindow(true);
+  }, [store, setEditorWindow]);
 
   // ---- slices ----
 
@@ -485,6 +510,7 @@ function Shell({
         return jobs.run(provider, title, req, options?.onEvent);
       },
       log: jobs.log,
+      jobs,
       editor: new Slot(),
       procForm: new Slot(),
       pivotListener: new Slot(),
@@ -1043,16 +1069,16 @@ function Shell({
   const executeScript = useCallback(() => {
     const path = store.getState().nmrdraw.comPath;
     if (!path) {
-      flash("No script chosen: open one in the Script tab");
+      flash("No script chosen: open one in the script editor");
       return;
     }
     if (hasScriptEdits(store, path)) {
-      flash(`${path} has unsaved edits: save or run it from the Script tab`);
-      openTool("script");
+      flash(`${path} has unsaved edits: save or execute it in the script editor`);
+      openEditor();
       return;
     }
     void tools.runJob(path, { scriptPath: path });
-  }, [store, tools, flash, openTool]);
+  }, [store, tools, flash, openEditor]);
 
   // ---- P1-25: nmrDraw's 1D, File and Proc menu commands ----
 
@@ -1435,7 +1461,13 @@ function Shell({
       },
       edgeProjections: () => setEdgeProjectionsOn((v) => !v),
       shellCommand: () => flash(`!) Shell Command: ${SHELL_TOOLTIP}`),
-      macroEdit: () => toggleTool("script"),
+      macroEdit: () => {
+        if (store.getState().layout.editor.docked) {
+          toggleTool("script");
+        } else {
+          setEditorWindow((open) => !open);
+        }
+      },
       cancel: () => controllerRef.current?.cancelDrag(),
       read: reload,
       selectFile: () => setOpenDialog(true),
@@ -1472,6 +1504,7 @@ function Shell({
     open,
     stepPlane,
     toggleTool,
+    setEditorWindow,
     executeScript,
     onConvert,
     setMouseMode,
@@ -1670,7 +1703,7 @@ function Shell({
           <ProcPanel
             tools={tools}
             onOpen={openFile}
-            onEditScript={() => openTool("script")}
+            onEditScript={openEditor}
             onCompare={(path, beside) => {
               openFile(path);
               setCompare(beside);
@@ -1723,9 +1756,23 @@ function Shell({
           {folderWindow && hasNmrPipeFolder(provider) && (
             <NmrPipeFolderWindow
               provider={provider}
-              onChanged={() => tools.procForm.get()?.nmrPipeChanged()}
+              onChanged={() => {
+                tools.procForm.get()?.nmrPipeChanged();
+                setNmrPipeChanges((n) => n + 1);
+              }}
               onClose={() => closeWindow(() => setFolderWindow(false))}
             />
+          )}
+          {editorWindow && !layout.editor.docked && (
+            <Frame label="Script" testId="spex-script-window" onClose={() => closeWindow(() => setEditorWindow(false))} style={styles.editorWindow} behind>
+              <MacroEditor
+                tools={tools}
+                docked={false}
+                nmrPipe={nmrPipeChanges}
+                onMove={dockEditor}
+                onClose={() => closeWindow(() => setEditorWindow(false))}
+              />
+            </Frame>
           )}
           {writeDialog && (
             <WriteDialog
@@ -1895,13 +1942,21 @@ function Shell({
       <Dock
         layout={layout.dock}
         setLayout={actions.setLayout}
-        onSelect={openTool}
+        onSelect={(tab) => (tab === "script" ? dockEditor() : openTool(tab))}
         panels={[
           {
             id: "script",
             label: "Script",
             title: "Macro Edit (m)",
-            content: mounted.script ? <MacroEditor tools={tools} onClose={() => closeTool("script")} /> : null,
+            content:
+              mounted.script && layout.editor.docked ? (
+                <MacroEditor
+                  tools={tools}
+                  nmrPipe={nmrPipeChanges}
+                  onMove={undockEditor}
+                  onClose={() => closeWindow(() => closeTool("script"))}
+                />
+              ) : null,
           },
           {
             id: "trial",
@@ -1951,6 +2006,8 @@ const styles = {
   // The plot keeps at least 240px: a tall dock or phasing row makes the page scroll rather than overlap it.
   middle: { display: "flex", flex: "1 0 240px", minHeight: 240 },
   plotArea: { position: "relative", display: "flex", flex: 1, minWidth: 0 },
+  // As large as the plot. The text decides nothing about its size.
+  editorWindow: { right: space.md, bottom: space.sm, maxWidth: "none", minHeight: "14rem" },
   viewer: { position: "relative", flex: 1, minWidth: 0, minHeight: 200, outline: "none", cursor: "crosshair" },
   gl: {
     position: "absolute",

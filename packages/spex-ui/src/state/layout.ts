@@ -13,6 +13,8 @@ export interface LayoutSettings {
   leftPanel: { open: boolean; width: number };
   /** The bottom dock: script, 1D trial and job log tabs. */
   dock: { open: boolean; height: number; tab: DockTab };
+  /** The script editor: in the dock's Script tab, or in its window over the plot. */
+  editor: { docked: boolean };
 }
 
 export const LAYOUT_LIMITS = {
@@ -24,12 +26,14 @@ export function initialLayout(): LayoutSettings {
   return {
     leftPanel: { open: true, width: 256 },
     dock: { open: false, height: 240, tab: "log" },
+    editor: { docked: false },
   };
 }
 
 export interface LayoutPatch {
   leftPanel?: Partial<LayoutSettings["leftPanel"]>;
   dock?: Partial<LayoutSettings["dock"]>;
+  editor?: Partial<LayoutSettings["editor"]>;
 }
 
 function clamp(v: number, lo: number, hi: number, fallback: number): number {
@@ -51,6 +55,7 @@ export function mergeLayout(layout: LayoutSettings, patch: LayoutPatch): LayoutS
       height: clamp(dock.height, dk.min, dk.max, layout.dock.height),
       tab: DOCK_TABS.includes(dock.tab) ? dock.tab : layout.dock.tab,
     },
+    editor: { docked: typeof patch.editor?.docked === "boolean" ? patch.editor.docked : layout.editor.docked },
   };
 }
 

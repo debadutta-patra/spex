@@ -10,8 +10,8 @@ use spex_service::processing::{
     ProcessingDefaultsRequest,
 };
 use spex_service::{
-    ExtractRequest, ExtractWritten, Proc1dRequest, Proc1dScript, ProjectionsRequest,
-    ProjectionsWritten, QuantPlan, QuantRequest,
+    ExtractRequest, ExtractWritten, MacroHeaderRequest, Proc1dRequest, Proc1dScript,
+    ProjectionsRequest, ProjectionsWritten, QuantPlan, QuantRequest, ScriptTemplates, templates,
 };
 use spex_service::{ResampleNusRequest, ResampledNus, nus};
 
@@ -266,6 +266,43 @@ pub async fn proc1d(
     Ok(Json(
         blocking(move || service.proc1d_script(&input, &req)).await?,
     ))
+}
+
+/// The script editor's menus and help: the templates of nmrDraw's Macro Edit,
+/// read from the NMRPipe installation.
+#[utoipa::path(
+    get,
+    path = "/processing/templates",
+    tag = "processing",
+    responses(
+        (status = 200, description = "The menus and help texts", body = ScriptTemplates),
+        (status = 404, description = "This NMRPipe has no templates", body = ErrorResponse),
+        (status = 503, description = "NMRPipe is not configured", body = ErrorResponse),
+    )
+)]
+pub async fn script_templates(
+    State(state): State<AppState>,
+) -> Result<Json<ScriptTemplates>, ApiError> {
+    let service = state.service.clone();
+    Ok(Json(blocking(move || service.script_templates()).await?))
+}
+
+/// nmrDraw's Macro Header: script text that sets the phases and the file
+/// names as variables.
+#[utoipa::path(
+    post,
+    path = "/processing/macro-header",
+    tag = "processing",
+    request_body = MacroHeaderRequest,
+    responses(
+        (status = 200, description = "The header", body = ProcScriptText),
+        (status = 400, description = "A value is not a number, or a name cannot stand in a script", body = ErrorResponse),
+    )
+)]
+pub async fn macro_header(
+    Json(req): Json<MacroHeaderRequest>,
+) -> Result<Json<ProcScriptText>, ApiError> {
+    Ok(Json(templates::macro_header(&req)?))
 }
 
 /// Phase 3 fitting and image jobs (`seriesTab`/`nlinLS`, `modelXY`,

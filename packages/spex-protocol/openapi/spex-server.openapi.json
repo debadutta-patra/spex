@@ -925,6 +925,47 @@
         }
       }
     },
+    "/api/v1/processing/macro-header": {
+      "post": {
+        "tags": [
+          "processing"
+        ],
+        "summary": "nmrDraw's Macro Header: script text that sets the phases and the file\nnames as variables.",
+        "operationId": "macro_header",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MacroHeaderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The header",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcScriptText"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A value is not a number, or a name cannot stand in a script",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/processing/nus/resample": {
       "post": {
         "tags": [
@@ -1452,6 +1493,47 @@
           },
           "503": {
             "description": "NMRPipe not configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/processing/templates": {
+      "get": {
+        "tags": [
+          "processing"
+        ],
+        "summary": "The script editor's menus and help: the templates of nmrDraw's Macro Edit,\nread from the NMRPipe installation.",
+        "operationId": "script_templates",
+        "responses": {
+          "200": {
+            "description": "The menus and help texts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScriptTemplates"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "This NMRPipe has no templates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "NMRPipe is not configured",
             "content": {
               "application/json": {
                 "schema": {
@@ -3680,6 +3762,42 @@
           "stderr"
         ]
       },
+      "MacroHeaderRequest": {
+        "type": "object",
+        "description": "Body of `POST /processing/macro-header`.",
+        "required": [
+          "p0",
+          "p1",
+          "input",
+          "output"
+        ],
+        "properties": {
+          "p0": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "P0 of the X, Y, Z and A axes (missing ones are 0)."
+          },
+          "p1": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "P1 of the X, Y, Z and A axes."
+          },
+          "input": {
+            "type": "string",
+            "description": "`INNAME`, as the script names it."
+          },
+          "output": {
+            "type": "string",
+            "description": "`OUTNAME`, as the script names it."
+          }
+        }
+      },
       "NusMask": {
         "type": "object",
         "description": "Result of writing a NUS sampling mask.",
@@ -5735,6 +5853,98 @@
               "null"
             ],
             "description": "The sampling profile (`profY.dat`, `profYZ.dat`), when written."
+          }
+        }
+      },
+      "ScriptHelp": {
+        "type": "object",
+        "description": "One help text.",
+        "required": [
+          "name",
+          "text"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The program, or program and function: `bruk2pipe`, `nmrPipe.FT`."
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "ScriptTemplate": {
+        "type": "object",
+        "description": "One template.",
+        "required": [
+          "label",
+          "text",
+          "help"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "description": "The lines it puts into the script."
+          },
+          "help": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of its texts in `ScriptTemplates.help`."
+          },
+          "unavailable": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why spex cannot run it; null when it can."
+          }
+        }
+      },
+      "ScriptTemplateMenu": {
+        "type": "object",
+        "description": "One menu of templates.",
+        "required": [
+          "label",
+          "entries"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScriptTemplate"
+            }
+          }
+        }
+      },
+      "ScriptTemplates": {
+        "type": "object",
+        "description": "NMRPipe's script templates and help texts, as the installation has them.",
+        "required": [
+          "menus",
+          "help"
+        ],
+        "properties": {
+          "menus": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScriptTemplateMenu"
+            },
+            "description": "The menus of `$NMRTXT/proc.tab`, in its order."
+          },
+          "help": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScriptHelp"
+            },
+            "description": "Every help text of the installation."
           }
         }
       },

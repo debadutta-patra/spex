@@ -49,8 +49,10 @@ import {
   type ProcParmWritten,
   type ExtractRequest,
   type ExtractWritten,
+  type MacroHeaderRequest,
   type Proc1dRequest,
   type Proc1dScript,
+  type ScriptTemplates,
   type QuantPlan,
   type QuantRequest,
   type ProjectionsRequest,
@@ -100,6 +102,8 @@ export type TauriCommands = Pick<
   | "spexWriteProjections"
   | "spexExtract"
   | "spexProc1d"
+  | "spexScriptTemplates"
+  | "spexMacroHeader"
   | "spexQuant"
   | "spexRunJob"
   | "spexCancelJob"
@@ -482,6 +486,14 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async proc1d(req: Proc1dRequest): Promise<Proc1dScript> {
     return await (await this.commands()).spexProc1d(req);
+  }
+
+  async scriptTemplates(): Promise<ScriptTemplates> {
+    return await (await this.commands()).spexScriptTemplates();
+  }
+
+  async macroHeader(req: MacroHeaderRequest): Promise<string> {
+    return (await (await this.commands()).spexMacroHeader(req)).text;
   }
 
   async quantPlan(req: QuantRequest): Promise<QuantPlan> {

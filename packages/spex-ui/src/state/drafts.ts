@@ -160,7 +160,7 @@ export interface ScriptDraft {
 /** The key of the {@link ScriptDraft} of the script at `path`. */
 export const scriptDraftKey = (path: string) => `script:${path}`;
 
-/** Whether the Script tab, open or not, has unsaved edits of `path`. */
+/** Whether the script editor, open or not, has unsaved edits of `path`. */
 export function hasScriptEdits(store: SpexStore, path: string | null | undefined): boolean {
   return !!path && keptDraft(store, scriptDraftKey(path)) !== undefined;
 }

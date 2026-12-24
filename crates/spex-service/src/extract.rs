@@ -109,7 +109,7 @@ fn coords4(coords: &[usize]) -> Result<[usize; 4], ServiceError> {
     Ok(out)
 }
 
-fn values4(v: &[f64], name: &str) -> Result<[f64; 4], ServiceError> {
+pub(crate) fn values4(v: &[f64], name: &str) -> Result<[f64; 4], ServiceError> {
     if v.len() > 4 || v.iter().any(|x| !x.is_finite()) {
         return Err(ServiceError::BadRequest(format!(
             "{name} takes up to 4 finite values (X, Y, Z, A)"

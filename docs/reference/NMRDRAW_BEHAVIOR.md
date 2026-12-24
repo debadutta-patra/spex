@@ -103,6 +103,31 @@ The title bar names the three mouse buttons for the active mode, inside the plot
 - **Peak Detection (`K`):** Peak Table `test.tab` (…), Labels `INDEX` with a Variables menu and Reset; Read, Save, Clear, Edit, Draw, UnDraw; "Current settings require 3.5 Mb of memory."; Dimensions 2; Settings…, Detect, Done. **Detect** ran the built-in ROI detector ("PkROI") and wrote `test.tab` (86 peaks, GDB columns `INDEX X_AXIS Y_AXIS DX DY X_PPM Y_PPM X_HZ Y_HZ XW YW XW_HZ YW_HZ X1 X3 Y1 Y3 HEIGHT DHEIGHT VOL PCHI2 TYPE ASS CLUSTID MEMCNT`, REMARK lines with the settings).
 - **Peak Detection Settings:** Filter Command (None), Other Flags (None), Noise (381162, the estimate), Chi2 Threshold 0.0001, High/Low (±1.681e+07, ± First), Contour 1; DDX/DDY/DDZ/DDA and IDX/IDY/IDZ/IDA = 1; IncX…IncA = 0 (full region); Local Noise X/Y/Z/A (off); Sinc Detect (on), Reject Noise Peaks (off); X/Y/Z/A Adj 1.20/1.80/1.80/1.80, Tol 2.00 each, LW 15.00/0.00/5.00/5.00; Save Script, Done.
 
+## 5a. Edit Script and Macro Edit (observed 2026-12-24)
+
+Run with `nmrDraw -process -fid test.fid -in test.fid` on a copy of the `drb2d1` HSQC.
+
+- **Edit Script** is greyed out until Update Script has written the file. It then opens the "Processing Macro" window of Macro Edit (§5) with that script, `nmr_ft.com`, over the panel and half of the plot. Update Script is greyed out while the form is as written.
+- **Template menus** (left, from `$NMRTXT/proc.tab`): a right click opens one; a click on an entry puts its text in **exactly at the cursor**, also in the middle of a line, which breaks the script. "4D Input/Output" has no button: its entries, and its name as an entry, are in the menu "3D Input/Output", because the table does not close that one with `<`.
+- **Help** opens a window with the help file of the entry inserted last (`nmrPipe.HT.help` after Hilbert Transform).
+- **Macro Header** inserts, at the cursor:
+
+  ```text
+  #!/bin/csh
+
+  set XP0 =   0.00; set YP0 =   0.00; set ZP0 =   0.00; set AP0 =   0.00
+  set XP1 =   0.00; set YP1 =   0.00; set ZP1 =   0.00; set AP1 =   0.00
+
+  set INNAME  = ./test.fid
+  set OUTNAME = ./test.fid
+  ```
+
+  Both names are the open file.
+- **Execute** asks ("nmrTerm -e csh nmr_ft.com", Continue / Cancel) and runs the file on disk in an `xterm`. Unsaved text is neither saved nor mentioned. The plot does not change when the script ends.
+- **Save** asks when the file exists ("Please confirm Store as New File … That file exists and has data in it").
+- **Clear** empties the text at once. **Done** closes the window; unsaved text is gone without a question, and Edit Script reads the file again.
+- Not checked: Kill, Wait Yes, another Command Prefix.
+
 ## 6. Actions
 
 - **Estimate Noise (`T`):** sets First to 6 × the noise estimate (1.681e+07 → 2.28697e+06 on `test.ft2`, noise 381162). No window opens.

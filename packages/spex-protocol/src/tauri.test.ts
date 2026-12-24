@@ -119,6 +119,8 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
     spexExtract: () => ({ path: "ext.dat", dims: 2, width: 64, height: 8, complex: false }),
     spexQuant: () => ({ text: "t", cwd: "fit", outputs: ["fit/nlin.tab"] }),
     spexProc1d: () => ({ text: "t", cwd: ".", macroPath: "/m", input: "proc1D.dat", output: "proc1D.ft1" }),
+    spexScriptTemplates: () => ({ menus: [], help: [{ name: "nmrPipe.FT", text: "FT" }] }),
+    spexMacroHeader: () => ({ text: "set XP0 = 0" }),
     spexRunJob: () => JOB,
     spexCancelJob: () => ({ ...JOB, state: "cancelled" }),
     spexListJobs: () => [JOB],
@@ -343,6 +345,9 @@ describe("TauriDataProvider", () => {
     await expect(p.proc1d({ input: "test.fid", axis: 0, coords: [0, 16], p0: [-98] })).resolves.toMatchObject({
       output: "proc1D.ft1",
     });
+    await expect(p.scriptTemplates()).resolves.toMatchObject({ help: [{ name: "nmrPipe.FT" }] });
+    const header = { p0: [1], p1: [], input: "test.fid", output: "test.ft2" };
+    await expect(p.macroHeader(header)).resolves.toBe("set XP0 = 0");
     const quant = { kind: "ipap" as const, inPhase: "ip.ft2", antiPhase: "ap.ft2", outDir: "fit" };
     await expect(p.quantPlan(quant)).resolves.toMatchObject({ cwd: "fit" });
     expect(calls).toEqual([
@@ -360,6 +365,8 @@ describe("TauriDataProvider", () => {
       ["spexGetHeader", ["s1"]],
       ["spexExtract", [{ input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] }]],
       ["spexProc1d", [{ input: "test.fid", axis: 0, coords: [0, 16], p0: [-98] }]],
+      ["spexScriptTemplates", []],
+      ["spexMacroHeader", [header]],
       ["spexQuant", [quant]],
     ]);
   });

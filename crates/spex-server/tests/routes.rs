@@ -657,6 +657,70 @@ async fn jobs_report_missing_nmrpipe_and_unknown_ids() {
 }
 
 #[tokio::test]
+async fn script_templates_need_nmrpipe_and_the_macro_header_does_not() {
+    let f = Fixture::new("templates");
+    let (status, body) = f
+        .json(Method::GET, "/api/v1/processing/templates", None)
+        .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+
+    let uri = "/api/v1/processing/macro-header";
+    let ask =
+        |output: &str| json!({"p0": [-98.0], "p1": [], "input": "test.fid", "output": output});
+    let (status, body) = f.json(Method::POST, uri, Some(ask("a!b.ft2"))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let text = body["text"].as_str().unwrap();
+    assert!(text.starts_with("#!/bin/csh\n\nset XP0 = -98.00; set YP0 =   0.00;"));
+    assert!(text.ends_with("set INNAME  = test.fid\nset OUTNAME = 'a'\\!'b.ft2'\n"));
+    let (status, _) = f.json(Method::POST, uri, Some(ask("a\nrm b"))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// A made-up installation: its `nmrPipe` is `/bin/sh`, its one menu ours.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn script_templates_come_from_the_installation() {
+    let mut f = Fixture::new("templates-nmr");
+    let nmr = f.root.join("nmr");
+    for d in ["com", "nmrtxt", "nmrbin.fake_64"] {
+        std::fs::create_dir_all(nmr.join(d)).unwrap();
+    }
+    std::fs::copy("/bin/sh", nmr.join("nmrbin.fake_64/nmrPipe")).unwrap();
+    std::fs::write(nmr.join("com/nmrInit.fake_64.com"), "").unwrap();
+    std::fs::write(
+        nmr.join("nmrtxt/proc.tab"),
+        ">Mine\n#Zero\n| nmrPipe -fn ZF \\\n?\n@nmrPipe.ZF.help\n#Wish\nnmrWish x\n?\n<\n",
+    )
+    .unwrap();
+    std::fs::write(nmr.join("nmrtxt/nmrPipe.ZF.help"), "zero filling\n").unwrap();
+    f.app = build_router(ServerConfig {
+        data_roots: vec![f.root.clone()],
+        nmrpipe: Some(spex_service::NmrPipeConfig {
+            bintype: "fake_64".into(),
+            ..spex_service::NmrPipeConfig::new(&nmr)
+        }),
+        ..ServerConfig::default()
+    })
+    .unwrap();
+    let (status, body) = f
+        .json(Method::GET, "/api/v1/processing/templates", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let entries = &body["menus"][0]["entries"];
+    assert_eq!(body["menus"][0]["label"], "Mine");
+    assert_eq!(entries[0]["text"], "| nmrPipe -fn ZF \\\n");
+    assert_eq!(entries[0]["help"], json!(["nmrPipe.ZF"]));
+    assert_eq!(entries[0]["unavailable"], Value::Null);
+    assert!(
+        entries[1]["unavailable"]
+            .as_str()
+            .unwrap()
+            .contains("nmrWish")
+    );
+    assert_eq!(body["help"][0]["text"], "zero filling\n");
+}
+
+#[tokio::test]
 async fn openapi_lists_every_route() {
     let doc: Value = serde_json::from_str(&spex_server::openapi_json()).unwrap();
     for (path, method) in [
@@ -675,6 +739,8 @@ async fn openapi_lists_every_route() {
         ("/api/v1/processing/parm/write", "post"),
         ("/api/v1/processing/projections", "post"),
         ("/api/v1/processing/quant", "post"),
+        ("/api/v1/processing/templates", "get"),
+        ("/api/v1/processing/macro-header", "post"),
         ("/api/v1/jobs", "post"),
         ("/api/v1/jobs", "get"),
         ("/api/v1/jobs/{id}", "delete"),

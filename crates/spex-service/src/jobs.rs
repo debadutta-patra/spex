@@ -262,7 +262,7 @@ impl JobService {
                 cwd.display()
             )));
         }
-        let script = ComScript::parse(&text);
+        let script = ComScript::parse(&text).with_file_variables();
         // IST extrapolation's output (`ist2D.com … -istName X`) is checked
         // like any -out.
         let script = spex_runner::runner::istname_as_out(&script).unwrap_or(script);

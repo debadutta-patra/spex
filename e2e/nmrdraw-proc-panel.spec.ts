@@ -1,6 +1,6 @@
 // P1-17: the processing panel. A FID with no nmrproc.com starts from
 // basicFT's defaults; Update writes the script (showing a diff first when the
-// file was edited outside the panel), Edit opens the Script tab, the phase
+// file was edited outside the panel), Edit opens the editor, the phase
 // fields follow the phasing row's settled phase. With SPEX_NMRPIPE=1:
 // change a setting, Update, Execute, Show FT, and the spectrum is in ppm with
 // the size the script asks for.
@@ -134,7 +134,7 @@ test.describe("processing panel", () => {
     await expect(p.getByTestId("spex-proc-hand-edited")).toHaveCount(0);
     expect(readFileSync(script, "utf8")).not.toContain("-fn MC");
 
-    // Edit Script opens the dock's Script tab on the same file.
+    // Edit Script opens the script editor on the same file.
     await p.getByRole("button", { name: "Edit Script", exact: true }).click();
     await expect(page.getByTestId("spex-macro-editor")).toBeVisible();
     await expect.poll(() => page.evaluate(() => (window as unknown as W).spexNmrDraw.comText())).toBe(readFileSync(script, "utf8"));

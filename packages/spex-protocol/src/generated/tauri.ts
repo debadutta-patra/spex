@@ -91,6 +91,10 @@ export const commands = {
 	 * that runs `proc1d.com` on it.
 	 */
 	spexProc1d: (req: Proc1dRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Proc1dScript>("spex_proc1d", { req }, options),
+	/** The script editor's menus and help texts, from the NMRPipe installation. */
+	spexScriptTemplates: (options?: InvokeOptions) => __TAURI_INVOKE<ScriptTemplates_Serialize>("spex_script_templates", undefined, options),
+	/** nmrDraw's Macro Header: the phases and file names as script variables. */
+	spexMacroHeader: (req: MacroHeaderRequest, options?: InvokeOptions) => __TAURI_INVOKE<ProcScriptText>("spex_macro_header", { req }, options),
 	/**
 	 * Phase 3 fitting and image jobs: writes the job's input files into its
 	 * output folder and returns the script to run.
@@ -753,6 +757,18 @@ export type JobUpdate = {
 
 /**  Which stream a log line came from. */
 export type LogStream = "stdout" | "stderr";
+
+/**  Body of `POST /processing/macro-header`. */
+export type MacroHeaderRequest = {
+	/**  P0 of the X, Y, Z and A axes (missing ones are 0). */
+	p0: (number | null)[],
+	/**  P1 of the X, Y, Z and A axes. */
+	p1: (number | null)[],
+	/**  `INNAME`, as the script names it. */
+	input: string,
+	/**  `OUTNAME`, as the script names it. */
+	output: string,
+};
 
 /**  The NMRPipe folder as the desktop app's settings window shows it. */
 export type NmrPipeSettings = NmrPipeSettings_Serialize | NmrPipeSettings_Deserialize;
@@ -2314,6 +2330,72 @@ export type ResampledNus_Serialize = {
 	log: string,
 	/**  The sampling profile (`profY.dat`, `profYZ.dat`), when written. */
 	profile: string | null,
+};
+
+/**  One help text. */
+export type ScriptHelp = {
+	/**  The program, or program and function: `bruk2pipe`, `nmrPipe.FT`. */
+	name: string,
+	text: string,
+};
+
+/**  One template. */
+export type ScriptTemplate = ScriptTemplate_Serialize | ScriptTemplate_Deserialize;
+
+/**  One menu of templates. */
+export type ScriptTemplateMenu = ScriptTemplateMenu_Serialize | ScriptTemplateMenu_Deserialize;
+
+/**  One menu of templates. */
+export type ScriptTemplateMenu_Deserialize = {
+	label: string,
+	entries: ScriptTemplate_Deserialize[],
+};
+
+/**  One menu of templates. */
+export type ScriptTemplateMenu_Serialize = {
+	label: string,
+	entries: ScriptTemplate_Serialize[],
+};
+
+/**  One template. */
+export type ScriptTemplate_Deserialize = {
+	label: string,
+	/**  The lines it puts into the script. */
+	text: string,
+	/**  Names of its texts in `ScriptTemplates.help`. */
+	help: string[],
+	/**  Why spex cannot run it; null when it can. */
+	unavailable?: string | null,
+};
+
+/**  One template. */
+export type ScriptTemplate_Serialize = {
+	label: string,
+	/**  The lines it puts into the script. */
+	text: string,
+	/**  Names of its texts in `ScriptTemplates.help`. */
+	help: string[],
+	/**  Why spex cannot run it; null when it can. */
+	unavailable: string | null,
+};
+
+/**  NMRPipe's script templates and help texts, as the installation has them. */
+export type ScriptTemplates = ScriptTemplates_Serialize | ScriptTemplates_Deserialize;
+
+/**  NMRPipe's script templates and help texts, as the installation has them. */
+export type ScriptTemplates_Deserialize = {
+	/**  The menus of `$NMRTXT/proc.tab`, in its order. */
+	menus: ScriptTemplateMenu_Deserialize[],
+	/**  Every help text of the installation. */
+	help: ScriptHelp[],
+};
+
+/**  NMRPipe's script templates and help texts, as the installation has them. */
+export type ScriptTemplates_Serialize = {
+	/**  The menus of `$NMRTXT/proc.tab`, in its order. */
+	menus: ScriptTemplateMenu_Serialize[],
+	/**  Every help text of the installation. */
+	help: ScriptHelp[],
 };
 
 /**  How series intensities are measured. */

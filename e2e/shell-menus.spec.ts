@@ -90,6 +90,8 @@ test("every enabled menu item fires its command", async ({ page }) => {
       } else if (command === "hardCopyPlot") {
         await expect(page.getByTestId("spex-export-dialog")).toBeVisible();
         await page.getByTestId("spex-export-dialog").getByRole("button", { name: "Done" }).click();
+      } else if (command === "macroEdit") {
+        await page.getByTestId("spex-script-window").getByRole("button", { name: "Close macro editor" }).click();
       } else if (command === "peakDetection" || command === "peakEdit" || command === "peakPick") {
         const panel = page.getByTestId("spex-peaks-panel");
         if (await panel.isVisible()) {
@@ -136,10 +138,9 @@ test("menu items act like their keys", async ({ page }) => {
   await page.keyboard.press("d");
   await expect(root).toHaveAttribute("data-draw-mode", "contour");
 
-  // Proc ▸ Macro edit opens the Script tab of the dock, as "m" does.
+  // Proc ▸ Macro edit opens the script editor over the plot, as "m" does. A menu opens over it.
   await (await openMenu(page, "Proc")).getByRole("menuitem", { name: /Macro edit/ }).click();
-  await expect(page.getByRole("tab", { name: "Script" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("spex-macro-editor")).toBeVisible();
+  await expect(page.getByTestId("spex-script-window").getByTestId("spex-macro-editor")).toBeVisible();
 
   // Proc ▸ Processing panel collapses the left panel to its rail.
   const panel = page.getByTestId("spex-left-panel");

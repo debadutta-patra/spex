@@ -312,3 +312,54 @@ async fn the_next_job_clears_what_a_cut_off_one_left() {
     runner.run_script(&quick, &dir.0).await.unwrap();
     assert_eq!(names(), [".notes", "b.fid", "test.fid"]);
 }
+
+/// The real `proc.tab`: every menu, and the templates that cannot run.
+#[test]
+fn script_templates_of_the_installation() {
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let tc = Toolchain::discover(&nmrbase(), DEFAULT_BINTYPE).unwrap();
+    let t = spex_runner::templates::read_templates(&tc).unwrap();
+    let labels: Vec<&str> = t.menus.iter().map(|m| m.label.as_str()).collect();
+    assert_eq!(labels.len(), 15, "{labels:?}");
+    assert!(labels.contains(&"4D Input/Output"));
+    for e in t.menus.iter().flat_map(|m| &m.entries) {
+        println!("{}: {:?} {:?}", e.label, e.help, e.unavailable);
+        assert!(!e.text.trim().is_empty(), "{}", e.label);
+    }
+    let refused: Vec<&str> = t
+        .menus
+        .iter()
+        .flat_map(|m| &m.entries)
+        .filter(|e| e.unavailable.is_some())
+        .map(|e| e.label.as_str())
+        .collect();
+    assert!(refused.contains(&"GE 2D Float TPPI"), "{refused:?}");
+    assert!(refused.contains(&"NMRWish Header"), "{refused:?}");
+    assert!(!refused.contains(&"Fourier Transform"), "{refused:?}");
+}
+
+/// A script as Macro Edit's templates and Macro Header make it.
+#[tokio::test]
+async fn macro_header_script_runs() {
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let dir = TempDir::new("header");
+    std::fs::copy(golden("2d_hypercomplex.fid"), dir.0.join("test.fid")).unwrap();
+    let header =
+        spex_runner::proc1d::macro_header(&Default::default(), "./test.fid", "test.ft2").unwrap();
+    let text = format!(
+        "{header}\nnmrPipe -in $INNAME \\\n| nmrPipe -fn PS -p0 $XP0 -p1 $XP1 \\\n\
+         | nmrPipe -out $OUTNAME -ov\n"
+    );
+    let events = runner()
+        .run_script(&ComScript::parse(&text), &dir.0)
+        .await
+        .expect("the script runs");
+    assert_eq!(events[0].path, dir.0.join("test.ft2"));
+    Spectrum::open(dir.0.join("test.ft2")).unwrap();
+}

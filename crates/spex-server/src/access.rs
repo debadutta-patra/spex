@@ -66,6 +66,8 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
     ("POST",   "/api/v1/processing/projections",        Access::Edit),
     ("POST",   "/api/v1/processing/extract",            Access::Edit),
     ("POST",   "/api/v1/processing/proc1d",             Access::Full),
+    ("GET",    "/api/v1/processing/templates",          Access::View),
+    ("POST",   "/api/v1/processing/macro-header",       Access::View),
     ("POST",   "/api/v1/processing/quant",              Access::Full),
     ("GET",    "/api/v1/jobs",                          Access::View),
     ("POST",   "/api/v1/jobs",                          Access::Full),

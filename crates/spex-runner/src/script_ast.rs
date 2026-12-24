@@ -668,6 +668,86 @@ impl ComScript {
         Ok(targets.len())
     }
 
+    /// The script with file names in place of variables: `-in $INNAME` and
+    /// `-out ${OUTNAME}`, as scripts with nmrDraw's Macro Header have them.
+    /// Outputs are staged by the words of the script, so the names are needed.
+    ///
+    /// Only a variable that the script sets once, before its use and to a
+    /// plain text, is replaced; a script that runs others in its own shell
+    /// (`source`, `eval`) stays as it is.
+    pub fn with_file_variables(&self) -> ComScript {
+        let mut names: Vec<(&str, Option<(&str, usize)>)> = Vec::new();
+        let name = |w: &&'_ str| -> usize {
+            w.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(w.len())
+        };
+        for s in self.pipelines.iter().flat_map(|p| &p.stages) {
+            let args: Vec<&str> = s.args.iter().map(|t| t.value.as_str()).collect();
+            match (s.program_name(), args.as_slice()) {
+                ("source" | "eval", _) => return self.clone(),
+                ("set", [name, "=", value]) => {
+                    names.push((name, Some((value, s.program.start))));
+                }
+                ("set", [one]) if one.contains('=') => {
+                    let (name, value) = one.split_once('=').unwrap_or((one, ""));
+                    names.push((name, Some((value, s.program.start))));
+                }
+                // Anything else that may set a variable, whichever.
+                ("set" | "setenv" | "unset" | "foreach" | "shift" | "@", words) => {
+                    names.extend(words.iter().map(|w| (&w[..name(w)], None)));
+                }
+                // `if (…) set X = …`
+                (_, words) if words.contains(&"set") => {
+                    names.extend(words.iter().map(|w| (&w[..name(w)], None)));
+                }
+                _ => {}
+            }
+        }
+        let plain = |v: &str| {
+            !v.is_empty()
+                && !v.contains(|c: char| c.is_control() || "$`!*?[]{}~()'\"\\<>&|;".contains(c))
+        };
+        let value_of = |t: &Token| -> Option<&str> {
+            let raw = self.text.get(t.start..t.end)?;
+            let raw = raw
+                .strip_prefix('"')
+                .and_then(|r| r.strip_suffix('"'))
+                .unwrap_or(raw)
+                .strip_prefix('$')?;
+            let name = raw
+                .strip_prefix('{')
+                .and_then(|r| r.strip_suffix('}'))
+                .unwrap_or(raw);
+            let mut sets = names.iter().filter(|(n, _)| *n == name);
+            match (sets.next(), sets.next()) {
+                (Some((_, Some((value, at)))), None) if *at < t.start && plain(value) => {
+                    Some(value)
+                }
+                _ => None,
+            }
+        };
+        let splices = self
+            .all_stages()
+            .iter()
+            .flat_map(|s| {
+                ["-in", "-out"]
+                    .iter()
+                    .filter_map(|f| {
+                        let t = s.flag_value(f)?;
+                        Some(Splice {
+                            start: t.start,
+                            end: t.end,
+                            text: csh_quote(value_of(t)?),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let mut out = self.clone();
+        out.apply(splices);
+        out
+    }
+
     /// Every `-out` target, in script order.
     pub fn outputs(&self) -> Vec<OutputRef> {
         let mut out = Vec::new();
@@ -928,6 +1008,45 @@ nmrPipe -in test.fid \\\n\
 | nmrPipe  -fn PS -di \\\n\
 | nmrPipe  -fn TP \\\n\
    -ov -out \"test.ft2\"   # inline comment\n";
+
+    #[test]
+    fn file_variables_become_names() {
+        let resolved = |text: &str| ComScript::parse(text).with_file_variables();
+        let s = resolved(
+            "set INNAME  = ./test.fid\nset OUTNAME = 'my out.ft2'; set tmp=a.dat\n\
+             nmrPipe -in $INNAME | nmrPipe -out $tmp -ov\n\
+             nmrPipe -in \"$tmp\" -fn FT -out ${OUTNAME} -ov\n",
+        );
+        assert_eq!(
+            s.outputs()
+                .iter()
+                .map(|o| o.path.as_str())
+                .collect::<Vec<_>>(),
+            ["a.dat", "my out.ft2"]
+        );
+        assert!(s.text().contains("nmrPipe -in ./test.fid |"));
+        assert!(
+            s.text()
+                .contains("nmrPipe -in a.dat -fn FT -out 'my out.ft2'")
+        );
+
+        // Not known for certain: left alone.
+        for text in [
+            "nmrPipe -in a -out $X\n",
+            "nmrPipe -in a -out $X\nset X = b\n",
+            "set X = b\nset X = c\nnmrPipe -in a -out $X\n",
+            "set X = b\nif (1) set X=c\nnmrPipe -in a -out $X\n",
+            "set X = b\n@ X = 3\nnmrPipe -in a -out $X\n",
+            "set X = b\nforeach X (c d)\nnmrPipe -in a -out $X\nend\n",
+            "set X = b\nsource other.com\nnmrPipe -in a -out $X\n",
+            "set X = `ls`\nnmrPipe -in a -out $X\n",
+            "set X = $1\nnmrPipe -in a -out $X\n",
+            "set X = b\nnmrPipe -in a -out '$X'\n",
+            "set X = b\nnmrPipe -in a -out $X.ft2\n",
+        ] {
+            assert_eq!(resolved(text).text(), text);
+        }
+    }
 
     #[test]
     fn parses_pipelines_and_comments() {

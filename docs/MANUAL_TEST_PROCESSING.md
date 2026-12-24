@@ -136,6 +136,14 @@ relative to `~/spex-try`.
 4. Open `ist_us.ft2` and click **Compare**:
    - A side-by-side compare pane opens (`full_test.ft2` vs `ist_us.ft2` or subsampled `test.ft2`), sharing contour ramps/levels and tracking pan/zoom imperatively.
 
+### 1c. Script editor (`SCRIPT_EDITOR.md`)
+
+1. **Edit Script** (or `m`) opens the editor over the plot with the script. On the left are nmrDraw's menus, from your NMRPipe.
+2. Clear, then **Macro Header**; add **2D Input/Output ▸ Read FID**, a window, **Fourier Transform** and **Write FT2** one after another. Each goes on a line of its own below the last. **Help** follows the function on the cursor's line.
+3. Change the file names to `$INNAME` and `$OUTNAME`, then **Execute**: the script is saved and runs, and the log opens below.
+4. **Dock** moves the editor below the plot: phase a row and see the `PS` line change. **Window** moves it back.
+5. **Done** with unsaved text, then `m`: the text is still there.
+
 ---
 
 ## 2. 3D HNCO: conversion, 3D FT, and plane extraction
@@ -167,7 +175,7 @@ relative to `~/spex-try`.
    - The FID opens at Z `1`, the shortest delay, as in nmrDraw.
 3. Click **Update** and **Execute**, then **FT**. `ft/test%03d.ft2` opens, also at Z `1`: ten ¹H–¹⁵N planes. Phase X as in §1.
 4. Do the same with a relaxation or CEST series of your own. Without a delay list the planes are numbered `1 … N`; type the values into **Tau list**, one for each plane.
-5. Optional: run the `fid.com` that NMRPipe's `bruker` writes for the same data from the `Script` tab. It ends with `sortPlanes.com` and gives the same planes.
+5. Optional: run the `fid.com` that NMRPipe's `bruker` writes for the same data in the script editor (`m`). It ends with `sortPlanes.com` and gives the same planes.
 
 ---
 

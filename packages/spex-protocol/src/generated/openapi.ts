@@ -261,6 +261,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/processing/macro-header": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * nmrDraw's Macro Header: script text that sets the phases and the file
+         *     names as variables.
+         */
+        post: operations["macro_header"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/processing/nus/resample": {
         parameters: {
             query?: never;
@@ -416,6 +436,26 @@ export interface paths {
          *     `outDir` and return its script. Run it with `POST /jobs`.
          */
         post: operations["quant"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The script editor's menus and help: the templates of nmrDraw's Macro Edit,
+         *     read from the NMRPipe installation.
+         */
+        get: operations["script_templates"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1147,6 +1187,17 @@ export interface components {
          * @enum {string}
          */
         LogStream: "stdout" | "stderr";
+        /** @description Body of `POST /processing/macro-header`. */
+        MacroHeaderRequest: {
+            /** @description P0 of the X, Y, Z and A axes (missing ones are 0). */
+            p0: number[];
+            /** @description P1 of the X, Y, Z and A axes. */
+            p1: number[];
+            /** @description `INNAME`, as the script names it. */
+            input: string;
+            /** @description `OUTNAME`, as the script names it. */
+            output: string;
+        };
         /** @description Result of writing a NUS sampling mask. */
         NusMask: {
             /**
@@ -1920,6 +1971,34 @@ export interface components {
             log: string;
             /** @description The sampling profile (`profY.dat`, `profYZ.dat`), when written. */
             profile?: string | null;
+        };
+        /** @description One help text. */
+        ScriptHelp: {
+            /** @description The program, or program and function: `bruk2pipe`, `nmrPipe.FT`. */
+            name: string;
+            text: string;
+        };
+        /** @description One template. */
+        ScriptTemplate: {
+            label: string;
+            /** @description The lines it puts into the script. */
+            text: string;
+            /** @description Names of its texts in `ScriptTemplates.help`. */
+            help: string[];
+            /** @description Why spex cannot run it; null when it can. */
+            unavailable?: string | null;
+        };
+        /** @description One menu of templates. */
+        ScriptTemplateMenu: {
+            label: string;
+            entries: components["schemas"]["ScriptTemplate"][];
+        };
+        /** @description NMRPipe's script templates and help texts, as the installation has them. */
+        ScriptTemplates: {
+            /** @description The menus of `$NMRTXT/proc.tab`, in its order. */
+            menus: components["schemas"]["ScriptTemplateMenu"][];
+            /** @description Every help text of the installation. */
+            help: components["schemas"]["ScriptHelp"][];
         };
         /**
          * @description How series intensities are measured.
@@ -2807,6 +2886,39 @@ export interface operations {
             };
         };
     };
+    macro_header: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MacroHeaderRequest"];
+            };
+        };
+        responses: {
+            /** @description The header */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcScriptText"];
+                };
+            };
+            /** @description A value is not a number, or a name cannot stand in a script */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     resample_nus: {
         parameters: {
             query?: never;
@@ -3250,6 +3362,44 @@ export interface operations {
                 };
             };
             /** @description NMRPipe not configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    script_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The menus and help texts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScriptTemplates"];
+                };
+            };
+            /** @description This NMRPipe has no templates */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description NMRPipe is not configured */
             503: {
                 headers: {
                     [name: string]: unknown;

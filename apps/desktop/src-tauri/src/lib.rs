@@ -23,11 +23,11 @@ use spex_service::processing::{
 use spex_service::{
     Access, CalibrateSpectrumRequest, CalibrateSpectrumResponse, CenterPeakRequest, CenteredPeak,
     ExtractRequest, ExtractWritten, FileUpdated, HeaderText, HealthResponse, JobInfo, JobRequest,
-    JobUpdate, NmrPipeSettings, NmrPipeSetup, PickPeaksRequest, PlaneData, PlaneRequest,
-    Proc1dRequest, Proc1dScript, ProjectionsRequest, ProjectionsWritten, QuantPlan, QuantRequest,
-    ResampleNusRequest, ResampledNus, ResolvedJob, ServiceError, ServiceEvent, Slice1DRequest,
-    SpectrumMetadata, SpectrumProjectionRequest, SpexService, StripRequest, StripsFromTableRequest,
-    watch::SpectrumWatcher,
+    JobUpdate, MacroHeaderRequest, NmrPipeSettings, NmrPipeSetup, PickPeaksRequest, PlaneData,
+    PlaneRequest, Proc1dRequest, Proc1dScript, ProjectionsRequest, ProjectionsWritten, QuantPlan,
+    QuantRequest, ResampleNusRequest, ResampledNus, ResolvedJob, ScriptTemplates, ServiceError,
+    ServiceEvent, Slice1DRequest, SpectrumMetadata, SpectrumProjectionRequest, SpexService,
+    StripRequest, StripsFromTableRequest, templates, watch::SpectrumWatcher,
 };
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -496,6 +496,19 @@ async fn spex_proc1d(service: Svc<'_>, req: Proc1dRequest) -> Result<Proc1dScrip
     .await
 }
 
+/// The script editor's menus and help texts, from the NMRPipe installation.
+#[tauri::command]
+async fn spex_script_templates(service: Svc<'_>) -> Result<ScriptTemplates, String> {
+    let service = Arc::clone(&service);
+    blocking(move || service.script_templates().map_err(err)).await
+}
+
+/// nmrDraw's Macro Header: the phases and file names as script variables.
+#[tauri::command]
+async fn spex_macro_header(req: MacroHeaderRequest) -> Result<ProcScriptText, String> {
+    templates::macro_header(&req).map_err(err)
+}
+
 /// Phase 3 fitting and image jobs: writes the job's input files into its
 /// output folder and returns the script to run.
 #[tauri::command]
@@ -638,6 +651,8 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_write_projections,
             spex_extract,
             spex_proc1d,
+            spex_script_templates,
+            spex_macro_header,
             spex_quant,
             spex_run_job,
             spex_cancel_job,

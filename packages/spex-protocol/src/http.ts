@@ -35,8 +35,10 @@ import {
   type DirectoryListing,
   type ExtractRequest,
   type ExtractWritten,
+  type MacroHeaderRequest,
   type Proc1dRequest,
   type Proc1dScript,
+  type ScriptTemplates,
   type QuantPlan,
   type QuantRequest,
   type ProjectionsRequest,
@@ -83,6 +85,8 @@ const P = {
   projections: "/api/v1/processing/projections",
   extract: "/api/v1/processing/extract",
   proc1d: "/api/v1/processing/proc1d",
+  templates: "/api/v1/processing/templates",
+  macroHeader: "/api/v1/processing/macro-header",
   quant: "/api/v1/processing/quant",
   jobs: "/api/v1/jobs",
   job: "/api/v1/jobs/{id}",
@@ -676,6 +680,14 @@ export class HttpDataProvider implements SpectrumDataProvider {
 
   async proc1d(req: Proc1dRequest): Promise<Proc1dScript> {
     return this.json(P.proc1d, { json: req });
+  }
+
+  async scriptTemplates(): Promise<ScriptTemplates> {
+    return this.json(P.templates);
+  }
+
+  async macroHeader(req: MacroHeaderRequest): Promise<string> {
+    return (await this.json<ProcScriptText>(P.macroHeader, { json: req })).text;
   }
 
   async quantPlan(req: QuantRequest): Promise<QuantPlan> {

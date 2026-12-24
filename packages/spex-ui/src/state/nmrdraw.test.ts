@@ -34,7 +34,7 @@ describe("nmrdraw store slice", () => {
     expect(store.getState().nmrdraw.comPath).toBeNull();
   });
 
-  it("shows another file in the Script tab without moving the processing script (Edit NUS)", () => {
+  it("shows another file in the script editor without moving the processing script (Edit NUS)", () => {
     const store = createSpexStore();
     const { actions } = store.getState();
     actions.setComPath("hnca/nmrproc.com");

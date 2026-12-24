@@ -237,6 +237,8 @@ describe("HttpDataProvider processing scripts", () => {
     await expect(p.headerText("s1")).resolves.toBe("FILE: a");
     await p.extract({ input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] });
     await p.proc1d({ input: "hsqc/test.fid", axis: 0, coords: [0, 16] });
+    await p.scriptTemplates();
+    await p.macroHeader({ p0: [1], p1: [], input: "test.fid", output: "test.ft2" });
     expect(calls).toEqual([
       ["/api/v1/processing/defaults", { fid: "hsqc/test.fid", script: null }],
       ["/api/v1/processing/emit", { input: "test.fid" }],
@@ -254,6 +256,8 @@ describe("HttpDataProvider processing scripts", () => {
       ["/api/v1/spectra/s1/header", undefined],
       ["/api/v1/processing/extract", { input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] }],
       ["/api/v1/processing/proc1d", { input: "hsqc/test.fid", axis: 0, coords: [0, 16] }],
+      ["/api/v1/processing/templates", undefined],
+      ["/api/v1/processing/macro-header", { p0: [1], p1: [], input: "test.fid", output: "test.ft2" }],
     ]);
   });
 });

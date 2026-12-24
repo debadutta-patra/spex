@@ -120,8 +120,10 @@ test.describe("processing panel, NUS mode", () => {
     expect(readFileSync(path.join(scratch, "nmr_nus.com"), "utf8")).toBe(IST_SCRIPT);
     expect(readFileSync(path.join(scratch, "nmrproc.com"), "utf8")).toContain("-out ft/test%03d.ft3");
 
-    // Edit NUS opens nmr_nus.com in the Script tab; the phasing row keeps the FT script.
+    // Edit NUS opens nmr_nus.com in the script editor; the phasing row keeps the FT script.
     await p.getByRole("button", { name: "Edit NUS", exact: true }).click();
+    await expect(page.getByLabel("Script path")).toHaveValue(`${SCRATCH}/nmr_nus.com`);
+    await page.getByTestId("spex-script-window").getByRole("button", { name: "Dock", exact: true }).click();
     await expect(page.getByLabel("Script path")).toHaveValue(`${SCRATCH}/nmr_nus.com`);
     const box = (await page.getByTestId("spex-plane-canvas").boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
