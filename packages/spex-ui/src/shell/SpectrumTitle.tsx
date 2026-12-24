@@ -1,4 +1,4 @@
-// SpectrumTitle: the menu bar's title in nmrDraw's form
+// SpectrumTitle: the open file, in nmrDraw's form
 // (`3D, Plane Series: ./fid/test001.fid (512x2)(22x2)(80x2) 13C=1`).
 // It follows the store imperatively, so stepping planes never re-renders.
 
@@ -22,7 +22,10 @@ export function SpectrumTitle({ store, fallback = "spex" }: SpectrumTitleProps) 
       }
       const meta = activeSpectrum(s);
       if (ref.current) {
-        ref.current.textContent = meta ? nmrDrawTitle(meta, s.plane) : fallback;
+        const text = meta ? nmrDrawTitle(meta, s.plane) : fallback;
+        ref.current.textContent = text;
+        // In a narrow window the end of the title is cut off.
+        ref.current.title = meta ? `${text}\n${meta.path}` : "";
       }
     };
     write(store.getState(), null);

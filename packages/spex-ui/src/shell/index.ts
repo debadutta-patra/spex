@@ -1,4 +1,5 @@
 export { CommandRow, type CommandRowProps, type CursorListener } from "./CommandRow";
+export { ContourToolbar, type ContourToolbarProps, ToolbarGroup, type ToolbarGroupProps, ToolbarToggle, type ToolbarToggleProps } from "./ContourToolbar";
 export { Dock, type DockPanel, type DockProps } from "./Dock";
 export { LeftPanel, type LeftPanelProps } from "./LeftPanel";
 export { MenuBar, type MenuBarProps } from "./MenuBar";
@@ -28,6 +29,7 @@ export { SpexViewer, type SpexViewerHandle, type SpexViewerProps } from "./SpexV
 export { SpectrumTitle, type SpectrumTitleProps } from "./SpectrumTitle";
 export { Splitter, type SplitterProps } from "./Splitter";
 export { StatusBar, type StatusBarProps } from "./StatusBar";
+export { TabRow, type TabRowProps } from "./TabRow";
 export { displayPath, formatTemplate, nmrDrawTitle, planeFile } from "./title";
 export { SHELL_CSS, tokens } from "./tokens";
 export { ALL_WORKSPACES, isWorkspaceId, type SpexWorkspaceId, windowTitle } from "./workspaces";

@@ -24,6 +24,7 @@ import {
 } from "@spex/canvas";
 import type { AxisMetadata, PlaneFrame, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
 
+import { drawnLevels } from "../../state/contour";
 import type { SpexData, SpexStore } from "../../state/store";
 import { NMRDRAW_FACTOR, PLOT_MARGINS } from "./plane-controller";
 import { planeRequest } from "./plane-stepper";
@@ -133,8 +134,8 @@ export class CompareView {
         this.pane.contour.setStyle({ positiveRamp: s.contour.positiveRamp, negativeRamp: s.contour.negativeRamp });
         this.manager.requestRender();
       }
-      if (s.contour.levels && (!prev || s.contour.levels !== prev.contour.levels)) {
-        this.setLevels(s.contour.levels);
+      if (s.contour.levels && (!prev || s.contour.levels !== prev.contour.levels || s.contour.signs !== prev.contour.signs)) {
+        this.setLevels(drawnLevels(s.contour.levels, s.contour.signs));
       }
       if (this.unfollow && (!prev || s.plane !== prev.plane || s.activeId !== prev.activeId || s.spectra !== prev.spectra)) {
         void this.followPlane(s, provider);

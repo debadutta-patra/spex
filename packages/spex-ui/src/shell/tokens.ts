@@ -141,6 +141,7 @@ export const radius = { sm: 3, md: 6 } as const;
 /** Heights and widths of the shell regions (px). */
 export const size = {
   menuBar: 28,
+  tabRow: 28,
   commandRow: 32,
   dockTabs: 24,
   statusBar: 22,

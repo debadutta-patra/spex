@@ -35,6 +35,7 @@ describe("overlay/model", () => {
         color: "#38bdf8",
         negColor: "#f87171",
         levels: { fhi: 5, mult: 1.4, plev: 12, nlev: 12 },
+        signs: { positive: true, negative: false },
         thresholdMultiplier: 1.0,
         opacity: 1,
         visible: true,
@@ -48,6 +49,7 @@ describe("overlay/model", () => {
         color: "#4ade80",
         negColor: "#fb923c",
         levels: null,
+        signs: { positive: true, negative: true },
         thresholdMultiplier: 1.5,
         opacity: 0.85,
         visible: true,
@@ -64,5 +66,8 @@ describe("overlay/model", () => {
     expect(parsed.zoomMode).toBe("independent");
     expect(parsed.layers.map((l) => l.path)).toEqual(["2d_overlay_shift.ft2", "2d_real.ft2"]);
     expect(parsed.layers[0]!.thresholdMultiplier).toBe(1.5);
+    expect(parsed.layers.map((l) => l.signs)).toEqual([layers[1]!.signs, layers[0]!.signs]);
+    // A session saved before there were switches for the signs shows both.
+    expect(parseOverlaySession(json.replace(/"signs"/g, "\"other\"")).layers[1]!.signs).toEqual({ positive: true, negative: true });
   });
 });

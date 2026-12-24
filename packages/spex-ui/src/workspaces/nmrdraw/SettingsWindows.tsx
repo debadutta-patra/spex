@@ -10,6 +10,7 @@ import { type AxisUnit, type HsvRamp, pointToUnit, unitText, unitToPoint } from 
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { color, font, space } from "../../shell/tokens";
+import { formatLevel } from "../../state/contour";
 import {
   type Color1D,
   COLOR_1D_LABEL,
@@ -23,7 +24,6 @@ import {
 import { useSpexStore, useTheme } from "../../state/react";
 import { activeSpectrum, defaultRamps, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
 import { availableUnits, resolveAxisUnit } from "../../state/units";
-import { formatLevel } from "./ContourPanel";
 import { Frame } from "./MenuWindows";
 import type { PlaneController } from "./plane-controller";
 

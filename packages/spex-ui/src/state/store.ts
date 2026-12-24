@@ -39,6 +39,7 @@ import {
   settings1DSet,
   settings2DSet,
 } from "./display";
+import { BOTH_SIGNS, type ContourSigns } from "./contour";
 import { initialLayout, type LayoutPatch, type LayoutSettings, layoutSet } from "./layout";
 import {
   comPathSet,
@@ -70,6 +71,8 @@ export interface ContourSettings {
   levels: ContourLevels | null;
   positiveRamp: HsvRamp;
   negativeRamp: HsvRamp;
+  /** Which contours are drawn. */
+  signs: ContourSigns;
 }
 
 export interface PixmapSettings {
@@ -144,7 +147,7 @@ export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
     traceScale: null,
     aspectLock: false,
     // nmrDraw's 2D Colors defaults: positive cyan to blue, negative red to yellow.
-    contour: { levels: null, ...defaultRamps("dark") },
+    contour: { levels: null, ...defaultRamps("dark"), signs: { ...BOTH_SIGNS } },
     drawMode: "contour",
     pixmap: { lut: "hsv", log: true, maxAbs: null, abs: false },
     axisUnits: [],
@@ -258,6 +261,10 @@ export function contourLevelsSet(state: SpexData, levels: ContourLevels): Partia
   return { contour: { ...state.contour, levels: { ...levels } } };
 }
 
+export function contourSignsSet(state: SpexData, signs: ContourSigns): Partial<SpexData> {
+  return { contour: { ...state.contour, signs: { ...signs } } };
+}
+
 /** The contour colours a theme starts with: nmrDraw's, darker on a light page. */
 export function defaultRamps(theme: ThemeName): Pick<ContourSettings, "positiveRamp" | "negativeRamp"> {
   const { positiveRamp, negativeRamp } = CANVAS_THEMES[theme];
@@ -316,6 +323,8 @@ export interface SpexActions {
   commitTraceScale(scale: { gain: number; offset: number } | null): void;
   setAspectLock(locked: boolean): void;
   setContourLevels(levels: ContourLevels): void;
+  /** Shows or hides the positive and the negative contours. */
+  setContourSigns(signs: ContourSigns): void;
   setTheme(theme: ThemeName): void;
   setContourRamps(ramps: { positiveRamp?: HsvRamp; negativeRamp?: HsvRamp }): void;
   setDrawMode(mode: DrawMode): void;
@@ -360,6 +369,7 @@ export function createSpexStore(initial: Partial<SpexData> = {}): SpexStore {
         commitTraceScale: (traceScale) => set({ traceScale }),
         setAspectLock: (aspectLock) => set({ aspectLock }),
         setContourLevels: apply(contourLevelsSet),
+        setContourSigns: apply(contourSignsSet),
         setTheme: apply(themeSet),
         setContourRamps: apply(contourRampsSet),
         setDrawMode: (drawMode) => set({ drawMode }),

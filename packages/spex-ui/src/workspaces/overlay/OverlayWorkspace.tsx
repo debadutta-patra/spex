@@ -22,21 +22,28 @@ import {
   type VectorExportScene,
 } from "@spex/canvas";
 import type { PlaneFrame, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
-import { type CSSProperties, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { CommandRow } from "../../shell/CommandRow";
+import { ContourToolbar, ToolbarGroup } from "../../shell/ContourToolbar";
 import { FileChooserButton } from "../../shell/FileChooser";
 import { color, font, radius, space } from "../../shell/tokens";
+import { BOTH_SIGNS, ContourSlot, drawnLevels } from "../../state/contour";
 import { baseName, dirname } from "../../state/paths";
 import { useSpexStore, useTheme } from "../../state/react";
 import type { SpexStore } from "../../state/store";
 import { ExportDialog } from "../nmrdraw/ExportDialog";
+import { estimateNoiseLevels } from "../nmrdraw/mouse-modes";
+import { madNoise } from "../nmrdraw/plane-controller";
 import {
   defaultPaletteForIndex,
   hexToHsvRamp,
+  layerLevels,
   type OverlayLayerConfig,
   type OverlayZoomMode,
   parseOverlaySession,
   reorderList,
+  scaledLevels,
   serializeOverlaySession,
   shownColor,
   stepLayerLevels,
@@ -105,6 +112,9 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
     "widthPt" | "heightPt" | "lineWidth" | "fontSize" | "background" | "foreground" | "includePeaks" | "includeLabels" | "projections"
   > | null>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
+  /** The layer the toolbar works on; the first while none was chosen. */
+  const [chosenId, setChosenId] = useState<string | null>(null);
+  const chosen = layers.find((l) => l.id === chosenId) ?? layers[0];
 
   const stageRef = useRef<HTMLDivElement>(null);
   const glRef = useRef<HTMLCanvasElement>(null);
@@ -189,7 +199,8 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
       }
       for (const cfg of curLayers) {
         const loaded = loadedRef.current.get(cfg.id);
-        if (!loaded || !cfg.levels) {
+        const levels = layerLevels(cfg);
+        if (!loaded || !levels) {
           continue;
         }
         compositor.upsertLayer(
@@ -198,7 +209,7 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
             textureKey: loaded.textureKey,
             calibration: loaded.cal,
             nuclei: loaded.nuclei,
-            levels: cfg.levels,
+            levels,
             thresholdMultiplier: cfg.thresholdMultiplier,
             positiveRamp: hexToHsvRamp(shownColor(cfg.color, themeRef.current)),
             negativeRamp: hexToHsvRamp(shownColor(cfg.negColor, themeRef.current)),
@@ -237,8 +248,9 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
           camera: cam,
         });
         pane.setPlane(loaded.textureKey, loaded.frame, { resetLevels: false });
-        if (cfg.levels) {
-          pane.setContourLevels({ ...cfg.levels, fhi: cfg.levels.fhi * cfg.thresholdMultiplier });
+        const levels = layerLevels(cfg);
+        if (levels) {
+          pane.setContourLevels(scaledLevels(levels, cfg.thresholdMultiplier));
         }
         pane.contour.setStyle({
           positiveRamp: hexToHsvRamp(shownColor(cfg.color, themeRef.current)),
@@ -301,6 +313,7 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
           color: overrides?.color ?? pal.pos,
           negColor: overrides?.negColor ?? pal.neg,
           levels,
+          signs: overrides?.signs ?? BOTH_SIGNS,
           thresholdMultiplier: overrides?.thresholdMultiplier ?? 1,
           opacity: overrides?.opacity ?? 1,
           visible: overrides?.visible ?? true,
@@ -523,6 +536,46 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
     setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   };
 
+  // Each layer has a slot of its own, so that what the wheel still holds back goes to its layer.
+  const contourId = chosen?.id;
+  const contours = useMemo(() => ({ layer: contourId, slot: new ContourSlot() }), [contourId]);
+  useEffect(() => {
+    const { layer: id, slot } = contours;
+    const signs = chosen?.signs ?? BOTH_SIGNS;
+    const patch = (change: (l: OverlayLayerConfig) => Partial<OverlayLayerConfig>) =>
+      setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, ...change(l) } : l)));
+    // The toolbar shows the First that is drawn: the layer's own times its multiplier.
+    const multiplier = chosen?.thresholdMultiplier ?? 1;
+    slot.show(
+      { levels: chosen?.levels ? scaledLevels(chosen.levels, multiplier) : null, signs },
+      {
+        preview: (levels) => {
+          const drawn = drawnLevels(levels, signs);
+          if (id) {
+            compositorRef.current?.updateLayerStyle(id, { levels: scaledLevels(drawn, 1 / multiplier) });
+          }
+          indepPanesRef.current.find((p) => p.id === id)?.pane.setContourLevels(drawn);
+        },
+        setLevels: (levels) => patch((l) => ({ levels: scaledLevels(levels, 1 / l.thresholdMultiplier) })),
+        setSigns: (next) => patch(() => ({ signs: next })),
+      },
+    );
+  }, [contours, chosen?.levels, chosen?.signs, chosen?.thresholdMultiplier]);
+
+  const estimateNoise = () => {
+    const { levels } = contours.slot.get();
+    const frame = contourId ? loadedRef.current.get(contourId)?.frame : undefined;
+    const next = levels && frame && estimateNoiseLevels(levels, frame.noiseMad || madNoise(frame.data));
+    if (next) {
+      contours.slot.setLevels(next);
+    }
+  };
+
+  const fullView = () => {
+    compositorRef.current?.camera.fullView();
+    indepPanesRef.current.forEach((p) => p.camera.fullView());
+  };
+
   const removeLayer = (id: string) => {
     loadedRef.current.delete(id);
     setLayers((prev) => prev.filter((l) => l.id !== id));
@@ -548,285 +601,308 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
 
   return (
     <div style={styles.root} data-testid="spex-overlay-workspace">
-      <aside style={styles.sidebar} aria-label="Overlay layers">
-        <div style={styles.bar}>
-          <strong>Layers ({layers.length})</strong>
-          <div style={styles.row}>
-            <button
-              type="button"
-              style={styles.btn}
-              onClick={() => compositorRef.current?.camera.fullView()}
+      <CommandRow>
+        <ToolbarGroup label="Layer" first>
+          <label style={styles.check} title="The layer the contour fields work on">
+            Layer
+            <select
+              aria-label="Contour layer"
+              style={styles.layerSelect}
+              value={contourId ?? ""}
               disabled={layers.length === 0}
+              onChange={(e) => setChosenId(e.target.value)}
             >
-              Full View
-            </button>
-            <button
-              type="button"
-              style={styles.btn}
-              onClick={() => setSessionDialog(serializeOverlaySession(layers, zoomMode, linkCrosshair))}
-            >
-              Session…
-            </button>
-            <button
-              type="button"
-              style={styles.btn}
-              disabled={layers.length === 0}
-              onClick={() => {
-                const comp = compositorRef.current;
-                const base = layers[0] ? loadedRef.current.get(layers[0].id) : undefined;
-                if (!comp || !base) {
-                  return;
-                }
-                const exportLayers: VectorExportLayer[] = [];
-                for (const cfg of layers) {
-                  if (!cfg.visible || !cfg.levels) {
-                    continue;
+              {layers.length === 0 && <option value="">none</option>}
+              {layers.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.path}
+                </option>
+              ))}
+            </select>
+          </label>
+        </ToolbarGroup>
+        <ContourToolbar source={contours.slot} onEstimateNoise={estimateNoise} why={chosen ? null : "Add a layer first"} />
+        <ToolbarGroup label="View">
+          <button type="button" onClick={fullView} disabled={layers.length === 0} title="Show the whole plot">
+            Full
+          </button>
+        </ToolbarGroup>
+      </CommandRow>
+      <div style={styles.columns}>
+        <aside style={styles.sidebar} aria-label="Overlay layers">
+          <div style={styles.bar}>
+            <strong>Layers ({layers.length})</strong>
+            <div style={styles.row}>
+              <button
+                type="button"
+                style={styles.btn}
+                onClick={() => setSessionDialog(serializeOverlaySession(layers, zoomMode, linkCrosshair))}
+              >
+                Session…
+              </button>
+              <button
+                type="button"
+                style={styles.btn}
+                disabled={layers.length === 0}
+                onClick={() => {
+                  const comp = compositorRef.current;
+                  const base = layers[0] ? loadedRef.current.get(layers[0].id) : undefined;
+                  if (!comp || !base) {
+                    return;
                   }
-                  const ld = loadedRef.current.get(cfg.id);
-                  if (!ld) {
-                    continue;
+                  const exportLayers: VectorExportLayer[] = [];
+                  for (const cfg of layers) {
+                    const levels = layerLevels(cfg);
+                    if (!cfg.visible || !levels) {
+                      continue;
+                    }
+                    const ld = loadedRef.current.get(cfg.id);
+                    if (!ld) {
+                      continue;
+                    }
+                    exportLayers.push({
+                      id: cfg.id,
+                      plane: ld.frame,
+                      calibration: ld.cal,
+                      levels: scaledLevels(levels, cfg.thresholdMultiplier),
+                      positiveRamp: hexToHsvRamp(shownColor(cfg.color, theme)),
+                      negativeRamp: hexToHsvRamp(shownColor(cfg.negColor, theme)),
+                      opacity: cfg.opacity,
+                    });
                   }
-                  exportLayers.push({
-                    id: cfg.id,
-                    plane: ld.frame,
-                    calibration: ld.cal,
-                    levels: { ...cfg.levels, fhi: cfg.levels.fhi * cfg.thresholdMultiplier },
-                    positiveRamp: hexToHsvRamp(shownColor(cfg.color, theme)),
-                    negativeRamp: hexToHsvRamp(shownColor(cfg.negColor, theme)),
-                    opacity: cfg.opacity,
+                  setExportScene({
+                    view: { ...comp.camera.view },
+                    calibration: base.cal,
+                    axisLabels: base.nuclei,
+                    layers: exportLayers,
                   });
-                }
-                setExportScene({
-                  view: { ...comp.camera.view },
-                  calibration: base.cal,
-                  axisLabels: base.nuclei,
-                  layers: exportLayers,
-                });
-              }}
-            >
-              Export…
-            </button>
+                }}
+              >
+                Export…
+              </button>
+            </div>
           </div>
-        </div>
 
-        <div style={styles.section}>
-          <div style={styles.row}>
-            <label style={styles.check}>
-              <input
-                type="radio"
-                name={zoomGroup}
-                checked={zoomMode === "linked"}
-                onChange={() => setZoomMode("linked")}
-              />
-              <span>Linked</span>
-            </label>
-            <label style={styles.check}>
-              <input
-                type="radio"
-                name={zoomGroup}
-                checked={zoomMode === "independent"}
-                onChange={() => setZoomMode("independent")}
-              />
-              <span>Side-by-side</span>
-            </label>
-            {zoomMode === "independent" && (
+          <div style={styles.section}>
+            <div style={styles.row}>
               <label style={styles.check}>
                 <input
-                  type="checkbox"
-                  checked={linkCrosshair}
-                  onChange={(e) => setLinkCrosshair(e.target.checked)}
+                  type="radio"
+                  name={zoomGroup}
+                  checked={zoomMode === "linked"}
+                  onChange={() => setZoomMode("linked")}
                 />
-                <span>Link cursor</span>
+                <span>Linked</span>
               </label>
+              <label style={styles.check}>
+                <input
+                  type="radio"
+                  name={zoomGroup}
+                  checked={zoomMode === "independent"}
+                  onChange={() => setZoomMode("independent")}
+                />
+                <span>Side-by-side</span>
+              </label>
+              {zoomMode === "independent" && (
+                <label style={styles.check}>
+                  <input
+                    type="checkbox"
+                    checked={linkCrosshair}
+                    onChange={(e) => setLinkCrosshair(e.target.checked)}
+                  />
+                  <span>Link cursor</span>
+                </label>
+              )}
+            </div>
+          </div>
+
+          {/* Add layer controls */}
+          <div style={styles.section}>
+            <div style={styles.row}>
+              <input
+                aria-label="Overlay spectrum path"
+                style={styles.input}
+                value={addPath}
+                onChange={(e) => setAddPath(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && addPath.trim()) {
+                    void addLayerByPath(addPath.trim()).catch(() => undefined);
+                  }
+                }}
+              />
+              <FileChooserButton provider={provider} label="Choose overlay spectrum" dir={dirname(addPath || (openSpectra[0]?.path ?? ""))} current={baseName(addPath)} onChoose={(p) => setAddPath(p)} />
+              <button
+                type="button"
+                style={styles.btnPrimary}
+                disabled={busy || !addPath.trim()}
+                onClick={() => void addLayerByPath(addPath.trim()).catch(() => undefined)}
+              >
+                Add
+              </button>
+            </div>
+            {openSpectra.filter((s) => s.dims >= 2).length > 0 && (
+              <select
+                aria-label="Add open spectrum"
+                style={styles.select}
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) {
+                    void addLayerByPath(e.target.value).catch(() => undefined);
+                  }
+                }}
+              >
+                <option value="">+ Add from open spectra…</option>
+                {openSpectra
+                  .filter((s) => s.dims >= 2)
+                  .map((s) => (
+                    <option key={s.id} value={s.path}>
+                      {s.path}
+                    </option>
+                  ))}
+              </select>
+            )}
+            {error && (
+              <div style={styles.err} role="alert">
+                {error}
+              </div>
             )}
           </div>
-        </div>
 
-        {/* Add layer controls */}
-        <div style={styles.section}>
-          <div style={styles.row}>
-            <input
-              aria-label="Overlay spectrum path"
-              style={styles.input}
-              value={addPath}
-              onChange={(e) => setAddPath(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && addPath.trim()) {
-                  void addLayerByPath(addPath.trim()).catch(() => undefined);
-                }
-              }}
-            />
-            <FileChooserButton provider={provider} label="Choose overlay spectrum" dir={dirname(addPath || (openSpectra[0]?.path ?? ""))} current={baseName(addPath)} onChoose={(p) => setAddPath(p)} />
-            <button
-              type="button"
-              style={styles.btnPrimary}
-              disabled={busy || !addPath.trim()}
-              onClick={() => void addLayerByPath(addPath.trim()).catch(() => undefined)}
-            >
-              Add
-            </button>
+          {/* Layer stack */}
+          <div style={styles.stack}>
+            {layers.map((layer, idx) => (
+              <div
+                key={layer.id}
+                draggable
+                onDragStart={() => setDragIdx(idx)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => {
+                  if (dragIdx !== null && dragIdx !== idx) {
+                    setLayers((prev) => reorderList(prev, dragIdx, idx));
+                  }
+                  setDragIdx(null);
+                }}
+                onClick={() => setChosenId(layer.id)}
+                style={layer.id === contourId && layers.length > 1 ? { ...styles.card, ...styles.cardChosen } : styles.card}
+                data-overlay-layer={layer.id}
+              >
+                <div style={styles.cardHead}>
+                  <button
+                    type="button"
+                    style={styles.btn}
+                    aria-label={layer.visible ? `Hide ${layer.path}` : `Show ${layer.path}`}
+                    onClick={() => updateLayer(layer.id, { visible: !layer.visible })}
+                  >
+                    {layer.visible ? "👁" : "—"}
+                  </button>
+                  <span style={styles.layerName} title={layer.path}>
+                    {layer.path}
+                  </span>
+                  <button
+                    type="button"
+                    style={styles.btn}
+                    disabled={idx === 0}
+                    aria-label={`Move ${layer.path} up`}
+                    onClick={() => setLayers((prev) => reorderList(prev, idx, idx - 1))}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    style={styles.btn}
+                    disabled={idx === layers.length - 1}
+                    aria-label={`Move ${layer.path} down`}
+                    onClick={() => setLayers((prev) => reorderList(prev, idx, idx + 1))}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    style={styles.btnDanger}
+                    aria-label={`Remove ${layer.path}`}
+                    onClick={() => removeLayer(layer.id)}
+                  >
+                    ×
+                  </button>
+                </div>
+                <div style={styles.cardRow}>
+                  <label style={styles.miniLabel}>
+                    <span>+</span>
+                    <input
+                      type="color"
+                      aria-label={`Positive color ${layer.path}`}
+                      value={shownColor(layer.color, theme)}
+                      onChange={(e) => updateLayer(layer.id, { color: e.target.value })}
+                    />
+                  </label>
+                  <label style={styles.miniLabel}>
+                    <span>−</span>
+                    <input
+                      type="color"
+                      aria-label={`Negative color ${layer.path}`}
+                      value={shownColor(layer.negColor, theme)}
+                      onChange={(e) => updateLayer(layer.id, { negColor: e.target.value })}
+                    />
+                  </label>
+                  <label style={styles.miniLabel}>
+                    <span>×</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0.05"
+                      aria-label={`Multiplier ${layer.path}`}
+                      style={styles.numInput}
+                      value={layer.thresholdMultiplier}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v) && v > 0) {
+                          updateLayer(layer.id, { thresholdMultiplier: v });
+                        }
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    style={styles.btn}
+                    title="Raise contour levels"
+                    onClick={() => setLayers((prev) => prev.map((l) => (l.id === layer.id ? stepLayerLevels(l, 1) : l)))}
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    style={styles.btn}
+                    title="Lower contour levels"
+                    onClick={() => setLayers((prev) => prev.map((l) => (l.id === layer.id ? stepLayerLevels(l, -1) : l)))}
+                  >
+                    −
+                  </button>
+                  <select
+                    aria-label={`Mode ${layer.path}`}
+                    style={styles.modeSelect}
+                    value={layer.drawMode}
+                    onChange={(e) => updateLayer(layer.id, { drawMode: e.target.value as PlaneDrawMode })}
+                  >
+                    <option value="contour">Contour</option>
+                    <option value="pixmap">PixMap</option>
+                    <option value="both">Both</option>
+                  </select>
+                </div>
+              </div>
+            ))}
           </div>
-          {openSpectra.filter((s) => s.dims >= 2).length > 0 && (
-            <select
-              aria-label="Add open spectrum"
-              style={styles.select}
-              value=""
-              onChange={(e) => {
-                if (e.target.value) {
-                  void addLayerByPath(e.target.value).catch(() => undefined);
-                }
-              }}
-            >
-              <option value="">+ Add from open spectra…</option>
-              {openSpectra
-                .filter((s) => s.dims >= 2)
-                .map((s) => (
-                  <option key={s.id} value={s.path}>
-                    {s.path}
-                  </option>
-                ))}
-            </select>
-          )}
-          {error && (
-            <div style={styles.err} role="alert">
-              {error}
-            </div>
-          )}
-        </div>
 
-        {/* Layer stack */}
-        <div style={styles.stack}>
-          {layers.map((layer, idx) => (
-            <div
-              key={layer.id}
-              draggable
-              onDragStart={() => setDragIdx(idx)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={() => {
-                if (dragIdx !== null && dragIdx !== idx) {
-                  setLayers((prev) => reorderList(prev, dragIdx, idx));
-                }
-                setDragIdx(null);
-              }}
-              style={styles.card}
-              data-overlay-layer={layer.id}
-            >
-              <div style={styles.cardHead}>
-                <button
-                  type="button"
-                  style={styles.btn}
-                  aria-label={layer.visible ? `Hide ${layer.path}` : `Show ${layer.path}`}
-                  onClick={() => updateLayer(layer.id, { visible: !layer.visible })}
-                >
-                  {layer.visible ? "👁" : "—"}
-                </button>
-                <span style={styles.layerName} title={layer.path}>
-                  {layer.path}
-                </span>
-                <button
-                  type="button"
-                  style={styles.btn}
-                  disabled={idx === 0}
-                  aria-label={`Move ${layer.path} up`}
-                  onClick={() => setLayers((prev) => reorderList(prev, idx, idx - 1))}
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  style={styles.btn}
-                  disabled={idx === layers.length - 1}
-                  aria-label={`Move ${layer.path} down`}
-                  onClick={() => setLayers((prev) => reorderList(prev, idx, idx + 1))}
-                >
-                  ↓
-                </button>
-                <button
-                  type="button"
-                  style={styles.btnDanger}
-                  aria-label={`Remove ${layer.path}`}
-                  onClick={() => removeLayer(layer.id)}
-                >
-                  ×
-                </button>
-              </div>
-              <div style={styles.cardRow}>
-                <label style={styles.miniLabel}>
-                  <span>+</span>
-                  <input
-                    type="color"
-                    aria-label={`Positive color ${layer.path}`}
-                    value={shownColor(layer.color, theme)}
-                    onChange={(e) => updateLayer(layer.id, { color: e.target.value })}
-                  />
-                </label>
-                <label style={styles.miniLabel}>
-                  <span>−</span>
-                  <input
-                    type="color"
-                    aria-label={`Negative color ${layer.path}`}
-                    value={shownColor(layer.negColor, theme)}
-                    onChange={(e) => updateLayer(layer.id, { negColor: e.target.value })}
-                  />
-                </label>
-                <label style={styles.miniLabel}>
-                  <span>×</span>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="0.05"
-                    aria-label={`Multiplier ${layer.path}`}
-                    style={styles.numInput}
-                    value={layer.thresholdMultiplier}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (Number.isFinite(v) && v > 0) {
-                        updateLayer(layer.id, { thresholdMultiplier: v });
-                      }
-                    }}
-                  />
-                </label>
-                <button
-                  type="button"
-                  style={styles.btn}
-                  title="Raise contour levels"
-                  onClick={() => setLayers((prev) => prev.map((l) => (l.id === layer.id ? stepLayerLevels(l, 1) : l)))}
-                >
-                  +
-                </button>
-                <button
-                  type="button"
-                  style={styles.btn}
-                  title="Lower contour levels"
-                  onClick={() => setLayers((prev) => prev.map((l) => (l.id === layer.id ? stepLayerLevels(l, -1) : l)))}
-                >
-                  −
-                </button>
-                <select
-                  aria-label={`Mode ${layer.path}`}
-                  style={styles.modeSelect}
-                  value={layer.drawMode}
-                  onChange={(e) => updateLayer(layer.id, { drawMode: e.target.value as PlaneDrawMode })}
-                >
-                  <option value="contour">Contour</option>
-                  <option value="pixmap">PixMap</option>
-                  <option value="both">Both</option>
-                </select>
-              </div>
-            </div>
-          ))}
-        </div>
+          {basePpmText && <div style={styles.footerInfo}>{basePpmText}</div>}
+        </aside>
 
-        {basePpmText && <div style={styles.footerInfo}>{basePpmText}</div>}
-      </aside>
-
-      <div style={styles.main}>
-        <div ref={stageRef} style={styles.stage} data-testid="spex-overlay-stage">
-          <canvas ref={glRef} data-testid="spex-overlay-canvas" data-state="idle" style={styles.canvas} />
-          <canvas ref={hudRef} data-testid="spex-overlay-hud" style={styles.canvas} />
-        </div>
-        <div ref={readoutRef} data-testid="spex-overlay-readout" style={styles.readout}>
-          Move cursor over spectrum for multi-layer intensities
+        <div style={styles.main}>
+          <div ref={stageRef} style={styles.stage} data-testid="spex-overlay-stage">
+            <canvas ref={glRef} data-testid="spex-overlay-canvas" data-state="idle" style={styles.canvas} />
+            <canvas ref={hudRef} data-testid="spex-overlay-hud" style={styles.canvas} />
+          </div>
+          <div ref={readoutRef} data-testid="spex-overlay-readout" style={styles.readout}>
+            Move cursor over spectrum for multi-layer intensities
+          </div>
         </div>
       </div>
 
@@ -864,7 +940,8 @@ export function OverlayWorkspace({ provider, store, initialPaths, debugHandle = 
 }
 
 const styles = {
-  root: { display: "flex", flex: 1, minHeight: 0, background: color.bg, color: color.text, fontFamily: font.ui, fontSize: font.size.md },
+  root: { display: "flex", flexDirection: "column", flex: 1, minHeight: 0, background: color.bg, color: color.text, fontFamily: font.ui, fontSize: font.size.md },
+  columns: { display: "flex", flex: 1, minHeight: 0 },
   sidebar: { width: 320, flexShrink: 0, display: "flex", flexDirection: "column", borderRight: `1px solid ${color.border}`, background: color.surface },
   bar: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: `${space.sm}px ${space.md}px`, background: color.chrome, borderBottom: `1px solid ${color.border}` },
   section: { padding: `${space.sm}px ${space.md}px`, borderBottom: `1px solid ${color.border}`, display: "flex", flexDirection: "column", gap: space.xs },
@@ -872,10 +949,12 @@ const styles = {
   check: { display: "flex", alignItems: "center", gap: 4, cursor: "pointer" },
   input: { flex: 1, minWidth: 100, padding: "2px 6px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, fontFamily: font.mono },
   select: { width: "100%", padding: "2px 4px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm },
+  layerSelect: { maxWidth: 220, fontFamily: font.mono, fontSize: font.size.sm },
   modeSelect: { padding: "1px 4px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, fontSize: font.size.sm },
   numInput: { width: 48, padding: "1px 4px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, fontFamily: font.mono },
   stack: { flex: 1, minHeight: 0, overflow: "auto", padding: space.sm, display: "flex", flexDirection: "column", gap: space.sm },
   card: { padding: space.sm, background: color.bg, border: `1px solid ${color.border}`, borderRadius: radius.sm, display: "flex", flexDirection: "column", gap: space.xs },
+  cardChosen: { border: `1px solid ${color.accent}` },
   cardHead: { display: "flex", alignItems: "center", gap: 4 },
   layerName: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontFamily: font.mono, fontSize: font.size.sm },
   cardRow: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" },

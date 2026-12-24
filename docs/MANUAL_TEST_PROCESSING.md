@@ -218,7 +218,7 @@ relative to `~/spex-try`.
 
 ## 5. Multi-spectrum 2D overlay (`P2-02`)
 
-1. Switch to the **Overlay** workspace via the top-right **`Overlay`** button in the menu bar (or from `Spectrum`, open `hsqc/test.ft2`, choose `1D ▸ 1D Location ▸ Select Plane 1`, then open `hnco/ftproj/projXY.dat` and choose `Select Plane 2`).
+1. Switch to the **Overlay** workspace with the **`Overlay`** tab under the menu bar (or from `Spectrum`, open `hsqc/test.ft2`, choose `1D ▸ 1D Location ▸ Select Plane 1`, then open `hnco/ftproj/projXY.dat` and choose `Select Plane 2`).
 2. Add layers in the left layer stack:
    - **Heterogeneous size/SW test:** `hsqc/test.ft2`, `hnco/ftproj/projXY.dat`, and `hncaco/ftproj/projXY.dat` (or `hsqc/ist_us.ft2` from §1b).
    - **Real ligand-titration CSP overlay:** `titr/ft/test001.ft2` (0 µM), `titr/ft/test004.ft2` (275 µM), and `titr/ft/test007.ft2` (1300 µM) — peaks visibly walk across the HSQC in distinct layer colors.

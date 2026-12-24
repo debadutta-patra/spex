@@ -25,7 +25,6 @@ export { LruCache, PLANE_CACHE_SIZE, planeRequest, PlaneStepper } from "./worksp
 export { psFromPivot, type Slice, SliceOverlay } from "./workspaces/nmrdraw/slice-overlay";
 export { type EditorBridge, type NmrDrawTools } from "./workspaces/nmrdraw/tools";
 export { TRIAL_OUTPUT, TrialPanel, type TrialPanelProps } from "./workspaces/nmrdraw/TrialPanel";
-export { ContourPanel, type ContourPanelProps, formatLevel } from "./workspaces/nmrdraw/ContourPanel";
 export {
   defaultMouseMode,
   modeTitle,

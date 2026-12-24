@@ -20,17 +20,20 @@ import { type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode,
 
 import { isEditableTarget, KeymapEngine } from "../../keymap/engine";
 import { CommandRow, type CursorListener } from "../../shell/CommandRow";
+import { ContourToolbar, ToolbarGroup, ToolbarToggle } from "../../shell/ContourToolbar";
 import { Dock } from "../../shell/Dock";
 import { LeftPanel } from "../../shell/LeftPanel";
 import { MenuBar } from "../../shell/MenuBar";
-import { type Availability, type MenuCommand, SHELL_TOOLTIP } from "../../shell/menu-table";
+import { type Availability, keyText, type MenuCommand, menuKey, SHELL_TOOLTIP } from "../../shell/menu-table";
 import { loadOver, useConfirm } from "../../shell/ConfirmDialog";
 import { OpenDialog } from "../../shell/OpenDialog";
 import { focusIsElsewhere } from "../../shell/page";
 import { SpectrumTitle } from "../../shell/SpectrumTitle";
 import { StatusBar } from "../../shell/StatusBar";
+import { TabRow } from "../../shell/TabRow";
 import { axisPoints } from "../../shell/title";
 import { color, font, SHELL_CSS, space } from "../../shell/tokens";
+import { type ContourSource, formatLevel } from "../../state/contour";
 import { hasScriptEdits, keptDraft, useKeptState } from "../../state/drafts";
 import type { DockTab } from "../../state/layout";
 import { commandLimit, useLimits } from "../../state/limits";
@@ -39,7 +42,6 @@ import { dirname, joinPath } from "../../state/paths";
 import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
 import { activeSpectrum, initialPlane, type PlaneSelection, type SpexStore } from "../../state/store";
 import { buildTrialScript } from "./com-script";
-import { ContourPanel } from "./ContourPanel";
 import { JobBadge, JobLogPanel, JobProgress } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
 import { type ExtractKind, extractAxes, hiddenAxes, parametersText, parseNmrPipeCommand, pointCoords } from "./menu-commands";
@@ -53,7 +55,6 @@ import { ScriptJobs } from "./script-jobs";
 import { Colors2DWindow, Limits2DWindow, Settings1DWindow, Settings2DWindow } from "./SettingsWindows";
 import { ProcPanel } from "./ProcPanel";
 import { PLANE_AXES, type PlaneChoice, planeChoiceOf, planeChoices } from "./proc-form";
-import { formatLevel } from "./ContourPanel";
 import type { MouseMode } from "./mouse-modes";
 import { PLOT_MARGINS, PlaneController } from "./plane-controller";
 import { clampSelection, PlaneStepper } from "./plane-stepper";
@@ -95,7 +96,7 @@ export interface NmrDrawWorkspaceProps {
   debugHandle?: boolean;
   /** File ▸ Convert spectrometer data…: the host shows its conversion view. Hidden without it. */
   onConvert?: () => void;
-  /** Optional workspace switcher rendered inline in the MenuBar. */
+  /** The workspace tabs, in their own row under the menu bar. Without them the menu bar shows the title. */
   workspaceNav?: ReactNode;
   /** Open the Strip-Plot workspace (ProcPanel Strips button, P2-03). */
   onOpenStrips?: (options?: { spectrumPath?: string; stripArgs?: string }) => void;
@@ -1348,6 +1349,16 @@ function Shell({
         : `Estimate Noise: noise ${formatLevel(noise)}, First ${formatLevel(first)}`,
     );
   }, [store, flash]);
+  const contourSource = useMemo<ContourSource>(
+    () => ({
+      get: () => store.getState().contour,
+      subscribe: (listener) => store.subscribe((s, prev) => s.contour !== prev.contour && listener()),
+      preview: (levels) => controllerRef.current?.previewContour(levels),
+      setLevels: (levels) => store.getState().actions.setContourLevels(levels),
+      setSigns: (signs) => store.getState().actions.setContourSigns(signs),
+    }),
+    [store],
+  );
   const previewPlane = useCallback((sel: PlaneSelection) => void showSelection(sel), [showSelection]);
   const placeCursor = useCallback((x: number, y: number) => controllerRef.current?.placeCursor(x, y), []);
   const shownPoints = useCallback(() => controllerRef.current?.planeSize?.nx ?? null, []);
@@ -1695,7 +1706,7 @@ function Shell({
   };
 
   /**
-   * A button of the processing panel was clicked: the keys go to the plot
+   * A button of the toolbar or the processing panel was clicked: the keys go to the plot
    * again. Update and Execute even switch themselves off, which would leave
    * the focus nowhere. Pressed from the keyboard, a button keeps it.
    */
@@ -1714,6 +1725,10 @@ function Shell({
   const meta = status.kind === "ready" ? status.meta : null;
   /** A 1D file is shown: the windows and fields of planes and peaks have nothing to act on. */
   const oneD = isVector(activeMeta);
+  const withKey = (text: string, command: MenuCommand) => {
+    const key = menuKey(command, keymapMode);
+    return key ? `${text} (${keyText(key, false)})` : text;
+  };
   const describe = (m: SpectrumMetadata) => `${m.path}: ${m.axes.map((a) => `${a.label} ${axisPoints(a)}`).join(" × ")}`;
 
   return (
@@ -1734,21 +1749,48 @@ function Shell({
         dispatch={runMenuCommand}
         recentFiles={recentFiles}
         onOpenRecent={openFile}
-        workspaces={workspaceNav}
-        title={<SpectrumTitle store={store} />}
+        {...(workspaceNav ? {} : { title: <SpectrumTitle store={store} /> })}
       />
+      {workspaceNav && <TabRow nav={workspaceNav} title={<SpectrumTitle store={store} />} />}
 
-      <CommandRow store={store} previewPlane={previewPlane} placeCursor={placeCursor} shownPoints={shownPoints} cursorSink={cursorSlot}>
-        <ContourPanel
-          store={store}
-          controller={getController}
-          layout="row"
-          colorsOpen={colorsOpen}
-          onColorsOpenChange={setColorsOpen}
-          onEstimateNoise={estimateNoise}
-          why={oneD ? NEEDS_PLANE : null}
-        />
-      </CommandRow>
+      <div style={styles.panelKeys} onClick={afterPanelClick}>
+        <CommandRow store={store} previewPlane={previewPlane} placeCursor={placeCursor} shownPoints={shownPoints} cursorSink={cursorSlot}>
+          <ContourToolbar
+            source={contourSource}
+            onEstimateNoise={estimateNoise}
+            display={
+              <button
+                type="button"
+                aria-expanded={colorsOpen}
+                onClick={() => setColorsOpen((open) => !open)}
+                title={oneD ? NEEDS_PLANE : "2D Colors (Draw ▸ 2D Colors…, k)"}
+              >
+                Colours…
+              </button>
+            }
+            why={oneD ? NEEDS_PLANE : null}
+          />
+          {!(hiddenCommands?.has("fullView") && hiddenCommands.has("edgeProjections")) && (
+            <ToolbarGroup label="View">
+              {!hiddenCommands?.has("fullView") && (
+                <button type="button" onClick={commands.fullView} title={withKey("Show the whole plot", "fullView")}>
+                  Full
+                </button>
+              )}
+              {!hiddenCommands?.has("edgeProjections") && (
+                <ToolbarToggle
+                  label="Projections"
+                  name="Edge projections"
+                  title={oneD ? NEEDS_PLANE : "Edge projections (Draw ▸ Edge projections)"}
+                  on={edgeProjectionsOn}
+                  disabled={oneD}
+                  onClick={() => setEdgeProjectionsOn((on) => !on)}
+                />
+              )}
+            </ToolbarGroup>
+          )}
+        </CommandRow>
+      </div>
 
       <PhasingRow tools={tools} open={phaseOpen} onClose={() => setPhaseOpen(false)} />
 
