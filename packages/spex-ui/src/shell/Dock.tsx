@@ -14,6 +14,8 @@ export interface DockPanel {
   label: string;
   /** Tooltip: the nmrDraw command and key. */
   title: string;
+  /** A sign after the label. */
+  badge?: ReactNode;
   /** Null: not mounted (selecting the tab asks the host to mount it). */
   content: ReactNode | null;
 }
@@ -24,9 +26,11 @@ export interface DockProps {
   panels: readonly DockPanel[];
   /** A tab was chosen: the host mounts its panel and opens the dock. */
   onSelect(tab: DockTab): void;
+  /** Drawn on the upper edge of the tab strip, which shows when the dock is collapsed too. */
+  edge?: ReactNode;
 }
 
-export function Dock({ layout, setLayout, panels, onSelect }: DockProps) {
+export function Dock({ layout, setLayout, panels, onSelect, edge }: DockProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const id = useId();
   return (
@@ -44,6 +48,7 @@ export function Dock({ layout, setLayout, panels, onSelect }: DockProps) {
         />
       )}
       <div style={styles.strip}>
+        {edge}
         <div role="tablist" aria-label="Dock tabs" style={styles.tabs}>
           {panels.map((p) => {
             const selected = layout.open && layout.tab === p.id;
@@ -60,6 +65,7 @@ export function Dock({ layout, setLayout, panels, onSelect }: DockProps) {
                 onClick={() => (selected ? setLayout({ dock: { open: false } }) : onSelect(p.id))}
               >
                 {p.label}
+                {p.badge}
               </button>
             );
           })}
@@ -68,7 +74,7 @@ export function Dock({ layout, setLayout, panels, onSelect }: DockProps) {
           type="button"
           aria-label={layout.open ? "Collapse dock" : "Expand dock"}
           aria-expanded={layout.open}
-          title={layout.open ? "Collapse the dock" : "Expand the dock"}
+          title={layout.open ? "Collapse the dock (Ctrl+J, Cmd+J on a Mac)" : "Expand the dock (Ctrl+J, Cmd+J on a Mac)"}
           style={styles.toggle}
           onClick={() => (layout.open ? setLayout({ dock: { open: false } }) : onSelect(layout.tab))}
         >
@@ -98,6 +104,7 @@ export function Dock({ layout, setLayout, panels, onSelect }: DockProps) {
 const styles = {
   dock: { display: "flex", flexDirection: "column", flex: "0 1 auto", minHeight: 0, background: color.chrome },
   strip: {
+    position: "relative",
     display: "flex",
     alignItems: "stretch",
     height: size.dockTabs,

@@ -285,9 +285,9 @@ async fn run_real(tc: Toolchain, tag: &str, input: &Path, script: &str) -> (Temp
     let result = runner.run_script(&ComScript::parse(script), &data).await;
     let mut lines = Vec::new();
     while let Ok(l) = logs.try_recv() {
-        lines.push(match l {
-            LogLine::Stdout(s) | LogLine::Stderr(s) => s,
-        });
+        if let LogLine::Stdout(s) | LogLine::Stderr(s) = l {
+            lines.push(s);
+        }
     }
     if let Err(e) = result {
         panic!("{tag}: {e}\n{}", lines.join("\n"));

@@ -346,6 +346,10 @@ impl JobService {
                         match logs.recv().await {
                             Ok(line) => {
                                 let (stream, line) = match line {
+                                    LogLine::Progress(line) => {
+                                        this.emit(&id, JobEvent::Progress { line });
+                                        continue;
+                                    }
                                     LogLine::Stdout(l) => (LogStream::Stdout, l),
                                     LogLine::Stderr(l) => (LogStream::Stderr, l),
                                 };

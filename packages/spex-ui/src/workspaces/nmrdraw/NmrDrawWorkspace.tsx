@@ -40,7 +40,7 @@ import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreA
 import { activeSpectrum, initialPlane, type PlaneSelection, type SpexStore } from "../../state/store";
 import { buildTrialScript } from "./com-script";
 import { ContourPanel } from "./ContourPanel";
-import { JobLogPanel } from "./job-log";
+import { JobBadge, JobLogPanel, JobProgress } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
 import { type ExtractKind, extractAxes, hiddenAxes, parametersText, parseNmrPipeCommand, pointCoords } from "./menu-commands";
 import { ComparePane } from "./ComparePane";
@@ -243,6 +243,8 @@ function Shell({
   const messageRef = useRef<HTMLSpanElement>(null);
   const jobStatusRef = useRef<HTMLSpanElement>(null);
   const logRef = useRef<HTMLPreElement>(null);
+  const jobBadgeRef = useRef<HTMLSpanElement>(null);
+  const jobBarRef = useRef<HTMLDivElement>(null);
   /** The job status in the Job log tab (the status bar has `jobStatusRef`). */
   const logStatusRef = useRef<HTMLSpanElement>(null);
   /** The command row's X/Y fields follow the plot's cursor through this. */
@@ -501,15 +503,18 @@ function Shell({
         return dspRef.current;
       },
       runJob: async (title, req, options) => {
-        if (options?.showLog !== false) {
-          openTool("log");
-        }
         // The buttons that started it do not know about it after a return to this workspace.
         if ("scriptPath" in req && jobs.running(req.scriptPath)) {
           flash(`${req.scriptPath} is still running: Proc ▸ Cancel job stops it`);
           return null;
         }
-        return jobs.run(provider, title, req, options?.onEvent);
+        const last = await jobs.run(provider, title, req, options?.onEvent);
+        // The tab's sign tells how it goes; only a failure needs the log on screen.
+        const failed = last === null || last.kind === "failed" || (last.kind === "finished" && last.exitCode !== 0);
+        if (failed && options?.showLog !== false) {
+          openTool("log");
+        }
+        return last;
       },
       scriptWritten: (path, text) => {
         jobs.written(path);
@@ -1492,6 +1497,16 @@ function Shell({
       cancel: () => controllerRef.current?.cancelDrag(),
       read: reload,
       selectFile: () => setOpenDialog(true),
+      toggleDock: () => {
+        const { open, tab } = store.getState().layout.dock;
+        if (open) {
+          store.getState().actions.setLayout({ dock: { open: false } });
+        } else if (tab === "script") {
+          dockEditor();
+        } else {
+          openTool(tab);
+        }
+      },
       colors2D: () => {
         setColorsOpen(true);
         requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>('[name="positiveRamp.origin.H"]')?.focus());
@@ -1536,6 +1551,8 @@ function Shell({
     extract2D,
     showParameters,
     openWrite,
+    openTool,
+    dockEditor,
   ]);
 
   const limits = useLimits();
@@ -1583,8 +1600,13 @@ function Shell({
 
   // The job log's elements live in the dock and the status bar.
   useEffect(() => {
-    jobs.log.attach(logRef.current, jobStatusRef.current, logStatusRef.current);
-    return () => jobs.log.attach(null);
+    jobs.log.attach({
+      pre: logRef.current,
+      statuses: [jobStatusRef.current, logStatusRef.current],
+      badge: jobBadgeRef.current,
+      bar: jobBarRef.current,
+    });
+    return () => jobs.log.attach({});
   }, [jobs]);
 
   /** Menu state, read when a menu opens (not per frame). */
@@ -1977,6 +1999,7 @@ function Shell({
         layout={layout.dock}
         setLayout={actions.setLayout}
         onSelect={(tab) => (tab === "script" ? dockEditor() : openTool(tab))}
+        edge={<JobProgress barRef={jobBarRef} />}
         panels={[
           {
             id: "script",
@@ -2002,7 +2025,8 @@ function Shell({
             id: "log",
             label: "Job log",
             title: "Output of the last job",
-            content: <JobLogPanel logRef={logRef} statusRef={logStatusRef} />,
+            badge: <JobBadge badgeRef={jobBadgeRef} />,
+            content: <JobLogPanel log={jobs.log} logRef={logRef} statusRef={logStatusRef} />,
           },
         ]}
       />

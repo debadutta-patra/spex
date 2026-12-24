@@ -1111,6 +1111,10 @@ export interface components {
             /** @enum {string} */
             kind: "log";
         } | {
+            line: string;
+            /** @enum {string} */
+            kind: "progress";
+        } | {
             /**
              * Format: double
              * @description Degrees, as printed (one decimal).

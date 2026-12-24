@@ -1,5 +1,5 @@
 // The bottom dock (P1-18): the Script tab's prompt for a missing script,
-// the switch to the Job log tab when a job starts (status in the tab and in
+// the Job log tab, which a failed job opens (status in the tab and in
 // the status bar), the log and a running script after another workspace was
 // shown, and the 1D trial's named stage fields.
 //
@@ -104,8 +104,9 @@ test.describe("dock", () => {
     expect(problems).toEqual([]);
   });
 
-  test("a job that starts opens the collapsed dock on the Job log", async ({ page }) => {
-    cpSync(path.join(golden, "nmrproc.com"), path.join(scratch, "nmrproc.com"));
+  test("a job leaves the dock collapsed and shows a sign on the tab; a failed one opens the Job log", async ({ page }) => {
+    const script = readFileSync(path.join(golden, "nmrproc.com"), "utf8").replaceAll("-fn FT -auto", "-fn FT -auto -verb");
+    writeFileSync(path.join(scratch, "nmrproc.com"), script);
     const problems = await openWorkspace(page, `${SCRATCH}/2d_hypercomplex.fid`);
     const dock = page.getByTestId("spex-dock");
     await expect(dock).toHaveAttribute("data-open", "false");
@@ -113,6 +114,30 @@ test.describe("dock", () => {
     // Proc ▸ Execute script runs the workspace's script with the dock collapsed.
     await page.getByRole("menuitem", { name: "Proc" }).click();
     await page.getByRole("menuitem", { name: /Execute script/ }).click();
+    const badge = page.getByTestId("spex-job-badge");
+    await expect(badge).toHaveAttribute("data-state", NMRPIPE ? "finished" : "failed", { timeout: 60_000 });
+    await expect(page.getByTestId("spex-job-progress")).toBeHidden();
+    if (NMRPIPE) {
+      await expect(badge).toHaveText("✓");
+      await expect(dock).toHaveAttribute("data-open", "false");
+      // Ctrl+J shows the dock and hides it.
+      await page.getByTestId("spex-viewer").focus();
+      await page.keyboard.press("ControlOrMeta+j");
+      await expect(page.getByTestId("spex-job-log")).toBeVisible();
+      // One line for each stage; the raw output has them as printed.
+      const log = page.getByTestId("spex-job-log");
+      await expect(log).toContainText("FT (1H): 32/32\nFT (15N): 128/128\n");
+      await page.getByRole("button", { name: "Raw output" }).click();
+      await expect(log).toContainText(/FT +32 of 32 +1H/);
+      await page.getByRole("button", { name: "Raw output" }).click();
+      await expect(log).not.toContainText("32 of 32");
+      await page.keyboard.press("ControlOrMeta+j");
+      await expect(dock).toHaveAttribute("data-open", "false");
+      writeFileSync(path.join(scratch, "nmrproc.com"), `#!/bin/csh\n${pipeTo("bad.fid").replace("2d_hypercomplex.fid", "missing.fid")}`);
+      await procMenu(page, /Execute script/);
+      await expect(badge).toHaveAttribute("data-state", "failed", { timeout: 60_000 });
+    }
+    await expect(badge).toHaveText("!");
     await expect(dock).toHaveAttribute("data-open", "true");
     await expect(page.getByRole("tab", { name: "Job log" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId("spex-job-log")).toBeVisible();
@@ -120,13 +145,10 @@ test.describe("dock", () => {
     // The status shows in the Job log tab and in the status bar, with the same text.
     const bar = page.getByTestId("spex-job-status");
     const tab = page.getByTestId("spex-job-log-status");
-    await expect(bar).toHaveAttribute("data-state", NMRPIPE ? "finished" : /finished|failed/, { timeout: 60_000 });
+    await expect(bar).toHaveAttribute("data-state", "failed", { timeout: 60_000 });
     await expect(tab).toHaveAttribute("data-state", (await bar.getAttribute("data-state"))!);
     expect(await tab.textContent()).toBe(await bar.textContent());
     expect(await tab.textContent()).toMatch(new RegExp(`^${SCRATCH}/nmrproc.com: `));
-    if (NMRPIPE) {
-      await expect(page.getByTestId("spex-job-log")).toContainText("[finished]");
-    }
     // Missing NMRPipe reports through the job log, not the console.
     expect(problems.filter((p) => !/status of 503/.test(p))).toEqual([]);
   });
@@ -172,6 +194,9 @@ test.describe("dock", () => {
     await show("nmrDraw");
     await expect(log).toHaveText("[started]\nbegun\nmeanwhile\n");
     await expect(bar).toHaveAttribute("data-state", "running");
+    // Nothing counts, so the bar only says that it runs.
+    await expect(page.getByTestId("spex-job-badge")).toHaveAttribute("data-state", "running");
+    await expect(page.getByTestId("spex-job-progress")).toHaveAttribute("data-unknown", "");
     await expect(bar).toHaveText(`${SCRATCH}/nmrproc.com: running`);
 
     // It is not started a second time beside itself.

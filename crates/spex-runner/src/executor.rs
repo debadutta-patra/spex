@@ -6,7 +6,7 @@
 //! then `SIGKILL` once the grace period has passed. Standard input is always
 //! `/dev/null`, because `nmrPipe` reads its input from stdin.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{ExitStatus, Stdio};
@@ -17,14 +17,19 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use crate::{RunnerError, sys};
 
-/// One line of child output.
+/// A piece of child output.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum LogLine {
     Stdout(String),
     Stderr(String),
+    /// A count that the program writes over itself (`FT  16 of 128  15N`),
+    /// from either stream. Only the newest of each stage is passed on; the
+    /// last one is followed by a newline and comes as a line.
+    Progress(String),
 }
 
 /// Lines of stderr kept for error reports.
@@ -76,6 +81,139 @@ pub struct RunningProcess {
     task: JoinHandle<Result<ExitOutcome, RunnerError>>,
 }
 
+/// How often the count of one stage is passed on. A 3D transform prints
+/// thousands of them within a second, more than the log channel holds.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+/// Different texts [`Progress`] tells apart before it starts over.
+const PROGRESS_KEYS: usize = 64;
+
+/// A piece of output, as [`Splitter`] cuts it.
+#[derive(Debug, PartialEq, Eq)]
+enum Piece {
+    /// Ended by a newline, or by the end of the output.
+    Line(String),
+    /// Ended by a carriage return alone, so the next text is written over it.
+    Overwritten(String),
+}
+
+/// Cuts output into lines, and into the texts that `nmrPipe -verb` writes
+/// over each other (`FT  16 of 128  15N \r`). Every stage of a pipe writes to
+/// the same stderr, so texts of different stages alternate.
+#[derive(Default)]
+struct Splitter {
+    text: Vec<u8>,
+    /// `text` ended with a carriage return; a newline may still follow.
+    returned: bool,
+    /// `text` was already passed on as overwritten.
+    shown: bool,
+}
+
+impl Splitter {
+    fn take(&mut self) -> String {
+        self.returned = false;
+        self.shown = false;
+        let text = String::from_utf8_lossy(&self.text).into_owned();
+        self.text.clear();
+        text
+    }
+
+    /// Only text with a number in it is a count that may be dropped.
+    fn is_count(&self) -> bool {
+        self.text.iter().any(u8::is_ascii_digit)
+    }
+
+    fn push(&mut self, chunk: &[u8], out: &mut Vec<Piece>) {
+        for &b in chunk {
+            if self.returned && b != b'\n' {
+                let (count, shown) = (self.is_count(), self.shown);
+                let text = self.take();
+                if !count && !text.is_empty() {
+                    out.push(Piece::Line(text));
+                } else if count && !shown {
+                    out.push(Piece::Overwritten(text));
+                }
+            }
+            match b {
+                b'\n' => out.push(Piece::Line(self.take())),
+                b'\r' => self.returned = true,
+                _ => self.text.push(b),
+            }
+        }
+        // The next text may be minutes away: do not wait for it.
+        if self.returned && !self.shown && self.is_count() {
+            self.shown = true;
+            out.push(Piece::Overwritten(
+                String::from_utf8_lossy(&self.text).into_owned(),
+            ));
+        }
+    }
+
+    fn finish(&mut self) -> Option<String> {
+        (!self.text.is_empty()).then(|| self.take())
+    }
+}
+
+/// Thins out counts: each stage's newest one, every [`PROGRESS_INTERVAL`].
+#[derive(Default)]
+struct Progress(HashMap<String, (Instant, Option<String>)>);
+
+impl Progress {
+    /// What stays the same while a stage counts.
+    fn key(text: &str) -> String {
+        text.split(|c: char| c.is_ascii_digit() || c.is_whitespace())
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// `text` if it is due now; otherwise it is kept for [`due`](Self::due).
+    fn offer(&mut self, text: String, now: Instant) -> Option<String> {
+        let key = Self::key(&text);
+        if self.0.len() >= PROGRESS_KEYS && !self.0.contains_key(&key) {
+            self.0.clear();
+        }
+        match self.0.get_mut(&key) {
+            Some((sent, kept)) if now < *sent + PROGRESS_INTERVAL => {
+                *kept = Some(text);
+                None
+            }
+            _ => {
+                self.0.insert(key, (now, None));
+                Some(text)
+            }
+        }
+    }
+
+    /// A finished line replaces the count kept for the same stage.
+    fn line(&mut self, text: &str) {
+        if let Some((_, kept)) = self.0.get_mut(&Self::key(text)) {
+            *kept = None;
+        }
+    }
+
+    /// When the next kept count is due.
+    fn next_due(&self) -> Option<Instant> {
+        self.0
+            .values()
+            .filter(|(_, kept)| kept.is_some())
+            .map(|(sent, _)| *sent + PROGRESS_INTERVAL)
+            .min()
+    }
+
+    fn due(&mut self, now: Instant) -> Vec<String> {
+        let mut out = Vec::new();
+        for (sent, kept) in self.0.values_mut() {
+            if now >= *sent + PROGRESS_INTERVAL
+                && let Some(text) = kept.take()
+            {
+                *sent = now;
+                out.push(text);
+            }
+        }
+        out
+    }
+}
+
 fn pump<R: AsyncRead + Unpin + Send + 'static>(
     reader: R,
     tx: broadcast::Sender<LogLine>,
@@ -84,14 +222,10 @@ fn pump<R: AsyncRead + Unpin + Send + 'static>(
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut reader = BufReader::new(reader);
-        let mut bytes = Vec::new();
-        // Read to the end whatever the bytes are: a pipe closed early kills
-        // the child with SIGPIPE, and tools may print Latin-1.
-        while let Ok(1..) = reader.read_until(b'\n', &mut bytes).await {
-            let line = String::from_utf8_lossy(&bytes);
-            let line = line.strip_suffix('\n').unwrap_or(&line);
-            let line = line.strip_suffix('\r').unwrap_or(line).to_string();
-            bytes.clear();
+        let mut splitter = Splitter::default();
+        let mut progress = Progress::default();
+        let mut pieces = Vec::new();
+        let send_line = |line: String| {
             if let Some(t) = &tail {
                 let mut t = t.lock().unwrap();
                 if t.len() == STDERR_TAIL_LINES {
@@ -100,6 +234,46 @@ fn pump<R: AsyncRead + Unpin + Send + 'static>(
                 t.push_back(line.clone());
             }
             let _ = tx.send(make(line));
+        };
+        // Read to the end whatever the bytes are: a pipe closed early kills
+        // the child with SIGPIPE, and tools may print Latin-1.
+        loop {
+            let read = match progress.next_due() {
+                Some(at) => match tokio::time::timeout_at(at, reader.fill_buf()).await {
+                    Ok(read) => read,
+                    Err(_) => {
+                        for text in progress.due(Instant::now()) {
+                            let _ = tx.send(LogLine::Progress(text));
+                        }
+                        continue;
+                    }
+                },
+                None => reader.fill_buf().await,
+            };
+            let n = match read {
+                Ok(chunk) if !chunk.is_empty() => {
+                    splitter.push(chunk, &mut pieces);
+                    chunk.len()
+                }
+                _ => break,
+            };
+            reader.consume(n);
+            for piece in pieces.drain(..) {
+                match piece {
+                    Piece::Line(line) => {
+                        progress.line(&line);
+                        send_line(line);
+                    }
+                    Piece::Overwritten(text) => {
+                        if let Some(text) = progress.offer(text, Instant::now()) {
+                            let _ = tx.send(LogLine::Progress(text));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(line) = splitter.finish() {
+            send_line(line);
         }
     })
 }
@@ -251,7 +425,6 @@ impl RunningProcess {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     fn sh(script: &str) -> CommandSpec {
         CommandSpec {
@@ -301,6 +474,93 @@ mod tests {
             }
         }
         assert_eq!(out, ["caf\u{fffd}", "after", "end"]);
+    }
+
+    fn split(chunks: &[&str]) -> Vec<Piece> {
+        let (mut s, mut out) = (Splitter::default(), Vec::new());
+        for c in chunks {
+            s.push(c.as_bytes(), &mut out);
+        }
+        out.extend(s.finish().map(Piece::Line));
+        out
+    }
+
+    #[test]
+    fn counts_of_a_pipe_are_split_from_lines() {
+        let line = |s: &str| Piece::Line(s.into());
+        let over = |s: &str| Piece::Overwritten(s.into());
+        // As nmrPipe -verb writes them, two stages taking turns.
+        assert_eq!(
+            split(&[
+                "Partition\nFT 1 of 32 1H \rPS 1 of 32 1H \rFT 32 of 32 1H \r\nPS 32 of 32 1H \r\n"
+            ]),
+            [
+                line("Partition"),
+                over("FT 1 of 32 1H "),
+                over("PS 1 of 32 1H "),
+                line("FT 32 of 32 1H "),
+                line("PS 32 of 32 1H "),
+            ]
+        );
+        // A count at the end of a read is passed on at once, and only once.
+        assert_eq!(
+            split(&["FT 1 of 2\r", "FT 2 of 2\r", "\n"]),
+            [over("FT 1 of 2"), over("FT 2 of 2"), line("FT 2 of 2")]
+        );
+        // Text without a number is never dropped, nor is the last count.
+        assert_eq!(
+            split(&["Warning\r", "Plane 3 of 3\r"]),
+            [line("Warning"), over("Plane 3 of 3"), line("Plane 3 of 3")]
+        );
+        assert_eq!(
+            split(&["a 1\r", "\nb\r\n\n"]),
+            [over("a 1"), line("a 1"), line("b"), line("")]
+        );
+    }
+
+    #[test]
+    fn counts_are_thinned_out_for_each_stage() {
+        let (mut p, t0) = (Progress::default(), Instant::now());
+        let at = |ms| t0 + Duration::from_millis(ms);
+        assert!(p.offer("FT 1 of 9 1H".into(), at(0)).is_some());
+        assert!(p.offer("PS 1 of 9 1H".into(), at(1)).is_some());
+        assert!(p.offer("FT 2 of 9 1H".into(), at(2)).is_none());
+        assert!(p.offer("FT 3 of 9 1H".into(), at(3)).is_none());
+        assert_eq!(p.next_due(), Some(at(100)));
+        assert!(p.due(at(99)).is_empty());
+        assert_eq!(p.due(at(100)), ["FT 3 of 9 1H"]);
+        assert_eq!(p.next_due(), None);
+        // The finished line makes the kept count old news.
+        assert!(p.offer("FT 8 of 9 1H".into(), at(101)).is_none());
+        p.line("FT 9 of 9 1H");
+        assert!(p.due(at(300)).is_empty());
+    }
+
+    #[tokio::test]
+    async fn thousands_of_counts_push_no_line_out_of_the_channel() {
+        let (tx, mut rx) = broadcast::channel(LOG_CHANNEL_CAPACITY);
+        let p = RunningProcess::spawn_with_logs(
+            sh(r#"echo first >&2; i=0; while [ $i -lt 5000 ]; do i=$((i+1)); printf "FT  $i of 5000  1H\r" >&2; done; printf '\n' >&2; echo 'an error' >&2; exit 1"#),
+            tx,
+        )
+        .unwrap();
+        let outcome = p.wait().await.unwrap();
+        assert_eq!(
+            outcome.stderr_tail,
+            ["first", "FT  5000 of 5000  1H", "an error"]
+        );
+        let mut lines = Vec::new();
+        let mut counts = 0;
+        // Would be Err(Lagged) if the channel had overflowed.
+        while let Ok(l) = rx.try_recv() {
+            match l {
+                LogLine::Progress(_) => counts += 1,
+                l => lines.push(l),
+            }
+        }
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], LogLine::Stderr("first".into()));
+        assert!((1..500).contains(&counts), "{counts}");
     }
 
     #[tokio::test]

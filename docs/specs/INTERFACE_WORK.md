@@ -8,7 +8,7 @@ Agreed with the user on 2026-12-24, from their list of wishes for the interface.
 | :--- | :--- | :--- |
 | 1 | Script editor as nmrDraw's Edit Script ([`SCRIPT_EDITOR.md`](SCRIPT_EDITOR.md)) | done (2026-12-24) |
 | 2 | Processing sidebar and hotkeys (§1) | done (2026-12-24) |
-| 3 | Job log (§2) | open |
+| 3 | Job log (§2) | done (2026-12-24) |
 | 4 | Tab row and contour toolbar (§3) | open |
 | 5 | Canvas background (§4) | open |
 | 6 | Status bar, shortcuts, tooltips, saved settings (§5) | open |
@@ -51,9 +51,13 @@ Whether a script ran is known only for runs in this session: spex does not guess
 
 ## 2. Job log
 
-- Live progress. `nmrPipe` rewrites one line with `\r`, which the runner passes on only when the stage ends; the runner has to split on `\r` too.
-- One line per stage (`FT (HN): 512/512`), and a switch for the raw output.
-- A sign on the tab: done, running or failed. The dock opens by itself only when a job fails.
+`nmrPipe -verb` writes its counts over each other with `\r`, and all stages of a pipe take turns on the same line. Before, they came as one long line when a stage ended.
+
+- **Live progress.** The runner (`spex-runner/src/executor.rs`) tells counts from lines. A count comes as the job event `progress`: the newest of each stage, at most ten times a second, because a 3D transform prints thousands within a second and would push real lines out of the log. A stage's last count is followed by a newline and is a line of the log as before. Counts no longer fill the error text of a failed job.
+- **One row for each stage** (`FT (HN): 512/512`), which counts on in place, between the other lines (`nmrdraw/job-stages.ts`). **Raw output** shows what the programs printed, as a terminal would. The Convert view shows the rows too, without the switch.
+- **A sign on the tab:** running, done (✓), failed (!), cancelled (×).
+- **A thin bar on the dock's edge** while a job runs, also when the dock is collapsed. It shows the slowest stage that counts now, so it starts again with the next stage: spex does not guess how long the whole script takes. When nothing counts, it only moves.
+- **The dock** opens by itself only when a job fails, on the Job log. Ctrl+J opens and collapses it.
 
 ## 3. Tab row and contour toolbar
 

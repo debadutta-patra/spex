@@ -24,6 +24,12 @@ pub enum JobEvent {
         stream: LogStream,
         line: String,
     },
+    /// A count that a program writes over itself, such as `FT  16 of 128
+    /// 15N`: the newest one of a stage, not a line of the log. A stage's last
+    /// count comes as a `log`.
+    Progress {
+        line: String,
+    },
     /// `basicAutoPhase.com` chose the X-axis P0 of an `-xP0 Auto` script
     /// (its `Auto-Phase xP0: %.1f` line, which also comes as a `log`).
     AutoPhase {
