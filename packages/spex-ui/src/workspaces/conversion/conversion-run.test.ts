@@ -35,6 +35,21 @@ const options = () => ({ dir: "d", scriptName: "fid.com", spec: bruker2dSpec() }
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("ConversionRun", () => {
+  it("knows the scripts it wrote, and tells the Spectrum view of them", async () => {
+    const written = vi.fn();
+    const run = new ConversionRun({ written });
+    const m = manual();
+    const ended = run.start(m.provider, options());
+    m.begin();
+    await settled();
+    m.emit({ kind: "finished", exitCode: 1 });
+    await ended;
+    expect(written.mock.calls).toEqual([["d/fid.com"]]);
+    expect(run.isOwn("d/fid.com", "fid.com\n")).toBe(true);
+    expect(run.isOwn("d/fid.com", "edited\n")).toBe(false);
+    expect(run.isOwn("d/other.com", "fid.com\n")).toBe(false);
+  });
+
   it("is one per store, and ends with its log and result with nothing listening", async () => {
     const store = createSpexStore();
     const run = ConversionRun.of(store);
@@ -61,7 +76,7 @@ describe("ConversionRun", () => {
 
   it("cancels a running job, and one that has yet to start", async () => {
     for (const early of [false, true]) {
-      const run = new ConversionRun();
+      const run = new ConversionRun({ written: () => undefined });
       const m = manual();
       const ended = run.start(m.provider, options());
       if (early) {
@@ -80,7 +95,7 @@ describe("ConversionRun", () => {
   });
 
   it("scans the initial directory once", () => {
-    const run = new ConversionRun();
+    const run = new ConversionRun({ written: () => undefined });
     expect(["a", "a", "b", "b"].map((d) => run.takeInitialDir(d))).toEqual([true, false, true, false]);
   });
 });

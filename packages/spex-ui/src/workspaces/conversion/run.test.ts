@@ -2,7 +2,7 @@ import type { ComScript, ConversionSpec, JobEvent, JobHandle, JobRequest, Spectr
 import { describe, expect, it } from "vitest";
 
 import { bruker2dSpec } from "./fixtures.test-util";
-import { conversionRunPaths, needsNusExpansion, readScriptOnDisk, writeAndRun } from "./run";
+import { conversionRunPaths, dataFolder, needsNusExpansion, readScriptOnDisk, writeAndRun } from "./run";
 
 /** A provider that records conversion calls and replays `events` for every job. */
 function fakeProvider(events: JobEvent[], opts: { writeFails?: boolean } = {}) {
@@ -67,6 +67,15 @@ describe("conversionRunPaths", () => {
   });
 });
 
+describe("dataFolder", () => {
+  it("is the folder of a JEOL file that was named itself", () => {
+    const delta: ConversionSpec = { ...bruker2dSpec(), vendor: "delta", input: "./hsqc.jdf", options: { vendor: "delta", digitalFilter: true } };
+    expect(dataFolder("data/hsqc.jdf", delta)).toBe("data");
+    expect(dataFolder("data", delta)).toBe("data");
+    expect(dataFolder("bruker/ser", bruker2dSpec())).toBe("bruker/ser");
+  });
+});
+
 describe("writeAndRun", () => {
   it("emits, writes, runs and reports the output", async () => {
     const seen: string[] = [];
@@ -83,7 +92,7 @@ describe("writeAndRun", () => {
       onEvent: (ev) => seen.push(ev.kind),
       onStarted: (h) => (handle = h),
     });
-    expect(result).toEqual({ kind: "finished", outputPath: "bruker_2d/test.fid", scriptText: "fid.com for ./test.fid\n" });
+    expect(result).toEqual({ kind: "finished", outputPath: "bruker_2d/test.fid", scriptText: "fid.com for ./test.fid\n", written: true });
     expect(calls).toEqual(["emit ./test.fid", "write bruker_2d/fid.com", "run bruker_2d/fid.com"]);
     expect(seen).toEqual(["started", "log", "finished"]);
     expect(handle).not.toBeNull();
@@ -128,7 +137,7 @@ describe("writeAndRun", () => {
   it("turns a failed write into a failed result without running", async () => {
     const { provider, calls } = fakeProvider([{ kind: "finished", exitCode: 0 }], { writeFails: true });
     const result = await writeAndRun(provider, { dir: "d", scriptName: "fid.com", spec: bruker2dSpec() });
-    expect(result).toMatchObject({ kind: "failed", message: "403: path outside the workspace roots" });
+    expect(result).toMatchObject({ kind: "failed", message: "403: path outside the workspace roots", written: false });
     expect(calls).toEqual(["emit ./test.fid", "write d/fid.com"]);
   });
 

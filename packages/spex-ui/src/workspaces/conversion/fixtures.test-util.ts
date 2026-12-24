@@ -36,3 +36,18 @@ export function brukerSeriesSpec(): ConversionSpec {
     tauList: [20, 600, 100, 20],
   };
 }
+
+/** An ordinary 3D: ¹H, ¹⁵N and ¹³C, 256 × 8 × 32 points. */
+export function bruker3d(): ConversionSpec {
+  const base = bruker2dSpec();
+  return {
+    ...base,
+    output: "./fid/test%03d.fid",
+    temperature: 298,
+    dims: [
+      base.dims[0]!,
+      { ...base.dims[1]!, n: 8, t: 4 },
+      { n: 32, t: 16, mode: "States-TPPI", swHz: 14000, obsMhz: 201.2, carPpm: 44.7, label: "13C" },
+    ],
+  };
+}

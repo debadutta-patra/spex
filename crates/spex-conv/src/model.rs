@@ -109,6 +109,9 @@ pub struct BrukerOptions {
     pub digital_filter: Option<DigitalFilter>,
     /// `DTYPA = 2`: 64-bit float samples (`-ws 8 -noi2f`).
     pub float64: bool,
+    /// Correct the digital filter during the conversion (`-DMX`: a normal
+    /// FID), not when the data is processed (`-AMX`: a better baseline).
+    pub dmx: bool,
 }
 
 /// Bruker digital-filter (oversampling) parameters, kept as their original
@@ -188,13 +191,80 @@ pub struct ConversionSpec {
     /// plane as recorded. The series is the `Real` one of Y (the inner loop)
     /// and Z (the outer loop). `None` for any other data.
     pub tau_list: Option<Vec<f64>>,
+    /// The sample temperature (kelvin) the ¹H carrier was calculated from;
+    /// `None` when the carriers come from `O1/BF1`. Not in the script.
+    pub temperature: Option<f64>,
     /// Human-readable notes about defaults or fallbacks the parser applied.
     pub notes: Vec<String>,
+    /// What NMRPipe's `bruker` and `varian` offer for the ambiguous entries.
+    /// Not in the script.
+    pub choices: ValueChoices,
+}
+
+/// The values the parameter files hold for the entries that they do not
+/// settle: which width, frequency and center belong to which axis. The same
+/// values, in the same order, as in the menus of `conv.tcl`'s window; every
+/// axis has the same ones. Empty for JEOL data, whose files are explicit.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ValueChoices {
+    pub sw_hz: Vec<ValueChoice>,
+    pub obs_mhz: Vec<ObserveChoice>,
+    pub car_ppm: Vec<ValueChoice>,
+}
+
+/// A value and the parameter it comes from, as `conv.tcl` names it:
+/// `(SFO2) 13C from 1H 4.740ppm`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ValueChoice {
+    pub value: f64,
+    pub source: String,
+}
+
+/// An observe frequency, with the nucleus and the center that belong to it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ObserveChoice {
+    pub value: f64,
+    pub source: String,
+    pub nucleus: String,
+    pub car_ppm: Option<f64>,
+}
+
+impl ValueChoices {
+    pub(crate) fn sw(&mut self, value: f64, source: impl Into<String>) {
+        if value.is_finite() && value != 0.0 {
+            let source = source.into();
+            self.sw_hz.push(ValueChoice { value, source });
+        }
+    }
+
+    pub(crate) fn obs(
+        &mut self,
+        value: f64,
+        source: impl Into<String>,
+        nucleus: &str,
+        car_ppm: Option<f64>,
+    ) {
+        if value.is_finite() && value != 0.0 {
+            self.obs_mhz.push(ObserveChoice {
+                value,
+                source: source.into(),
+                nucleus: nucleus.into(),
+                car_ppm: car_ppm.filter(|c| c.is_finite()),
+            });
+        }
+    }
+
+    pub(crate) fn car(&mut self, value: f64, source: impl Into<String>) {
+        if value.is_finite() {
+            let source = source.into();
+            self.car_ppm.push(ValueChoice { value, source });
+        }
+    }
 }
 
 /// How a parser fills in the values `conv.tcl` derives rather than reads.
 /// The default matches `conv.tcl`'s own default mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ConvOptions {
     /// `conv.tcl -topspin`: carriers from `O1/BF1` of each dimension instead
     /// of the water shift at the sample temperature (`-nouseH2O`).
@@ -202,6 +272,8 @@ pub struct ConvOptions {
     /// Scale intensities by `1000 * 2^NC / NS` (Bruker), as `conv.tcl` does
     /// unless given `-noscale`.
     pub scale: bool,
+    /// The sample temperature, kelvin, instead of the recorded one.
+    pub temperature: Option<f64>,
 }
 
 impl Default for ConvOptions {
@@ -209,6 +281,7 @@ impl Default for ConvOptions {
         ConvOptions {
             topspin: false,
             scale: true,
+            temperature: None,
         }
     }
 }

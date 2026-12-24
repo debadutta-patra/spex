@@ -1,67 +1,45 @@
-// ConversionWorkspace: conv.tcl parity. Scan a spectrometer directory, edit
-// the conversion parameters, preview the fid.com the backend emits (and its
-// diff against the script on disk), write and run it, then open the result.
+// ConversionWorkspace: the page that NMRPipe's `bruker` window (conv.tcl) is
+// in nmrDraw. Read the parameters of a spectrometer directory, edit them in a
+// form laid out as `bruker`'s, see the fid.com the backend emits (and its
+// difference from the script on disk), save and execute it, and open the
+// result.
 //
-// Cold state (the `conversion` store slice): directory, scanned and edited
-// spec, script name, recent directories. The run, its log and its result
-// outlive the view (ConversionRun). Transient state (preview text, script on
-// disk) is local; job log lines go straight to the DOM.
+// What `bruker` does not do: every entry is checked (check.ts), and a script
+// with a wrong one is neither saved nor run.
+//
+// Cold state (the `conversion` store slice): directory, the spec as read and
+// as edited, entries that are not values, script name. The run, its log and
+// its result outlive the view (ConversionRun). Transient state (preview text,
+// script on disk, size of the data) is local; log lines go straight to the DOM.
 
 import type { ConversionSpec, SpectrumDataProvider } from "@spex/protocol";
-import {
-  type CSSProperties,
-  type FormEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { useConfirm } from "../../shell/ConfirmDialog";
 import { FileBrowser } from "../../shell/FileChooser";
-import { color } from "../../shell/tokens";
 import { useKeptState } from "../../state/drafts";
+import { unless, useLimits } from "../../state/limits";
 import { SpexStoreProvider, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
 import type { SpexStore } from "../../state/store";
-import { unless, useLimits } from "../../state/limits";
 import { NmrDrawWorkspace } from "../nmrdraw/NmrDrawWorkspace";
+import { canRun, checkConversion, type ConversionMessage, entryName } from "./check";
+import { ConversionForm } from "./ConversionForm";
 import { ConversionRun } from "./conversion-run";
+import { Form, type FormContext } from "./entries";
 import { diffLines, hasChanges } from "./line-diff";
-import { conversionRunPaths, readScriptOnDisk } from "./run";
-import {
-  AQ2D_MODES,
-  AXIS_MODES,
-  AXIS_NAMES,
-  type BrukerOptions,
-  canRun,
-  changedFields,
-  CONVERTER,
-  type ConversionAq2D,
-  type ConversionAxisMode,
-  type ConversionDim,
-  conversionMessages,
-  DEFAULT_DIGITAL_FILTER,
-  type DigitalFilter,
-  numberedPlanes,
-  parseTauList,
-  type SeriesAxis,
-  seriesAxis,
-  withDim,
-  withOptions,
-  withSeries,
-} from "./spec-edit";
+import { conversionRunPaths, dataFolder, readScriptOnDisk } from "./run";
+import { type Calibration, inspectedInOrder } from "./slice";
+import { changedFields, CONVERTER, seriesAxis, swapDims } from "./spec-edit";
+import { CONVERSION_CSS, DIFF_STYLE, styles } from "./styles";
 
 export interface ConversionWorkspaceProps {
   provider: SpectrumDataProvider;
-  /** Scanned on mount when given. */
+  /** Read on mount when given. */
   initialDir?: string | undefined;
   /** Share a store with the host; one is created per workspace otherwise. */
   store?: SpexStore;
   /**
-   * "Open result": the host shows `path` in its NmrDrawWorkspace. Without
+   * "Open Result": the host shows `path` in its NmrDrawWorkspace. Without
    * it, the workspace opens the result in an NmrDrawWorkspace of its own.
    */
   onOpenResult?: (path: string) => void;
@@ -88,7 +66,10 @@ interface Preview {
   error?: string;
 }
 
-const PREVIEW_DEBOUNCE_MS = 120;
+/** New carriers on their way, or why there are none. */
+type Recalibration = { kind: "pending"; by: Calibration } | { kind: "error"; message: string } | null;
+
+const DEBOUNCE_MS = 120;
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -97,32 +78,55 @@ function errorText(err: unknown): string {
 function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps) {
   const limits = useLimits();
   const recentId = useId();
+  const rootRef = useRef<HTMLElement>(null);
   const store = useSpexStoreApi();
-  const dir = useSpexStore((s) => s.conversion.dir);
-  const inspected = useSpexStore((s) => s.conversion.inspected);
-  const spec = useSpexStore((s) => s.conversion.spec);
-  const scriptName = useSpexStore((s) => s.conversion.scriptName);
-  const recentDirs = useSpexStore((s) => s.conversion.recentDirs);
+  const state = useSpexStore((s) => s.conversion);
+  const { dir, inspected, spec, drafts, order, calibration, openAfter, scriptName, recentDirs } = state;
   const actions = useSpexStore((s) => s.actions.conversion);
   const setLayout = useSpexStore((s) => s.actions.setLayout);
+  const { ask, dialog } = useConfirm();
 
   const [scan, setScan] = useState<ScanStatus>({ kind: "idle" });
-  /** The directory the current spec came from (the input may since have changed). */
+  /** The directory the current spec came from (the entry may since have changed). */
   const [scannedDir, setScannedDir] = useKeptState(store, "conversion:scanned-dir", dir);
+  const [recalibration, setRecalibration] = useState<Recalibration>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [size, setSize] = useState<{ key: string; bytes: number | null | undefined } | null>(null);
   const [disk, setDisk] = useState<{ path: string; version: number; text: string | null } | null>(null);
   const [showDiff, setShowDiff] = useState(false);
+  /** What Save Script, or a refusal to run, has to say; until the next step. */
+  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
+  const [saves, setSaves] = useState(0);
   const conversion = useMemo(() => ConversionRun.of(store), [store]);
-  const { status: run, ended: diskVersion } = useSyncExternalStore(conversion.subscribe, conversion.get, conversion.get);
+  const { status: run, ended } = useSyncExternalStore(conversion.subscribe, conversion.get, conversion.get);
   const [browsing, setBrowsing] = useState(false);
   const [embeddedResult, setEmbeddedResult] = useState<string | null>(null);
   /** The log starts with what the run has printed so far. */
   const attachLog = useCallback((pre: HTMLPreElement | null) => conversion.log.attach({ pre }), [conversion]);
-  const previewSeq = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
-  const scriptPath = spec ? conversionRunPaths(scannedDir, scriptName, spec).scriptPath : null;
-  const messages = useMemo(() => (spec ? conversionMessages(spec) : []), [spec]);
-  const changed = useMemo(() => new Set(changedFields(inspected, spec)), [inspected, spec]);
+  const running = run.kind === "running";
+  const folder = spec ? dataFolder(scannedDir, spec) : scannedDir;
+  const name = scriptName.trim();
+  const scriptPath = spec ? conversionRunPaths(folder, name, spec).scriptPath : null;
+  const diskVersion = ended + saves;
+
+  // --- reading the parameters ---
+
+  const calibrationSeq = useRef(0);
+  const calibrationTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** Carriers still on their way are for a form that is no more. */
+  const dropCalibration = useCallback(() => {
+    calibrationSeq.current++;
+    clearTimeout(calibrationTimer.current);
+    setRecalibration(null);
+  }, []);
 
   const scanDir = useCallback(
     async (target: string) => {
@@ -132,19 +136,22 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
       }
       setScan({ kind: "scanning" });
       try {
-        const next = await provider.inspectConversionDir(trimmed);
+        const by = store.getState().conversion.calibration;
+        const next = await provider.inspectConversionDir(trimmed, by === "h2o" ? undefined : { calibration: by });
+        dropCalibration();
         actions.inspected(trimmed, next);
         setScannedDir(trimmed);
         conversion.clear();
+        setNote(null);
         setScan({ kind: "idle" });
       } catch (err) {
         setScan({ kind: "error", message: errorText(err) });
       }
     },
-    [provider, actions, conversion, setScannedDir],
+    [provider, store, actions, conversion, setScannedDir, dropCalibration],
   );
 
-  // Scan the initial directory once, not on every return to this view: that would drop the edits.
+  // Read the initial directory once, not on every return to this view: that would drop the edits.
   const initialScanned = useRef(false);
   useEffect(() => {
     if (initialDir && !initialScanned.current && conversion.takeInitialDir(initialDir)) {
@@ -154,7 +161,82 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
     }
   }, [initialDir, conversion, scanDir, actions]);
 
+  /** Reads the carriers again for another temperature or source; the other entries stay. */
+  const calibrate = useCallback(
+    (by: Calibration, temperature?: number) => {
+      dropCalibration();
+      const seq = calibrationSeq.current;
+      setRecalibration({ kind: "pending", by });
+      calibrationTimer.current = setTimeout(() => {
+        provider.inspectConversionDir(scannedDir, { calibration: by, ...(temperature === undefined ? {} : { temperature }) }).then(
+          (read) => {
+            if (seq === calibrationSeq.current) {
+              actions.calibrated(by, read);
+              setRecalibration(null);
+            }
+          },
+          (err: unknown) =>
+            seq === calibrationSeq.current && setRecalibration({ kind: "error", message: errorText(err) }),
+        );
+      }, DEBOUNCE_MS);
+    },
+    [provider, scannedDir, actions, dropCalibration],
+  );
+
+  const reset = () => {
+    dropCalibration();
+    actions.resetSpec();
+  };
+
+  // --- checking ---
+
+  // The size of the data, which the sizes in the table must fit.
+  const input = spec?.input ?? "";
+  const sizeKey = `${folder}\n${input}\n${ended}`;
+  useEffect(() => {
+    if (!input) {
+      return;
+    }
+    let current = true;
+    const timer = setTimeout(() => {
+      provider.conversionFileSize(folder, input).then(
+        (bytes) => current && setSize({ key: sizeKey, bytes }),
+        // Not to be found out: the converter will say it.
+        () => current && setSize({ key: sizeKey, bytes: undefined }),
+      );
+    }, DEBOUNCE_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [provider, folder, input, sizeKey]);
+  const inputBytes = size?.key === sizeKey ? size.bytes : undefined;
+
+  /** As read, with the axes as they are now, and what differs from it. */
+  const read = useMemo(() => inspectedInOrder({ inspected, order }), [inspected, order]);
+  const changed = useMemo(() => {
+    const paths = new Set(changedFields(read, spec));
+    if (inspected && inspected.dims.length !== spec?.dims.length) {
+      paths.add("dimCount");
+    }
+    return paths;
+  }, [read, inspected, spec]);
+
+  const messages = useMemo(() => {
+    if (!spec) {
+      return [];
+    }
+    const own = checkConversion(spec, { drafts, scriptName, inputBytes, changed });
+    return recalibration?.kind === "error"
+      ? [
+          { level: "error", entry: "temperature", text: `The centers were not calculated: ${recalibration.message}` } satisfies ConversionMessage,
+          ...own,
+        ]
+      : own;
+  }, [spec, drafts, scriptName, inputBytes, changed, recalibration]);
+
   // Live preview: the backend's emitter is the only fid.com renderer.
+  const previewSeq = useRef(0);
   useEffect(() => {
     if (!spec) {
       return;
@@ -165,11 +247,14 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
         (text) => seq === previewSeq.current && setPreview({ spec, text }),
         (err: unknown) => seq === previewSeq.current && setPreview({ spec, error: errorText(err) }),
       );
-    }, PREVIEW_DEBOUNCE_MS);
+    }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [provider, spec]);
+  const previewReady = preview && spec && preview.spec === spec ? preview : null;
+  const previewState = !spec ? "idle" : !previewReady ? "pending" : previewReady.error ? "error" : "ready";
+  const previewText = previewReady?.text ?? (preview?.text && spec ? preview.text : "");
 
-  // The script on disk, read only while the diff is shown (a missing
+  // The script on disk, read only while the difference is shown (a missing
   // script is a 404, which browsers log). `diskVersion` re-reads after a run.
   const diskSeq = useRef(0);
   useEffect(() => {
@@ -181,9 +266,113 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
       void readScriptOnDisk(provider, scriptPath).then(
         (text) => seq === diskSeq.current && setDisk({ path: scriptPath, version: diskVersion, text }),
       );
-    }, PREVIEW_DEBOUNCE_MS);
+    }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [provider, scriptPath, showDiff, diskVersion]);
+  const diskText = disk && disk.path === scriptPath && disk.version === diskVersion ? disk.text : undefined;
+  const diff = previewReady?.text !== undefined && typeof diskText === "string" ? diffLines(diskText, previewReady.text) : null;
+
+  const form = useMemo<FormContext | null>(() => {
+    if (!spec) {
+      return null;
+    }
+    const first = new Map<string, ConversionMessage>();
+    for (const m of messages) {
+      if (m.entry && !first.has(m.entry)) {
+        first.set(m.entry, m);
+      }
+    }
+    return { spec, inspected: read, drafts, changed, messages: first, edit: actions.editSpec, setDraft: actions.setDraft };
+  }, [spec, read, drafts, changed, messages, actions]);
+  const asRead = changed.size === 0 && Object.keys(drafts).length === 0 && order.every((k, i) => k === i);
+
+  // --- saving and running ---
+
+  /** Why the script is neither saved nor run; null when nothing speaks against it. */
+  const refusal = !canRun(messages)
+    ? "Correct the invalid entries first"
+    : previewReady?.error
+      ? `The script was refused: ${previewReady.error}`
+      : recalibration?.kind === "pending"
+        ? "The centers are being calculated"
+        : null;
+
+  /**
+   * The last look before the script is written: the size of the data as it is
+   * now, whatever the page knew of it, and a question before somebody else's
+   * script is replaced. Whether to go on.
+   */
+  const mayWrite = async (): Promise<boolean> => {
+    if (!spec || !scriptPath) {
+      return false;
+    }
+    setNote(null);
+    const bytes = await provider.conversionFileSize(folder, spec.input).catch(() => undefined);
+    setSize({ key: sizeKey, bytes });
+    const wrong = checkConversion(spec, { drafts, scriptName, inputBytes: bytes }).find((m) => m.level === "error");
+    if (wrong) {
+      setNote({ text: `Not run: ${wrong.text}`, error: true });
+      return false;
+    }
+    const exists = await provider.conversionFileSize(folder, `./${name}`).catch(() => null);
+    if (exists === null) {
+      return true;
+    }
+    const [there, text] = await Promise.all([
+      readScriptOnDisk(provider, scriptPath),
+      provider.emitFidCom(spec).catch(() => null),
+    ]);
+    if (there !== null && (there === text || conversion.isOwn(scriptPath, there))) {
+      return true;
+    }
+    return ask({
+      title: `Replace ${name}?`,
+      items: [`${scriptPath} exists and differs from this script. "Compare with disk" shows how.`],
+      confirm: "Replace",
+      cancel: "Keep it",
+    });
+  };
+
+  const save = async () => {
+    if (!spec || !scriptPath || !(await mayWrite())) {
+      return;
+    }
+    try {
+      const { text } = await provider.writeComScript(scriptPath, await provider.emitFidCom(spec));
+      conversion.scriptWritten(scriptPath, text);
+      setSaves((n) => n + 1);
+      setNote({ text: `Saved: ${scriptPath}`, error: false });
+    } catch (err) {
+      setNote({ text: `Not saved: ${errorText(err)}`, error: true });
+    }
+  };
+
+  const openResult = (inProcessMode = false) => {
+    const { status } = conversion.get();
+    if (status.kind !== "finished") {
+      return;
+    }
+    if (inProcessMode) {
+      // The processing panel finds the mask beside a NUS FID and starts in NUS mode (P1-29).
+      setLayout({ leftPanel: { open: true } });
+    }
+    if (onOpenResult) {
+      onOpenResult(status.outputPath);
+    } else {
+      setEmbeddedResult(status.outputPath);
+    }
+  };
+
+  const execute = async () => {
+    if (!spec || !(await mayWrite())) {
+      return;
+    }
+    await conversion.start(provider, { dir: folder, scriptName: name, spec });
+    // Whoever went to another view meanwhile is not called back.
+    if (mounted.current && store.getState().conversion.openAfter) {
+      openResult(true);
+    }
+  };
 
   const browse = async () => {
     if (!provider.pickPath) {
@@ -203,54 +392,45 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
     }
   };
 
-  const onScan = (event: FormEvent) => {
+  const onRead = (event: FormEvent) => {
     event.preventDefault();
     void scanDir(dir);
   };
 
-  const writeRun = () => {
-    if (spec && canRun(messages)) {
-      void conversion.start(provider, { dir: scannedDir, scriptName, spec });
-    }
-  };
+  const showEntry = (entry: string) =>
+    rootRef.current?.querySelector<HTMLElement>(`[data-entry="${entry}"]`)?.focus();
 
-  const openResult = (nus = false) => {
-    if (run.kind !== "finished") {
-      return;
-    }
-    if (nus) {
-      // NUS data opens with the processing panel shown: it finds the mask
-      // beside the FID and starts in NUS mode (P1-29).
-      setLayout({ leftPanel: { open: true } });
-    }
-    if (onOpenResult) {
-      onOpenResult(run.outputPath);
-    } else {
-      setEmbeddedResult(run.outputPath);
-    }
-  };
+  /** Whether the axes at `a` and `b` can change places, for the button's `disabled` and `title`. */
+  const swap = (a: number, b: number, names: string) => ({
+    ...(!spec || spec.dims.length <= b
+      ? { disabled: true, title: `The data has no ${names[1]} axis` }
+      : spec.nus
+        ? { disabled: true, title: "The sampling schedule belongs to the axes as they are" }
+        : { disabled: running, title: `Exchange the ${names[0]} and ${names[1]} axes` }),
+    onClick: () => actions.editSpec((s) => swapDims(s, a, b)),
+  });
 
-  const edit = actions.editSpec;
-  const previewReady = preview && spec && preview.spec === spec ? preview : null;
-  const previewState = !spec ? "idle" : !previewReady ? "pending" : previewReady.error ? "error" : "ready";
-  const previewText = previewReady?.text ?? (preview?.text && spec ? preview.text : "");
-  const diskText = disk && disk.path === scriptPath && disk.version === diskVersion ? disk.text : undefined;
-  const diff = previewReady?.text !== undefined && typeof diskText === "string" ? diffLines(diskText, previewReady.text) : null;
-  const running = run.kind === "running";
+  const next = running ? null : !spec ? "read" : run.kind === "finished" ? "open" : refusal ? null : "execute";
+  const button = (step: string) => ({ type: "button" as const, className: "spex-button", "data-next": next === step });
+  const errors = messages.filter((m) => m.level === "error").length;
 
   return (
-    <section style={styles.root} data-testid="spex-conversion">
-      <form onSubmit={onScan} style={styles.toolbar} aria-label="Conversion toolbar">
-        <label style={styles.label}>
-          Directory
-          <input
-            aria-label="Spectrometer directory"
-            value={dir}
-            list={recentId}
-            onChange={(e) => actions.setDir(e.target.value)}
-            placeholder="path/to/bruker/expno"
-            style={styles.pathInput}
-          />
+    <section ref={rootRef} className="spex-conv" style={styles.root} data-testid="spex-conversion">
+      <style>{CONVERSION_CSS}</style>
+      {dialog}
+      <form onSubmit={onRead} style={styles.toolbar} aria-label="Conversion toolbar">
+        <label style={styles.inline}>
+          Spectrometer Directory
+          <span className="spex-entry" style={styles.dir}>
+            <input
+              aria-label="Spectrometer directory"
+              title="The folder with the recorded data"
+              value={dir}
+              list={recentId}
+              onChange={(e) => actions.setDir(e.target.value)}
+              placeholder="path/to/bruker/expno"
+            />
+          </span>
           <datalist id={recentId}>
             {recentDirs.map((d) => (
               <option key={d} value={d} />
@@ -260,6 +440,7 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
         {(provider.pickPath || provider.listDirectory) && (
           <button
             type="button"
+            className="spex-button"
             onClick={() => void browse()}
             disabled={scan.kind === "scanning" || running}
             title={
@@ -271,15 +452,20 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
             Browse…
           </button>
         )}
-        <button type="submit" disabled={!dir.trim() || scan.kind === "scanning" || running}>
-          Scan
+        <button
+          {...button("read")}
+          type="submit"
+          disabled={!dir.trim() || scan.kind === "scanning" || running}
+          title="Read the parameters in this directory; edits are replaced"
+        >
+          Read Parameters
         </button>
         {spec && (
-          <span style={styles.vendor} data-testid="spex-conv-vendor">
+          <span style={styles.vendor} data-testid="spex-conv-vendor" title="Input format, converter and dimensions">
             {spec.vendor} → {CONVERTER[spec.vendor]}, {seriesAxis(spec) ? "pseudo-3D" : `${spec.dims.length}D`}
           </span>
         )}
-        {scan.kind === "scanning" && <span>Scanning…</span>}
+        {scan.kind === "scanning" && <span>Reading…</span>}
         {scan.kind === "error" && (
           <span role="alert" style={styles.error} data-testid="spex-conv-scan-error">
             {scan.message}
@@ -302,99 +488,110 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
         />
       )}
 
-      {spec && messages.length > 0 && (
-        <ul style={styles.messages} data-testid="spex-conv-messages">
-          {messages.map((m, i) => (
-            <li key={i} data-level={m.level} style={{ ...styles.message, ...LEVEL_STYLE[m.level] }}>
-              {m.text}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {spec ? (
+      {spec && form ? (
         <div style={styles.body}>
-          <div style={styles.params}>
-            <DimensionTable spec={spec} changed={changed} onEdit={edit} />
-            <GlobalFields spec={spec} inspected={inspected} changed={changed} onEdit={edit} />
-            <div style={styles.row}>
-              <label style={styles.label}>
-                Script
-                <input
-                  aria-label="Script name"
-                  value={scriptName}
-                  onChange={(e) => actions.setScriptName(e.target.value)}
-                  style={styles.textInput}
-                />
-              </label>
-              <button type="button" onClick={actions.resetSpec} disabled={changed.size === 0 || running}>
-                Reset
-              </button>
-            </div>
-            <div style={styles.row}>
+          <div style={styles.form}>
+            <Form.Provider value={form}>
+              <ConversionForm
+                scriptName={scriptName}
+                onScriptName={actions.setScriptName}
+                onDimCount={actions.setDimCount}
+                calibration={recalibration?.kind === "pending" ? recalibration.by : calibration}
+                onCalibrate={calibrate}
+                openAfter={openAfter}
+                onOpenAfter={actions.setOpenAfter}
+              />
+            </Form.Provider>
+
+            {messages.length > 0 && <Messages messages={messages} errors={errors} onShow={showEntry} />}
+
+            <div style={styles.actions}>
               <button
-                type="button"
-                onClick={writeRun}
-                {...unless(
-                  limits.jobs,
-                  running || !canRun(messages) || !scriptName.trim(),
-                  `Write ${scriptName} (staged) and run it in ${scannedDir || "."}`,
-                )}
+                {...button("save")}
+                onClick={() => void save()}
+                {...unless(limits.edit, running || refusal !== null, refusal ?? `Write ${name} in ${folder || "."}`)}
               >
-                Write and run
+                Save Script
               </button>
-              <button type="button" onClick={conversion.cancel} disabled={!running}>
+              <button
+                {...button("execute")}
+                onClick={() => void execute()}
+                {...unless(limits.jobs, running || refusal !== null, refusal ?? `Write ${name} (staged) and run it in ${folder || "."}`)}
+              >
+                Execute Script
+              </button>
+              <button {...button("cancel")} onClick={conversion.cancel} disabled={!running} title="Stop the conversion">
                 Cancel
               </button>
-              <button type="button" onClick={() => openResult()} disabled={run.kind !== "finished"}>
-                Open result
+              <button {...button("yz")} {...swap(1, 2, "YZ")}>
+                Swap YZ
+              </button>
+              <button {...button("ya")} {...swap(1, 3, "YA")}>
+                Swap YA
+              </button>
+              <button {...button("reset")} onClick={reset} disabled={asRead || running} title="Back to the parameters as read">
+                Reset
+              </button>
+              <button
+                {...button("open")}
+                onClick={() => openResult(openAfter)}
+                disabled={run.kind !== "finished"}
+                title="Show the converted data in the Spectrum view"
+              >
+                Open Result
               </button>
               {run.kind === "finished" && run.maskPath && (
                 <button
-                  type="button"
+                  {...button("nus")}
                   onClick={() => openResult(true)}
                   title="Open the converted FID with the processing panel in NUS mode (mask and nuslist beside it)"
                 >
                   Open in NUS mode
                 </button>
               )}
-              <span role="status" data-testid="spex-conv-status" data-run-state={run.kind} style={styles.status}>
+            </div>
+            <div>
+              <span role="status" data-testid="spex-conv-status" data-run-state={run.kind} style={run.kind === "failed" ? styles.error : styles.status}>
                 {run.kind === "running" && "Running…"}
                 {run.kind === "finished" &&
                   `Converted: ${run.outputPath}${run.maskPath ? ` (NUS mask: ${run.maskPath})` : ""}`}
                 {run.kind === "failed" && run.message}
                 {run.kind === "cancelled" && "Cancelled"}
               </span>
+              {note && (
+                <div role={note.error ? "alert" : undefined} data-testid="spex-conv-note" style={note.error ? styles.error : styles.status}>
+                  {note.text}
+                </div>
+              )}
             </div>
-            <pre ref={attachLog} style={styles.log} data-testid="spex-conv-log" aria-label="Job log" />
           </div>
 
-          <div style={styles.previewPane}>
-            <div style={styles.row}>
-              <strong>{scriptName || "fid.com"}</strong>
-              <label style={styles.label}>
+          <div style={styles.side}>
+            <div style={styles.sideHead}>
+              <strong>{name || "fid.com"}</strong>
+              <label style={styles.inline} title="Show how this script differs from the one in the folder">
                 <input type="checkbox" checked={showDiff} onChange={(e) => setShowDiff(e.target.checked)} />
                 Compare with disk
               </label>
               {showDiff && (
-                <span data-testid="spex-conv-diff-summary" style={styles.dim}>
+                <span data-testid="spex-conv-diff-summary" style={styles.muted}>
                   {diskText === undefined
                     ? "Reading…"
                     : diskText === null
-                      ? `No ${scriptName} on disk yet`
+                      ? `No ${name} on disk yet`
                       : diff && hasChanges(diff)
                         ? `${diff.filter((d) => d.op === "del").length} removed, ${diff.filter((d) => d.op === "add").length} added`
                         : "Identical to disk"}
                 </span>
               )}
             </div>
-            {previewReady?.error && (
+            {previewReady?.error && canRun(messages) && (
               <div role="alert" style={styles.error}>
                 {previewReady.error}
               </div>
             )}
             {showDiff && diff ? (
-              <pre style={styles.preview} data-testid="spex-conv-diff">
+              <pre style={styles.code} data-testid="spex-conv-diff">
                 {diff.map((d, i) => (
                   <div key={i} data-op={d.op} style={DIFF_STYLE[d.op]}>
                     {d.op === "add" ? "+ " : d.op === "del" ? "- " : "  "}
@@ -404,7 +601,7 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
               </pre>
             ) : (
               <pre
-                style={{ ...styles.preview, opacity: previewState === "pending" ? 0.6 : 1 }}
+                style={{ ...styles.code, opacity: previewState === "ready" && errors === 0 ? 1 : 0.6 }}
                 data-testid="spex-conv-preview"
                 data-state={previewState}
                 aria-label="fid.com preview"
@@ -413,11 +610,18 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
                 {previewText}
               </pre>
             )}
+            {Object.keys(drafts).length > 0 && (
+              <span style={styles.muted}>
+                {`The script still has the last valid value of: ${Object.keys(drafts).map(entryName).join(", ")}.`}
+              </span>
+            )}
+            <strong>Log</strong>
+            <pre ref={attachLog} style={{ ...styles.code, ...styles.log }} data-testid="spex-conv-log" aria-label="Job log" />
           </div>
         </div>
       ) : (
-        <p style={styles.dim}>
-          Scan a Bruker, Varian or JEOL Delta directory to edit its conversion parameters.
+        <p style={styles.muted}>
+          Choose a Bruker, Varian or JEOL Delta directory and read its parameters to convert the data.
         </p>
       )}
 
@@ -430,406 +634,33 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
   );
 }
 
-type EditFn = (edit: (spec: ConversionSpec) => ConversionSpec) => void;
-
-interface FieldProps {
-  spec: ConversionSpec;
-  changed: Set<string>;
-  onEdit: EditFn;
-}
-
-const DIM_ROWS: { key: keyof ConversionDim; flag: string; title: string }[] = [
-  { key: "n", flag: "N", title: "Total stored points (real + imaginary)" },
-  { key: "t", flag: "T", title: "Valid time-domain points" },
-  { key: "mode", flag: "MODE", title: "Acquisition mode" },
-  { key: "swHz", flag: "SW", title: "Spectral width (Hz)" },
-  { key: "obsMhz", flag: "OBS", title: "Observe frequency (MHz)" },
-  { key: "carPpm", flag: "CAR", title: "Carrier (ppm)" },
-  { key: "label", flag: "LAB", title: "Axis label" },
-];
-
-/** The parameter table, laid out as in fid.com: one row per flag, one column per axis. */
-function DimensionTable({ spec, changed, onEdit }: FieldProps) {
+/** What the checker found; a line about an entry leads to it. */
+function Messages({ messages, errors, onShow }: { messages: readonly ConversionMessage[]; errors: number; onShow(entry: string): void }) {
   return (
-    <table style={styles.table} aria-label="Dimensions">
-      <thead>
-        <tr>
-          <th />
-          {spec.dims.map((_, i) => (
-            <th key={i} scope="col">
-              {AXIS_NAMES[i]}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {DIM_ROWS.map(({ key, flag, title }) => (
-          <tr key={key}>
-            <th scope="row" title={title} style={styles.rowHead}>
-              {flag}
-            </th>
-            {spec.dims.map((d, i) => {
-              const label = `${AXIS_NAMES[i]} ${flag}`;
-              const isChanged = changed.has(`dims.${i}.${key}`);
-              const set = (patch: Partial<ConversionDim>) => onEdit((s) => withDim(s, i, patch));
-              let field: ReactNode;
-              if (key === "mode") {
-                field = (
-                  <select
-                    aria-label={label}
-                    value={d.mode}
-                    onChange={(e) => set({ mode: e.target.value as ConversionAxisMode })}
-                    style={changedStyle(isChanged, styles.cellInput)}
-                  >
-                    {AXIS_MODES.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                );
-              } else if (key === "label") {
-                field = (
-                  <input
-                    aria-label={label}
-                    value={d.label}
-                    onChange={(e) => set({ label: e.target.value })}
-                    style={changedStyle(isChanged, styles.cellInput)}
-                  />
-                );
-              } else {
-                field = (
-                  <NumberField
-                    label={label}
-                    value={d[key] as number}
-                    integer={key === "n" || key === "t"}
-                    changed={isChanged}
-                    onCommit={(v) => set({ [key]: v })}
-                  />
-                );
-              }
-              return <td key={i}>{field}</td>;
-            })}
-          </tr>
+    <div
+      className="spex-messages"
+      role={errors > 0 ? "alert" : undefined}
+      data-level={errors > 0 ? "error" : undefined}
+      data-testid="spex-conv-messages"
+    >
+      {errors > 0 && (
+        <strong>
+          {errors === 1 ? "1 invalid entry" : `${errors} invalid entries`}: the script cannot run
+        </strong>
+      )}
+      <ul>
+        {messages.map((m, i) => (
+          <li key={i} data-level={m.level}>
+            {m.entry ? (
+              <button type="button" className="spex-message" title="Go to this entry" onClick={() => onShow(m.entry!)}>
+                {m.text}
+              </button>
+            ) : (
+              m.text
+            )}
+          </li>
         ))}
-      </tbody>
-    </table>
-  );
-}
-
-/** Input/output paths, `-aq2D` and the converter's vendor flags. */
-function GlobalFields({ spec, inspected, changed, onEdit }: FieldProps & { inspected: ConversionSpec | null }) {
-  const opts = spec.options;
-  return (
-    <div style={styles.globals}>
-      <label style={styles.label}>
-        Input
-        <input
-          aria-label="Input"
-          value={spec.input}
-          onChange={(e) => onEdit((s) => ({ ...s, input: e.target.value }))}
-          style={changedStyle(changed.has("input"), styles.textInput)}
-        />
-      </label>
-      <label style={styles.label}>
-        Output
-        <input
-          aria-label="Output"
-          value={spec.output}
-          onChange={(e) => onEdit((s) => ({ ...s, output: e.target.value }))}
-          style={changedStyle(changed.has("output"), styles.textInput)}
-        />
-      </label>
-      {spec.dims.length > 1 && (
-        <label style={styles.label}>
-          aq2D
-          <select
-            aria-label="aq2D"
-            value={spec.aq2d}
-            onChange={(e) => onEdit((s) => ({ ...s, aq2d: e.target.value as ConversionAq2D }))}
-            style={changedStyle(changed.has("aq2d"), {})}
-          >
-            {AQ2D_MODES.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {spec.dims.length === 3 && <SeriesFields spec={spec} changed={changed} onEdit={onEdit} />}
-      {opts.vendor === "bruker" && (
-        <BrukerFields
-          options={opts}
-          scannedFilter={inspected?.options.vendor === "bruker" ? (inspected.options.digitalFilter ?? null) : null}
-          changed={changed}
-          onEdit={onEdit}
-        />
-      )}
-      {opts.vendor === "varian" && (
-        <label style={styles.label} title="-aqORD 1 when the array lists phase before phase2">
-          aqORD
-          <select
-            aria-label="aqORD"
-            value={opts.aqOrder}
-            onChange={(e) => onEdit((s) => withOptions(s, { aqOrder: Number(e.target.value) }))}
-            style={changedStyle(changed.has("options.aqOrder"), {})}
-          >
-            <option value={0}>0</option>
-            <option value={1}>1</option>
-          </select>
-        </label>
-      )}
-      {opts.vendor === "delta" && (
-        <label style={styles.label} title="delta2pipe -df / -nodf">
-          <input
-            type="checkbox"
-            aria-label="Digital filter"
-            checked={opts.digitalFilter}
-            onChange={(e) => onEdit((s) => withOptions(s, { digitalFilter: e.target.checked }))}
-          />
-          Digital filter (-df)
-        </label>
-      )}
+      </ul>
     </div>
   );
 }
-
-/** conv.tcl's Pseudo-ND Loop and tau list: which axis is a series of 2D planes, and each plane's value. */
-function SeriesFields({ spec, changed, onEdit }: FieldProps) {
-  const axis = seriesAxis(spec);
-  const [draft, setDraft] = useState<string | null>(null);
-  const isChanged = [...changed].some((path) => path.startsWith("tauList"));
-  const invalid = draft !== null && parseTauList(draft) === null;
-  return (
-    <>
-      <label
-        style={styles.label}
-        title="A series of 2D planes (relaxation, CEST, titration ...) recorded as a 3D. Inner loop: every plane was recorded before the next increment"
-      >
-        Pseudo-3D series
-        <select
-          aria-label="Pseudo-3D series"
-          value={axis}
-          onChange={(e) => onEdit((s) => withSeries(s, Number(e.target.value) as SeriesAxis))}
-          style={changedStyle(isChanged, {})}
-        >
-          <option value={0}>None</option>
-          <option value={1}>Y (inner loop)</option>
-          <option value={2}>Z (outer loop)</option>
-        </select>
-      </label>
-      {axis !== 0 && (
-        <label
-          style={{ ...styles.label, alignItems: "flex-start" }}
-          title="One value per plane, as recorded; the planes are written in order of tau. Empty: number the planes"
-        >
-          Tau list
-          <textarea
-            aria-label="Tau list"
-            rows={2}
-            spellCheck={false}
-            aria-invalid={invalid || undefined}
-            value={draft ?? (spec.tauList ?? []).join(" ")}
-            onFocus={(e) => setDraft(e.target.value)}
-            onBlur={() => setDraft(null)}
-            onChange={(e) => {
-              setDraft(e.target.value);
-              const tau = parseTauList(e.target.value);
-              if (tau) {
-                onEdit((s) => ({ ...s, tauList: tau.length > 0 ? tau : numberedPlanes(s.dims[axis]!.n) }));
-              }
-            }}
-            style={{ ...changedStyle(isChanged, styles.tauInput), ...(invalid ? styles.invalid : {}) }}
-          />
-        </label>
-      )}
-    </>
-  );
-}
-
-function BrukerFields({
-  options,
-  scannedFilter,
-  changed,
-  onEdit,
-}: {
-  options: BrukerOptions;
-  /** The scanned filter, restored when the filter is switched back on. */
-  scannedFilter: DigitalFilter | null;
-  changed: Set<string>;
-  onEdit: EditFn;
-}) {
-  const filter = options.digitalFilter ?? null;
-  const setFilter = (patch: Partial<DigitalFilter>) =>
-    onEdit((s) => {
-      const cur = s.options.vendor === "bruker" ? s.options.digitalFilter : null;
-      return withOptions<BrukerOptions>(s, { digitalFilter: { ...(cur ?? DEFAULT_DIGITAL_FILTER), ...patch } });
-    });
-  return (
-    <>
-      <label style={styles.label} title="BYTORDA: -aswap (little-endian) or -noaswap (big-endian)">
-        Byte order
-        <select
-          aria-label="Byte order"
-          value={options.bigEndian ? "big" : "little"}
-          onChange={(e) => onEdit((s) => withOptions<BrukerOptions>(s, { bigEndian: e.target.value === "big" }))}
-          style={changedStyle(changed.has("options.bigEndian"), {})}
-        >
-          <option value="little">Little-endian (-aswap)</option>
-          <option value="big">Big-endian (-noaswap)</option>
-        </select>
-      </label>
-      <label style={styles.label} title="DTYPA = 2: 64-bit float samples (-ws 8 -noi2f)">
-        <input
-          type="checkbox"
-          aria-label="64-bit float samples"
-          checked={options.float64}
-          onChange={(e) => onEdit((s) => withOptions<BrukerOptions>(s, { float64: e.target.checked }))}
-        />
-        Float64 (-ws 8 -noi2f)
-      </label>
-      <label style={styles.label} title="-AMX -decim -dspfvs -grpdly: digital-filter correction">
-        <input
-          type="checkbox"
-          aria-label="Digital filter"
-          checked={filter !== null}
-          onChange={(e) =>
-            onEdit((s) =>
-              withOptions<BrukerOptions>(s, {
-                digitalFilter: e.target.checked ? { ...(scannedFilter ?? DEFAULT_DIGITAL_FILTER) } : null,
-              }),
-            )
-          }
-        />
-        Digital filter (-AMX)
-      </label>
-      {filter && (
-        <>
-          {(["decim", "dspfvs", "grpdly"] as const).map((k) => (
-            <label key={k} style={styles.label}>
-              {k.toUpperCase()}
-              <input
-                aria-label={k.toUpperCase()}
-                value={filter[k]}
-                onChange={(e) => setFilter({ [k]: e.target.value.trim() })}
-                style={changedStyle(changed.has(`options.digitalFilter.${k}`), styles.shortInput)}
-              />
-            </label>
-          ))}
-        </>
-      )}
-    </>
-  );
-}
-
-/**
- * A numeric cell: free text while focused, committed whenever it parses,
- * shown as the spec's value otherwise.
- */
-function NumberField({
-  label,
-  value,
-  integer,
-  changed,
-  onCommit,
-}: {
-  label: string;
-  value: number;
-  integer: boolean;
-  changed: boolean;
-  onCommit: (v: number) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const parse = (text: string): number | null => {
-    if (!text.trim()) {
-      return null;
-    }
-    const v = Number(text);
-    if (!Number.isFinite(v) || (integer && !Number.isInteger(v))) {
-      return null;
-    }
-    return v;
-  };
-  const invalid = draft !== null && parse(draft) === null;
-  return (
-    <input
-      aria-label={label}
-      inputMode={integer ? "numeric" : "decimal"}
-      aria-invalid={invalid || undefined}
-      value={draft ?? String(value)}
-      onFocus={() => setDraft(String(value))}
-      onBlur={() => setDraft(null)}
-      onChange={(e) => {
-        setDraft(e.target.value);
-        const v = parse(e.target.value);
-        if (v !== null && v !== value) {
-          onCommit(v);
-        }
-      }}
-      style={{ ...changedStyle(changed, styles.cellInput), ...(invalid ? styles.invalid : {}) }}
-    />
-  );
-}
-
-function changedStyle(isChanged: boolean, base: CSSProperties): CSSProperties {
-  return isChanged ? { ...base, ...styles.changed } : base;
-}
-
-const LEVEL_STYLE: Record<"error" | "warning" | "info", CSSProperties> = {
-  error: { color: color.danger },
-  warning: { color: color.warning },
-  info: { opacity: 0.8 },
-};
-
-const DIFF_STYLE: Record<"same" | "add" | "del", CSSProperties> = {
-  same: { opacity: 0.75 },
-  add: { color: color.success, background: color.addedBg },
-  del: { color: color.danger, background: color.removedBg },
-};
-
-const styles = {
-  root: { display: "flex", flexDirection: "column", height: "100%", minHeight: 0, gap: 8, overflow: "auto" },
-  toolbar: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" },
-  label: { display: "flex", alignItems: "center", gap: 6 },
-  pathInput: { width: "22rem", maxWidth: "50vw", fontFamily: "monospace" },
-  textInput: { width: "12rem", fontFamily: "monospace" },
-  tauInput: { width: "22rem", maxWidth: "60vw", fontFamily: "monospace", resize: "vertical" },
-  shortInput: { width: "8rem", fontFamily: "monospace" },
-  cellInput: { width: "8.5rem", fontFamily: "monospace", boxSizing: "border-box" },
-  vendor: { opacity: 0.85, fontFamily: "monospace" },
-  error: { color: color.danger },
-  messages: { margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 2, fontSize: 13 },
-  message: {},
-  body: { display: "flex", gap: 16, flexWrap: "wrap", alignItems: "flex-start", minHeight: 0 },
-  params: { display: "flex", flexDirection: "column", gap: 8, flex: "1 1 28rem", minWidth: 0 },
-  table: { borderCollapse: "collapse" },
-  rowHead: { textAlign: "left", paddingRight: 8, fontFamily: "monospace", fontWeight: 600 },
-  globals: { display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" },
-  row: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" },
-  status: { opacity: 0.85 },
-  log: {
-    margin: 0,
-    minHeight: "4rem",
-    maxHeight: "12rem",
-    overflow: "auto",
-    background: color.inset,
-    border: `1px solid ${color.border}`,
-    padding: 6,
-    fontSize: 12,
-  },
-  previewPane: { display: "flex", flexDirection: "column", gap: 6, flex: "1 1 32rem", minWidth: 0 },
-  preview: {
-    margin: 0,
-    padding: 8,
-    background: color.inset,
-    border: `1px solid ${color.border}`,
-    fontSize: 12,
-    overflow: "auto",
-    whiteSpace: "pre",
-  },
-  dim: { opacity: 0.7 },
-  changed: { outline: `1px solid ${color.warning}` },
-  invalid: { outline: `1px solid ${color.danger}` },
-  embedded: { flex: "1 0 24rem", minHeight: "24rem", display: "flex", flexDirection: "column" },
-} satisfies Record<string, CSSProperties>;

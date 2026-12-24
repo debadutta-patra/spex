@@ -52,7 +52,9 @@ export const commands = {
 	/** Sets `PS -p0/-p1` on every stage acting on `req.dim`. */
 	spexPatchComPs: (req: PatchPsRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<PatchPsResponse>("spex_patch_com_ps", { req }, options),
 	/** Parses a spectrometer directory into an editable conversion spec. */
-	spexInspectConversion: (dir: string, options?: InvokeOptions) => __TAURI_INVOKE<ConversionSpec_Serialize>("spex_inspect_conversion", { dir }, options),
+	spexInspectConversion: (dir: string, options: InspectOptions_Deserialize, _options?: InvokeOptions) => __TAURI_INVOKE<ConversionSpec_Serialize>("spex_inspect_conversion", { dir, options }, _options),
+	/** The size of a file the conversion names, or null when there is none. */
+	spexConversionFileSize: (dir: string, file: string, options?: InvokeOptions) => __TAURI_INVOKE<FileSize_Serialize>("spex_conversion_file_size", { dir, file }, options),
 	/** Renders `fid.com` for a conversion spec. */
 	spexEmitFidCom: (spec: ConversionSpec_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<FidComText>("spex_emit_fid_com", { spec }, options),
 	/** Expands a Bruker NUS `ser` into `ser_full` before its `fid.com` runs. */
@@ -312,6 +314,11 @@ export type BrukerOptions_Deserialize = {
 	bigEndian: boolean,
 	digitalFilter?: DigitalFilter | null,
 	float64: boolean,
+	/**
+	 *  Correct the digital filter during the conversion (`-DMX`), not when
+	 *  the data is processed (`-AMX`).
+	 */
+	dmx?: boolean,
 };
 
 /**  `bruk2pipe` options. */
@@ -319,6 +326,11 @@ export type BrukerOptions_Serialize = {
 	bigEndian: boolean,
 	digitalFilter: DigitalFilter | null,
 	float64: boolean,
+	/**
+	 *  Correct the digital filter during the conversion (`-DMX`), not when
+	 *  the data is processed (`-AMX`).
+	 */
+	dmx: boolean,
 };
 
 /**  Request body of `POST /spectra/{id}/calibrate`. */
@@ -346,6 +358,13 @@ export type CalibrateSpectrumResponse_Serialize = {
 	/**  Number of plane files updated atomically. */
 	filesUpdated: number,
 };
+
+/**  `bruker`'s Chemical Shift Calibration: where Bruker carriers come from. */
+export type CarrierCalibration = 
+/**  Water at the sample temperature, the other nuclei by frequency ratio. */
+"h2o" | 
+/**  `O1/BF1` of each dimension (`conv.tcl -topspin`). */
+"o1";
 
 /**  Request body of `POST /spectra/{id}/peaks/center`. */
 export type CenterPeakRequest = CenterPeakRequest_Serialize | CenterPeakRequest_Deserialize;
@@ -403,6 +422,41 @@ export type ConversionAq2D = "Complex" | "States" | "Real" | "TPPI" | "Magnitude
 /**  NMRPipe acquisition mode keyword of one axis (`-xMODE` ...). */
 export type ConversionAxisMode = "DQD" | "Complex" | "Real" | "TPPI" | "States" | "States-TPPI" | "Echo-AntiEcho" | "Rance-Kay" | "Sequential";
 
+/**  A value and the parameter it comes from (`(O2/BF2) 13C`). */
+export type ConversionChoice = {
+	value: number | null,
+	source: string,
+};
+
+/**
+ *  The widths, frequencies and centers that NMRPipe's `bruker` and `varian`
+ *  offer for the axes, read from the parameter files; the same ones for
+ *  every axis. Empty for JEOL data.
+ */
+export type ConversionChoices = ConversionChoices_Serialize | ConversionChoices_Deserialize;
+
+/**
+ *  The widths, frequencies and centers that NMRPipe's `bruker` and `varian`
+ *  offer for the axes, read from the parameter files; the same ones for
+ *  every axis. Empty for JEOL data.
+ */
+export type ConversionChoices_Deserialize = {
+	swHz: ConversionChoice[],
+	obsMhz: ConversionObserveChoice_Deserialize[],
+	carPpm: ConversionChoice[],
+};
+
+/**
+ *  The widths, frequencies and centers that NMRPipe's `bruker` and `varian`
+ *  offer for the axes, read from the parameter files; the same ones for
+ *  every axis. Empty for JEOL data.
+ */
+export type ConversionChoices_Serialize = {
+	swHz: ConversionChoice[],
+	obsMhz: ConversionObserveChoice_Serialize[],
+	carPpm: ConversionChoice[],
+};
+
 /**  Conversion parameters of one axis. */
 export type ConversionDim = {
 	/**  `-xN`: total stored points (real + imaginary). */
@@ -414,6 +468,34 @@ export type ConversionDim = {
 	obsMhz: number | null,
 	carPpm: number | null,
 	label: string,
+};
+
+/**
+ *  An observe frequency with its nucleus and center, which go with it when
+ *  it is chosen.
+ */
+export type ConversionObserveChoice = ConversionObserveChoice_Serialize | ConversionObserveChoice_Deserialize;
+
+/**
+ *  An observe frequency with its nucleus and center, which go with it when
+ *  it is chosen.
+ */
+export type ConversionObserveChoice_Deserialize = {
+	value: number | null,
+	source: string,
+	nucleus: string,
+	carPpm?: number | null,
+};
+
+/**
+ *  An observe frequency with its nucleus and center, which go with it when
+ *  it is chosen.
+ */
+export type ConversionObserveChoice_Serialize = {
+	value: number | null,
+	source: string,
+	nucleus: string,
+	carPpm: number | null,
 };
 
 /**  Vendor-specific options, tagged by `vendor`. */
@@ -463,8 +545,18 @@ export type ConversionSpec_Deserialize = {
 	 *  series is the `Real` one of Y (inner loop) and Z (outer loop).
 	 */
 	tauList?: (number | null)[] | null,
+	/**
+	 *  The sample temperature (kelvin) the ¹H carrier was calculated from;
+	 *  `null` when the carriers come from `O1/BF1`. Not in the script.
+	 */
+	temperature?: number | null,
 	/**  Notes about defaults or fallbacks the parser applied. */
 	notes: string[],
+	/**
+	 *  The values to choose from where the parameter files leave a choice.
+	 *  Not in the script, and need not be sent back.
+	 */
+	choices?: ConversionChoices_Deserialize,
 };
 
 /**  Everything needed to render a deterministic `fid.com`. */
@@ -490,8 +582,18 @@ export type ConversionSpec_Serialize = {
 	 *  series is the `Real` one of Y (inner loop) and Z (outer loop).
 	 */
 	tauList: (number | null)[] | null,
+	/**
+	 *  The sample temperature (kelvin) the ¹H carrier was calculated from;
+	 *  `null` when the carriers come from `O1/BF1`. Not in the script.
+	 */
+	temperature: number | null,
 	/**  Notes about defaults or fallbacks the parser applied. */
 	notes: string[],
+	/**
+	 *  The values to choose from where the parameter files leave a choice.
+	 *  Not in the script, and need not be sent back.
+	 */
+	choices: ConversionChoices_Serialize,
 };
 
 /**  Spectrometer vendor; selects `bruk2pipe`, `var2pipe` or `delta2pipe`. */
@@ -566,6 +668,21 @@ export type ExtractWritten = {
 /**  A rendered `fid.com`. */
 export type FidComText = {
 	text: string,
+};
+
+/**  The size of a file of a spectrometer directory. */
+export type FileSize = FileSize_Serialize | FileSize_Deserialize;
+
+/**  The size of a file of a spectrometer directory. */
+export type FileSize_Deserialize = {
+	/**  Bytes; `null` when there is no such file. */
+	bytes?: number | null,
+};
+
+/**  The size of a file of a spectrometer directory. */
+export type FileSize_Serialize = {
+	/**  Bytes; `null` when there is no such file. */
+	bytes: number | null,
 };
 
 /**
@@ -672,6 +789,32 @@ export type HealthResponse_Serialize = {
 	jobsUnsupported: string | null,
 	/**  What the users of this backend may do. */
 	access: Access,
+};
+
+/**
+ *  How the values are filled in that the data does not state itself. Varian
+ *  and JEOL data have no such choice.
+ */
+export type InspectOptions = InspectOptions_Serialize | InspectOptions_Deserialize;
+
+/**
+ *  How the values are filled in that the data does not state itself. Varian
+ *  and JEOL data have no such choice.
+ */
+export type InspectOptions_Deserialize = {
+	calibration?: CarrierCalibration,
+	/**  Sample temperature, kelvin; the recorded one when left out. */
+	temperature?: number | null,
+};
+
+/**
+ *  How the values are filled in that the data does not state itself. Varian
+ *  and JEOL data have no such choice.
+ */
+export type InspectOptions_Serialize = {
+	calibration: CarrierCalibration,
+	/**  Sample temperature, kelvin; the recorded one when left out. */
+	temperature: number | null,
 };
 
 /**

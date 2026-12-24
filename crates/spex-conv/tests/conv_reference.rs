@@ -83,6 +83,7 @@ fn varian_fid(path: &Path, records: i32, np: i32) {
 const TOPSPIN_NOSCALE: ConvOptions = ConvOptions {
     topspin: true,
     scale: false,
+    temperature: None,
 };
 
 fn topspin_spec(dir: &Path) -> spex_conv::ConversionSpec {
@@ -655,6 +656,26 @@ fn drb2d1_scripts_match_the_bruker_gui() {
     }
 }
 
+/// The GUI's other choices: a temperature typed in (310 K) and the digital
+/// filter corrected during the conversion (`bruker -AUTO -dmx -t 310`).
+#[test]
+fn another_temperature_and_dmx_match_the_bruker_gui() {
+    let name = "bruker_drb2d1_hncacb";
+    let t = stage_with_ser_size(name, 28_835_840);
+    let opts = ConvOptions {
+        temperature: Some(310.0),
+        ..ConvOptions::default()
+    };
+    let mut spec = spec_from_path_with(&t.0, &opts).unwrap();
+    assert_eq!(spec.temperature, Some(310.0));
+    let spex_conv::model::VendorOptions::Bruker(b) = &mut spec.options else {
+        unreachable!()
+    };
+    b.dmx = true;
+    let gui = std::fs::read_to_string(data(name).join("fid_310K_dmx.com")).unwrap();
+    assert_eq!(emit_fid_com(&spec), gui);
+}
+
 /// `FnMODE=6` in the 15N dimension of a 3D (P1-11): spex writes the same
 /// `-yMODE Echo-AntiEcho` as the GUI.
 #[test]
@@ -841,4 +862,130 @@ fn nmrpipe_converts_expanded_nus() {
         let row = &plane[2 * y as usize * width..(2 * y as usize + 1) * width];
         assert_eq!(row.iter().any(|v| *v != 0.0), sampled, "y {y}");
     }
+}
+
+/// The menus of NMRPipe 12.6's `bruker`, printed by its own `nih.tcl`, less
+/// the direct center's other names (`H2O`,x
+#[test]
+fn choices_match_brukers_menus() {
+    let t = stage_with_ser_size("bruker_drb2d1_hncacb", 28_835_840);
+    let spec = spec_from_path(&t.0).unwrap();
+    let line = |v: f64, s: &str| format!("{v:.3} {s}");
+    let c = &spec.choices;
+    let car: Vec<_> = c.car_ppm.iter().map(|c| line(c.value, &c.source)).collect();
+    assert_eq!(
+        car,
+        [
+            "4.740 (H2O)",
+            "4.740 (SFO1) 1H from 1H 4.740ppm",
+            "44.695 (SFO2) 13C from 1H 4.740ppm",
+            "116.541 (SFO3) 15N from 1H 4.740ppm",
+            "116.541 (SFO1/acqu2s) 15N from 1H 4.740ppm",
+            "44.695 (SFO1/acqu3s) 13C from 1H 4.740ppm",
+            "4.705 (O1/BF1) 1H",
+            "42.000 (O2/BF2) 13C",
+            "116.500 (O3/BF3) 15N",
+            "116.500 (O1/BF1/acqu2s) 15N",
+            "42.000 (O1/BF1/acqu3s) 13C",
+        ]
+    );
+    let obs: Vec<_> = c.obs_mhz.iter().map(|c| line(c.value, &c.source)).collect();
+    assert_eq!(
+        obs,
+        [
+            "600.237 (SFO1) 1H",
+            "150.935 (SFO2) 13C",
+            "60.828 (SFO3) 15N",
+            "60.828 (SFO1/acqu2s) 15N",
+            "150.935 (SFO1/acqu3s) 13C",
+        ]
+    );
+    // A frequency brings its nucleus and the center that belongs to it.
+    let n15 = &c.obs_mhz[2];
+    assert_eq!(n15.nucleus, "15N");
+    assert_eq!(n15.car_ppm, Some(c.car_ppm[3].value));
+    // The centers follow the calibration.
+    let o1 = topspin_spec(&t.0);
+    let car: Vec<_> = (o1.choices.car_ppm[..3].iter())
+        .map(|c| line(c.value, &c.source))
+        .collect();
+    assert_eq!(
+        car,
+        [
+            "4.740 (H2O)",
+            "4.705 (SFO1) 1H from 1H 4.705ppm",
+            "44.660 (SFO2) 13C from 1H 4.705ppm",
+        ]
+    );
+}
+
+/// The widths come from the increments that the pulse program uses: the last
+/// one of a line, as `pprog.tcl` finds them.
+#[test]
+fn choices_of_the_widths_use_the_pulse_program() {
+    let t = stage_with_ser_size("bruker_drb2d1_hncacb", 28_835_840);
+    std::fs::write(
+        t.0.join("pulseprogram"),
+        "; id3 in a comment\n# 1 \"id4\"\n1 ze\nLBLF2, MCWRK id10 MCWRK id29 MCWRK dd30 ; id5\n\
+         \"in30=inf2/2\"\n10m ip5 id10 ipu2\nlo to 2 times id6\n3 MCWRK id0 MCWRK ip9*2\nexit\n",
+    )
+    .unwrap();
+    let spec = spec_from_path(&t.0).unwrap();
+    let sw: Vec<_> = (spec.choices.sw_hz.iter())
+        .map(|c| format!("{:.3} {}", c.value, c.source))
+        .collect();
+    assert_eq!(
+        sw,
+        [
+            "9661.836 1/(2*IN0)",
+            "3345.601 1/(2*IN30)",
+            "19323.671 1/(1*IN0)",
+            "6691.201 1/(1*IN30)",
+            "7500.000 acqus(SW_h)",
+            "1672.777 acqu2s(SW_h)",
+            "9659.859 acqu3s(SW_h)",
+        ]
+    );
+}
+
+/// The menus of NMRPipe's `varian` for a sample at 25 °C, less its lines for
+/// channels that procpar does not have; the centers say what they come from.
+#[test]
+fn choices_match_varians_menus() {
+    let t = stage_ref("varian_3d_ref");
+    varian_fid(&t.0.join("fid"), 1, 2);
+    let procpar = t.0.join("procpar");
+    let mut text = std::fs::read_to_string(&procpar).unwrap();
+    text.push_str("temp 1 1 200 -150 0.1 2 1 8 1 64\n1 25\n0\n");
+    std::fs::write(&procpar, text).unwrap();
+    let c = spec_from_path(&t.0).unwrap().choices;
+    let lines = |list: &[spex_conv::model::ValueChoice]| -> Vec<String> {
+        list.iter()
+            .map(|c| format!("{:.3} {}", c.value, c.source))
+            .collect()
+    };
+    assert_eq!(
+        lines(&c.sw_hz),
+        ["8000.000 sw", "2000.000 sw1", "3000.000 sw2"]
+    );
+    let obs: Vec<_> = (c.obs_mhz.iter())
+        .map(|c| (c.source.as_str(), c.value, c.nucleus.as_str()))
+        .collect();
+    assert_eq!(
+        obs,
+        [
+            ("(sfrq) H1", 599.8945, "H1"),
+            ("(dfrq) N15", 60.7899, "N15"),
+            ("(dfrq2) C13", 150.846, "C13"),
+        ]
+    );
+    assert_eq!(
+        lines(&c.car_ppm),
+        [
+            "4.773 (sfrq) H1/H2O",
+            "56.087 (dfrq) N15 from H1 4.773ppm",
+            "23.401 (dfrq2) C13 from H1 4.773ppm",
+            "5.000 (tof/sfrq+5) H1",
+        ]
+    );
 }

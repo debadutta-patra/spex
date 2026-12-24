@@ -11,7 +11,9 @@ use std::sync::Arc;
 use serde::Serialize;
 use specta_typescript::Typescript;
 use spex_core::wire::{PlaneFrameHeader, StripFrameHeader, encode_plane_frame, encode_strip_batch};
-use spex_service::conversion::{self, ConversionSpec, ExpandedNus, FidComText, NusMask};
+use spex_service::conversion::{
+    self, ConversionSpec, ExpandedNus, FidComText, FileSize, InspectOptions, NusMask,
+};
 use spex_service::files::{self, ComScriptDoc, GdbTableDoc, PatchPsRequest, PatchPsResponse};
 use spex_service::nus;
 use spex_service::paths::shown;
@@ -370,8 +372,17 @@ async fn spex_patch_com_ps(req: PatchPsRequest) -> Result<PatchPsResponse, Strin
 
 /// Parses a spectrometer directory into an editable conversion spec.
 #[tauri::command]
-async fn spex_inspect_conversion(dir: String) -> Result<ConversionSpec, String> {
-    blocking(move || conversion::inspect(&data_root().join(dir)).map_err(err)).await
+async fn spex_inspect_conversion(
+    dir: String,
+    options: InspectOptions,
+) -> Result<ConversionSpec, String> {
+    blocking(move || conversion::inspect_with(&data_root().join(dir), &options).map_err(err)).await
+}
+
+/// The size of a file the conversion names, or null when there is none.
+#[tauri::command]
+async fn spex_conversion_file_size(dir: String, file: String) -> Result<FileSize, String> {
+    blocking(move || conversion::file_size(&data_root().join(dir).join(file)).map_err(err)).await
 }
 
 /// Expands a Bruker NUS `ser` into `ser_full` before its `fid.com` runs.
@@ -638,6 +649,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_write_com,
             spex_patch_com_ps,
             spex_inspect_conversion,
+            spex_conversion_file_size,
             spex_emit_fid_com,
             spex_expand_nus,
             spex_write_nus_mask,

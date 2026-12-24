@@ -2,15 +2,17 @@ import { describe, expect, it } from "vitest";
 
 import { bruker2dSpec, brukerSeriesSpec } from "./fixtures.test-util";
 import {
-  canRun,
   changedFields,
-  conversionMessages,
   convertedSize,
   expectedOrigHz,
   isComplexMode,
+  asCount,
+  axisModes,
   parseTauList,
   seriesAxis,
+  swapDims,
   withDim,
+  withDimCount,
   withOptions,
   withSeries,
 } from "./spec-edit";
@@ -51,13 +53,6 @@ describe("pseudo-3D series", () => {
       expect(parseTauList(text), text).toBeNull();
     }
   });
-
-  it("needs one value per plane to run", () => {
-    expect(conversionMessages(brukerSeriesSpec())).toEqual([]);
-    const msgs = conversionMessages({ ...brukerSeriesSpec(), tauList: [1, 2, 3] });
-    expect(msgs[0]!.text).toMatch(/3 values for 4 planes/);
-    expect(canRun(msgs)).toBe(false);
-  });
 });
 
 describe("withDim / withOptions", () => {
@@ -76,6 +71,45 @@ describe("withDim / withOptions", () => {
   });
 });
 
+describe("bruker's other edits", () => {
+  it("keeps the valid points at all there are, unless some were left out", () => {
+    const spec = bruker2dSpec();
+    expect(withDim(spec, 0, { n: 128 }).dims[0]!.t).toBe(64);
+    expect(withDim(spec, 1, { mode: "Real" }).dims[1]!.t).toBe(32);
+    const fewer = withDim(spec, 0, { t: 100 });
+    expect(withDim(fewer, 0, { n: 512 }).dims[0]!.t).toBe(100);
+  });
+
+  it("swaps axes and refuses axes that are not there", () => {
+    const spec = brukerSeriesSpec();
+    const swapped = swapDims(spec, 1, 2);
+    expect(swapped.dims.map((d) => d.label)).toEqual(["HN", "15N", "Tau"]);
+    expect(swapped.tauList).toEqual(spec.tauList);
+    expect(swapDims(swapped, 1, 2)).toEqual(spec);
+    expect(swapDims(spec, 1, 3)).toBe(spec);
+  });
+
+  it("changes the dimension count and the proposed output with it", () => {
+    const spec = bruker2dSpec();
+    const three = withDimCount(spec, 3);
+    expect(three.dims).toHaveLength(3);
+    expect(three.dims[2]).toMatchObject({ n: 1, t: 1, mode: "Real" });
+    expect(three.output).toBe("./fid/test%03d.fid");
+    expect(withDimCount(three, 2)).toEqual({ ...spec, tauList: null });
+    expect(withDimCount({ ...spec, output: "./mine.fid" }, 3).output).toBe("./mine.fid");
+  });
+
+  it("makes an axis one of numbered experiments", () => {
+    expect(asCount(bruker2dSpec(), 1, "TAU").dims[1]).toEqual({ n: 32, t: 32, mode: "Real", swHz: 32, obsMhz: 1, carPpm: 0, label: "TAU" });
+  });
+
+  it("offers the modes of the axis, and the one the data came with", () => {
+    expect(axisModes(0, "DQD")).toEqual(["DQD", "Complex", "Real", "Sequential"]);
+    expect(axisModes(1, "Complex")).not.toContain("DQD");
+    expect(axisModes(1, "DQD")[0]).toBe("DQD");
+  });
+});
+
 describe("changedFields", () => {
   it("lists dotted paths of edited leaves", () => {
     const a = bruker2dSpec();
@@ -85,57 +119,6 @@ describe("changedFields", () => {
     expect(changedFields(a, b).sort()).toEqual(["dims.1.carPpm", "options.digitalFilter", "output"]);
     expect(changedFields(a, a)).toEqual([]);
     expect(changedFields(null, a)).toEqual([]);
-  });
-});
-
-describe("conversionMessages", () => {
-  it("is empty for the golden Bruker 2D spec", () => {
-    expect(conversionMessages(bruker2dSpec())).toEqual([]);
-  });
-
-  it("says NUS data is expanded into ser_full before conversion", () => {
-    const msgs = conversionMessages({ ...bruker2dSpec(), input: "./ser_full", nus: { rows: [[0], [3], [5]] } });
-    expect(msgs).toHaveLength(1);
-    expect(msgs[0]!.level).toBe("info");
-    expect(msgs[0]!.text).toMatch(/NUS.*3 sampled.*expands ser into ser_full/);
-    expect(canRun(msgs)).toBe(true);
-  });
-
-  it("warns when NUS data is converted unexpanded", () => {
-    const msgs = conversionMessages({ ...bruker2dSpec(), nus: { rows: [[0], [3], [5]] } });
-    expect(msgs[0]!.level).toBe("warning");
-    expect(msgs[0]!.text).toMatch(/NUS.*3 sampled.*unexpanded/);
-  });
-
-  it("labels JEOL Delta conversion unverified", () => {
-    const spec = { ...bruker2dSpec(), vendor: "delta" as const, options: { vendor: "delta" as const, digitalFilter: true } };
-    expect(conversionMessages(spec).map((m) => m.text)).toEqual([expect.stringMatching(/Delta.*unverified.*delta2pipe/)]);
-  });
-
-  it("passes parser notes through as info", () => {
-    const msgs = conversionMessages({ ...bruker2dSpec(), notes: ["BF1 missing; used SFO1 - O1"] });
-    expect(msgs).toEqual([{ level: "info", text: "BF1 missing; used SFO1 - O1" }]);
-  });
-
-  it("blocks running on invalid fields", () => {
-    let spec = withDim(bruker2dSpec(), 0, { n: 0, swHz: -1, label: "two words" });
-    spec = { ...spec, output: "" };
-    const msgs = conversionMessages(spec);
-    expect(msgs.filter((m) => m.level === "error").map((m) => m.text)).toEqual([
-      "X N must be a positive integer.",
-      "X SW must be positive.",
-      "X LAB must be one word.",
-      "Output must be one path without spaces.",
-    ]);
-    expect(canRun(msgs)).toBe(false);
-  });
-
-  it("warns when T exceeds N and when a 3D output is not a template", () => {
-    const base = bruker2dSpec();
-    const spec = { ...withDim(base, 1, { t: 64 }), dims: [...withDim(base, 1, { t: 64 }).dims, base.dims[1]!] };
-    const texts = conversionMessages(spec).map((m) => `${m.level}: ${m.text}`);
-    expect(texts).toContain("warning: Y T (64) exceeds N (32).");
-    expect(texts.some((t) => t.startsWith("warning: 3D/4D output"))).toBe(true);
   });
 });
 

@@ -91,6 +91,7 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
     spexWriteCom: () => ({ text: "y", psStages: [] }),
     spexPatchComPs: () => ({ text: "z", diff: [], stagesPatched: 1 }),
     spexInspectConversion: () => ({ dims: [{ n: 2, t: 1, mode: "DQD", swHz: 1, obsMhz: 2, carPpm: 3, label: "H" }] }),
+    spexConversionFileSize: () => ({ bytes: 32768 }),
     spexEmitFidCom: () => ({ text: "fid" }),
     spexExpandNus: () => ({ file: "ser_full" }),
     spexWriteNusMask: () => ({ file: "./mask.fid" }),
@@ -272,6 +273,7 @@ describe("TauriDataProvider", () => {
     await p.patchComPs({ path: "x.com", p0: 1, p1: 2, dim: 0 });
     const spec = await p.inspectConversionDir("bruker");
     expect(spec.dims[0]!.carPpm).toBe(3);
+    await expect(p.conversionFileSize("bruker", "./ser")).resolves.toBe(32768);
     await expect(p.emitFidCom(spec)).resolves.toBe("fid");
     await expect(p.expandNus("nus", spec)).resolves.toBe("ser_full");
     await expect(p.writeNusMask("nus", spec)).resolves.toBe("./mask.fid");
@@ -286,6 +288,7 @@ describe("TauriDataProvider", () => {
       "spexWriteCom",
       "spexPatchComPs",
       "spexInspectConversion",
+      "spexConversionFileSize",
       "spexEmitFidCom",
       "spexExpandNus",
       "spexWriteNusMask",
@@ -294,10 +297,12 @@ describe("TauriDataProvider", () => {
       "spexPickPath",
     ]);
     expect(calls[4]![1]).toEqual(["x.com", "text"]);
-    expect(calls[8]![1]).toEqual(["nus", spec]);
+    expect(calls[6]![1]).toEqual(["bruker", {}]);
+    expect(calls[7]![1]).toEqual(["bruker", "./ser"]);
     expect(calls[9]![1]).toEqual(["nus", spec]);
-    expect(calls[11]![1]).toEqual([true, "ft"]);
-    expect(calls[12]![1]).toEqual([false, null]);
+    expect(calls[10]![1]).toEqual(["nus", spec]);
+    expect(calls[12]![1]).toEqual([true, "ft"]);
+    expect(calls[13]![1]).toEqual([false, null]);
   });
 
   it("asks for the NMRPipe folder and sets it", async () => {
