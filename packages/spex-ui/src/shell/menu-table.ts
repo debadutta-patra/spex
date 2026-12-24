@@ -20,7 +20,8 @@ export type ShellCommand =
   | "planeXZ"
   | "planeYZ"
   | "edgeProjections"
-  | "lightTheme";
+  | "lightTheme"
+  | "lightCanvas";
 
 /** What a menu item dispatches: a keymap action or a menu-only command. */
 export type MenuCommand = KeyAction | ShellCommand;
@@ -98,6 +99,7 @@ export const MENUS: readonly MenuSpec[] = [
       { command: "planeYZ", label: "Plane YZ", check: "radio" },
       { command: "edgeProjections", label: "Edge projections", check: "checkbox", separator: true },
       { command: "lightTheme", label: "Light theme", check: "checkbox", separator: true },
+      { command: "lightCanvas", label: "Light canvas", check: "checkbox" },
     ],
   },
   {

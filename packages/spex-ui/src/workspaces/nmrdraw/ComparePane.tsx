@@ -7,7 +7,8 @@
 import type { SpectrumDataProvider } from "@spex/protocol";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
-import { color, font, space } from "../../shell/tokens";
+import { color, font, space, themeVars } from "../../shell/tokens";
+import { useCanvasTheme } from "../../state/react";
 import type { SpexStore } from "../../state/store";
 import { CompareView, matchPlane } from "./compare-view";
 import { type PlaneController, PLOT_MARGINS as MARGINS } from "./plane-controller";
@@ -32,6 +33,7 @@ export function ComparePane({ path, provider, store, controller, isOpen, onClose
   const glRef = useRef<HTMLCanvasElement>(null);
   const hudRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<CompareView | null>(null);
+  const canvas = useCanvasTheme();
   const [follow, setFollow] = useState(true);
   const [state, setState] = useState<{ kind: "loading" | "ready" } | { kind: "error"; text: string }>({ kind: "loading" });
 
@@ -99,7 +101,7 @@ export function ComparePane({ path, provider, store, controller, isOpen, onClose
           ✕
         </button>
       </div>
-      <div ref={boxRef} style={styles.box}>
+      <div ref={boxRef} style={{ ...themeVars(canvas), ...styles.box }}>
         <canvas ref={glRef} data-testid="spex-compare-canvas" data-state={state.kind} style={styles.gl} />
         <canvas ref={hudRef} style={styles.hud} />
         {state.kind === "error" && (
@@ -117,7 +119,7 @@ const styles = {
   bar: { display: "flex", alignItems: "center", gap: space.md, padding: `${space.xs}px ${space.sm}px`, fontSize: font.size.sm },
   title: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: color.textMuted },
   check: { display: "inline-flex", alignItems: "center", gap: 2 },
-  box: { position: "relative", flex: 1, minHeight: 200 },
+  box: { position: "relative", flex: 1, minHeight: 200, background: color.bg },
   gl: {
     position: "absolute",
     left: MARGINS.left,

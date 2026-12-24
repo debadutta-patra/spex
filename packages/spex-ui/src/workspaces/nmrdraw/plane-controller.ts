@@ -50,6 +50,7 @@ import {
 import type { AxisMetadata, PlaneFrame, Slice1DFrame, SpectrumMetadata } from "@spex/protocol";
 
 import type { KeymapMode } from "../../keymap/bindings";
+import { canvasThemeOf } from "../../state/canvas-theme";
 import { drawnLevels } from "../../state/contour";
 import { colorRgba, type Settings1D, x11Color } from "../../state/display";
 import type { PhaseAxis } from "../../state/nmrdraw";
@@ -774,10 +775,11 @@ export class PlaneController {
   // ---- store -> engine ----
 
   private applySettings(s: SpexData, prev: SpexData | null): void {
-    const theme = !prev || s.theme !== prev.theme;
+    const canvas = canvasThemeOf(s);
+    const theme = !prev || canvas !== canvasThemeOf(prev);
     if (theme) {
-      this.manager.setTheme(CANVAS_THEMES[s.theme]);
-      this.hud.setTheme(CANVAS_THEMES[s.theme]);
+      this.manager.setTheme(CANVAS_THEMES[canvas]);
+      this.hud.setTheme(CANVAS_THEMES[canvas]);
     }
     if (!prev || s.drawMode !== prev.drawMode) {
       this.pane.setMode(s.drawMode);
@@ -794,7 +796,7 @@ export class PlaneController {
       this.pane.setContourLevels(drawnLevels(s.contour.levels, s.contour.signs));
     }
     if (theme || ramps || s.pixmap.lut !== prev.pixmap.lut) {
-      this.pane.pixmap.setLut(lutByName(s.pixmap.lut, s.contour, s.theme));
+      this.pane.pixmap.setLut(lutByName(s.pixmap.lut, s.contour, canvas));
     }
     if (!prev || s.pixmap !== prev.pixmap || s.contour.levels !== prev.contour.levels) {
       this.applyPixmapScale(s);
@@ -821,16 +823,17 @@ export class PlaneController {
     const d2 = s.display.settings2D;
     const d1 = s.display.settings1D;
     const c = d1.colors;
+    const canvas = canvasThemeOf(s);
     this.hud.setStyle({
       grid: d2.gridLines,
-      gridColor: x11Color(c.gridLine, s.theme),
-      crosshairColor: x11Color(c.cursorBar, s.theme),
+      gridColor: x11Color(c.gridLine, canvas),
+      crosshairColor: x11Color(c.cursorBar, canvas),
       showCrosshair: d1.cursorBars,
-      labelColor: x11Color(c.axisLabel, s.theme),
+      labelColor: x11Color(c.axisLabel, canvas),
       pivotBar: d1.phasePivotBar,
     });
     this.slices.setDisplay({
-      colors: sliceColors(c, s.theme),
+      colors: sliceColors(c, canvas),
       relativeScaling: d1.relativeScaling,
       zeroLine: d1.zeroLine,
     });

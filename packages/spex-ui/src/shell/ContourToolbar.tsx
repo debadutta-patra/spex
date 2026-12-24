@@ -236,11 +236,11 @@ export function ContourToolbar({ source, onEstimateNoise, display, why = null }:
         <ToolbarGroup label="Contour levels">
           <label style={styles.field} title={why ?? "Number of positive levels"}>
             Plus
-            <input name="plev" aria-label="Positive levels" type="number" step="1" min="0" max="64" style={styles.small} />
+            <input name="plev" aria-label="Positive levels" type="number" step="1" min="0" max="64" style={styles.count} />
           </label>
           <label style={styles.field} title={why ?? "Number of negative levels"}>
             Minus
-            <input name="nlev" aria-label="Negative levels" type="number" step="1" min="0" max="64" style={styles.small} />
+            <input name="nlev" aria-label="Negative levels" type="number" step="1" min="0" max="64" style={styles.count} />
           </label>
           <label style={styles.field} title={why ?? "First (lowest) contour level. The wheel changes it by Factor, finer with Shift"}>
             First
@@ -298,6 +298,7 @@ const styles = {
   divided: { borderLeft: `1px solid ${color.border}`, paddingLeft: space.md },
   field: { display: "flex", alignItems: "center", gap: space.sm },
   num: { width: 80, fontFamily: font.mono },
+  count: { width: 36, fontFamily: font.mono },
   small: { width: 46, fontFamily: font.mono },
   buttons: { display: "flex", gap: space.sm },
 } satisfies Record<string, CSSProperties>;

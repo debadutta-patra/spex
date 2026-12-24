@@ -83,6 +83,21 @@ describe("persistSpexStore", () => {
     expect(b.getState().contour).toMatchObject(defaultRamps("light"));
   });
 
+  it("saves a canvas background set apart from the theme, with its contour colours", () => {
+    const storage = new MemoryStorage();
+    const a = createSpexStore();
+    persistSpexStore(a, storage);
+    a.getState().actions.toggleCanvas();
+    const b = createSpexStore();
+    persistSpexStore(b, storage);
+    expect(b.getState()).toMatchObject({ theme: "dark", canvas: "light", contour: defaultRamps("light") });
+    // Saved before there was a canvas background: it follows the theme.
+    storage.setItem(SPEX_STORAGE_KEY, JSON.stringify({ theme: "light" }));
+    const c = createSpexStore();
+    persistSpexStore(c, storage);
+    expect(c.getState()).toMatchObject({ theme: "light", canvas: null, contour: defaultRamps("light") });
+  });
+
   it("starts a panel saved narrower than it may be now at the new width", () => {
     const storage = new MemoryStorage();
     storage.setItem(SPEX_STORAGE_KEY, JSON.stringify({ layout: { ...initialLayout(), leftPanel: { open: false, width: 256 } } }));
@@ -95,11 +110,11 @@ describe("persistSpexStore", () => {
     const storage = new MemoryStorage();
     storage.setItem(SPEX_STORAGE_KEY, "{not json");
     expect(loadPersistedState(storage)).toEqual({});
-    storage.setItem(SPEX_STORAGE_KEY, JSON.stringify({ recentFiles: ["x", 3, ""], layout: { dock: { height: -1 } }, theme: "pink" }));
+    storage.setItem(SPEX_STORAGE_KEY, JSON.stringify({ recentFiles: ["x", 3, ""], layout: { dock: { height: -1 } }, theme: "pink", canvas: "pink" }));
     const store = createSpexStore();
     persistSpexStore(store, storage);
     expect(store.getState().recentFiles).toEqual(["x"]);
     expect(store.getState().layout.dock.height).toBe(LAYOUT_LIMITS.dock.min);
-    expect(store.getState().theme).toBe("dark");
+    expect(store.getState()).toMatchObject({ theme: "dark", canvas: null });
   });
 });

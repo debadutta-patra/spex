@@ -13,7 +13,6 @@
 
 import {
   type AxisUnit,
-  CANVAS_THEMES,
   type ContourLevels,
   type HsvRamp,
   type PlaneDrawMode,
@@ -39,6 +38,7 @@ import {
   settings1DSet,
   settings2DSet,
 } from "./display";
+import { canvasThemeOf, type ContourRamps, presetRamps, rampsOn } from "./canvas-theme";
 import { BOTH_SIGNS, type ContourSigns } from "./contour";
 import { initialLayout, type LayoutPatch, type LayoutSettings, layoutSet } from "./layout";
 import {
@@ -115,8 +115,10 @@ export interface SpexData {
   layout: LayoutSettings;
   /** nmrDraw's 2D and 1D Settings windows (`state/display.ts`). */
   display: DisplaySettings;
-  /** The colours of the interface and of the plots. */
+  /** The colours of the interface, and of the plots unless `canvas` is set. */
   theme: ThemeName;
+  /** The background spectra are drawn on, where the user set it apart from the theme (`canvasThemeOf`). */
+  canvas: ThemeName | null;
 }
 
 export const MAX_RECENT_FILES = 10;
@@ -158,6 +160,7 @@ export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
     layout: initialLayout(),
     display: initialDisplaySettings(),
     theme: "dark",
+    canvas: null,
     ...overrides,
   };
 }
@@ -265,26 +268,26 @@ export function contourSignsSet(state: SpexData, signs: ContourSigns): Partial<S
   return { contour: { ...state.contour, signs: { ...signs } } };
 }
 
-/** The contour colours a theme starts with: nmrDraw's, darker on a light page. */
-export function defaultRamps(theme: ThemeName): Pick<ContourSettings, "positiveRamp" | "negativeRamp"> {
-  const { positiveRamp, negativeRamp } = CANVAS_THEMES[theme];
-  return { positiveRamp: { ...positiveRamp }, negativeRamp: { ...negativeRamp } };
+/** The contour colours a canvas starts with: nmrDraw's, darker on a light one. */
+export function defaultRamps(theme: ThemeName): ContourRamps {
+  return presetRamps("nmrdraw", theme);
 }
 
-/** Changes the theme. Contour colours that are still the old theme's go to the new one's; the user's own stay. */
+/** Changes what decides on the canvas background; the contour colours go to their shades for the new one. */
+export function canvasSet(state: SpexData, patch: Partial<Pick<SpexData, "theme" | "canvas">>): Partial<SpexData> {
+  const [from, to] = [canvasThemeOf(state), canvasThemeOf({ ...state, ...patch })];
+  return from === to ? patch : { ...patch, contour: { ...state.contour, ...rampsOn(state.contour, from, to) } };
+}
+
+/** Changes the theme of the interface, and the canvas with it unless the user has set that apart. */
 export function themeSet(state: SpexData, theme: ThemeName): Partial<SpexData> {
-  if (theme === state.theme) {
-    return {};
-  }
-  const [was, now] = [defaultRamps(state.theme), defaultRamps(theme)];
-  const next = (key: "positiveRamp" | "negativeRamp") => (sameRamp(state.contour[key], was[key]) ? now[key] : state.contour[key]);
-  return { theme, contour: { ...state.contour, positiveRamp: next("positiveRamp"), negativeRamp: next("negativeRamp") } };
+  return theme === state.theme ? {} : canvasSet(state, { theme });
 }
 
-function sameRamp(a: HsvRamp, b: HsvRamp): boolean {
-  const values = (r: HsvRamp) => [r.hueStart, r.hueEnd, r.saturation, r.value, r.saturationEnd ?? r.saturation, r.valueEnd ?? r.value];
-  const other = values(b);
-  return values(a).every((v, i) => v === other[i]);
+/** Changes the canvas background only. Back at the interface's own, it follows the interface again. */
+export function canvasToggled(state: SpexData): Partial<SpexData> {
+  const next = canvasThemeOf(state) === "light" ? "dark" : "light";
+  return canvasSet(state, { canvas: next === state.theme ? null : next });
 }
 
 export function contourRampsSet(
@@ -326,6 +329,8 @@ export interface SpexActions {
   /** Shows or hides the positive and the negative contours. */
   setContourSigns(signs: ContourSigns): void;
   setTheme(theme: ThemeName): void;
+  /** Light canvas, dark canvas. */
+  toggleCanvas(): void;
   setContourRamps(ramps: { positiveRamp?: HsvRamp; negativeRamp?: HsvRamp }): void;
   setDrawMode(mode: DrawMode): void;
   setPixmap(pixmap: Partial<PixmapSettings>): void;
@@ -371,6 +376,7 @@ export function createSpexStore(initial: Partial<SpexData> = {}): SpexStore {
         setContourLevels: apply(contourLevelsSet),
         setContourSigns: apply(contourSignsSet),
         setTheme: apply(themeSet),
+        toggleCanvas: apply(canvasToggled),
         setContourRamps: apply(contourRampsSet),
         setDrawMode: (drawMode) => set({ drawMode }),
         setPixmap: apply(pixmapSet),
