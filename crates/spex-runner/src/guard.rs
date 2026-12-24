@@ -96,15 +96,31 @@ mod tests {
         d
     }
 
-    /// A script whose grandchild would leave a mark after a second.
+    /// Long enough for a busy machine; a test that passes does not wait for it.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// A script whose grandchild makes a file `ready` when it runs, and leaves a
+    /// mark once there is a file `go`. It gives up after about a minute, so that
+    /// a failed test leaves nothing running.
     fn script(dir: &Path) -> RunningProcess {
+        const GRANDCHILD: &str = "(echo x > ready; n=0; while [ ! -e go ] && [ $n -lt 600 ]; do \
+            sleep 0.1; n=$((n + 1)); done; echo x > mark) & sleep 60";
         RunningProcess::spawn(CommandSpec {
             program: "/bin/sh".into(),
-            args: vec!["-c".into(), "(sleep 1; echo x > mark) & sleep 30".into()],
+            args: vec!["-c".into(), GRANDCHILD.into()],
             cwd: dir.to_path_buf(),
             env: vec![],
         })
         .unwrap()
+    }
+
+    /// Waits until `path` exists, or until it does not.
+    async fn until(path: &Path, exists: bool) {
+        let start = std::time::Instant::now();
+        while path.exists() != exists {
+            assert!(start.elapsed() < PATIENCE, "{path:?}: still not {exists}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     #[tokio::test]
@@ -112,16 +128,25 @@ mod tests {
         let dir = tmp("lost");
         let p = script(&dir);
         let guard = Guard::watch(p.pid(), &[dir.join("stage"), dir.join("run.com")]).unwrap();
+        until(&dir.join("ready"), true).await;
         // What the kernel does to the pipe when spex is killed.
         drop(guard);
-        let ended = tokio::time::timeout(Duration::from_secs(5), p.wait()).await;
+        let ended = tokio::time::timeout(PATIENCE, p.wait()).await;
         assert!(!ended.expect("the script goes on").unwrap().success());
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        // The guard removes the files last, when it has stopped the whole group:
+        // only then may a grandchild that is still there leave its mark.
+        until(&dir.join("stage"), false).await;
+        until(&dir.join("run.com"), false).await;
+        std::fs::write(dir.join("go"), "").unwrap();
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        for f in ["go", "ready"] {
+            std::fs::remove_file(dir.join(f)).unwrap();
+        }
         let left: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(left, ["data.fid"], "a grandchild went on, or files stayed");
+        assert_eq!(left, ["data.fid"], "a grandchild went on");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -131,8 +156,9 @@ mod tests {
         let p = script(&dir);
         let guard = Guard::watch(p.pid(), &[dir.join("stage"), dir.join("run.com")]).unwrap();
         guard.dismiss().await;
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        assert!(dir.join("mark").exists(), "the script was stopped");
+        // The script is still running: its grandchild answers.
+        std::fs::write(dir.join("go"), "").unwrap();
+        until(&dir.join("mark"), true).await;
         assert!(dir.join("stage/a.ft2").exists() && dir.join("run.com").exists());
         p.cancel_handle().cancel(Duration::ZERO);
         p.wait().await.unwrap();
