@@ -95,7 +95,7 @@ relative to `~/spex-try`.
    - Y axis: `SP` `0.5 / 0.95 / 1`.
 5. Set X Phase P0 to `-98.0`, and Y FT to `-alt`.
 6. Click **Update**. `nmrproc.com` is written; **Edit** shows it in the `Script` tab.
-7. Click **Execute**. The dock switches to `Job log`, which finishes with exit `0`.
+7. Click **Execute**. The sign on the `Job log` tab turns from running to ✓; the dock stays as it is. `Ctrl+J` opens it: the log has one line for each stage, and **Raw output** shows what NMRPipe printed.
 8. Click **FT** in the switch **FID | FT**. `hsqc/test.ft2` opens.
    - Axes are in `ppm`. High ppm is on the left (`1H`) and at the bottom (`15N`).
    - The cursor readout matches expected backbone amide shifts.

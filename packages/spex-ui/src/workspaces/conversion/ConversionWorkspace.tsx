@@ -117,7 +117,7 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
   const [browsing, setBrowsing] = useState(false);
   const [embeddedResult, setEmbeddedResult] = useState<string | null>(null);
   /** The log starts with what the run has printed so far. */
-  const attachLog = useCallback((pre: HTMLPreElement | null) => conversion.log.attach(pre), [conversion]);
+  const attachLog = useCallback((pre: HTMLPreElement | null) => conversion.log.attach({ pre }), [conversion]);
   const previewSeq = useRef(0);
 
   const scriptPath = spec ? conversionRunPaths(scannedDir, scriptName, spec).scriptPath : null;

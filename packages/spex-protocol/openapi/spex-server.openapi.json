@@ -3507,6 +3507,25 @@
           },
           {
             "type": "object",
+            "description": "A count that a program writes over itself, such as `FT  16 of 128\n15N`: the newest one of a stage, not a line of the log. A stage's last\ncount comes as a `log`.",
+            "required": [
+              "line",
+              "kind"
+            ],
+            "properties": {
+              "line": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "progress"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "`basicAutoPhase.com` chose the X-axis P0 of an `-xP0 Auto` script\n(its `Auto-Phase xP0: %.1f` line, which also comes as a `log`).",
             "required": [
               "p0",

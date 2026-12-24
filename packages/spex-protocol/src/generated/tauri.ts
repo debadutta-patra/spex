@@ -680,6 +680,12 @@ export type HealthResponse_Serialize = {
  */
 export type JobEvent = { kind: "started" } | { kind: "log"; stream: LogStream; line: string } | 
 /**
+ *  A count that a program writes over itself, such as `FT  16 of 128
+ *  15N`: the newest one of a stage, not a line of the log. A stage's last
+ *  count comes as a `log`.
+ */
+{ kind: "progress"; line: string } | 
+/**
  *  `basicAutoPhase.com` chose the X-axis P0 of an `-xP0 Auto` script
  *  (its `Auto-Phase xP0: %.1f` line, which also comes as a `log`).
  */

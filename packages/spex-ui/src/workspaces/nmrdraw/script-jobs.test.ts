@@ -110,6 +110,24 @@ describe("ScriptJobs", () => {
     expect(jobs.lastRun("b.com")).toBe("unknown");
   });
 
+  it("shows a stage as one line that counts on, and keeps the printed lines", async () => {
+    const jobs = new ScriptJobs();
+    const { p, started } = manual();
+    const last = jobs.run(p, "a.com", { scriptPath: "a.com" });
+    await settled();
+    const { emit } = started[0]!;
+    emit({ kind: "progress", line: "FT  1 of 32  1H " });
+    emit({ kind: "progress", line: "FT  16 of 32  1H " });
+    emit({ kind: "progress", line: "PS  1 of 32  1H " });
+    expect(jobs.log.shortText()).toBe("[started]\nFT (1H): 16/32\nPS (1H): 1/32\n");
+    emit({ kind: "log", stream: "stderr", line: "FT  32 of 32  1H " });
+    emit(line("a warning"));
+    emit({ kind: "finished", exitCode: 0 });
+    await last;
+    expect(jobs.log.shortText()).toBe("[started]\nFT (1H): 32/32\nPS (1H): 1/32\na warning\n[finished]\n");
+    expect(jobs.log.text()).toBe("[started]\nFT  32 of 32  1H \na warning\n[finished]\n");
+  });
+
   it("logs why a job did not start, and drops the oldest lines", async () => {
     const jobs = new ScriptJobs();
     const p = { runJob: vi.fn(async () => Promise.reject(new Error("no NMRPipe"))) } as unknown as SpectrumDataProvider;

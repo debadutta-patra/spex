@@ -107,7 +107,8 @@ export type KeyAction =
   | "peakEdit"
   | "drawLabels"
   | "eraseLabels"
-  | "help";
+  | "help"
+  | "toggleDock";
 
 export type KeymapMode = "classic" | "modern";
 
@@ -212,6 +213,7 @@ export const CLASSIC_BINDINGS: readonly KeyBinding[] = [
   { key: "PageUp", action: "planePrevZ", label: "Previous Z plane", source: "spex" },
   { key: "Shift+PageDown", action: "planeNextA", label: "Next A plane (4D)", source: "spex" },
   { key: "Shift+PageUp", action: "planePrevA", label: "Previous A plane (4D)", source: "spex" },
+  { key: "Mod+j", action: "toggleDock", label: "Open or collapse the dock", source: "spex" },
 ];
 
 export const MODERN_BINDINGS: readonly KeyBinding[] = [
@@ -233,6 +235,7 @@ export const MODERN_BINDINGS: readonly KeyBinding[] = [
   { key: "ArrowDown", action: "panDown", label: "Pan down", source: "convention" },
   { key: "Escape", action: "cancel", label: "Cancel the zoom box", source: "convention" },
   { key: "Mod+o", action: "selectFile", label: "Open a file", source: "convention" },
+  { key: "Mod+j", action: "toggleDock", label: "Open or collapse the dock", source: "convention" },
   { key: "r", action: "read", label: "Reload the file", source: "convention" },
   { key: "?", action: "help", label: "Help", source: "convention" },
   { key: "PageDown", action: "planeNextZ", label: "Next Z plane", source: "convention" },

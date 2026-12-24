@@ -51,8 +51,8 @@ export interface NmrDrawTools {
   /**
    * Runs a job, streaming it into the log; resolves with its last event, or
    * null when it did not start (a script that still runs is not started
-   * twice). It goes on when the workspace is left. The dock switches to the Job log tab unless
-   * `options.showLog` is false (the 1D trial keeps its own tab in view).
+   * twice). It goes on when the workspace is left. When it fails, the dock opens on the Job log unless
+   * `options.showLog` is false (the 1D trial shows its error in its own tab).
    */
   runJob(title: string, req: JobRequest, options?: RunJobOptions): Promise<JobEvent | null>;
   /** Shows a dock tab, mounting its panel and expanding the dock. */

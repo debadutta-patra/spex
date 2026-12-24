@@ -7,6 +7,7 @@ import type { JobEvent, JobHandle, SpectrumDataProvider } from "@spex/protocol";
 import { keptObject } from "../../state/drafts";
 import type { SpexStore } from "../../state/store";
 import { JobLog } from "../nmrdraw/job-log";
+import { parseCount } from "../nmrdraw/job-stages";
 import { type ConversionRunOptions, writeAndRun } from "./run";
 
 export type RunStatus =
@@ -102,8 +103,10 @@ export class ConversionRun {
   }
 
   private logEvent(ev: JobEvent): void {
-    if (ev.kind === "log") {
-      this.line(ev.stream === "stderr" ? `! ${ev.line}` : ev.line);
+    if (ev.kind === "progress") {
+      this.log.progress(ev.line);
+    } else if (ev.kind === "log") {
+      this.line(ev.stream === "stderr" && !parseCount(ev.line) ? `! ${ev.line}` : ev.line);
     } else if (ev.kind === "finished") {
       this.line(`[exit ${ev.exitCode}]`);
     } else if (ev.kind === "failed") {
