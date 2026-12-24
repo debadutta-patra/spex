@@ -109,6 +109,9 @@ pub struct BrukerOptions {
     pub digital_filter: Option<DigitalFilter>,
     /// `DTYPA = 2`: 64-bit float samples (`-ws 8 -noi2f`).
     pub float64: bool,
+    /// Correct the digital filter during the conversion (`-DMX`: a normal
+    /// FID), not when the data is processed (`-AMX`: a better baseline).
+    pub dmx: bool,
 }
 
 /// Bruker digital-filter (oversampling) parameters, kept as their original
@@ -188,13 +191,16 @@ pub struct ConversionSpec {
     /// plane as recorded. The series is the `Real` one of Y (the inner loop)
     /// and Z (the outer loop). `None` for any other data.
     pub tau_list: Option<Vec<f64>>,
+    /// The sample temperature (kelvin) the ¹H carrier was calculated from;
+    /// `None` when the carriers come from `O1/BF1`. Not in the script.
+    pub temperature: Option<f64>,
     /// Human-readable notes about defaults or fallbacks the parser applied.
     pub notes: Vec<String>,
 }
 
 /// How a parser fills in the values `conv.tcl` derives rather than reads.
 /// The default matches `conv.tcl`'s own default mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ConvOptions {
     /// `conv.tcl -topspin`: carriers from `O1/BF1` of each dimension instead
     /// of the water shift at the sample temperature (`-nouseH2O`).
@@ -202,6 +208,8 @@ pub struct ConvOptions {
     /// Scale intensities by `1000 * 2^NC / NS` (Bruker), as `conv.tcl` does
     /// unless given `-noscale`.
     pub scale: bool,
+    /// The sample temperature, kelvin, instead of the recorded one.
+    pub temperature: Option<f64>,
 }
 
 impl Default for ConvOptions {
@@ -209,6 +217,7 @@ impl Default for ConvOptions {
         ConvOptions {
             topspin: false,
             scale: true,
+            temperature: None,
         }
     }
 }

@@ -560,6 +560,53 @@ async fn conversion_inspects_and_emits() {
 }
 
 #[tokio::test]
+async fn conversion_calibrates_and_tells_file_sizes() {
+    let f = Fixture::new("conv-options");
+    let car = async |options: serde_json::Value| {
+        let (status, spec) = f
+            .json(
+                Method::POST,
+                "/api/v1/conversion/inspect",
+                Some(json!({"dir": "bruker_2d", "options": options})),
+            )
+            .await;
+        (
+            status,
+            spec["dims"][0]["carPpm"].as_f64(),
+            spec["temperature"].as_f64(),
+        )
+    };
+    let (_, by_file, recorded) = car(json!({})).await;
+    assert!(recorded.is_some());
+    // 20 K more moves water, and with it the carrier, by 0.191 ppm.
+    let (_, warmer, t) = car(json!({"temperature": recorded.unwrap() + 20.0})).await;
+    assert!((by_file.unwrap() - warmer.unwrap() - 0.19104).abs() < 1e-9);
+    assert_eq!(t, Some(recorded.unwrap() + 20.0));
+    let (_, o1, t) = car(json!({"calibration": "o1"})).await;
+    assert_ne!(o1, by_file);
+    assert_eq!(t, None);
+    let (status, ..) = car(json!({"temperature": -5.0})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let size = async |dir: &str, file: &str| {
+        f.json(
+            Method::POST,
+            "/api/v1/conversion/file-size",
+            Some(json!({"dir": dir, "file": file})),
+        )
+        .await
+    };
+    let (status, body) = size("bruker_2d", "./ser").await;
+    assert_eq!((status, &body["bytes"]), (StatusCode::OK, &json!(32768)));
+    for missing in ["./nothing", ".", "ser/below"] {
+        let (status, body) = size("bruker_2d", missing).await;
+        assert_eq!((status, &body["bytes"]), (StatusCode::OK, &json!(null)));
+    }
+    let (status, _) = size("bruker_2d", "../../../etc/passwd").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn conversion_expands_nus_into_ser_full() {
     let f = Fixture::new("nus");
     let dir = f.root.join("bruker_2d");
@@ -739,6 +786,7 @@ async fn openapi_lists_every_route() {
         ("/api/v1/files/com/patch-ps", "post"),
         ("/api/v1/files/list", "get"),
         ("/api/v1/conversion/inspect", "post"),
+        ("/api/v1/conversion/file-size", "post"),
         ("/api/v1/conversion/emit", "post"),
         ("/api/v1/processing/parm/read", "post"),
         ("/api/v1/processing/parm/write", "post"),

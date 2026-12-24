@@ -11,6 +11,7 @@ import {
   type CenteredPeak,
   type ComScript,
   type ConversionSpec,
+  type InspectOptions,
   type FileUpdatedEvent,
   type GdbTable,
   type HealthResponse,
@@ -72,6 +73,7 @@ const P = {
   patchPs: "/api/v1/files/com/patch-ps",
   list: "/api/v1/files/list",
   inspect: "/api/v1/conversion/inspect",
+  fileSize: "/api/v1/conversion/file-size",
   emit: "/api/v1/conversion/emit",
   expandNus: "/api/v1/conversion/expand-nus",
   nusMask: "/api/v1/conversion/nus-mask",
@@ -636,8 +638,12 @@ export class HttpDataProvider implements SpectrumDataProvider {
     return this.json(P.patchPs, { json: req });
   }
 
-  async inspectConversionDir(dir: string): Promise<ConversionSpec> {
-    return this.json(P.inspect, { json: { dir } });
+  async inspectConversionDir(dir: string, options?: InspectOptions): Promise<ConversionSpec> {
+    return this.json(P.inspect, { json: { dir, ...(options ? { options } : {}) } });
+  }
+
+  async conversionFileSize(dir: string, file: string): Promise<number | null> {
+    return (await this.json<{ bytes?: number | null }>(P.fileSize, { json: { dir, file } })).bytes ?? null;
   }
 
   async emitFidCom(spec: ConversionSpec): Promise<string> {

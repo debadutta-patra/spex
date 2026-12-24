@@ -346,6 +346,7 @@ impl VarianDataset {
             nus: None,
             scale: None,
             tau_list: None,
+            temperature: None,
             notes,
         })
     }

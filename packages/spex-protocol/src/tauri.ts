@@ -24,6 +24,7 @@ import {
   type CenteredPeak,
   type ComScript,
   type ConversionSpec,
+  type InspectOptions,
   type FileUpdatedEvent,
   type GdbTable,
   type HealthResponse,
@@ -89,6 +90,7 @@ export type TauriCommands = Pick<
   | "spexWriteCom"
   | "spexPatchComPs"
   | "spexInspectConversion"
+  | "spexConversionFileSize"
   | "spexEmitFidCom"
   | "spexExpandNus"
   | "spexWriteNusMask"
@@ -444,8 +446,12 @@ export class TauriDataProvider implements SpectrumDataProvider {
     return await (await this.commands()).spexPatchComPs(req);
   }
 
-  async inspectConversionDir(dir: string): Promise<ConversionSpec> {
-    return toConversionSpec(await (await this.commands()).spexInspectConversion(dir));
+  async inspectConversionDir(dir: string, options?: InspectOptions): Promise<ConversionSpec> {
+    return toConversionSpec(await (await this.commands()).spexInspectConversion(dir, options ?? {}));
+  }
+
+  async conversionFileSize(dir: string, file: string): Promise<number | null> {
+    return (await (await this.commands()).spexConversionFileSize(dir, file)).bytes;
   }
 
   async emitFidCom(spec: ConversionSpec): Promise<string> {

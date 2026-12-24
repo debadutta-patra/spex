@@ -94,6 +94,9 @@ impl BrukerDim {
     }
 }
 
+/// The sample temperature (kelvin) when `acqus` has none.
+const NO_TEMPERATURE: f64 = 273.0;
+
 /// Water 1H shift (ppm) at `t` kelvin, as `conv.tcl`'s `getH2Oppm`.
 pub fn h2o_ppm(t: f64) -> f64 {
     -0.009552 * (t - 273.0) + 5.011718
@@ -418,11 +421,9 @@ impl BrukerDataset {
         if opts.topspin {
             return d.carrier_ppm();
         }
-        let direct_is_1h = matches!(x.nucleus.to_ascii_uppercase().as_str(), "1H" | "H1");
-        let car_x = if direct_is_1h {
-            h2o_ppm(self.te.unwrap_or(273.0))
-        } else {
-            x.carrier_ppm()
+        let car_x = match self.temperature(opts) {
+            Some(t) => h2o_ppm(t),
+            None => x.carrier_ppm(),
         };
         if i == 0 {
             return car_x;
@@ -432,6 +433,16 @@ impl BrukerDataset {
             return d.carrier_ppm();
         }
         ratio_carrier(d.sfo1, &d.nucleus, x.sfo1, &x.nucleus, car_x)
+    }
+
+    /// The temperature the direct ¹H carrier is calculated from, if it is.
+    fn temperature(&self, opts: &ConvOptions) -> Option<f64> {
+        let direct_is_1h = matches!(
+            self.dims[0].nucleus.to_ascii_uppercase().as_str(),
+            "1H" | "H1"
+        );
+        (direct_is_1h && !opts.topspin)
+            .then(|| opts.temperature.or(self.te).unwrap_or(NO_TEMPERATURE))
     }
 
     /// `1000 * 2^NC / NS`, or `None` when it is 1 or scaling is off.
@@ -537,6 +548,12 @@ impl BrukerDataset {
                  enter them if the data was recorded with a digital filter"
             ));
         }
+        if self.te.is_none() && opts.temperature.is_none() && self.temperature(opts).is_some() {
+            notes.push(format!(
+                "acqus has no sample temperature, so the 1H carrier is that of water at {NO_TEMPERATURE} K: \
+                 enter the right temperature"
+            ));
+        }
         let tau_list = self.series(&mut out_dims, &mut notes);
         if ndim > 1
             && is_proton(&out_dims[0].label)
@@ -567,10 +584,12 @@ impl BrukerDataset {
                 big_endian: self.bytorda == 1,
                 digital_filter: self.digital_filter(),
                 float64: self.dtypa == 2,
+                dmx: false,
             }),
             nus: self.nuslist.clone(),
             scale: self.scale(opts),
             tau_list,
+            temperature: self.temperature(opts),
             notes,
         })
     }

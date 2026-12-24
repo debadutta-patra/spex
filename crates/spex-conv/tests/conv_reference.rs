@@ -83,6 +83,7 @@ fn varian_fid(path: &Path, records: i32, np: i32) {
 const TOPSPIN_NOSCALE: ConvOptions = ConvOptions {
     topspin: true,
     scale: false,
+    temperature: None,
 };
 
 fn topspin_spec(dir: &Path) -> spex_conv::ConversionSpec {
@@ -653,6 +654,26 @@ fn drb2d1_scripts_match_the_bruker_gui() {
         assert!(spec.notes.is_empty(), "{name}: {:?}", spec.notes);
         assert_eq!(emit_fid_com(&spec), gui_script(name), "{name}");
     }
+}
+
+/// The GUI's other choices: a temperature typed in (310 K) and the digital
+/// filter corrected during the conversion (`bruker -AUTO -dmx -t 310`).
+#[test]
+fn another_temperature_and_dmx_match_the_bruker_gui() {
+    let name = "bruker_drb2d1_hncacb";
+    let t = stage_with_ser_size(name, 28_835_840);
+    let opts = ConvOptions {
+        temperature: Some(310.0),
+        ..ConvOptions::default()
+    };
+    let mut spec = spec_from_path_with(&t.0, &opts).unwrap();
+    assert_eq!(spec.temperature, Some(310.0));
+    let spex_conv::model::VendorOptions::Bruker(b) = &mut spec.options else {
+        unreachable!()
+    };
+    b.dmx = true;
+    let gui = std::fs::read_to_string(data(name).join("fid_310K_dmx.com")).unwrap();
+    assert_eq!(emit_fid_com(&spec), gui);
 }
 
 /// `FnMODE=6` in the 15N dimension of a 3D (P1-11): spex writes the same

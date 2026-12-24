@@ -200,6 +200,13 @@ Fixtures are in `fixtures/nmrdraw-probes-2026-12-19/` (README there). spex write
   - With Extrapolate off, the output is `ist_nonuszf_us.ft2`.
 - **Auto Process 1D:** before `$NMRTXT/proc1d.com`, nmrDraw runs a `proc1d.com` from the working folder, with `<axis label> <Complex|Real> <Time|Freq>`. For example, `HN Complex Time` on a FID row and `15N Real Freq` on a processed column. spex passes the same (test `proc1d_passes_nmrdraws_arguments` in `spex-service`).
 
+## 6d. The `bruker` window and bad values (observed 2026-12-24, NMRPipe 12.6)
+
+- **Layout:** Spectrometer Input, Output Template, Output Script and Other Options on the left; protocols, Dimension Count, 2D Mode, Intensity Scale and Temperature on the right; rows of choices for Digital Oversampling Correction (During Conversion `-DMX`, During Processing `-AMX`, the default), Chemical Shift Calibration (From H2O and Temperature, the default, or From O1/BF1) and, for a series, Pseudo-ND Loop; then the table of axis parameters, each entry with a menu of common values. The button of the next step is green.
+- **Yellow entries** after Read Parameters: the centers of all axes, and Spectral Width and Observe Freq of all but X.
+- **`bruker` checks nothing.** With `7500.abc` as a spectral width its script stops after the MODE row, and can be saved and run.
+- **`bruk2pipe` checks little.** Exit status 0 and a wrong header: a spectral width of `0` or `7500.abc`, an observe frequency of 0, `H2O` as center, a filter value that is no number. More valid points than half the total: X is padded with zeros. Sizes beyond the end of the file: `Error Reading Input` and status 1; at the head of a pipeline (3D data, or with an intensity scale) the pipeline then waits for ever. A missing input or a size that is no number: the same.
+
 ## 7. Related NMRPipe files (from files, not nmrDraw features)
 
 - `$NMRTXT/aph.M`, `aph1D.M`, `autoP0.M`, `aph1DRMS.M`, `aphP1_1D.M`, … are nmrPipe `MAC` macros for per-slice auto-phase (P0 grid search maximising sum or minimum). They are used by `ezProc1D.tcl`, `autoProc.tcl` and other Tcl tools, **not by nmrDraw**.

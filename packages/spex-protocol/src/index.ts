@@ -61,6 +61,8 @@ export type DirectoryEntry = Schemas["DirectoryEntry"];
 
 /** Editable `fid.com` conversion parameters (`conv.tcl` parity). */
 export type ConversionSpec = Schemas["ConversionSpec"];
+/** Where the carriers of Bruker data come from (`bruker`'s Chemical Shift Calibration). */
+export type InspectOptions = Schemas["InspectOptions"];
 
 /** `basicFT1–4.com`-form processing parameters (`nmrproc.com`). Numbers are
  * the text written in the script; `y` null makes a 1D script, `z` a 3D and
@@ -201,7 +203,10 @@ export interface SpectrumDataProvider {
   writeComScript(path: string, text: string): Promise<ComScript>;
   /** Patches `PS` in the file (or in `req.text`); `req.write` saves it. */
   patchComPs(req: PatchPsRequest): Promise<PatchPsResponse>;
-  inspectConversionDir(dir: string): Promise<ConversionSpec>;
+  /** Reads the parameters in `dir`. `options`: another calibration or temperature (Bruker). */
+  inspectConversionDir(dir: string, options?: InspectOptions): Promise<ConversionSpec>;
+  /** The size in bytes of `file`, named as in the script, in `dir`; null when there is no such file. */
+  conversionFileSize(dir: string, file: string): Promise<number | null>;
   /** The `fid.com` text for a spec. */
   emitFidCom(spec: ConversionSpec): Promise<string>;
   /**

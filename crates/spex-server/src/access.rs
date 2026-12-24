@@ -53,6 +53,7 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
     ("POST",   "/api/v1/files/com/patch-ps",            Access::Edit),
     ("GET",    "/api/v1/files/list",                    Access::View),
     ("POST",   "/api/v1/conversion/inspect",            Access::View),
+    ("POST",   "/api/v1/conversion/file-size",          Access::View),
     ("POST",   "/api/v1/conversion/emit",               Access::View),
     ("POST",   "/api/v1/conversion/expand-nus",         Access::Edit),
     ("POST",   "/api/v1/conversion/nus-mask",           Access::Edit),

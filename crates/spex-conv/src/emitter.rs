@@ -14,13 +14,18 @@
 //! files other people made, from a form or from the API. Every text value is
 //! therefore checked or quoted here, where all of them pass; the parsers
 //! check nothing. A value that does not fit is refused, never changed.
+//!
+//! So are numbers that cannot be right ([`check_axis`]): the converters take
+//! a spectral width of 0 or `7500.x`, write a wrong header and report
+//! success. The interface checks the same (`conversion/check.ts` in spex-ui);
+//! `tests/data/entries.json` holds both to it.
 
 use std::fmt::Write as _;
 
 use spex_core::csh::csh_quote;
 
 use crate::ConvError;
-use crate::model::{ConversionSpec, DigitalFilter, VendorOptions};
+use crate::model::{ConversionSpec, DigitalFilter, DimSpec, VendorOptions};
 
 const AXES: [char; 4] = ['x', 'y', 'z', 'a'];
 
@@ -54,6 +59,103 @@ fn check_label(axis: usize, label: &str) -> Result<(), ConvError> {
         label,
         reason,
     ))
+}
+
+/// The largest size of an axis: a header holds sizes as `f32`, which has
+/// every whole number up to here.
+const MAX_POINTS: usize = 1 << 24;
+
+/// The numbers of one axis. The script has three decimals, so what they
+/// round to counts.
+fn check_axis(axis: usize, d: &DimSpec) -> Result<(), ConvError> {
+    let points = if d.mode.is_complex() { d.n / 2 } else { d.n };
+    let rounded = |v: f64| (v * 1000.0).round() / 1000.0;
+    let (field, value, reason) = if d.n == 0 || d.n > MAX_POINTS {
+        (
+            "total points",
+            d.n.to_string(),
+            "it must be 1 to 16777216 points",
+        )
+    } else if d.t == 0 || d.t > points {
+        (
+            "valid points",
+            d.t.to_string(),
+            "it must be 1 to the number of points the data has (half the total points for complex data)",
+        )
+    } else if !(d.sw_hz.is_finite() && rounded(d.sw_hz) > 0.0) {
+        (
+            "spectral width",
+            d.sw_hz.to_string(),
+            "it must be at least 0.001 Hz",
+        )
+    } else if !(d.obs_mhz.is_finite() && rounded(d.obs_mhz) > 0.0) {
+        (
+            "observe frequency",
+            d.obs_mhz.to_string(),
+            "it must be at least 0.001 MHz",
+        )
+    } else if !d.car_ppm.is_finite() {
+        (
+            "center position",
+            d.car_ppm.to_string(),
+            "it must be a number",
+        )
+    } else {
+        return Ok(());
+    };
+    let axis = AXES[axis].to_ascii_uppercase();
+    Err(ConvError::refused(
+        format!("{axis} axis {field}"),
+        &value,
+        reason,
+    ))
+}
+
+/// Files a spectrometer writes beside the data. The script writes with
+/// `-ov`: an output of such a name would replace the recorded data.
+fn is_recorded_file(name: &str) -> bool {
+    const NAMES: [&str; 17] = [
+        "ser",
+        "fid",
+        "ser_full",
+        "procpar",
+        "nuslist",
+        "pulseprogram",
+        "vdlist",
+        "vclist",
+        "fq1list",
+        "acqu",
+        "acqus",
+        "acqu2",
+        "acqu2s",
+        "acqu3",
+        "acqu3s",
+        "acqu4",
+        "acqu4s",
+    ];
+    NAMES.contains(&name)
+}
+
+/// Refuses an output that would replace the input or another recorded file,
+/// or that needs a folder of the input's name.
+fn check_overwrite(input: &str, output: &str) -> Result<(), ConvError> {
+    let parts = |path: &str| -> Vec<String> {
+        path.split('/')
+            .filter(|p| !p.is_empty() && *p != ".")
+            // Some file systems take SER for ser.
+            .map(str::to_ascii_lowercase)
+            .collect()
+    };
+    let (source, target) = (parts(input), parts(output));
+    let replaces = target == source || matches!(&target[..], [one] if is_recorded_file(one));
+    if replaces || (!source.is_empty() && target.starts_with(&source)) {
+        return Err(ConvError::refused(
+            "Output name",
+            output,
+            "it would replace the recorded data",
+        ));
+    }
+    Ok(())
 }
 
 /// The digital filter values are kept as text, so that the script has the
@@ -128,8 +230,19 @@ fn check_output(output: &str) -> Result<(), ConvError> {
 pub fn emit_fid_com(spec: &ConversionSpec) -> Result<String, ConvError> {
     let input = input_word(&spec.input)?;
     check_output(&spec.output)?;
+    check_overwrite(&spec.input, &spec.output)?;
     for (i, d) in spec.dims.iter().enumerate() {
         check_label(i, &d.label)?;
+        check_axis(i, d)?;
+    }
+    if let Some(scale) = spec.scale
+        && (!scale.is_finite() || scale == 0.0)
+    {
+        return Err(ConvError::refused(
+            "Intensity scale",
+            &scale.to_string(),
+            "it must be a number other than 0",
+        ));
     }
 
     let mut out = String::from("#!/bin/csh\n\n");
@@ -167,8 +280,11 @@ pub fn emit_fid_com(spec: &ConversionSpec) -> Result<String, ConvError> {
                 check_filter(df)?;
                 let _ = write!(
                     out,
-                    " -AMX -decim {} -dspfvs {} -grpdly {}",
-                    df.decim, df.dspfvs, df.grpdly
+                    " {} -decim {} -dspfvs {} -grpdly {}",
+                    if b.dmx { "-DMX" } else { "-AMX" },
+                    df.decim,
+                    df.dspfvs,
+                    df.grpdly
                 );
             }
             if b.float64 {
@@ -336,6 +452,7 @@ mod tests {
             nus: None,
             scale: None,
             tau_list: None,
+            temperature: None,
             notes: vec![],
         };
         let script = emit_fid_com(&spec).unwrap();

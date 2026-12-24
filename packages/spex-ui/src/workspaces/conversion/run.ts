@@ -1,4 +1,4 @@
-// "Write and run": render fid.com, write it next to the data (the backend
+// "Execute Script": render fid.com, write it next to the data (the backend
 // stages and renames), expand NUS data into ser_full when the script reads it
 // (conv.tcl does that with nusExpand.tcl), run the script as a job, write the
 // NUS sampling mask beside the converted FID (conv.tcl's nusExpand.tcl -mask
@@ -7,7 +7,8 @@
 
 import type { ConversionSpec, JobEvent, JobHandle, SpectrumDataProvider } from "@spex/protocol";
 
-import { joinPath } from "./paths";
+import { dirname } from "../../state/paths";
+import { baseName, joinPath } from "./paths";
 import { needsNusExpansion } from "./spec-edit";
 
 export { needsNusExpansion };
@@ -21,6 +22,12 @@ export interface ConversionRunPaths {
 
 export function conversionRunPaths(dir: string, scriptName: string, spec: ConversionSpec): ConversionRunPaths {
   return { scriptPath: joinPath(dir, scriptName), outputPath: joinPath(dir, spec.output) };
+}
+
+/** The folder the script goes to and runs in: that of the data, also when a JEOL `.jdf` file itself was named. */
+export function dataFolder(dir: string, spec: ConversionSpec): string {
+  const isFile = spec.vendor === "delta" && baseName(dir) === baseName(spec.input);
+  return isFile ? dirname(dir) : dir;
 }
 
 /** The script on disk, or null when there is none yet (or it cannot be read). */
@@ -39,9 +46,10 @@ export type ConversionRunResult =
       scriptText: string;
       /** The NUS sampling mask written beside the output (NUS data only). */
       maskPath?: string;
+      written: true;
     }
-  | { kind: "failed"; message: string; scriptText: string | null }
-  | { kind: "cancelled"; scriptText: string };
+  | { kind: "failed"; message: string; scriptText: string | null; written: boolean }
+  | { kind: "cancelled"; scriptText: string; written: true };
 
 export interface ConversionRunOptions {
   dir: string;
@@ -64,9 +72,12 @@ export async function writeAndRun(
 ): Promise<ConversionRunResult> {
   const { scriptPath, outputPath } = conversionRunPaths(dir, scriptName, spec);
   let scriptText: string | null = null;
+  /** Whether the file holds `scriptText`. */
+  let written = false;
   try {
     scriptText = await provider.emitFidCom(spec);
     scriptText = (await provider.writeComScript(scriptPath, scriptText)).text;
+    written = true;
     if (needsNusExpansion(spec)) {
       await provider.expandNus(dir, spec);
     }
@@ -76,22 +87,22 @@ export async function writeAndRun(
     switch (last.kind) {
       case "finished": {
         if (last.exitCode !== 0) {
-          return { kind: "failed", message: `${scriptName} exited with status ${last.exitCode}`, scriptText };
+          return { kind: "failed", message: `${scriptName} exited with status ${last.exitCode}`, scriptText, written };
         }
         if (needsNusExpansion(spec)) {
           const mask = await provider.writeNusMask(dir, spec);
-          return { kind: "finished", outputPath, scriptText, maskPath: joinPath(dir, mask) };
+          return { kind: "finished", outputPath, scriptText, maskPath: joinPath(dir, mask), written: true };
         }
-        return { kind: "finished", outputPath, scriptText };
+        return { kind: "finished", outputPath, scriptText, written: true };
       }
       case "cancelled":
-        return { kind: "cancelled", scriptText };
+        return { kind: "cancelled", scriptText, written: true };
       case "failed":
-        return { kind: "failed", message: last.message, scriptText };
+        return { kind: "failed", message: last.message, scriptText, written };
       default:
-        return { kind: "failed", message: `unexpected last job event: ${last.kind}`, scriptText };
+        return { kind: "failed", message: `unexpected last job event: ${last.kind}`, scriptText, written };
     }
   } catch (err) {
-    return { kind: "failed", message: errorText(err), scriptText };
+    return { kind: "failed", message: errorText(err), scriptText, written };
   }
 }

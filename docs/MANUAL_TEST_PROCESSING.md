@@ -81,12 +81,15 @@ relative to `~/spex-try`.
 
 **Convert**
 
-1. Directory: click **Browse…**, enter `hsqc/`, and click **Choose** (scans automatically) — or type `hsqc` and click **Scan**.
+1. Directory: click **Browse…**, enter `hsqc/`, and click **Choose** (the parameters are read at once) — or type `hsqc` and click **Read Parameters**.
    - The table shows X `HN` DQD, `1024 / 512`, and Y `15N` Complex, `512 / 256`.
    - CAR is `4.740` for X and `116.541` for Y (water at 301.46 K).
    - The preview ends with `| nmrPipe -fn MULT -c 9.76562e-01` and `-out ./test.fid -ov`.
-2. Click **Write and run**. The Job log streams `bruk2pipe` output and finishes with exit status `0`.
-3. Click **Open result**. You return to the `Spectrum` workspace with `hsqc/test.fid` open.
+   - The page is laid out as NMRPipe's `bruker` window. As there, entries that were worked out from other parameters (the centers; the other axes' widths and frequencies) are yellow.
+   - Type `7500.abc` into X **Spectral Width**: the entry turns red, a line below says why, and **Save Script** and **Execute Script** are grey. Give Y `1024` **Total Points**: the line names the size that fits the file. **Reset** brings everything back.
+   - **Temperature** `310` moves the centers of both axes; **During Conversion** changes `-AMX` to `-DMX`.
+2. Click **Execute Script**. The Job log streams `bruk2pipe` output and finishes with exit status `0`.
+3. Click **Open Result**. You return to the `Spectrum` workspace with `hsqc/test.fid` open.
    - Axes are in points, and the FID is a Dot Plot (blue positive, grey negative) with nmrDraw's Plus, Minus and First (`10`, `10`, `62190.1`). Y counts to 512: both rows of each complex pair are shown. `i` shows it as a grey image, `d` as contours, `D` as dots again.
    - `Draw ▸ Light theme` changes the page and the plot, and is still set after a reload.
    - The title reads `2D, Plane: ./hsqc/test.fid (512x2)(256x2)`.
@@ -151,9 +154,9 @@ relative to `~/spex-try`.
 
 ## 2. 3D HNCO: conversion, 3D FT, and plane extraction
 
-1. `File ▸ Convert spectrometer data…`, Directory: `hnco`, then **Scan**.
+1. `File ▸ Convert spectrometer data…`, Directory: `hnco`, then **Read Parameters**.
    - X `HN` `1024`, Y `15N` `40` (**Echo-AntiEcho**), Z `13C` `132`; CAR `4.740 / 116.541 / 176.167`.
-2. Click **Write and run** (`fid/test001.fid` … `fid/test132.fid`), then **Open result**.
+2. Click **Execute Script** (`fid/test001.fid` … `fid/test132.fid`), then **Open Result**.
    - Step Z planes with `PageUp` / `PageDown`, mouse wheel, or the `Z` field.
 3. In the processing panel, set X Phase P0 to `92.0`, click **Update**, then **Execute** (~1 min, exit `0`), and click **FT**.
    - `hnco/ft/test%03d.ft3` opens in ppm; `13C` CO peaks appear near `170–180` ppm as you step Z.
@@ -167,26 +170,26 @@ relative to `~/spex-try`.
 
 `t1` is a series of ten 2D planes recorded as a 3D, with the delay as the inner loop.
 
-1. `File ▸ Convert spectrometer data…`, Directory: `t1`, then **Scan**.
+1. `File ▸ Convert spectrometer data…`, Directory: `t1`, then **Read Parameters**.
    - The form says `bruker → bruk2pipe, pseudo-3D`.
    - X `HN` `1024 / 512`, Y `Tau` Real `10 / 10`, Z `15N` Echo-AntiEcho `128 / 64`; CAR `4.773 / 0.000 / 120.102`.
-   - **Pseudo-3D series** is `Y (inner loop)`, and **Tau list** has the ten delays of `vdlist` in ms: `20 60 100 200 600 800 1200 20 60 600`.
+   - **Pseudo-3D Loop** is `Inner (Y)`, and **Tau Values** has the ten delays of `vdlist` in ms: `20 60 100 200 600 800 1200 20 60 600`.
    - The preview exchanges the axes (`TP`, `ZTP`, `TP`) and ends with the loop that puts the planes in order.
-2. Click **Write and run**, then **Open result**.
+2. Click **Execute Script**, then **Open Result**.
    - `fid/test001.fid` … `fid/test010.fid` are in order of delay: 20, 20, 60, 60, 100, 200, 600, 600, 800, 1200 ms.
    - The processing panel has **Pseudo-3D** ticked.
    - The FID opens at Z `1`, the shortest delay, as in nmrDraw.
 3. Click **Update** and **Execute**, then **FT**. `ft/test%03d.ft2` opens, also at Z `1`: ten ¹H–¹⁵N planes. Phase X as in §1.
-4. Do the same with a relaxation or CEST series of your own. Without a delay list the planes are numbered `1 … N`; type the values into **Tau list**, one for each plane.
+4. Do the same with a relaxation or CEST series of your own. Without a delay list the planes are numbered `1 … N`; type the values into **Tau Values**, one for each plane.
 5. Optional: run the `fid.com` that NMRPipe's `bruker` writes for the same data in the script editor (`m`). It ends with `sortPlanes.com` and gives the same planes.
 
 ---
 
 ## 3. 3D NUS HN(CO)CACB: expansion and IST / SMILE reconstruction (`P1-28`–`P1-33`)
 
-1. `File ▸ Convert spectrometer data…`, Directory: `nus`, then **Scan**.
+1. `File ▸ Convert spectrometer data…`, Directory: `nus`, then **Read Parameters**.
    - Sizes `2048 / 48 / 220`; input `./ser_full` (expanded automatically before `bruk2pipe`, with zero `nusExpand.tcl` / `nmrWish` call).
-2. Click **Write and run**, then **Open result**.
+2. Click **Execute Script**, then **Open Result**.
    - `ser_full` (`86,507,520` bytes) and `fid/test001.fid` … `fid/test220.fid` (plus `mask/test%03d.fid`) are written, and the workspace opens in **NUS mode**.
 3. Choose reconstruction method (**IST** or **SMILE**), adjust iteration/threshold settings if desired (e.g., fewer IST iterations for a quick smoke test), click **Update** (`nmr_nus.com`), and click **Execute NUS**.
    - Verify the job finishes with exit `0` using only 64-bit NMRPipe binaries and `spex-nus` stand-ins (`nmrWish` is never invoked).
@@ -402,7 +405,7 @@ Install the package from a run of the "Desktop bundle" workflow ([`apps/desktop/
 
 1. Install it, going past SmartScreen (**More info**, **Run anyway**), and start it.
 2. §4 to §11 without the steps that run NMRPipe. Paths may have `/` or `\`.
-3. The menu commands that run jobs are greyed out, and buttons such as **Write and run** and **Execute** answer with the reason.
+3. The menu commands that run jobs are greyed out, and buttons such as **Execute Script** and **Execute** answer with the reason.
 4. Save a table over one that is open, and calibrate an open spectrum: both replace a file that spex holds open.
 
 **ARM Mac with NMRPipe.**

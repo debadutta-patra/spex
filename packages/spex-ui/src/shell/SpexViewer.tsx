@@ -160,7 +160,7 @@ function Framed({ view, onBack, nav, padded = false, children }: FramedProps) {
     <div style={styles.framed} data-testid={`spex-${view.toLowerCase()}-view`}>
       <header style={styles.header}>
         {onBack && (
-          <button type="button" onClick={onBack} title="Back to the spectrum (keeps the open file)">
+          <button type="button" onClick={onBack} title="Back to the spectrum (keeps the open file)" style={styles.back}>
             ← Back to spectrum
           </button>
         )}
@@ -519,6 +519,7 @@ const styles = {
   paddedBody: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: `${space.md}px ${space.xl}px` },
   body: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" },
   nav: { display: "flex", alignItems: "stretch", flexShrink: 0 },
+  back: { fontFamily: "inherit", fontSize: font.size.lg },
   navButton: {
     background: "transparent",
     color: color.textMuted,

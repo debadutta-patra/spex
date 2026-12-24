@@ -8,7 +8,8 @@ import { keptObject } from "../../state/drafts";
 import type { SpexStore } from "../../state/store";
 import { JobLog } from "../nmrdraw/job-log";
 import { parseCount } from "../nmrdraw/job-stages";
-import { type ConversionRunOptions, writeAndRun } from "./run";
+import { ScriptJobs } from "../nmrdraw/script-jobs";
+import { type ConversionRunOptions, conversionRunPaths, writeAndRun } from "./run";
 
 export type RunStatus =
   | { kind: "idle" }
@@ -31,10 +32,15 @@ export class ConversionRun {
   private handle: JobHandle | null = null;
   private cancelled = false;
   private initialDir: string | null = null;
+  /** The text this page last wrote to each script file: replacing that needs no question. */
+  private readonly written = new Map<string, string>();
+
+  /** `jobs`: the Spectrum view's scripts, which show how each one's last run ended. */
+  constructor(private readonly jobs: Pick<ScriptJobs, "written">) {}
 
   /** The conversion of `store`. */
   static of(store: SpexStore): ConversionRun {
-    return keptObject(store, "conversion-run", () => new ConversionRun());
+    return keptObject(store, "conversion-run", () => new ConversionRun(ScriptJobs.of(store)));
   }
 
   readonly get = (): ConversionRunState => this.state;
@@ -63,6 +69,9 @@ export class ConversionRun {
       onEvent: (ev) => this.logEvent(ev),
     });
     this.handle = null;
+    if (typeof result.scriptText === "string" && result.written) {
+      this.scriptWritten(conversionRunPaths(options.dir, options.scriptName, options.spec).scriptPath, result.scriptText);
+    }
     const status: RunStatus =
       result.kind === "finished"
         ? { kind: "finished", outputPath: result.outputPath, ...(result.maskPath ? { maskPath: result.maskPath } : {}) }
@@ -85,6 +94,17 @@ export class ConversionRun {
     if (!this.running) {
       this.update({ ...this.state, status: { kind: "idle" } });
     }
+  }
+
+  /** The script file at `path` now holds `text`. */
+  scriptWritten(path: string, text: string): void {
+    this.written.set(path, text);
+    this.jobs.written(path);
+  }
+
+  /** Whether `text`, found in the file at `path`, is what this page wrote there. */
+  isOwn(path: string, text: string): boolean {
+    return this.written.get(path) === text;
   }
 
   /** Whether `dir`, the host's initial directory, has yet to be scanned; true once per directory. */

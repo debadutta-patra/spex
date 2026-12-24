@@ -151,6 +151,7 @@ fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
                 .routes(routes!(files::patch_ps))
                 .routes(routes!(files::list_directory))
                 .routes(routes!(files::inspect_conversion))
+                .routes(routes!(files::conversion_file_size))
                 .routes(routes!(files::emit_fid_com))
                 .routes(routes!(files::expand_nus))
                 .routes(routes!(files::write_nus_mask))

@@ -112,6 +112,47 @@
         }
       }
     },
+    "/api/v1/conversion/file-size": {
+      "post": {
+        "tags": [
+          "conversion"
+        ],
+        "summary": "The size of a file the conversion names, or `null` when there is none.",
+        "operationId": "conversion_file_size",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FileSizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The size, if the file exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileSize"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Path outside the workspace roots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/conversion/inspect": {
       "post": {
         "tags": [
@@ -2642,6 +2683,10 @@
           },
           "float64": {
             "type": "boolean"
+          },
+          "dmx": {
+            "type": "boolean",
+            "description": "Correct the digital filter during the conversion (`-DMX`), not when\nthe data is processed (`-AMX`)."
           }
         }
       },
@@ -2683,6 +2728,14 @@
             "minimum": 0
           }
         }
+      },
+      "CarrierCalibration": {
+        "type": "string",
+        "description": "`bruker`'s Chemical Shift Calibration: where Bruker carriers come from.",
+        "enum": [
+          "h2o",
+          "o1"
+        ]
       },
       "CenterPeakRequest": {
         "type": "object",
@@ -3006,6 +3059,14 @@
             },
             "description": "Pseudo-3D data: the tau value of each 2D plane, as recorded. The\nseries is the `Real` one of Y (inner loop) and Z (outer loop)."
           },
+          "temperature": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "The sample temperature (kelvin) the ¹H carrier was calculated from;\n`null` when the carriers come from `O1/BF1`. Not in the script."
+          },
           "notes": {
             "type": "array",
             "items": {
@@ -3272,6 +3333,39 @@
           }
         }
       },
+      "FileSize": {
+        "type": "object",
+        "description": "The size of a file of a spectrometer directory.",
+        "properties": {
+          "bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Bytes; `null` when there is no such file.",
+            "minimum": 0
+          }
+        }
+      },
+      "FileSizeRequest": {
+        "type": "object",
+        "description": "Body of `POST /conversion/file-size`.",
+        "required": [
+          "dir",
+          "file"
+        ],
+        "properties": {
+          "dir": {
+            "type": "string",
+            "description": "Spectrometer directory."
+          },
+          "file": {
+            "type": "string",
+            "description": "A file name as the script has it, relative to the directory."
+          }
+        }
+      },
       "FileUpdated": {
         "type": "object",
         "description": "A file was replaced (by a job's atomic swap, or an external edit). Open\nspectra under `path` were reloaded under the same ids; clients refetch\ntheir metadata and data.",
@@ -3464,6 +3558,26 @@
           "dir": {
             "type": "string",
             "description": "Spectrometer directory (or JEOL `.jdf` file)."
+          },
+          "options": {
+            "$ref": "#/components/schemas/InspectOptions"
+          }
+        }
+      },
+      "InspectOptions": {
+        "type": "object",
+        "description": "How the values are filled in that the data does not state itself. Varian\nand JEOL data have no such choice.",
+        "properties": {
+          "calibration": {
+            "$ref": "#/components/schemas/CarrierCalibration"
+          },
+          "temperature": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Sample temperature, kelvin; the recorded one when left out."
           }
         }
       },
