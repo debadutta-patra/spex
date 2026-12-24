@@ -5,7 +5,7 @@ import { createContext, createElement, type ReactNode, useCallback, useContext, 
 import { useStore } from "zustand";
 
 import type { KeymapMode } from "../keymap/bindings";
-import { canvasThemeOf, contourStyle, DEFAULT_PRESET, presetRamps } from "./canvas-theme";
+import { canvasThemeOf, type ContourRamps, DEFAULT_PRESET, presetRamps } from "./canvas-theme";
 import { createSpexStore, type SpexData, type SpexState, type SpexStore } from "./store";
 
 const SpexStoreContext = createContext<SpexStore | null>(null);
@@ -58,12 +58,11 @@ export function useCanvasTheme(): ThemeName {
 
 const DEFAULT_RAMPS = presetRamps(DEFAULT_PRESET, "dark");
 
-/** How spectra's contours are drawn: in the colours chosen in 2D Colors, for the canvas background. */
-export function useContourStyle(): ReturnType<typeof contourStyle> {
-  const canvas = useCanvasTheme();
+/** The contour colours chosen in 2D Colors, in their shades for the canvas background. */
+export function useContourRamps(): ContourRamps {
   const positiveRamp = useOptional((s) => s.contour.positiveRamp, DEFAULT_RAMPS.positiveRamp);
   const negativeRamp = useOptional((s) => s.contour.negativeRamp, DEFAULT_RAMPS.negativeRamp);
-  return useMemo(() => contourStyle({ positiveRamp, negativeRamp }, canvas), [positiveRamp, negativeRamp, canvas]);
+  return useMemo(() => ({ positiveRamp, negativeRamp }), [positiveRamp, negativeRamp]);
 }
 
 /** A value of the nearest store, or `none` outside a provider. */

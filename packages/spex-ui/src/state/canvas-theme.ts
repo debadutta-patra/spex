@@ -1,9 +1,8 @@
 // The background the spectra are drawn on, and the contour colours that go
 // with it. The canvas is as light or dark as the interface until the user sets
-// it apart (Draw ▸ Light canvas). A scheme has the same colours on both, a
-// shaded set its shades for each; colours of the user's own stay as they are.
+// it apart (Draw ▸ Light canvas). Every set has shades for each; colours of the user's own stay as they are.
 
-import { CANVAS_THEMES, type ContourStyle, DEFAULT_CONTOUR_STYLE, fadedRamp, type HsvRamp, nmrDrawRamp, type ThemeName } from "@spex/canvas";
+import { CANVAS_THEMES, fadedRamp, type HsvRamp, nmrDrawRamp, type ThemeName } from "@spex/canvas";
 
 /** The theme the Spectrum, Overlay and Strips plots are drawn with. */
 export function canvasThemeOf(s: { theme: ThemeName; canvas: ThemeName | null }): ThemeName {
@@ -17,10 +16,8 @@ export interface ContourRamps {
 
 const both = (positiveRamp: HsvRamp, negativeRamp: HsvRamp): ContourRamps => ({ positiveRamp, negativeRamp });
 
-/** How strong the lowest level of a scheme is: weaker ones disappear on both canvases. */
-export const FADE_START = 0.6;
-/** Bright lines look thicker on a dark background: a scheme's are drawn this much thinner there. */
-const DARK_LINE_SCALE = 0.82;
+/** How strong the lowest level of a scheme is: weaker ones disappear, sooner so on a dark canvas. */
+const FADE_START: Readonly<Record<ThemeName, number>> = { dark: 0.75, light: 0.6 };
 
 export interface ContourPreset {
   id: string;
@@ -30,26 +27,35 @@ export interface ContourPreset {
   ramps: Readonly<Record<ThemeName, Readonly<ContourRamps>>>;
 }
 
-/** One colour for each sign on both canvases, with levels told apart by opacity. `colourBlind`: whether the signs can be told apart. */
-function scheme<Id extends string>(id: Id, label: string, positive: string, negative: string, use: string, colourBlind?: boolean) {
-  const ramps = both(fadedRamp(positive, FADE_START), fadedRamp(negative, FADE_START));
+/** The colours of positive and negative contours. */
+type SignColours = readonly [positive: string, negative: string];
+
+/** One colour for each sign, with levels told apart by opacity. `colourBlind`: whether the signs can be told apart. */
+function scheme<Id extends string>(id: Id, label: string, light: SignColours, dark: SignColours, use: string, colourBlind?: boolean) {
+  const faded = ([positive, negative]: SignColours, theme: ThemeName) =>
+    both(fadedRamp(positive, FADE_START[theme]), fadedRamp(negative, FADE_START[theme]));
   const sight = { true: " Safe for colour-blind readers.", false: " Hard to tell apart with red-green colour blindness." };
   const hint = colourBlind === undefined ? use : use + sight[`${colourBlind}`];
-  return { id, label, hint, ramps: { dark: ramps, light: ramps } };
+  return { id, label, hint, ramps: { dark: faded(dark, "dark"), light: faded(light, "light") } };
 }
 
-/** The schemes of "Dual-Theme NMR Contour Color Specification"; the first is the default. */
+/**
+ * The schemes of "Dual-Theme NMR Contour Color Specification"; the first is
+ * the default. A light canvas has the specified colours. They are dim on a
+ * dark one, which has lighter shades of the same hues, about as bright as
+ * nmrDraw's colours. Lighter still, the two signs come too close together.
+ */
 export const CONTOUR_SCHEMES = [
-  scheme("okabe-ito", "Okabe-Ito", "#0072B2", "#D55E00", "The common choice for publications: blue and vermilion.", true),
-  scheme("teal-rose", "Teal and rose", "#0D9488", "#D81B60", "For crowded 2D spectra (HSQC, NOESY).", false),
-  scheme("sky-coral", "Sky and coral", "#1D8FE1", "#E64553", "Bright, for grey and slate interfaces."),
-  scheme("indigo-amber", "Indigo and amber", "#6366F1", "#D97706", "Easy on the eyes in long peak-picking sessions.", true),
-  scheme("violet-tangerine", "Violet and tangerine", "#8B5CF6", "#EA580C", "Stands apart from the usual blue and red.", true),
-  scheme("slate-ruby", "Slate and ruby", "#64748B", "#E11D48", "Grey positive peaks, so that negative ones stand out: phase errors, aliased peaks, CH2 groups."),
-  scheme("modern-nmr", "Modern NMR", "#2573E8", "#E03E3E", "The usual blue and red, legible on a dark canvas."),
-  scheme("cyan-orchid", "Cyan and orchid", "#0891B2", "#C026D3", "For strips with signs that alternate, such as HNCACB.", false),
-  scheme("jade-plum", "Jade and plum", "#109868", "#C93B8B", "Strong diagonal peaks against weaker negative cross peaks.", false),
-  scheme("sapphire-rust", "Sapphire and rust", "#209FB5", "#EA6227", "Restrained colours without glare.", true),
+  scheme("okabe-ito", "Okabe-Ito", ["#0072B2", "#D55E00"], ["#54AEF2", "#FF8743"], "The common choice for publications: blue and vermilion.", true),
+  scheme("teal-rose", "Teal and rose", ["#0D9488", "#D81B60"], ["#46B8AB", "#FF7E9A"], "For crowded 2D spectra (HSQC, NOESY).", false),
+  scheme("sky-coral", "Sky and coral", ["#1D8FE1", "#E64553"], ["#49ADFF", "#FF8184"], "Bright, for grey and slate interfaces."),
+  scheme("indigo-amber", "Indigo and amber", ["#6366F1", "#D97706"], ["#94A0FF", "#F38F32"], "Easy on the eyes in long peak-picking sessions.", true),
+  scheme("violet-tangerine", "Violet and tangerine", ["#8B5CF6", "#EA580C"], ["#AF98FF", "#FF8556"], "Stands apart from the usual blue and red.", true),
+  scheme("slate-ruby", "Slate and ruby", ["#64748B", "#E11D48"], ["#97A9C1", "#FF6171"], "Grey positive peaks, so that negative ones stand out: phase errors, aliased peaks, CH2 groups."),
+  scheme("modern-nmr", "Modern NMR", ["#2573E8", "#E03E3E"], ["#71A8FF", "#FF8279"], "The usual blue and red, legible on a dark canvas."),
+  scheme("cyan-orchid", "Cyan and orchid", ["#0891B2", "#C026D3"], ["#43B4D6", "#EF76FF"], "For strips with signs that alternate, such as HNCACB.", false),
+  scheme("jade-plum", "Jade and plum", ["#109868", "#C93B8B"], ["#46BB89", "#FF79BE"], "Strong diagonal peaks against weaker negative cross peaks.", false),
+  scheme("sapphire-rust", "Sapphire and rust", ["#209FB5", "#EA6227"], ["#4DC0D7", "#FD733B"], "Restrained colours without glare.", true),
 ] as const satisfies readonly ContourPreset[];
 
 const own = (theme: ThemeName) => both(CANVAS_THEMES[theme].positiveRamp, CANVAS_THEMES[theme].negativeRamp);
@@ -119,12 +125,6 @@ export function rampsOn(ramps: ContourRamps, from: ThemeName, to: ThemeName): Co
     return set ? { ...set.ramps[to][key] } : ramps[key];
   };
   return both(shade("positiveRamp"), shade("negativeRamp"));
-}
-
-/** How `ramps` are drawn on `theme`. */
-export function contourStyle({ positiveRamp, negativeRamp }: ContourRamps, theme: ThemeName): Pick<ContourStyle, "positiveRamp" | "negativeRamp" | "lineWidth"> {
-  const thin = theme === "dark" && positiveRamp.opacityStart !== undefined && negativeRamp.opacityStart !== undefined;
-  return { positiveRamp, negativeRamp, lineWidth: DEFAULT_CONTOUR_STYLE.lineWidth * (thin ? DARK_LINE_SCALE : 1) };
 }
 
 /** Contour colours as they are saved: a set by its name, the user's own as they are. */

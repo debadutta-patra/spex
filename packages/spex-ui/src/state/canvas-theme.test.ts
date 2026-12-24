@@ -1,4 +1,4 @@
-import { CANVAS_THEMES, DEFAULT_CONTOUR_STYLE, levelOpacity, rampColor, type ThemeName } from "@spex/canvas";
+import { CANVAS_THEMES, levelOpacity, rampColor, type ThemeName } from "@spex/canvas";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -6,7 +6,6 @@ import {
   CONTOUR_PRESETS,
   CONTOUR_SCHEMES,
   type ContourPreset,
-  contourStyle,
   presetOf,
   presetRamps,
   rampsOn,
@@ -119,44 +118,47 @@ const SPECIFIED = {
 
 describe.each<ContourPreset>(CONTOUR_SCHEMES)("the scheme $label", ({ id, hint, ramps }) => {
   const hex = (rgb: readonly number[]) => `#${rgb.map((v) => Math.round(v * 255).toString(16).padStart(2, "0")).join("")}`.toUpperCase();
-  const { positiveRamp, negativeRamp } = ramps.dark;
+  const signs = (theme: ThemeName) => [ramps[theme].positiveRamp, ramps[theme].negativeRamp] as const;
 
-  it("has the specified colours at every level, on both canvases", () => {
+  it("has the specified colours at every level on a light canvas", () => {
     for (const t of [0, 0.3, 1]) {
-      expect([positiveRamp, negativeRamp].map((r) => hex(rampColor(r, t)))).toEqual(SPECIFIED[id as keyof typeof SPECIFIED]);
+      expect(signs("light").map((r) => hex(rampColor(r, t)))).toEqual(SPECIFIED[id as keyof typeof SPECIFIED]);
     }
-    expect(ramps.light).toEqual(ramps.dark);
+  });
+
+  it("has lighter shades of the same hues on a dark canvas", () => {
+    signs("dark").forEach((ramp, i) => {
+      const [dark, light] = [rampColor(ramp, 0), rampColor(signs("light")[i]!, 0)];
+      expect(luminance(dark)).toBeGreaterThan(1.1 * luminance(light));
+      const turn = Math.abs(ramp.hueStart - signs("light")[i]!.hueStart);
+      expect(Math.min(turn, 1 - turn)).toBeLessThan(0.05);
+      expect(ramp.hueEnd).toBe(ramp.hueStart);
+    });
   });
 
   it("can be seen on both canvases, at its lowest level too", () => {
     for (const theme of ["dark", "light"] as const) {
       const back = CANVAS_THEMES[theme].background;
-      for (const ramp of [positiveRamp, negativeRamp]) {
+      for (const ramp of signs(theme)) {
         const seen = (k: number) => rampColor(ramp, 0).map((v, i) => v * levelOpacity(ramp, k, 10) + back[i]! * (1 - levelOpacity(ramp, k, 10)));
         expect(contrast(seen(9), back)).toBeGreaterThan(3);
-        expect(contrast(seen(0), back)).toBeGreaterThan(1.9);
+        expect(contrast(seen(0), back)).toBeGreaterThan(theme === "dark" ? 4 : 1.9);
       }
     }
   });
 
   it("says truly whether colour-blind readers can tell the signs apart", () => {
-    const least = Math.min(...Object.values(SIGHT).map((m) => distance(rampColor(positiveRamp, 0), rampColor(negativeRamp, 0), m)));
-    if (hint.includes("Safe")) {
-      expect(least).toBeGreaterThan(18);
-    } else if (hint.includes("Hard")) {
-      expect(least).toBeLessThan(10);
-    } else {
-      expect(least).toBeGreaterThan(10);
+    for (const theme of ["dark", "light"] as const) {
+      const [positive, negative] = signs(theme);
+      const least = Math.min(...Object.values(SIGHT).map((m) => distance(rampColor(positive, 0), rampColor(negative, 0), m)));
+      if (hint.includes("Safe")) {
+        expect(least).toBeGreaterThan(18);
+      } else if (hint.includes("Hard")) {
+        expect(least).toBeLessThan(10);
+      } else {
+        expect(least).toBeGreaterThan(10);
+      }
     }
-  });
-});
-
-describe("contourStyle", () => {
-  it("draws a scheme thinner on a dark canvas, and nmrDraw's colours as before", () => {
-    const width = (id: "okabe-ito" | "nmrdraw", theme: ThemeName) => contourStyle(presetRamps(id, theme), theme).lineWidth;
-    const usual = DEFAULT_CONTOUR_STYLE.lineWidth;
-    expect(width("okabe-ito", "dark")).toBeCloseTo(usual * 0.82);
-    expect([width("okabe-ito", "light"), width("nmrdraw", "dark"), width("nmrdraw", "light")]).toEqual([usual, usual, usual]);
   });
 });
 

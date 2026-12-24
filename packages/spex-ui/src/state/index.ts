@@ -29,7 +29,6 @@ export {
   type ContourPreset,
   type ContourPresetId,
   type ContourRamps,
-  contourStyle,
   DEFAULT_PRESET,
   presetOf,
   presetRamps,

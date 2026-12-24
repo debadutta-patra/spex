@@ -58,8 +58,7 @@ test("Draw ▸ Light theme changes page, plot and contours, and is remembered", 
   await expect(viewer(page)).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await expect.poll(async () => (await shares(page, "spex-plane-canvas")).white).toBeGreaterThan(0.8);
   await expect(canvas(page)).toHaveScreenshot("light-theme.png");
-  // The default scheme has the same colours on both.
-  expect(await ramps()).toEqual(dark);
+  expect((await ramps()).positiveRamp).not.toEqual(dark.positiveRamp);
 
   // Remembered; the next start is light at once.
   await open(page, "file=2d_real.ft2");
@@ -154,7 +153,7 @@ test("2D Colors offers sets of contour colours with shades for both canvases", a
   expect(await hue()).toBe("30");
   await page.getByRole("button", { name: "Defaults" }).click();
   await expect(set.locator("option:checked")).toHaveText("Okabe-Ito");
-  expect(await hue()).toBe("56");
+  expect(await hue()).toBe("57");
 });
 
 test("the script editor can be read in both themes", async ({ page }) => {

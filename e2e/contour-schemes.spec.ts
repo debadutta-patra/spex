@@ -1,5 +1,5 @@
-// The contour colour schemes of 2D Colors: one colour for each sign on both
-// canvases, Okabe-Ito to begin with, remembered, and used in Strips too.
+// The contour colour schemes of 2D Colors: one colour for each sign, in
+// shades for each canvas, Okabe-Ito to begin with, remembered, and used in Strips too.
 import { unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -54,10 +54,10 @@ async function pixels(page: Page, testId: string, hexes: readonly string[]): Pro
 
 const least = async (page: Page, testId: string, hexes: readonly string[]) => Math.min(...(await pixels(page, testId, hexes)).counts);
 
-test("a scheme has the same colours on both canvases, and is remembered", async ({ page }) => {
+test("a scheme has its shades for each canvas, and is remembered", async ({ page }) => {
   await open(page);
   const okabeIto = ["#0072B2", "#D55E00"];
-  await expect.poll(() => least(page, "spex-plane-canvas", okabeIto)).toBeGreaterThan(50);
+  await expect.poll(() => least(page, "spex-plane-canvas", ["#54AEF2", "#FF8743"])).toBeGreaterThan(50);
   await button(page, "Light canvas").click();
   await expect.poll(() => least(page, "spex-plane-canvas", okabeIto)).toBeGreaterThan(50);
 
@@ -74,6 +74,7 @@ test("a scheme has the same colours on both canvases, and is remembered", async 
   await open(page);
   await expect.poll(() => least(page, "spex-plane-canvas", tealRose)).toBeGreaterThan(50);
   await button(page, "Light canvas").click();
+  await expect.poll(() => least(page, "spex-plane-canvas", ["#46B8AB", "#FF7E9A"])).toBeGreaterThan(50);
   await button(page, "Colours…").click();
   await expect(set(page).locator("option:checked")).toHaveText("Teal and rose");
 
@@ -107,7 +108,7 @@ test("Strips are drawn in the chosen colours", async ({ page }) => {
     await page.waitForFunction(() => !!(window as unknown as Partial<W>).spexStrips);
     await page.evaluate((t) => (window as unknown as W).spexStrips.load("cube3d/test%03d.ft3", t), tab);
     await expect(page.getByTestId("spex-strip-canvas")).toHaveAttribute("data-strips", "10");
-    await expect.poll(() => least(page, "spex-strip-canvas", ["#0891B2"])).toBeGreaterThan(50);
+    await expect.poll(() => least(page, "spex-strip-canvas", ["#43B4D6"])).toBeGreaterThan(50);
   } finally {
     unlinkSync(file);
   }

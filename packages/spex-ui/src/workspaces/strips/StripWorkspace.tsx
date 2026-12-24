@@ -23,7 +23,7 @@ import { FileChooserButton } from "../../shell/FileChooser";
 import { color, font, PALETTE, radius, space } from "../../shell/tokens";
 import { BOTH_SIGNS, type ContourSigns, ContourSlot, drawnLevels } from "../../state/contour";
 import { baseName, dirname } from "../../state/paths";
-import { useCanvasTheme, useContourStyle } from "../../state/react";
+import { useCanvasTheme, useContourRamps } from "../../state/react";
 import { estimateNoiseLevels } from "../nmrdraw/mouse-modes";
 import { madNoise } from "../nmrdraw/plane-controller";
 import {
@@ -341,12 +341,12 @@ export function StripWorkspace({
   }, [theme, drawHudNow]);
 
   // The colours of 2D Colors, as in the Spectrum view.
-  const contourStyle = useContourStyle();
-  const contourStyleRef = useRef(contourStyle);
+  const contourRamps = useContourRamps();
+  const contourRampsRef = useRef(contourRamps);
   useEffect(() => {
-    contourStyleRef.current = contourStyle;
-    gridRef.current?.setContourStyle(contourStyle);
-  }, [contourStyle]);
+    contourRampsRef.current = contourRamps;
+    gridRef.current?.setContourRamps(contourRamps);
+  }, [contourRamps]);
 
   // Mount WebGL2 ContextManager + StripGridPane once.
   useEffect(() => {
@@ -359,7 +359,7 @@ export function StripWorkspace({
     const manager = new ContextManager(glCanvas);
     manager.setTheme(CANVAS_THEMES[themeRef.current]);
     const grid = new StripGridPane(manager, { id: "strips-main", stripWidthPx: 92, gapPx: 4 });
-    grid.setContourStyle(contourStyleRef.current);
+    grid.setContourRamps(contourRampsRef.current);
     manager.addPane(grid);
     managerRef.current = manager;
     gridRef.current = grid;
