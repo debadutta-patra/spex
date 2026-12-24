@@ -336,9 +336,15 @@ fn script_templates_of_the_installation() {
         .filter(|e| e.unavailable.is_some())
         .map(|e| e.label.as_str())
         .collect();
-    assert!(refused.contains(&"GE 2D Float TPPI"), "{refused:?}");
-    assert!(refused.contains(&"NMRWish Header"), "{refused:?}");
-    assert!(!refused.contains(&"Fourier Transform"), "{refused:?}");
+    assert_eq!(
+        refused,
+        [
+            "NMRWish Header",
+            "NMRWish, No Graphics",
+            "3D Parallel",
+            "3D LP Parallel"
+        ]
+    );
 }
 
 /// A script as Macro Edit's templates and Macro Header make it.
@@ -362,4 +368,62 @@ async fn macro_header_script_runs() {
         .expect("the script runs");
     assert_eq!(events[0].path, dir.0.join("test.ft2"));
     Spectrum::open(dir.0.join("test.ft2")).unwrap();
+}
+
+/// The data after the 512-word header.
+fn points(path: &Path) -> Vec<f32> {
+    let b = std::fs::read(path).unwrap();
+    b[2048..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect()
+}
+
+/// The GE and FTNMR templates (`bin2pipe`) as NMRPipe has them, on made-up
+/// raw data of the size they name: every point arrives, and in its place.
+/// The raw data are big-endian: on a PC `bin2pipe` swaps the bytes unless it
+/// gets `-noswap`, although its help calls that the default.
+#[tokio::test]
+async fn bin2pipe_templates_convert_raw_data() {
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let tc = Toolchain::discover(&nmrbase(), DEFAULT_BINTYPE).unwrap();
+    let templates = spex_runner::templates::read_templates(&tc).unwrap();
+    let text = |label: &str| {
+        let mut all = templates.menus.iter().flat_map(|m| &m.entries);
+        all.find(|e| e.label == label).unwrap().text.clone()
+    };
+    let raw = |n: usize| (0..n).map(|i| i as f32).collect::<Vec<f32>>();
+    let bytes = |v: &[f32]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+    // GE: 2048 × 256 values, copied as they are.
+    let dir = TempDir::new("ge");
+    let data = raw(2048 * 256);
+    std::fs::write(dir.0.join("gedata.bin"), bytes(&data)).unwrap();
+    runner()
+        .run_script(&ComScript::parse(&text("GE 2D Float TPPI")), &dir.0)
+        .await
+        .expect("the GE template");
+    assert_eq!(points(&dir.0.join("test.fid")), data);
+    let s = Spectrum::open(dir.0.join("test.fid")).unwrap();
+    assert_eq!(s.axis(spex_core::PhysicalAxis::X).unwrap().label, "F2");
+
+    // FTNMR: 1036 bytes first, then rows of 2048 values with 4 bytes between
+    // them. X is Sequential, real points only, so -ri changes nothing.
+    let dir = TempDir::new("ftnmr");
+    let data = raw(2048 * 650);
+    let mut file = vec![0u8; 1036];
+    for row in data.chunks(2048) {
+        file.extend(bytes(row));
+        file.extend([0u8; 4]);
+    }
+    std::fs::write(dir.0.join("tttt5.dat"), file).unwrap();
+    runner()
+        .run_script(&ComScript::parse(&text("FTNMR Bruker AM")), &dir.0)
+        .await
+        .expect("the FTNMR template");
+    assert!(points(&dir.0.join("test.fid")) == data, "FTNMR points");
 }
