@@ -278,9 +278,10 @@ describe("TauriDataProvider", () => {
     await vi.waitFor(() => expect(ev.count("drop")).toBe(0));
   });
 
-  it("passes on the file of the command line", async () => {
-    const p = new TauriDataProvider({ commands: fakeCommands({ spexStartFile: () => "/data/a.ft2" }).commands });
-    await expect(p.startFile()).resolves.toBe("/data/a.ft2");
+  it("passes on what the command line names", async () => {
+    const start = { file: "/data/a.ft2", conversionDir: null };
+    const p = new TauriDataProvider({ commands: fakeCommands({ spexStartRequest: () => start }).commands });
+    await expect(p.startRequest()).resolves.toEqual(start);
   });
 
   it("maps files, conversion, jobs and the dialog onto commands", async () => {

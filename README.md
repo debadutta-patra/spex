@@ -28,7 +28,17 @@ spex has no paid signing certificate, so macOS and Windows warn before the first
 spex test.ft2
 ```
 
-One plane of a series (`spex ft/test001.ft3`) opens the whole series. Of several files, the first is opened. The AppImage takes a file the same way: `./spex_<version>_amd64.AppImage test.ft2`. macOS and Windows do not put `spex` on the `PATH`: type the program's own path, on a Mac `/Applications/spex.app/Contents/MacOS/spex test.ft2`.
+One plane of a series (`spex ft/test001.ft3`) opens the whole series. Of several files, the first is opened. The AppImage takes a file the same way: `./spex_<version>_amd64.AppImage test.ft2`.
+
+**Convert spectrometer data:** name its folder instead, and the conversion page opens with the parameters read, as NMRPipe's `bruker` and `varian` do. In the folder itself:
+
+```bash
+spex .
+```
+
+A JEOL `.jdf` file opens there too (`spex data.jdf`). Check the values, then **Save Script** or **Execute Script**.
+
+macOS and Windows do not put `spex` on the `PATH`: type the program's own path, on a Mac `/Applications/spex.app/Contents/MacOS/spex test.ft2`.
 
 To run scripts and conversions, [tell spex where NMRPipe is](#connecting-nmrpipe-optional) once.
 

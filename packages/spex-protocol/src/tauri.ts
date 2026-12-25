@@ -14,6 +14,7 @@ import type {
   SpexJobEvent as TauriJobUpdate,
   SpectrumMetadata_Serialize as TauriSpectrumMetadata,
   SpectrumProjectionRequest_Deserialize as TauriSpectrumProjectionRequest,
+  StartRequest,
   StripsFromTableRequest_Deserialize as TauriStripsFromTableRequest,
 } from "./generated/tauri";
 import {
@@ -72,7 +73,7 @@ import {
 export type TauriCommands = Pick<
   typeof generatedCommands,
   | "spexHealth"
-  | "spexStartFile"
+  | "spexStartRequest"
   | "spexOpenSpectrum"
   | "spexGetSpectrum"
   | "spexGetHeader"
@@ -115,6 +116,8 @@ export type TauriCommands = Pick<
   | "spexNmrpipeSettings"
   | "spexSetNmrpipeFolder"
 >;
+
+export type { StartRequest };
 
 /** A tauri-specta event: `listen` resolves to an unlisten function. */
 export interface TauriEventSource<T> {
@@ -600,9 +603,9 @@ export class TauriDataProvider implements SpectrumDataProvider {
     };
   }
 
-  /** The file named on the command line (`spex test.ft2`), or null. */
-  async startFile(): Promise<string | null> {
-    return await (await this.commands()).spexStartFile();
+  /** The spectrum (`spex test.ft2`) or the raw data to convert (`spex .`) named on the command line. */
+  async startRequest(): Promise<StartRequest> {
+    return await (await this.commands()).spexStartRequest();
   }
 
   /** Needs the `core:window:allow-close` capability. */
