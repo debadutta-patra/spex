@@ -19,4 +19,4 @@ export function Spectrum({ file }: { file: string }) {
 
 It needs React 19 and a `spex-server` **of the same version**, which reads the spectra. That server has no users of its own: the application that embeds spex must log its users in and start one server for each. How to do that safely, and every option of the component, is in [`docs/EMBEDDING.md`](https://github.com/debadutta-patra/spex/blob/main/docs/EMBEDDING.md).
 
-Licensed under MIT or Apache-2.0, as you choose.
+Licensed under either of the MIT License or the Apache License 2.0, at your option.
