@@ -1,7 +1,7 @@
-// PlaneStepper: Z/A plane stepping with prefetch (P1-07b).
+// PlaneStepper: stepping planes along the axes not shown, with prefetch (P1-07b).
 //
 // Planes come from `fetchPlane(id, req)` and are uploaded to the shared
-// TexturePool under keys like `plane:<id>#<gen>:0,1:z3:a0`. At most
+// TexturePool under keys like `plane:<id>#<gen>:0,1:0,0,3,0`. At most
 // `capacity` (8) planes stay resident; the least recently used one is
 // released from the pool when another is added. Prefetching the
 // neighbouring planes makes a step a texture switch with no fetch.
@@ -9,6 +9,7 @@
 import type { PlaneSource, PlaneTexture } from "@spex/canvas";
 import type { PlaneFrame, PlaneRequest, SpectrumDataProvider, SpectrumMetadata } from "@spex/protocol";
 
+import { clampPositions, hiddenAxes, planeIndices, POSITION_KEYS, samePlane } from "../../state/plane-axes";
 import type { PlaneSelection } from "../../state/store";
 
 export const PLANE_CACHE_SIZE = 8;
@@ -91,34 +92,27 @@ export class LruCache<V> {
   }
 }
 
-/** The full request for a plane selection: real plane, Z/A fixed. */
+/** The full request for a plane selection: real plane, the axes not shown fixed. */
 export function planeRequest(sel: PlaneSelection): PlaneRequest {
-  return { xAxis: sel.xAxis, yAxis: sel.yAxis, fixedIndices: [0, 0, sel.z, sel.a], component: "real" };
+  return { xAxis: sel.xAxis, yAxis: sel.yAxis, fixedIndices: planeIndices(sel), component: "real" };
 }
 
 /** Clamps a selection to the spectrum's axes (indices beyond its dimensions are 0). */
 export function clampSelection(meta: SpectrumMetadata, sel: PlaneSelection): PlaneSelection {
-  const index = (v: number, axis: number) => {
-    const size = meta.axes[axis]?.size ?? 1;
-    return Math.min(Math.max(0, Math.trunc(v)), Math.max(0, size - 1));
-  };
-  return { ...sel, z: index(sel.z, 2), a: index(sel.a, 3) };
+  return { ...sel, ...clampPositions(meta, sel) };
 }
 
-/** The selections one step away along Z and A (those that exist). */
+/** `sel` moved by `steps` along a physical axis, inside the spectrum. */
+export function stepped(meta: SpectrumMetadata, sel: PlaneSelection, axis: number, steps: number): PlaneSelection {
+  const key = POSITION_KEYS[axis]!;
+  return clampSelection(meta, { ...sel, [key]: sel[key] + steps });
+}
+
+/** The selections one step away along the axes not shown (those that exist). */
 export function neighbourSelections(meta: SpectrumMetadata, sel: PlaneSelection): PlaneSelection[] {
-  const out: PlaneSelection[] = [];
-  const add = (dz: number, da: number) => {
-    const next = clampSelection(meta, { ...sel, z: sel.z + dz, a: sel.a + da });
-    if ((next.z !== sel.z || next.a !== sel.a) && !out.some((s) => s.z === next.z && s.a === next.a)) {
-      out.push(next);
-    }
-  };
-  add(1, 0);
-  add(-1, 0);
-  add(0, 1);
-  add(0, -1);
-  return out;
+  return hiddenAxes(sel, meta.axes.length)
+    .flatMap((axis) => [stepped(meta, sel, axis, 1), stepped(meta, sel, axis, -1)])
+    .filter((next) => !samePlane(next, sel));
 }
 
 export class PlaneStepper {
@@ -136,7 +130,7 @@ export class PlaneStepper {
   }
 
   key(id: string, sel: PlaneSelection): string {
-    return `plane:${id}#${this.generations.get(id) ?? 0}:${sel.xAxis},${sel.yAxis}:z${sel.z}:a${sel.a}`;
+    return `plane:${id}#${this.generations.get(id) ?? 0}:${sel.xAxis},${sel.yAxis}:${planeIndices(sel).join(",")}`;
   }
 
   /** Resident keys, least recently used first. */

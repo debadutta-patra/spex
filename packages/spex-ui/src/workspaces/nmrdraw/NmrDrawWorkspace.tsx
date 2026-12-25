@@ -44,11 +44,12 @@ import { commandLimit, useLimits } from "../../state/limits";
 import type { PhaseAxis } from "../../state/nmrdraw";
 import { dirname, joinPath, splitPath } from "../../state/paths";
 import { SpexStoreProvider, useCanvasTheme, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
+import { hiddenAxes, planeIndices, planeLabel, samePlane } from "../../state/plane-axes";
 import { activeSpectrum, initialPlane, type PlaneSelection, type SpexStore } from "../../state/store";
 import { buildTrialScript } from "./com-script";
 import { JobBadge, JobLogPanel, JobProgress } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
-import { type ExtractKind, extractAxes, hiddenAxes, parametersText, parseNmrPipeCommand, pointCoords } from "./menu-commands";
+import { type ExtractKind, extractAxes, parametersText, parseNmrPipeCommand, pointCoords } from "./menu-commands";
 import { ComparePane } from "./ComparePane";
 import type { CompareView } from "./compare-view";
 import { Frame, InfoWindow, NmrPipeCommandWindow, WriteDialog } from "./MenuWindows";
@@ -62,7 +63,7 @@ import { PLANE_AXES, type PlaneChoice, planeChoiceOf, planeChoices } from "./pro
 import { modeName, type MouseMode } from "./mouse-modes";
 import { ShortcutsWindow } from "./ShortcutsWindow";
 import { PLOT_MARGINS, PlaneController } from "./plane-controller";
-import { clampSelection, PlaneStepper } from "./plane-stepper";
+import { clampSelection, PlaneStepper, stepped } from "./plane-stepper";
 import type { Slice } from "./slice-overlay";
 import { samePath } from "./proc-form";
 import { errorText, LatestQueue, type NmrDrawTools, phaseDim, type ProcFormBridge, Slot } from "./tools";
@@ -177,7 +178,7 @@ export interface NmrDrawDebugHandle {
   /** The main view's contour colours and levels as its shader holds them (P1-33). */
   contour(): ContourDebug;
   /** The compare pane's contour shader and plane (Z, A), or null when it is closed (P1-33). */
-  compare(): (ContourDebug & { plane: { z: number; a: number } }) | null;
+  compare(): (ContourDebug & { plane: PlaneSelection }) | null;
   /** Opens `path` in the compare pane, as Compare does (P1-33 e2e); null closes it. */
   openCompare(path: string | null): void;
   /** Current peaks summary for P2-01 e2e tests. */
@@ -439,7 +440,7 @@ function Shell({
       const sel = s.plane;
       for (const axis of axes) {
         const physical = axis === 0 ? sel.xAxis : sel.yAxis;
-        const coords = [0, 0, sel.z, sel.a];
+        const coords = planeIndices(sel);
         coords[sel.xAxis] = point.x;
         coords[sel.yAxis] = point.y;
         try {
@@ -694,7 +695,7 @@ function Shell({
         controller.showPlane(meta, entry.frame, entry.texture, { resetView: false });
         shownRef.current = { id: meta.id, sel: { ...sel } };
         if (glRef.current) {
-          glRef.current.dataset.plane = `${sel.z},${sel.a}`;
+          glRef.current.dataset.plane = planeLabel(sel);
         }
         void refreshSlices();
         void stepper.prefetch(meta, sel);
@@ -776,7 +777,7 @@ function Shell({
           throw new Error(`WebGL reported errors: ${errors.join(", ")}`);
         }
         canvas.dataset.state = "ready";
-        canvas.dataset.plane = `${sel.z},${sel.a}`;
+        canvas.dataset.plane = planeLabel(sel);
         canvas.dataset.loads = String(Number(canvas.dataset.loads ?? 0) + 1);
         if (entry) {
           void refreshSlices();
@@ -842,10 +843,7 @@ function Shell({
         session.selectedRow,
         metaArg
           ? {
-              xAxis: plane.xAxis,
-              yAxis: plane.yAxis,
-              z: plane.z,
-              a: plane.a,
+              ...plane,
               dims: metaArg.dims,
             }
           : undefined,
@@ -875,7 +873,7 @@ function Shell({
       const planeReq = {
         xAxis: plane.xAxis,
         yAxis: plane.yAxis,
-        fixedIndices: [0, 0, plane.z, plane.a],
+        fixedIndices: planeIndices(plane),
         component: "real" as const,
       };
       void Promise.all([
@@ -944,27 +942,25 @@ function Shell({
         if (!shown || shown.id !== s.activeId || prev.activeId !== s.activeId) {
           return;
         }
-        const same = shown.sel;
-        if (same.z !== s.plane.z || same.a !== s.plane.a || same.xAxis !== s.plane.xAxis || same.yAxis !== s.plane.yAxis) {
+        if (!samePlane(shown.sel, s.plane)) {
           void showSelection(s.plane);
         }
       }),
     [store, showSelection, syncPeakLayer, syncEdgeProjections],
   );
 
-  /** Steps the plane by whole points along Z and A (one store write). */
+  /** Steps the plane by whole points along the first (`z`) or second (`a`) axis not shown (one store write). */
   const stepPlane = useCallback(
-    (dz: number, da: number) => {
+    (which: "z" | "a", steps: number) => {
       const s = store.getState();
       const meta = activeSpectrum(s);
-      const axis = dz ? 2 : 3;
+      const axis = hiddenAxes(s.plane)[which === "z" ? 0 : 1]!;
       if (!meta || (meta.axes[axis]?.size ?? 1) <= 1) {
-        flash(`${meta?.path ?? "This spectrum"} has no ${dz ? "Z" : "A"} planes`);
+        flash(`${meta?.path ?? "This spectrum"} has no ${which.toUpperCase()} planes`);
         return;
       }
-      const next = clampSelection(meta, { ...s.plane, z: s.plane.z + dz, a: s.plane.a + da });
       flash("");
-      s.actions.selectPlane({ z: next.z, a: next.a });
+      s.actions.selectPlane(stepped(meta, s.plane, axis, steps));
     },
     [store, flash],
   );
@@ -988,7 +984,7 @@ function Shell({
       if (!m) {
         return;
       }
-      const coords = [0, 0, s.plane.z, s.plane.a];
+      const coords = planeIndices(s.plane);
       coords[s.plane.xAxis] = pt.x;
       coords[s.plane.yAxis] = pt.y;
       void provider
@@ -1010,7 +1006,7 @@ function Shell({
       if (rowIdx === undefined || !m) {
         return;
       }
-      const coords = [0, 0, s.plane.z, s.plane.a];
+      const coords = planeIndices(s.plane);
       coords[s.plane.xAxis] = pt.x;
       coords[s.plane.yAxis] = pt.y;
       void provider
@@ -1344,7 +1340,7 @@ function Shell({
       const sel = s.plane;
       const req = slice?.source
         ? { input: slice.source.path, output, axes: [slice.source.axis], coords: slice.source.coords }
-        : { input: meta.path, output, axes: meta.dims < 2 ? [0] : [sel.xAxis, sel.yAxis], coords: [0, 0, sel.z, sel.a] };
+        : { input: meta.path, output, axes: meta.dims < 2 ? [0] : [sel.xAxis, sel.yAxis], coords: planeIndices(sel) };
       setWriteDialog((d) => d && { ...d, busy: true, error: null });
       try {
         const w = await provider.extract(req);
@@ -1437,10 +1433,10 @@ function Shell({
         controllerRef.current?.drawVector();
         slicePointRef.current = null;
       },
-      planeNextZ: () => stepPlane(1, 0),
-      planePrevZ: () => stepPlane(-1, 0),
-      planeNextA: () => stepPlane(0, 1),
-      planePrevA: () => stepPlane(0, -1),
+      planeNextZ: () => stepPlane("z", 1),
+      planePrevZ: () => stepPlane("z", -1),
+      planeNextA: () => stepPlane("a", 1),
+      planePrevA: () => stepPlane("a", -1),
       phaseSettings: () => setPhaseOpen((o) => !o),
       // nmrDraw: in a 1D mode, a left click on the border below the plot (beside it for a column).
       phasePivot: () => {

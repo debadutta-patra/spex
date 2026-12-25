@@ -23,6 +23,7 @@ import {
   X11_COLORS,
 } from "../../state/display";
 import { useCanvasTheme, useSpexStore } from "../../state/react";
+import { hiddenAxes, planeIndices, POSITION_KEYS } from "../../state/plane-axes";
 import { activeSpectrum, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
 import { availableUnits, resolveAxisUnit } from "../../state/units";
 import { Frame } from "./MenuWindows";
@@ -408,13 +409,15 @@ export function Limits2DWindow({ store, controller, onClose }: Limits2DWindowPro
     }
     const v = c.camera.view;
     const u = (axis: typeof ax, p: number) => limitText(unit === "pts" ? p : pointToUnit(p, axis, unit), unit);
+    // Z and A are the axes not shown, as in the command row.
+    const position = (i: number) => String(planeIndices(s.plane)[hiddenAxes(s.plane)[i]!]! + 1);
     setFields({
       h1: u(ax, v.x0),
       h2: u(ax, v.x1),
       v1: ay ? u(ay, v.y0) : "",
       v2: ay ? u(ay, v.y1) : "",
-      z: meta && meta.dims >= 3 ? String(s.plane.z + 1) : "",
-      a: meta && meta.dims >= 4 ? String(s.plane.a + 1) : "",
+      z: meta && meta.dims >= 3 ? position(0) : "",
+      a: meta && meta.dims >= 4 ? position(1) : "",
     });
   }, [controller, store, unit, ax, ay, meta, reread]);
 
@@ -442,9 +445,10 @@ export function Limits2DWindow({ store, controller, onClose }: Limits2DWindowPro
     }
     const z = Number(fields.z);
     const a = Number(fields.a);
+    const [first, second] = hiddenAxes(s.plane).map((axis) => POSITION_KEYS[axis]!);
     s.actions.selectPlane({
-      ...(fields.z.trim() && Number.isFinite(z) ? { z: z - 1 } : {}),
-      ...(fields.a.trim() && Number.isFinite(a) ? { a: a - 1 } : {}),
+      ...(fields.z.trim() && Number.isFinite(z) ? { [first!]: z - 1 } : {}),
+      ...(fields.a.trim() && Number.isFinite(a) ? { [second!]: a - 1 } : {}),
     });
   };
 

@@ -10,6 +10,7 @@ import {
   PLANE_CACHE_SIZE,
   planeRequest,
   PlaneStepper,
+  stepped,
   type TextureStore,
 } from "./plane-stepper";
 
@@ -64,6 +65,20 @@ describe("plane selections", () => {
       fixedIndices: [0, 0, 3, 1],
       component: "real",
     });
+    // The axis not shown is fixed, whichever it is.
+    const at = { ...DEFAULT_PLANE, x: 9, y: 5, z: 3 };
+    expect(planeRequest({ ...at, yAxis: 2 })).toMatchObject({ xAxis: 0, yAxis: 2, fixedIndices: [0, 5, 0, 0] });
+    expect(planeRequest({ ...at, xAxis: 1, yAxis: 2 })).toMatchObject({ xAxis: 1, yAxis: 2, fixedIndices: [9, 0, 0, 0] });
+  });
+
+  it("steps XZ planes along Y and YZ planes along X", () => {
+    const [nx, ny] = cube(8).axes.map((a) => a.size) as [number, number];
+    const xz = { ...DEFAULT_PLANE, yAxis: 2, z: 4 };
+    expect(neighbourSelections(cube(8), xz)).toEqual(ny > 1 ? [{ ...xz, y: 1 }] : []);
+    expect(stepped(cube(8), xz, 1, 1000)).toEqual({ ...xz, y: ny - 1 });
+    const yz = { ...DEFAULT_PLANE, xAxis: 1, yAxis: 2, z: 4 };
+    expect(neighbourSelections(cube(8), yz)).toEqual(nx > 1 ? [{ ...yz, x: 1 }] : []);
+    expect(stepped(cube(8), yz, 0, 1000)).toEqual({ ...yz, x: nx - 1 });
   });
 
   it("clamps and lists neighbours that exist", () => {

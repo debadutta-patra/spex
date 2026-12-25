@@ -2,7 +2,7 @@ import type { SpectrumMetadata } from "@spex/protocol";
 import { describe, expect, it } from "vitest";
 
 import { presetOf, presetRamps } from "./canvas-theme";
-import { createSpexStore, initialPlane, initialSpexData, MAX_RECENT_FILES, planeSelected, recentFileAdded } from "./store";
+import { createSpexStore, DEFAULT_PLANE, initialPlane, initialSpexData, MAX_RECENT_FILES, planeSelected, recentFileAdded } from "./store";
 
 const axis = (label: string, size: number) => ({ label, size, swHz: 1000, origHz: 0, obsMhz: 600 });
 const meta = (id: string, sizes = [64, 32]): SpectrumMetadata =>
@@ -66,7 +66,8 @@ describe("spex store", () => {
   it("clamps plane selection and rejects equal display axes", () => {
     let s = initialSpexData();
     const opened = { ...s, spectra: { c: meta("c", [64, 32, 8]) }, activeId: "c" };
-    expect(planeSelected(opened, { z: 20 }).plane).toEqual({ xAxis: 0, yAxis: 1, z: 7, a: 0 });
+    expect(planeSelected(opened, { z: 20 }).plane).toEqual({ ...DEFAULT_PLANE, z: 7 });
+    expect(planeSelected(opened, { xAxis: 1, yAxis: 2, x: 99, y: -3 }).plane).toEqual({ xAxis: 1, yAxis: 2, x: 63, y: 0, z: 0, a: 0 });
     expect(planeSelected(opened, { yAxis: 0 })).toEqual({});
     s = { ...opened, view: { x0: 0, x1: 1, y0: 0, y1: 1 } };
     expect(planeSelected(s, { yAxis: 2 })).toMatchObject({ view: null });
@@ -87,7 +88,7 @@ describe("spex store", () => {
 describe("P1-26 store defaults", () => {
   it("opens a 3D/4D series at its middle plane, as nmrDraw does (Z 4 of 8)", () => {
     const axes = (...sizes: number[]) => ({ axes: sizes.map((size) => ({ size })) }) as never;
-    expect(initialPlane(axes(64, 32, 8))).toMatchObject({ z: 3, a: 0 });
+    expect(initialPlane(axes(64, 32, 8))).toMatchObject({ x: 31, y: 15, z: 3, a: 0 });
     expect(initialPlane(axes(64, 32, 5, 4))).toMatchObject({ z: 2, a: 1 });
     expect(initialPlane(axes(64, 32))).toMatchObject({ z: 0, a: 0 });
   });

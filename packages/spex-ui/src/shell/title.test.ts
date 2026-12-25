@@ -1,6 +1,7 @@
 import type { AxisMetadata, SpectrumMetadata } from "@spex/protocol";
 import { describe, expect, it } from "vitest";
 
+import { DEFAULT_PLANE } from "../state/store";
 import { displayPath, formatTemplate, nmrDrawTitle, planeFile } from "./title";
 
 const axis = (label: string, size: number, complex: boolean, domain: "time" | "freq" = "time"): AxisMetadata => ({
@@ -28,17 +29,24 @@ const fid3d: SpectrumMetadata = {
 
 describe("nmrDrawTitle", () => {
   it("writes a 3D FID series as nmrDraw does", () => {
-    expect(nmrDrawTitle(fid3d, { z: 0, a: 0 })).toBe("3D, Plane Series: ./fid/test001.fid (512x2)(22x2)(80x2) 13C=1");
+    expect(nmrDrawTitle(fid3d, { ...DEFAULT_PLANE, z: 0, a: 0 })).toBe("3D, Plane Series: ./fid/test001.fid (512x2)(22x2)(80x2) 13C=1");
   });
 
   it("names the file of the shown plane: every file of a FID is a plane", () => {
-    expect(nmrDrawTitle(fid3d, { z: 2, a: 0 })).toBe("3D, Plane Series: ./fid/test003.fid (512x2)(22x2)(80x2) 13C=3");
+    expect(nmrDrawTitle(fid3d, { ...DEFAULT_PLANE, z: 2, a: 0 })).toBe("3D, Plane Series: ./fid/test003.fid (512x2)(22x2)(80x2) 13C=3");
+  });
+
+  it("names the position on the axis not shown, and the whole series, for XZ and YZ planes", () => {
+    expect(nmrDrawTitle(fid3d, { ...DEFAULT_PLANE, xAxis: 0, yAxis: 2, y: 6, z: 9 })).toBe(
+      "3D, Plane Series: ./fid/test%03d.fid (512x2)(22x2)(80x2) 15N=7",
+    );
+    expect(nmrDrawTitle(fid3d, { ...DEFAULT_PLANE, xAxis: 1, yAxis: 2, x: 4 })).toMatch(/test%03d\.fid .* HN=5$/);
   });
 
   it("counts two files per complex point of a transformed axis", () => {
     const [x, y] = fid3d.axes;
     const half = { ...fid3d, axes: [x!, y!, axis("13C", 80, true, "freq")] };
-    expect(nmrDrawTitle(half, { z: 2, a: 0 })).toBe("3D, Plane Series: ./fid/test005.fid (512x2)(22x2)(80x2) 13C=3");
+    expect(nmrDrawTitle(half, { ...DEFAULT_PLANE, z: 2, a: 0 })).toBe("3D, Plane Series: ./fid/test005.fid (512x2)(22x2)(80x2) 13C=3");
   });
 
   it("writes a real 2D spectrum without plane numbers", () => {
@@ -51,7 +59,7 @@ describe("nmrDrawTitle", () => {
       dataRange: null,
       noiseMad: null,
     };
-    expect(nmrDrawTitle(ft2, { z: 0, a: 0 })).toBe("2D, Plane: ./2d_real.ft2 (512)(256)");
+    expect(nmrDrawTitle(ft2, { ...DEFAULT_PLANE, z: 0, a: 0 })).toBe("2D, Plane: ./2d_real.ft2 (512)(256)");
   });
 
   it("writes a 1D file as nmrDraw does, real or complex", () => {
@@ -64,9 +72,9 @@ describe("nmrDrawTitle", () => {
       dataRange: null,
       noiseMad: null,
     });
-    expect(nmrDrawTitle(one("one.ft1", 1024, true, "freq"), { z: 0, a: 0 })).toBe("1D File: ./one.ft1 (1024x2)");
-    expect(nmrDrawTitle(one("1d_real.ft1", 512, false, "freq"), { z: 0, a: 0 })).toBe("1D File: ./1d_real.ft1 (512x1)");
-    expect(nmrDrawTitle(one("/data/run/test.fid", 16384, true, "time"), { z: 0, a: 0 })).toBe("1D File: ./run/test.fid (16384x2)");
+    expect(nmrDrawTitle(one("one.ft1", 1024, true, "freq"), { ...DEFAULT_PLANE, z: 0, a: 0 })).toBe("1D File: ./one.ft1 (1024x2)");
+    expect(nmrDrawTitle(one("1d_real.ft1", 512, false, "freq"), { ...DEFAULT_PLANE, z: 0, a: 0 })).toBe("1D File: ./1d_real.ft1 (512x1)");
+    expect(nmrDrawTitle(one("/data/run/test.fid", 16384, true, "time"), { ...DEFAULT_PLANE, z: 0, a: 0 })).toBe("1D File: ./run/test.fid (16384x2)");
   });
 
   it("shortens an absolute path to its last directory", () => {
@@ -83,7 +91,7 @@ describe("nmrDrawTitle", () => {
       dims: 4,
       axes: [axis("H", 8, false), axis("N", 8, false), axis("C", 4, false), axis("CA", 3, false)],
     };
-    expect(planeFile(ft4, { z: 1, a: 2 })).toBe("ft/t03002.ft4");
-    expect(nmrDrawTitle(ft4, { z: 1, a: 2 })).toBe("4D, Plane Series: ./ft/t03002.ft4 (8)(8)(4)(3) C=2 CA=3");
+    expect(planeFile(ft4, { ...DEFAULT_PLANE, z: 1, a: 2 })).toBe("ft/t03002.ft4");
+    expect(nmrDrawTitle(ft4, { ...DEFAULT_PLANE, z: 1, a: 2 })).toBe("4D, Plane Series: ./ft/t03002.ft4 (8)(8)(4)(3) C=2 CA=3");
   });
 });

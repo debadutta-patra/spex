@@ -10,7 +10,7 @@
 // Mouse (P1-26). In the Classic keymap the buttons follow nmrDraw's mouse
 // modes (`mouse-modes.ts`): each mode gives left, middle and right a role
 // inside the plot and on its border, and with no mode a left-drag does
-// nothing. The wheel steps Z planes over the plot, changes First over an
+// nothing. The wheel steps planes over the plot, changes First over an
 // axis strip, and zooms with Ctrl. The Modern keymap keeps the older
 // bindings: left-drag zooms to a box, the wheel zooms, middle or
 // Shift+left-drag pans.
@@ -54,6 +54,7 @@ import { canvasThemeOf } from "../../state/canvas-theme";
 import { drawnLevels } from "../../state/contour";
 import { colorRgba, type Settings1D, x11Color } from "../../state/display";
 import type { PhaseAxis } from "../../state/nmrdraw";
+import { hiddenAxes, POSITION_KEYS } from "../../state/plane-axes";
 import { activeSpectrum, type ContourSettings, type PixmapLutName, type SpexData, type SpexStore } from "../../state/store";
 import { type AxisUnitOverrides, defaultAxisUnit, isTimeDomainPlane, planeUnits } from "../../state/units";
 import type { TraceExportBase } from "./ExportDialog";
@@ -1554,7 +1555,7 @@ export class PlaneController {
   }
 
   /**
-   * The wheel. Classic (nmrDraw): over the plot one notch is one Z plane (up:
+   * The wheel. Classic (nmrDraw): over the plot one notch is one plane (up:
    * the next); over an axis strip one notch multiplies (up) or divides (down)
    * First by Factor; Ctrl+wheel zooms. Modern: the wheel zooms. Each step is
    * one store write, which reaches the engine and the fields through
@@ -1568,7 +1569,9 @@ export class PlaneController {
     const region = this.regionAt(p);
     const s = this.store.getState();
     const meta = activeSpectrum(s);
-    const planes = meta && meta.dims >= 3 ? (meta.axes[2]?.size ?? 1) : 1;
+    // Planes are stepped along the first axis that is not on the plot: Y for an XZ plane.
+    const stepAxis = hiddenAxes(s.plane)[0]!;
+    const planes = meta && meta.dims >= 3 ? (meta.axes[stepAxis]?.size ?? 1) : 1;
     const action = wheelAction(this.keymap, region, event.ctrlKey || event.metaKey, planes);
     // A 1D file has no contour threshold to change.
     if (action === "none" || (action === "threshold" && this.vector)) {
@@ -1597,7 +1600,8 @@ export class PlaneController {
       return;
     }
     if (action === "plane") {
-      s.actions.selectPlane({ z: s.plane.z + steps });
+      const key = POSITION_KEYS[stepAxis]!;
+      s.actions.selectPlane({ [key]: s.plane[key] + steps });
     } else if (s.contour.levels) {
       s.actions.setContourLevels(thresholdStep(s.contour.levels, steps));
     }

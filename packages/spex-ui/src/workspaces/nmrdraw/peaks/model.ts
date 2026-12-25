@@ -2,7 +2,10 @@
 // Preserves REMARK, DATA, FORMAT, and unknown columns of existing `.tab` files.
 
 import { PEAK_FLAG_NEGATIVE, PEAK_FLAG_SELECTED, pointToPpm } from "@spex/canvas";
-import type { CenteredPeak, GdbCell, GdbTable, SpectrumMetadata } from "@spex/protocol";
+import type { AxisMetadata, CenteredPeak, GdbCell, GdbTable, SpectrumMetadata } from "@spex/protocol";
+
+import { hiddenAxes, planeIndices } from "../../../state/plane-axes";
+import type { PlaneSelection } from "../../../state/store";
 
 export interface PeakRow {
   rowIndex: number;
@@ -93,8 +96,10 @@ export function parsePeakRows(table: GdbTable | null, meta?: SpectrumMetadata | 
     const yPpm =
       (cYp >= 0 ? numCell(r[cYp]) : null) ??
       (calY ? pointToPpm(yAxis - 1, calY) : 0);
-    const zPpm = cZp >= 0 ? numCell(r[cZp]) : null;
-    const aPpm = cAp >= 0 ? numCell(r[cAp]) : null;
+    const ppmOf = (col: number, point: number | null, cal: AxisMetadata | undefined) =>
+      (col >= 0 ? numCell(r[col]) : null) ?? (point !== null && cal ? pointToPpm(point - 1, cal) : null);
+    const zPpm = ppmOf(cZp, zAxis, meta?.axes[2]);
+    const aPpm = ppmOf(cAp, aAxis, meta?.axes[3]);
     const height = (cH >= 0 ? numCell(r[cH]) : null) ?? 1;
     const ass = cAss >= 0 ? strCell(r[cAss]) : "None";
     const id = Math.round((cIdx >= 0 ? numCell(r[cIdx]) : null) ?? i + 1);
@@ -116,22 +121,30 @@ export function parsePeakRows(table: GdbTable | null, meta?: SpectrumMetadata | 
   return rows;
 }
 
-/** Projects peak rows onto the active plane's `PeakLayer` typed arrays. */
+/**
+ * Projects peak rows onto the active plane's `PeakLayer` typed arrays: the
+ * peaks within one point of the plane along every axis not shown, at their
+ * positions on the two axes shown.
+ */
 export function peaksForPlane(
   rows: readonly PeakRow[],
   selectedRow: number,
-  plane?: { xAxis: number; yAxis: number; z: number; a: number; dims: number },
+  plane?: PlaneSelection & { dims: number },
 ): { xyPpm: Float32Array; flags: Uint8Array; labels: string[]; rowIndices: number[] } {
+  const h = plane?.xAxis ?? 0;
+  const v = plane?.yAxis ?? 1;
+  const hidden = plane && plane.dims >= 3 ? hiddenAxes(plane, plane.dims) : [];
+  const at = plane ? planeIndices(plane) : [];
+  const ppmOn = (row: PeakRow, axis: number) => [row.xPpm, row.yPpm, row.zPpm, row.aPpm][axis] ?? null;
   const filtered: PeakRow[] = [];
   for (const row of rows) {
-    if (plane && plane.dims >= 3 && row.zAxis !== null && plane.xAxis === 0 && plane.yAxis === 1) {
-      // Show peaks within ±1 plane of current Z (and A for 4D).
-      if (Math.abs(row.zAxis - 1 - plane.z) > 1.0) {
-        continue;
-      }
-      if (plane.dims >= 4 && row.aAxis !== null && Math.abs(row.aAxis - 1 - plane.a) > 1.0) {
-        continue;
-      }
+    const points = [row.xAxis, row.yAxis, row.zAxis, row.aAxis];
+    if (hidden.some((axis) => points[axis] !== null && Math.abs(points[axis]! - 1 - at[axis]!) > 1.0)) {
+      continue;
+    }
+    // Without a position on a plotted axis (a 2D table on an XZ plane) there is no place for it.
+    if (ppmOn(row, h) === null || ppmOn(row, v) === null) {
+      continue;
     }
     filtered.push(row);
   }
@@ -142,8 +155,8 @@ export function peaksForPlane(
   const rowIndices: number[] = new Array(n);
   for (let i = 0; i < n; i++) {
     const r = filtered[i]!;
-    xyPpm[i * 2] = r.xPpm;
-    xyPpm[i * 2 + 1] = r.yPpm;
+    xyPpm[i * 2] = ppmOn(r, h)!;
+    xyPpm[i * 2 + 1] = ppmOn(r, v)!;
     let f = 0;
     if (r.height < 0) {
       f |= PEAK_FLAG_NEGATIVE;

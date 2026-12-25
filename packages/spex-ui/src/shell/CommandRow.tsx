@@ -4,7 +4,8 @@
 //
 // Positions are point numbers, 1-based as nmrDraw shows them. X and Y follow
 // the cursor over the plot; typing one places the crosshair there. Z and A
-// are the shown plane: each edit previews the plane (a texture switch through
+// are the shown plane, along the first and second axis not on the plot (Y is
+// the Z field of an XZ plane): each edit previews the plane (a texture switch through
 // PlaneStepper) and the settled value is committed to the store.
 //
 // The fields are uncontrolled and written imperatively, from the store
@@ -15,6 +16,7 @@
 import type { AxisUnit } from "@spex/canvas";
 import { type CSSProperties, type ReactNode, useEffect, useRef } from "react";
 
+import { hiddenAxes, POSITION_KEYS } from "../state/plane-axes";
 import { activeSpectrum, type PlaneSelection, type SpexData, type SpexStore } from "../state/store";
 import { availableUnits, planeUnits } from "../state/units";
 import { color, font, radius, size, space } from "./tokens";
@@ -52,7 +54,7 @@ const noAxis = (dims: number, field: Field) => `${dims}D data has no ${field.toU
 
 /** The physical axis a field shows. */
 function physicalAxis(field: Field, plane: PlaneSelection): number {
-  return field === "x" ? plane.xAxis : field === "y" ? plane.yAxis : field === "z" ? 2 : 3;
+  return field === "x" ? plane.xAxis : field === "y" ? plane.yAxis : hiddenAxes(plane)[field === "z" ? 0 : 1]!;
 }
 
 export function CommandRow({ children, store, previewPlane, placeCursor, shownPoints, cursorSink }: CommandRowProps) {
@@ -89,14 +91,15 @@ export function CommandRow({ children, store, previewPlane, placeCursor, shownPo
         el.disabled = !meta || n < 1 || (planeField && n <= 1);
         el.placeholder = "–";
         if (planeField) {
-          const index = field === "z" ? s.plane.z : s.plane.a;
+          const index = s.plane[POSITION_KEYS[physicalAxis(field, s.plane)]!];
           if (el !== document.activeElement) {
             el.value = n > 1 ? String(index + 1) : "";
           }
         } else if (spectrumChanged || !meta) {
           el.value = "";
         }
-        el.title = n ? `${TOOLTIP[field]}: 1 to ${n}` : meta && !planeField ? noAxis(meta.dims, field) : TOOLTIP[field];
+        const along = planeField ? ` of ${meta?.axes[physicalAxis(field, s.plane)]?.label ?? ""}` : "";
+        el.title = n ? `${TOOLTIP[field]}: 1 to ${n}${along}` : meta && !planeField ? noAxis(meta.dims, field) : TOOLTIP[field];
       }
       const shown = planeUnits(meta, s.plane, s.axisUnits);
       (["x", "y"] as const).forEach((field, i) => {
@@ -160,7 +163,7 @@ export function CommandRow({ children, store, previewPlane, placeCursor, shownPo
           return;
         }
         if (field === "z" || field === "a") {
-          previewPlane?.({ ...s.plane, [field]: i });
+          previewPlane?.({ ...s.plane, [POSITION_KEYS[physicalAxis(field, s.plane)]!]: i });
         } else {
           const other = index(field === "x" ? "y" : "x");
           const half = (f: Field) => Math.floor(sizeOf(s, f) / 2);
@@ -173,10 +176,11 @@ export function CommandRow({ children, store, previewPlane, placeCursor, shownPo
         const s = store.getState();
         const i = index(field);
         if (field === "z" || field === "a") {
+          const key = POSITION_KEYS[physicalAxis(field, s.plane)]!;
           if (i === null) {
             write(s, null);
-          } else if (i !== s.plane[field]) {
-            s.actions.selectPlane({ [field]: i });
+          } else if (i !== s.plane[key]) {
+            s.actions.selectPlane({ [key]: i });
           }
         }
         if (i !== null) {

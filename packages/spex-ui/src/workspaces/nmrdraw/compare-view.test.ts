@@ -1,6 +1,7 @@
 import type { AxisMetadata, SpectrumMetadata } from "@spex/protocol";
 import { describe, expect, it } from "vitest";
 
+import { DEFAULT_PLANE } from "../../state/store";
 import { matchPlane, matchPlaneIndex } from "./compare-view";
 
 const axis = (size: number, ppmLeft: number, ppmRight: number, domain: AxisMetadata["domain"] = "freq"): AxisMetadata => {
@@ -34,7 +35,11 @@ describe("compare pane planes", () => {
     const x = axis(256, 10, 6);
     const y = axis(128, 130, 105);
     const z = axis(64, 180, 170);
-    expect(matchPlane({ z: 20, a: 3 }, meta([x, y, z]), meta([x, y, z]))).toEqual({ z: 20, a: 0 });
-    expect(matchPlane({ z: 20, a: 0 }, null, meta([x, y, z]))).toEqual({ z: 20, a: 0 });
+    expect(matchPlane({ ...DEFAULT_PLANE, z: 20, a: 3 }, meta([x, y, z]), meta([x, y, z]))).toEqual({ ...DEFAULT_PLANE, z: 20 });
+    expect(matchPlane({ ...DEFAULT_PLANE, z: 20 }, null, meta([x, y, z]))).toEqual({ ...DEFAULT_PLANE, z: 20 });
+    // An XZ plane is compared with an XZ plane, at the same Y by ppm; 2D data has only its own plane.
+    const xz = { ...DEFAULT_PLANE, yAxis: 2, y: 10 };
+    expect(matchPlane(xz, meta([x, y, z]), meta([x, axis(64, 130, 105), z]))).toMatchObject({ xAxis: 0, yAxis: 2, y: 5 });
+    expect(matchPlane(xz, meta([x, y, z]), meta([x, y]))).toEqual(DEFAULT_PLANE);
   });
 });

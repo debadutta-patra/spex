@@ -41,7 +41,7 @@ describe("axis units", () => {
     expect(resolveAxisUnit(axis("H", "time"), "ppm")).toBe("ppm");
     expect(resolveAxisUnit(axis("H", "freq", false), "ppm")).toBe("pts");
     expect(availableUnits(axis("H", "freq", false))).toEqual(["pts"]);
-    expect(planeUnits(fid, { xAxis: 0, yAxis: 1, z: 0, a: 0 }, [null, "hz"])).toEqual(["pts", "hz"]);
+    expect(planeUnits(fid, { xAxis: 0, yAxis: 1, x: 0, y: 0, z: 0, a: 0 }, [null, "hz"])).toEqual(["pts", "hz"]);
   });
 
   it("cycle pts → Hz → ppm → pts, skipping what an axis cannot show", () => {
