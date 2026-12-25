@@ -5,7 +5,7 @@
 // It owns its own WebGL2 context, pane and HUD, and draws with the store's
 // contour colours and levels (nmrDraw's ramps), as the main view does. With
 // `follow`, it shows the same ppm region as the main view, and on 3D/4D data
-// the plane nearest the main view's Z/A plane (by ppm). All of it happens in
+// the plane nearest the main view's (by ppm, on the same two axes). All of it happens in
 // camera and store listeners: uniforms, a camera window or a plane fetch, no
 // React render (invariant 5).
 
@@ -26,7 +26,8 @@ import type { AxisMetadata, PlaneFrame, SpectrumDataProvider, SpectrumMetadata }
 
 import { canvasThemeOf } from "../../state/canvas-theme";
 import { drawnLevels } from "../../state/contour";
-import type { SpexData, SpexStore } from "../../state/store";
+import { planeLabel, samePlane } from "../../state/plane-axes";
+import { DEFAULT_PLANE, type PlaneSelection, type SpexData, type SpexStore } from "../../state/store";
 import { NMRDRAW_FACTOR, PLOT_MARGINS } from "./plane-controller";
 import { planeRequest } from "./plane-stepper";
 
@@ -53,9 +54,25 @@ export function matchPlaneIndex(index: number, from: AxisMetadata | undefined, t
   return Math.min(Math.max(0, Math.round(Number.isFinite(mapped) ? mapped : 0)), to.size - 1);
 }
 
-/** The Z and A planes of `to` that match the main view's selection on `from`. */
-export function matchPlane(sel: { z: number; a: number }, from: SpectrumMetadata | null, to: SpectrumMetadata): { z: number; a: number } {
-  return { z: matchPlaneIndex(sel.z, from?.axes[2], to.axes[2]), a: matchPlaneIndex(sel.a, from?.axes[3], to.axes[3]) };
+/**
+ * The plane of `to` that matches the main view's selection on `from`: the
+ * same two axes (the first two when `to` has not both), at the matching
+ * positions along the others.
+ */
+export function matchPlane(sel: PlaneSelection, from: SpectrumMetadata | null, to: SpectrumMetadata): PlaneSelection {
+  if (to.dims < 3) {
+    return { ...DEFAULT_PLANE };
+  }
+  const at = (position: number, axis: number) => matchPlaneIndex(position, from?.axes[axis], to.axes[axis]);
+  const both = !!to.axes[sel.xAxis] && !!to.axes[sel.yAxis];
+  return {
+    xAxis: both ? sel.xAxis : 0,
+    yAxis: both ? sel.yAxis : 1,
+    x: at(sel.x, 0),
+    y: at(sel.y, 1),
+    z: at(sel.z, 2),
+    a: at(sel.a, 3),
+  };
 }
 
 export class CompareView {
@@ -68,8 +85,10 @@ export class CompareView {
   private readonly observer: ResizeObserver;
   private meta: SpectrumMetadata | null = null;
   private frame: PlaneFrame | null = null;
-  /** The plane shown (Z, A of the compared spectrum). */
-  private shown = { z: 0, a: 0 };
+  /** The plane shown, of the compared spectrum. */
+  private shown: PlaneSelection = { ...DEFAULT_PLANE };
+  /** Takes over the main view's region (while following). */
+  private sync: (() => void) | null = null;
   /** Bumped by every plane request: an older answer is dropped. */
   private ticket = 0;
   private disposed = false;
@@ -90,38 +109,41 @@ export class CompareView {
     this.resize();
   }
 
-  /** The plane shown (Z and A indices of the compared spectrum). */
-  get plane(): { z: number; a: number } {
+  /** The plane shown, of the compared spectrum. */
+  get plane(): PlaneSelection {
     return { ...this.shown };
   }
 
-  /** Shows `frame` of `meta` (its first two axes), at full extent unless following. */
-  setPlane(meta: SpectrumMetadata, frame: PlaneFrame, at: { z: number; a: number } = { z: 0, a: 0 }): void {
-    const [ax, ay] = meta.axes;
+  /** Shows `frame`, the plane `at` of `meta`, at full extent unless following. */
+  setPlane(meta: SpectrumMetadata, frame: PlaneFrame, at: PlaneSelection = DEFAULT_PLANE): void {
+    const ax = meta.axes[at.xAxis];
+    const ay = meta.axes[at.yAxis];
     if (!ax || !ay || frame.flags & 1 || frame.data.length !== frame.width * frame.height) {
       throw new Error(`${meta.path}: not a real 2D plane`);
     }
     const first = this.meta?.id !== meta.id;
+    const otherAxes = first || at.xAxis !== this.shown.xAxis || at.yAxis !== this.shown.yAxis;
     this.meta = meta;
     this.frame = frame;
     this.shown = { ...at };
-    this.glCanvas.dataset.plane = `${at.z},${at.a}`;
+    this.glCanvas.dataset.plane = planeLabel(at);
     this.camera.setData(frame.width, frame.height, [ax, ay]);
     this.pane.setPlane(`compare:${meta.id}`, frame, { resetLevels: false });
     if (first) {
       // Until the store has levels (it has once the main view shows a plane).
       this.pane.setContourLevels(defaultContourLevels(frame, NMRDRAW_FACTOR));
+    }
+    if (otherAxes) {
       this.hud.setLabels([ax.label, ay.label]);
-      if (!this.unfollow) {
-        this.camera.setView(this.camera.dataBounds);
-      }
+      this.camera.setView(this.camera.dataBounds);
+      this.sync?.();
     }
     this.manager.requestRender();
   }
 
   /**
    * Draws with the store's contour colours and levels from now on, and with
-   * `follow` on, fetches the plane matching the main view's Z/A plane
+   * `follow` on, fetches the plane matching the main view's
    * whenever it changes. Store listeners only: no React render.
    */
   bind(store: SpexStore, provider: Pick<SpectrumDataProvider, "fetchPlane">): void {
@@ -162,13 +184,13 @@ export class CompareView {
     }
     const main = s.activeId ? (s.spectra[s.activeId] ?? null) : null;
     const want = matchPlane(s.plane, main, meta);
-    if (want.z === this.shown.z && want.a === this.shown.a) {
+    if (samePlane(want, this.shown)) {
       this.ticket++;
       return;
     }
     const ticket = ++this.ticket;
     try {
-      const frame = await provider.fetchPlane(meta.id, planeRequest({ xAxis: 0, yAxis: 1, ...want }));
+      const frame = await provider.fetchPlane(meta.id, planeRequest(want));
       if (ticket === this.ticket && !this.disposed && this.meta === meta) {
         this.setPlane(meta, frame, want);
         delete this.glCanvas.dataset.error;
@@ -184,6 +206,7 @@ export class CompareView {
   follow(main: Camera2D | null): void {
     this.unfollow?.();
     this.unfollow = null;
+    this.sync = null;
     if (!main) {
       return;
     }
@@ -194,6 +217,7 @@ export class CompareView {
         this.camera.setView(mapView(main.view, from, to));
       }
     };
+    this.sync = sync;
     this.unfollow = main.subscribe(sync);
     sync();
     if (this.store && this.provider) {

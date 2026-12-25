@@ -4,6 +4,7 @@
 // the provider or the store.
 
 import { TRIAL_FUNCTIONS, type TrialStep } from "../../state/nmrdraw";
+import { hiddenAxes, planeIndices } from "../../state/plane-axes";
 import type { PlaneSelection } from "../../state/store";
 
 /**
@@ -46,11 +47,6 @@ export function parseNmrPipeCommand(text: string): TrialStep {
   return { fn: fn as TrialStep["fn"], args: words.join(" ") };
 }
 
-/** The physical axes not shown on the plot: nmrDraw's Z, then A. */
-export function hiddenAxes(sel: PlaneSelection, dims: number): number[] {
-  return [0, 1, 2, 3].filter((a) => a < dims && a !== sel.xAxis && a !== sel.yAxis);
-}
-
 export type ExtractKind = "HZ" | "VZ" | "HA" | "VA" | "ZA";
 
 /**
@@ -76,7 +72,7 @@ export function extractAxes(kind: ExtractKind, sel: PlaneSelection, dims: number
  * fix them).
  */
 export function pointCoords(sel: PlaneSelection, point: { x: number; y: number }): number[] {
-  const coords = [0, 0, sel.z, sel.a];
+  const coords: number[] = planeIndices(sel);
   coords[sel.xAxis] = Math.round(point.x);
   coords[sel.yAxis] = Math.round(point.y);
   return coords;

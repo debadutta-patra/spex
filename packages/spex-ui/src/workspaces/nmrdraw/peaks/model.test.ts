@@ -1,6 +1,8 @@
+import { pointToPpm } from "@spex/canvas";
 import type { CenteredPeak, GdbTable, SpectrumMetadata } from "@spex/protocol";
 import { describe, expect, it } from "vitest";
 
+import { DEFAULT_PLANE } from "../../../state/store";
 import {
   addPeakToTable,
   commitPeakEdit,
@@ -85,5 +87,29 @@ describe("peaks/model", () => {
     expect(buf.flags[0]! & 1).toBe(1); // negative
     expect(buf.flags[0]! & 2).toBe(2); // selected
     expect(buf.labels).toEqual(["L47"]);
+  });
+
+  it("shows the peaks near an XZ or YZ plane, at their places on the axes shown", () => {
+    const meta: SpectrumMetadata = { ...META, dims: 3, axes: [...META.axes, { ...META.axes[1]!, label: "C13", size: 32, obsMhz: 200 }] };
+    const table: GdbTable = {
+      remarks: [],
+      data: [],
+      vars: ["INDEX", "X_AXIS", "Y_AXIS", "Z_AXIS", "HEIGHT", "ASS"],
+      formats: ["%5d", "%8.3f", "%8.3f", "%8.3f", "%+e", "%s"],
+      rows: [
+        [1, 11, 21, 5, 1, "A"],
+        [2, 60, 40, 9, 1, "B"],
+      ],
+    };
+    const rows = parsePeakRows(table, meta);
+    const show = (sel: Partial<typeof DEFAULT_PLANE>) => peaksForPlane(rows, -1, { ...DEFAULT_PLANE, ...sel, dims: 3 });
+    expect(show({ z: 4 }).labels).toEqual(["A"]);
+    const xz = show({ yAxis: 2, y: 40 });
+    expect(xz.labels).toEqual(["B"]);
+    expect(xz.xyPpm[0]).toBeCloseTo(pointToPpm(59, meta.axes[0]!), 3);
+    expect(xz.xyPpm[1]).toBeCloseTo(pointToPpm(8, meta.axes[2]!), 3);
+    const yz = show({ xAxis: 1, yAxis: 2, x: 10 });
+    expect(yz.labels).toEqual(["A"]);
+    expect(yz.xyPpm[0]).toBeCloseTo(pointToPpm(20, meta.axes[1]!), 3);
   });
 });

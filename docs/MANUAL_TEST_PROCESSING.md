@@ -161,7 +161,7 @@ relative to `~/spex-try`.
 3. In the processing panel, set X Phase P0 to `92.0`, click **Update**, then **Execute** (~1 min, exit `0`), and click **FT**.
    - `hnco/ft/test%03d.ft3` opens in ppm; `13C` CO peaks appear near `170–180` ppm as you step Z.
    - **XY**, **XZ** and **YZ** in the panel's switch open `ftproj/proj*.dat`.
-   - `Draw ▸ Plane XZ` / `Plane YZ` view orthogonal slices of the 3D cube directly.
+   - `Draw ▸ Plane XZ` / `Plane YZ` view orthogonal slices of the 3D cube directly. The mouse wheel, `PageUp` / `PageDown` and the `Z` field then step along the axis not shown (Y for XZ, X for YZ), which the title names.
    - Optional: enable **One Plane Only** (`XY` or `XZ`) in the panel on `fid/test%03d.fid` to test fast single-plane trial processing (`ext_xy.com` / `ext_xz.com` via `spex-nus`).
 
 ---

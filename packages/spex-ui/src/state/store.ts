@@ -52,15 +52,21 @@ import {
   type TrialSettings,
   trialSet,
 } from "./nmrdraw";
+import { clampPositions } from "./plane-axes";
 import { type AxisUnitOverrides, axisUnitsCycled, axisUnitSet, domainDefaults } from "./units";
 
 /** Which plane of the active spectrum is shown (axis indices are physical: 0 = X). */
 export interface PlaneSelection {
   xAxis: number;
   yAxis: number;
-  /** Plane index along the third axis (3D/4D), 0 otherwise. */
+  /**
+   * The position along each physical axis, used while that axis is not on
+   * the plot (`plane-axes.ts`): z (and a) for an XY plane, y for XZ, x for
+   * YZ. 0 where the spectrum has no such axis.
+   */
+  x: number;
+  y: number;
   z: number;
-  /** Plane index along the fourth axis (4D), 0 otherwise. */
   a: number;
 }
 
@@ -123,20 +129,21 @@ export interface SpexData {
 
 export const MAX_RECENT_FILES = 10;
 
-export const DEFAULT_PLANE: PlaneSelection = { xAxis: 0, yAxis: 1, z: 0, a: 0 };
+export const DEFAULT_PLANE: PlaneSelection = { xAxis: 0, yAxis: 1, x: 0, y: 0, z: 0, a: 0 };
 
 /**
- * The plane a spectrum opens at, as in nmrDraw. Along a transformed Z or A it
+ * The plane a spectrum opens at, as in nmrDraw. Along a transformed axis it
  * is the middle one (Z = 4 of 8: `floor((n - 1) / 2)`). Along one in the time
  * domain it is the first, where the signal is strongest: a 3D FID, or the
- * delays of a pseudo-3D series, processed or not.
+ * delays of a pseudo-3D series, processed or not. X and Y get a position the
+ * same way, for the YZ and XZ planes.
  */
 export function initialPlane(meta: Pick<SpectrumMetadata, "axes"> | null | undefined): PlaneSelection {
   const start = (i: number) => {
     const axis = meta?.axes[i];
     return axis && axis.domain !== "time" ? Math.max(0, Math.floor((axis.size - 1) / 2)) : 0;
   };
-  return { ...DEFAULT_PLANE, z: start(2), a: start(3) };
+  return { ...DEFAULT_PLANE, x: start(0), y: start(1), z: start(2), a: start(3) };
 }
 
 export function initialSpexData(overrides: Partial<SpexData> = {}): SpexData {
@@ -238,16 +245,11 @@ export function planeSelected(state: SpexData, next: Partial<PlaneSelection>): P
   const meta = state.activeId ? state.spectra[state.activeId] : undefined;
   const dims = meta ? Math.max(1, meta.axes.length) : 2;
   const clampAxis = (v: number) => Math.min(Math.max(0, Math.trunc(v)), dims - 1);
-  const clampIndex = (v: number, axis: number) => {
-    const size = meta?.axes[axis]?.size ?? 1;
-    return Math.min(Math.max(0, Math.trunc(v)), Math.max(0, size - 1));
-  };
   const merged = { ...state.plane, ...next };
   const plane: PlaneSelection = {
     xAxis: clampAxis(merged.xAxis),
     yAxis: clampAxis(merged.yAxis),
-    z: clampIndex(merged.z, 2),
-    a: clampIndex(merged.a, 3),
+    ...clampPositions(meta, merged),
   };
   if (plane.xAxis === plane.yAxis) {
     return {};

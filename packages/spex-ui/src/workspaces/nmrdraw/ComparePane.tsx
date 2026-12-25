@@ -2,7 +2,7 @@
 // Compare shows the full-data FT here while the view shows the
 // reconstruction. It reads the spectrum through the provider without making
 // it the active one, draws with the store's contour colours and levels, and
-// follows the main view's ppm region and Z/A plane (CompareView, outside React).
+// follows the main view's ppm region and plane (CompareView, outside React).
 
 import type { SpectrumDataProvider } from "@spex/protocol";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
@@ -55,8 +55,8 @@ export function ComparePane({ path, provider, store, controller, isOpen, onClose
         opened = meta.id;
         // On 3D/4D data, the plane matching the main view's (it follows from here on).
         const s = store.getState();
-        const at = meta.dims >= 3 ? matchPlane(s.plane, s.activeId ? (s.spectra[s.activeId] ?? null) : null, meta) : { z: 0, a: 0 };
-        const frame = await provider.fetchPlane(meta.id, planeRequest({ xAxis: 0, yAxis: 1, ...at }));
+        const at = matchPlane(s.plane, s.activeId ? (s.spectra[s.activeId] ?? null) : null, meta);
+        const frame = await provider.fetchPlane(meta.id, planeRequest(at));
         if (cancelled) {
           return;
         }

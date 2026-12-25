@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { hiddenAxes } from "../../state/plane-axes";
 import { DEFAULT_PLANE } from "../../state/store";
-import { extractAxes, hiddenAxes, NMRPIPE_PRESETS, parametersText, parseNmrPipeCommand, pointCoords } from "./menu-commands";
+import { extractAxes, NMRPIPE_PRESETS, parametersText, parseNmrPipeCommand, pointCoords } from "./menu-commands";
 
 describe("NMRPipe Command", () => {
   it("has nmrDraw's ten presets, each one a function spex runs", () => {
@@ -52,7 +53,7 @@ describe("Extract 2D axes", () => {
 
   it("fixes the hidden axes at the plane shown", () => {
     expect(pointCoords({ ...xy, z: 4 }, { x: 10.4, y: 3.6 })).toEqual([10, 4, 4, 0]);
-    expect(pointCoords({ xAxis: 0, yAxis: 2, z: 4, a: 0 }, { x: 1, y: 2 })).toEqual([1, 0, 2, 0]);
+    expect(pointCoords({ ...xy, yAxis: 2, y: 5, z: 4 }, { x: 1, y: 2 })).toEqual([1, 5, 2, 0]);
   });
 });
 

@@ -13,7 +13,7 @@ import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 
 import type { ContourLevels, ContourStyle } from "../packages/spex-canvas/src";
-import type { SpexStore } from "../packages/spex-ui/src/state/store";
+import type { PlaneSelection, SpexStore } from "../packages/spex-ui/src/state/store";
 
 type ContourDebug = { style: ContourStyle; levels: ContourLevels };
 
@@ -21,7 +21,7 @@ type W = {
   spexNmrDraw: {
     store: SpexStore;
     contour(): ContourDebug;
-    compare(): (ContourDebug & { plane: { z: number; a: number } }) | null;
+    compare(): (ContourDebug & { plane: PlaneSelection }) | null;
     openCompare(path: string | null): void;
   };
   __SPEX_DEV__: { commits: number };
@@ -112,7 +112,7 @@ async function stepsFollow(page: Page, match: (z: number) => number) {
   await page.mouse.wheel(0, 100);
   await expect(page.getByTestId("spex-plane-canvas")).toHaveAttribute("data-plane", `${z0 - 1},0`);
   await expect(compare).toHaveAttribute("data-plane", `${match(z0 - 1)},0`);
-  expect((await page.evaluate(() => (window as unknown as W).spexNmrDraw.compare()))!.plane).toEqual({ z: match(z0 - 1), a: 0 });
+  expect((await page.evaluate(() => (window as unknown as W).spexNmrDraw.compare()))!.plane).toMatchObject({ z: match(z0 - 1), a: 0 });
   // The plane steps are store writes the pane's listener follows: no React render (invariant 5).
   expect(await commits(page)).toBe(before);
 
@@ -134,6 +134,20 @@ test("on the cube, stepping planes in the main view moves the compare pane", asy
   const c = await contours(page);
   expect(c.compare!.style).toEqual(c.main.style);
   expect(c.compare!.levels).toEqual(c.main.levels);
+  expect(problems).toEqual([]);
+});
+
+test("the compare pane shows the same XZ plane as the main view", async ({ page }) => {
+  const problems = await openWorkspace(page, "cube3d/test%03d.ft3");
+  await openCompare(page, "cube3d/test%03d.ft3");
+  const compare = page.getByTestId("spex-compare-canvas");
+  await page.getByRole("menubar").getByText("Draw", { exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "Plane XZ" }).click();
+  await expect(compare).toHaveAttribute("data-plane", "15,0");
+  await hoverPlot(page);
+  await page.mouse.wheel(0, -100);
+  await expect(compare).toHaveAttribute("data-plane", "16,0");
+  expect((await page.evaluate(() => (window as unknown as W).spexNmrDraw.compare()))!.plane).toMatchObject({ xAxis: 0, yAxis: 2, y: 16 });
   expect(problems).toEqual([]);
 });
 

@@ -176,7 +176,7 @@ export function pivotAxisOf(region: Region): PhaseAxis | null {
 export type WheelAction = "zoom" | "plane" | "threshold" | "none";
 
 /**
- * Classic (nmrDraw): Ctrl+wheel zooms; the wheel over the plot steps Z planes
+ * Classic (nmrDraw): Ctrl+wheel zooms; the wheel over the plot steps planes
  * (3D/4D only; 2D data ignores it); over an axis strip it changes First.
  * Modern: the wheel zooms over the plot.
  */

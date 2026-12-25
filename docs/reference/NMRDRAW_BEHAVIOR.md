@@ -80,7 +80,7 @@ The title bar names the three mouse buttons for the active mode, inside the plot
 | Peak Editing (`%`) | Insert Peak / Modify Peak / Delete Peak | Exit / 2D Zoom / Change Edit Mode |
 
 - **With no mode active, a left-drag in the plot does nothing** (no zoom box).
-- **Mouse wheel over the plot** steps planes: on a 3D series wheel up shows the next Z plane and wheel down the previous one (4 → 5, then 5 → 3 after two steps down). On 2D data a step changed the Z field from 1 to 2 with no visible effect (a quirk, not to copy).
+- **Mouse wheel over the plot** steps planes: on a 3D series wheel up shows the next Z plane and wheel down the previous one (4 → 5, then 5 → 3 after two steps down). On 2D data a step changed the Z field from 1 to 2 with no visible effect (a quirk, not to copy). spex steps along the axis that is not on the plot: Y for an XZ plane, X for YZ (Draw ▸ Plane XZ/YZ is spex's own).
 - **Mouse wheel over an axis** (the right Y-axis strip or the bottom X-axis strip) changes the threshold: wheel up multiplies First by Factor, wheel down divides it (1.681e+07 → 2.1853e+07 → 2.84089e+07 → back to 2.1853e+07 with Factor 1.30). Plus, Minus and Factor stay the same. (Pointed out by the user; confirmed on the hidden display.)
 - `h` on a FID draws the row under the pointer in yellow across the plot (the Y field follows), with a magenta cursor line.
 
