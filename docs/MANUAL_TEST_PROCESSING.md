@@ -400,7 +400,7 @@ relative to `~/spex-try`.
 
 ## 13. macOS and Windows
 
-Install the package from a run of the "Desktop bundle" workflow ([`apps/desktop/README.md`](../apps/desktop/README.md)). The app was tested by hand with NMRPipe on an ARM Mac (2026-12-25), on an Intel Mac and on Windows not yet; [`CROSS_PLATFORM.md`](specs/CROSS_PLATFORM.md) §5 has the background.
+Install the package from a run of the "Desktop bundle" workflow ([`apps/desktop/README.md`](../apps/desktop/README.md)). The app was tested by hand with NMRPipe on an ARM Mac (2026-12-25) and as a viewer on Windows 11 (2026-12-25), on an Intel Mac not yet; [`CROSS_PLATFORM.md`](specs/CROSS_PLATFORM.md) §5 has the background.
 
 **Windows 11 (viewer only).** Take `~/spex-try` with its processed spectra along.
 

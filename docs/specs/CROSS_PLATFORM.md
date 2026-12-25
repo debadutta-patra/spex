@@ -1,6 +1,6 @@
 # spex on macOS and Windows
 
-Status (2026-12-25): **the tests pass, and the packages build and start, on GitHub's ARM and Intel Macs and on Windows. The maintainer tested the packaged app with NMRPipe on an ARM Mac: processing works. Nobody has used spex by hand on an Intel Mac or on Windows yet.** §1 says what was checked and how, §5 what is left. The step names (X-1, M-1, W-1, …) are kept so that commits and notes can refer to them.
+Status (2026-12-25): **the tests pass, and the packages build and start, on GitHub's ARM and Intel Macs and on Windows. The maintainer tested the packaged app with NMRPipe on an ARM Mac: processing works; and the viewer on Windows 11: it works. Nobody has used spex by hand on an Intel Mac yet.** §1 says what was checked and how, §5 what is left. The step names (X-1, M-1, W-1, …) are kept so that commits and notes can refer to them.
 
 Decided by the maintainer (2026-12-23): all three systems; no money for signing; on Linux an AppImage, a `.deb` and an `.rpm`; on macOS an ad-hoc signed `.dmg`; on Windows an unsigned installer.
 
@@ -23,7 +23,7 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 | Default bin type | `mac_arm64`, `mac11_64` | not needed |
 | Paths in the interface | `/` | the backend shows `C:/data/a.ft2` and takes either slash (`spex-service::paths`, `spex-ui/src/state/paths.ts`) |
 | File watcher (`notify`) | FSEvents; its tests pass | `ReadDirectoryChangesW`; its tests pass |
-| Window | WKWebView: the app starts and stays up, and was used by hand on ARM (2026-12-25); the security policy was not checked separately (M-4) | WebView2 (Chromium): opens and closes; what it draws **not looked at yet** |
+| Window | WKWebView: the app starts and stays up, and was used by hand on ARM (2026-12-25); the security policy was not checked separately (M-4) | WebView2 (Chromium): opens and closes, and was used by hand on Windows 11 (2026-12-25) |
 | Package | `.dmg`, 6 MB: signature valid, the app starts and finds `spex-nus` | NSIS installer, 4 MB: installs, the app starts as a viewer, uninstalls |
 
 **The Linux packages** were built and started (2026-12-23): the AppImage and the `.deb` on Ubuntu 26.04, the `.rpm` there and, installed with `dnf`, on Fedora 42. The `.rpm` names the libraries it needs by file, not by package, so it should also install on openSUSE; not tried.
@@ -57,7 +57,7 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 - **W-1 Files. Done**, replacing a file while spex has it open included.
 - **W-2 Jobs off, cleanly. Done.** The job service answers "processing needs NMRPipe, which does not run on Windows" (`503` over HTTP), `/health` carries the reason, and the menu commands that run jobs are greyed out with it; `e2e/viewer-only.spec.ts` shows it on any system. Scripts can still be read and written.
 - **W-3 Paths. Done.** The backend hands out `C:/data/a.ft2` and takes either form. `sandbox.rs` also refuses network shares outside the data roots, device paths and `file:stream` names, before it looks at the disk.
-- **W-4 The window and the bundle. Builds, installs and starts** (`tauri.windows.conf.json`); the window has to be looked at. WebView2 is Chromium, so the browser tests cover most of it. An NSIS installer, an `.ico` icon, the WebView2 bootstrapper (Tauri's default), and no `spex-nus`, which only jobs use.
+- **W-4 The window and the bundle. Done** (`tauri.windows.conf.json`): builds, installs and starts, and works by hand on Windows 11 (2026-12-25). WebView2 is Chromium, so the browser tests cover most of it. An NSIS installer, an `.ico` icon, the WebView2 bootstrapper (Tauri's default), and no `spex-nus`, which only jobs use.
 - **W-5 Signing without paying** (§6). Testers get an unsigned installer, which shows a SmartScreen warning. A public release goes through the Microsoft Store, SignPath, or both.
 
 **Done when** the viewer parts of the hand walkthrough pass on Windows 11, and the CI job is required.
@@ -70,10 +70,10 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 ## 5. What is left
 
 1. **New packages:** built 2026-12-24, with the licence notices. The hand tests use those of the newest "Desktop bundle" run that was started by hand. A later change to the app needs a new set ([`apps/desktop/README.md`](../../apps/desktop/README.md)).
-2. **Windows 11 PC:** `docs/MANUAL_TEST_PROCESSING.md` §13 (W-4).
+2. **Windows 11 PC: done** (2026-12-25), as a viewer (W-4). Not tried by hand on Windows 10.
 3. **Mac:** the app and processing with NMRPipe were tested by hand on ARM (2026-12-25), not on Intel. Not confirmed one by one: the automatic NMRPipe gates (M-2), `kill -9` (M-3), the security policy (M-4).
 4. **WSL 2** (W-6, W-7), independent of the rest.
-5. Change the README's table, this status and the limits in [`docs/releases/v0.1.0.md`](../releases/v0.1.0.md), and tag a version: `v0.1.0`, the version in `tauri.conf.json`. That makes a draft release with that text, every package, `@spex/viewer` and the checksums. The release job has never run on GitHub; its script was tried with made-up files.
+5. Merge the release branch and tag a version (the README's table, this status and the limits in [`docs/releases/v0.1.0.md`](../releases/v0.1.0.md) are up to date): `v0.1.0`, the version in `tauri.conf.json`. That makes a draft release with that text, every package, `@spex/viewer` and the checksums. The release job has never run on GitHub; its script was tried with made-up files.
 
 ## 6. Releases without a signing budget
 
