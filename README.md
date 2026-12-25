@@ -14,7 +14,7 @@ On Windows spex opens, reads and writes spectra, tables and scripts, but does no
 
 ## Install a package
 
-Packages for all systems are on the [releases page](https://github.com/debadutta-patra/spex/releases). While there is none, or for a newer state, build them yourself (`pnpm bundle:desktop`, see [apps/desktop/README.md](apps/desktop/README.md)) or [let GitHub build them](apps/desktop/README.md#let-github-build-them). A release also has a `SHA256SUMS` file; `sha256sum -c SHA256SUMS --ignore-missing` (macOS: `shasum -a 256 -c SHA256SUMS --ignore-missing`) checks your download against it.
+Packages for all systems are on the [releases page](https://github.com/debadutta-patra/spex/releases). For a newer state than the last release, build them yourself (`pnpm bundle:desktop`, see [apps/desktop/README.md](apps/desktop/README.md)) or [let GitHub build them](apps/desktop/README.md#let-github-build-them). A release also has a `SHA256SUMS` file; `sha256sum -c SHA256SUMS --ignore-missing` (macOS: `shasum -a 256 -c SHA256SUMS --ignore-missing`) checks your download against it.
 
 spex has no paid signing certificate, so macOS and Windows warn before the first start. Go on only if you got the file from a place you trust.
 

@@ -12,13 +12,13 @@ A complete small example is in [`e2e/host/`](../e2e/host): a page, a login and t
 
 ## 1. Install
 
-The package is not in the npm registry. Each [release](https://github.com/debadutta-patra/spex/releases) has it as a file (none is published yet, as of 2026-12-23):
+The package is not in the npm registry. Each [release](https://github.com/debadutta-patra/spex/releases) has it as a file, from 0.1.0 on:
 
 ```bash
 npm install https://github.com/debadutta-patra/spex/releases/download/v<version>/spex-viewer-<version>.tgz
 ```
 
-Until then, build it from a checkout. That needs Rust, pnpm and `wasm-bindgen-cli`, and writes `packages/spex-viewer/dist/spex-viewer-<version>.tgz`:
+For a newer state than the last release, build it from a checkout. That needs Rust, pnpm and `wasm-bindgen-cli`, and writes `packages/spex-viewer/dist/spex-viewer-<version>.tgz`:
 
 ```bash
 pnpm install && pnpm build:wasm && pnpm build:viewer
