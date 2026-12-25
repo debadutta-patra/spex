@@ -58,7 +58,7 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 - **W-2 Jobs off, cleanly. Done.** The job service answers "processing needs NMRPipe, which does not run on Windows" (`503` over HTTP), `/health` carries the reason, and the menu commands that run jobs are greyed out with it; `e2e/viewer-only.spec.ts` shows it on any system. Scripts can still be read and written.
 - **W-3 Paths. Done.** The backend hands out `C:/data/a.ft2` and takes either form. `sandbox.rs` also refuses network shares outside the data roots, device paths and `file:stream` names, before it looks at the disk.
 - **W-4 The window and the bundle. Done** (`tauri.windows.conf.json`): builds, installs and starts, and works by hand on Windows 11 (2026-12-25). WebView2 is Chromium, so the browser tests cover most of it. An NSIS installer, an `.ico` icon, the WebView2 bootstrapper (Tauri's default), and no `spex-nus`, which only jobs use.
-- **W-5 Signing without paying** (§6). Testers get an unsigned installer, which shows a SmartScreen warning. A public release goes through the Microsoft Store, SignPath, or both.
+- **W-5 Signing without paying** (§6). The installer is unsigned, also in `v0.1.0`, and shows a SmartScreen warning. The Microsoft Store, SignPath, or both can follow.
 
 **Done when** the viewer parts of the hand walkthrough pass on Windows 11, and the CI job is required.
 
@@ -69,11 +69,11 @@ The web packages (`@spex/protocol`, `canvas`, `dsp-wasm`, `ui`) do not depend on
 
 ## 5. What is left
 
-1. **New packages:** built 2026-12-24, with the licence notices. The hand tests use those of the newest "Desktop bundle" run that was started by hand. A later change to the app needs a new set ([`apps/desktop/README.md`](../../apps/desktop/README.md)).
+1. **Packages:** those of [`v0.1.0`](https://github.com/debadutta-patra/spex/releases/tag/v0.1.0) are the ones to test by hand. The hand tests of 2026-12-25 used packages built before the tag. A later change to the app needs a new set ([`apps/desktop/README.md`](../../apps/desktop/README.md)).
 2. **Windows 11 PC: done** (2026-12-25), as a viewer (W-4). Not tried by hand on Windows 10.
 3. **Mac:** the app and processing with NMRPipe were tested by hand on ARM (2026-12-25), not on Intel. Not confirmed one by one: the automatic NMRPipe gates (M-2), `kill -9` (M-3), the security policy (M-4).
 4. **WSL 2** (W-6, W-7), independent of the rest.
-5. Merge the release branch and tag a version (the README's table, this status and the limits in [`docs/releases/v0.1.0.md`](../releases/v0.1.0.md) are up to date): `v0.1.0`, the version in `tauri.conf.json`. That makes a draft release with that text, every package, `@spex/viewer` and the checksums. The release job has never run on GitHub; its script was tried with made-up files.
+5. **First release: done** (`v0.1.0`, published 2026-12-25), with every package, `@spex/viewer` and the checksums. The Intel Mac job stopped once at the `.dmg` (`hdiutil: couldn't eject "disk2" - Resource busy`) and passed with **Re-run failed jobs**.
 
 ## 6. Releases without a signing budget
 
@@ -93,7 +93,7 @@ Suggested order: the ad-hoc `.dmg` and the unsigned installer for testers; the M
 
 Not an option: the official Homebrew cask list, whose apps must pass Gatekeeper. A self-made certificate only helps on machines where the user installs it, and nobody should be asked to do that.
 
-Publishing the source is cleared (the maintainer, 2026-12-23): NMRPipe's author agreed to the routines ported from its programs, and the laboratory to its data in the test files. SignPath, the Store and a public release can follow.
+Publishing the source is cleared (the maintainer, 2026-12-23): NMRPipe's author agreed to the routines ported from its programs, and the laboratory to its data in the test files. The first public release followed on 2026-12-25; SignPath and the Store can come next.
 
 ## 7. Decisions for the maintainer
 
