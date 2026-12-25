@@ -7,7 +7,7 @@
 // (the page's title, the question on closing the page) is a prop.
 
 import type { ThemeName } from "@spex/canvas";
-import type { JobInfo, SpectrumDataProvider } from "@spex/protocol";
+import type { DroppedItem, JobInfo, SpectrumDataProvider } from "@spex/protocol";
 import {
   type CSSProperties,
   type ReactNode,
@@ -27,6 +27,7 @@ import { type Limits, LimitsProvider, limitsOf, NO_LIMITS } from "../state/limit
 import { SpexStoreProvider } from "../state/react";
 import { activeSpectrum, createSpexStore, type SpexStore } from "../state/store";
 import { SPEX_VERSION } from "../version";
+import { ConversionRun } from "../workspaces/conversion/conversion-run";
 import { ConversionWorkspace } from "../workspaces/conversion/ConversionWorkspace";
 import { CouplingWorkspace } from "../workspaces/coupling/CouplingWorkspace";
 import { ImageStackWorkspace } from "../workspaces/imagestack/ImageStackWorkspace";
@@ -369,16 +370,20 @@ export function SpexViewer({
     [provider, store, ask, appName],
   );
 
-  // A file dropped on the desktop window opens as from File ▸ Open…, whatever is shown.
-  const openDropped = useRef<(paths: string[]) => void>(() => undefined);
+  // Dropped on the desktop window, whatever is shown: a file opens as from File ▸ Open…,
+  // a folder of spectrometer data on the conversion page.
+  const openDropped = useRef<(dropped: DroppedItem) => void>(() => undefined);
   useLayoutEffect(() => {
-    openDropped.current = ([first]) => {
-      if (first && has("nmrDraw")) {
-        showSpectrum(first);
+    openDropped.current = ({ file: dropped, conversionDir }) => {
+      if (conversionDir && has("conversion")) {
+        ConversionRun.of(store).requestDir(conversionDir);
+        setChosen("conversion");
+      } else if (dropped && has("nmrDraw")) {
+        showSpectrum(dropped);
       }
     };
   });
-  useEffect(() => provider.onFilesDropped?.((paths) => openDropped.current(paths)), [provider]);
+  useEffect(() => provider.onFilesDropped?.((dropped) => openDropped.current(dropped)), [provider]);
 
   const jumpFromStrip = (target: StripJumpTarget) => {
     if (target.z !== undefined) {

@@ -92,7 +92,8 @@ fn outside_appimage(
     }
 }
 
-/// What the command line asks the window to show. Paths are absolute.
+/// What the command line, or something dropped on the window, asks it to show.
+/// Paths are absolute.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StartRequest {
@@ -255,6 +256,13 @@ async fn spex_start_request() -> Result<StartRequest, String> {
         Ok(start_request(file_argument(std::env::args_os(), &cwd)))
     })
     .await
+}
+
+/// What to show for `path`, dropped on the window: the same as for that path on
+/// the command line.
+#[tauri::command]
+async fn spex_dropped(path: String) -> Result<StartRequest, String> {
+    blocking(move || Ok(start_request(Some(path.into())))).await
 }
 
 /// Opens an NMRPipe file or `%03d` template. Relative paths resolve
@@ -714,6 +722,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
         .commands(collect_commands![
             spex_health,
             spex_start_request,
+            spex_dropped,
             spex_open_spectrum,
             spex_get_spectrum,
             spex_close_spectrum,
@@ -993,6 +1002,25 @@ mod tests {
         // A name that does not exist is taken for a spectrum, which says so.
         assert!(start(&bruker, "missing").file.is_some());
         assert_eq!(start_request(None), StartRequest::default());
+    }
+
+    #[test]
+    fn a_dropped_folder_is_converted_and_a_dropped_file_opened() {
+        let golden = golden().canonicalize().unwrap();
+        let dropped = |name: &str| {
+            let path = golden.join(name).to_str().unwrap().to_owned();
+            tauri::async_runtime::block_on(spex_dropped(path)).unwrap()
+        };
+        let folder = dropped("bruker_2d");
+        assert_eq!(
+            folder.conversion_dir,
+            Some(shown(&golden.join("bruker_2d")))
+        );
+        assert_eq!(folder.file, None);
+        assert_eq!(
+            dropped("2d_real.ft2").file,
+            Some(shown(&golden.join("2d_real.ft2")))
+        );
     }
 
     #[test]

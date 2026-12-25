@@ -13,7 +13,7 @@
 // script on disk, size of the data) is local; log lines go straight to the DOM.
 
 import type { ConversionSpec, SpectrumDataProvider } from "@spex/protocol";
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { useConfirm } from "../../shell/ConfirmDialog";
 import { FileBrowser } from "../../shell/FileChooser";
@@ -98,7 +98,7 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const [saves, setSaves] = useState(0);
   const conversion = useMemo(() => ConversionRun.of(store), [store]);
-  const { status: run, ended } = useSyncExternalStore(conversion.subscribe, conversion.get, conversion.get);
+  const { status: run, ended, requested } = useSyncExternalStore(conversion.subscribe, conversion.get, conversion.get);
   const [browsing, setBrowsing] = useState(false);
   const [embeddedResult, setEmbeddedResult] = useState<string | null>(null);
   /** The log starts with what the run has printed so far. */
@@ -128,16 +128,22 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
     setRecalibration(null);
   }, []);
 
+  const scanSeq = useRef(0);
   const scanDir = useCallback(
     async (target: string) => {
       const trimmed = target.trim();
       if (!trimmed) {
         return;
       }
+      // The folder asked for last is the one shown, whichever is read first.
+      const seq = ++scanSeq.current;
       setScan({ kind: "scanning" });
       try {
         const by = store.getState().conversion.calibration;
         const next = await provider.inspectConversionDir(trimmed, by === "h2o" ? undefined : { calibration: by });
+        if (seq !== scanSeq.current) {
+          return;
+        }
         dropCalibration();
         actions.inspected(trimmed, next);
         setScannedDir(trimmed);
@@ -145,7 +151,9 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
         setNote(null);
         setScan({ kind: "idle" });
       } catch (err) {
-        setScan({ kind: "error", message: errorText(err) });
+        if (seq === scanSeq.current) {
+          setScan({ kind: "error", message: errorText(err) });
+        }
       }
     },
     [provider, store, actions, conversion, setScannedDir, dropCalibration],
@@ -285,6 +293,43 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
     return { spec, inspected: read, drafts, changed, messages: first, edit: actions.editSpec, setDraft: actions.setDraft };
   }, [spec, read, drafts, changed, messages, actions]);
   const asRead = changed.size === 0 && Object.keys(drafts).length === 0 && order.every((k, i) => k === i);
+
+  // --- a folder dropped on the window ---
+
+  const readDropped = async (target: string) => {
+    if (running) {
+      setScan({ kind: "error", message: `${target} was not read: a conversion is running. Drop it again when that has ended.` });
+      return;
+    }
+    // Entries that are in a script this page wrote are not lost.
+    const saved = async () => {
+      const text = spec && (await provider.emitFidCom(spec).catch(() => null));
+      return !!scriptPath && !!text && conversion.isOwn(scriptPath, text);
+    };
+    if (spec && !asRead && (Object.keys(drafts).length > 0 || !(await saved()))) {
+      const yes = await ask({
+        title: `Read ${target} and lose unsaved entries?`,
+        items: [`changed entries for ${scannedDir}`],
+        confirm: "Read it",
+        cancel: "Keep them",
+      });
+      if (!yes) {
+        return;
+      }
+    }
+    actions.setDir(target);
+    await scanDir(target);
+  };
+  const readDroppedNow = useRef(readDropped);
+  useLayoutEffect(() => {
+    readDroppedNow.current = readDropped;
+  });
+  useEffect(() => {
+    const target = requested === null ? null : conversion.takeRequestedDir();
+    if (target !== null) {
+      void readDroppedNow.current(target);
+    }
+  }, [requested, conversion]);
 
   // --- saving and running ---
 

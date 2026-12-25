@@ -163,6 +163,14 @@ export interface JobHandle {
   readonly done: Promise<JobEvent>;
 }
 
+/** Something dropped on the window, as an absolute path: one of the two is set. */
+export interface DroppedItem {
+  /** A spectrum or FID. */
+  file: string | null;
+  /** Spectrometer data to convert: a folder, or a JEOL `.jdf` file. */
+  conversionDir: string | null;
+}
+
 /**
  * Everything @spex/ui may ask of a backend (SYSTEM_ARCHITECTURE.md §3.3).
  * Paths follow the backend's rules: the server confines them to its
@@ -307,11 +315,11 @@ export interface SpectrumDataProvider {
    */
   onCloseRequested?(mayClose: () => Promise<boolean>): () => void;
   /**
-   * Calls `onDrop` with the absolute paths of files dropped on the app window
-   * (desktop only: a web page does not learn where a file is). Returns an
-   * unsubscribe function.
+   * Calls `onDrop` with what was dropped on the app window, the first of
+   * several (desktop only: a web page does not learn where a file is).
+   * Returns an unsubscribe function.
    */
-  onFilesDropped?(onDrop: (paths: string[]) => void): () => void;
+  onFilesDropped?(onDrop: (dropped: DroppedItem) => void): () => void;
   /** Closes the app window: File ▸ Quit (desktop only). Asks `onCloseRequested` first. */
   quit?(): Promise<void>;
 }

@@ -55,6 +55,7 @@ import {
   type Proc1dRequest,
   type Proc1dScript,
   type ScriptTemplates,
+  type DroppedItem,
   type QuantPlan,
   type QuantRequest,
   type ProjectionsRequest,
@@ -74,6 +75,7 @@ export type TauriCommands = Pick<
   typeof generatedCommands,
   | "spexHealth"
   | "spexStartRequest"
+  | "spexDropped"
   | "spexOpenSpectrum"
   | "spexGetSpectrum"
   | "spexGetHeader"
@@ -587,14 +589,26 @@ export class TauriDataProvider implements SpectrumDataProvider {
     };
   }
 
-  onFilesDropped(onDrop: (paths: string[]) => void): () => void {
+  onFilesDropped(onDrop: (dropped: DroppedItem) => void): () => void {
     let stopped = false;
+    let last = 0;
     const unlisten = this.events().then((e) =>
       e.dragDrop.listen(({ payload }) => {
         // Text or a layer of the Overlay dragged inside the window has no paths.
-        if (!stopped && payload.paths.length > 0) {
-          onDrop(payload.paths);
+        const [path] = payload.paths;
+        if (stopped || !path) {
+          return;
         }
+        const seq = ++last;
+        void this.commands()
+          .then((c) => c.spexDropped(path))
+          // Opened as a file, it says what is wrong with it.
+          .catch(() => ({ file: path, conversionDir: null }))
+          .then((dropped) => {
+            if (!stopped && seq === last) {
+              onDrop(dropped);
+            }
+          });
       }),
     );
     return () => {

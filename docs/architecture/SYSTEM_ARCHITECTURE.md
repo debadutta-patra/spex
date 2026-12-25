@@ -227,7 +227,7 @@ export interface SpectrumDataProvider {
   listDirectory?(path: string): Promise<DirectoryListing>;
   setWindowTitle?(title: string): Promise<void>;
   onCloseRequested?(mayClose: () => Promise<boolean>): () => void;
-  onFilesDropped?(onDrop: (paths: string[]) => void): () => void;
+  onFilesDropped?(onDrop: (dropped: DroppedItem) => void): () => void;
   quit?(): Promise<void>;
   // Desktop only: the NMRPipe folder jobs use (Proc ▸ NMRPipe folder…). A server has no such route.
   nmrPipeSettings?(): Promise<NmrPipeSettings>;

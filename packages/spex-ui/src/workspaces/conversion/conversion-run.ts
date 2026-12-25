@@ -22,11 +22,13 @@ export interface ConversionRunState {
   status: RunStatus;
   /** How many runs have ended; the script on disk may have changed with each. */
   ended: number;
+  /** A folder the page was asked to read (dropped on the window) and has not looked at yet. */
+  requested: string | null;
 }
 
 export class ConversionRun {
   readonly log = new JobLog();
-  private state: ConversionRunState = { status: { kind: "idle" }, ended: 0 };
+  private state: ConversionRunState = { status: { kind: "idle" }, ended: 0, requested: null };
   private readonly listeners = new Set<() => void>();
   /** Null until the job runs: the script is written and NUS data expanded first. */
   private handle: JobHandle | null = null;
@@ -78,7 +80,7 @@ export class ConversionRun {
         : result.kind === "failed"
           ? { kind: "failed", message: result.message }
           : { kind: "cancelled" };
-    this.update({ status, ended: this.state.ended + 1 });
+    this.update({ ...this.state, status, ended: this.state.ended + 1 });
   }
 
   /** Stops the job, or keeps it from running on once it starts. */
@@ -112,6 +114,20 @@ export class ConversionRun {
     const first = this.initialDir !== dir;
     this.initialDir = dir;
     return first;
+  }
+
+  /** Asks the Convert view, shown now or next, to read `dir`. */
+  requestDir(dir: string): void {
+    this.update({ ...this.state, requested: dir });
+  }
+
+  /** The folder asked for, once. */
+  takeRequestedDir(): string | null {
+    const { requested } = this.state;
+    if (requested !== null) {
+      this.update({ ...this.state, requested: null });
+    }
+    return requested;
   }
 
   private get running(): boolean {
