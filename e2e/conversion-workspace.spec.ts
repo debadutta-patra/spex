@@ -37,7 +37,10 @@ function watchProblems(page: Page): string[] {
   page.on("console", (msg) => {
     // The processing panel (P1-17) looks for nmrproc.com beside an opened FID; a missing one is a 404 it expects.
     const missingScript = msg.text().includes("404") && /\/com\?path=[^&]*nmrproc\.com/.test(msg.location().url);
-    if (msg.type() === "error" && !missingScript) {
+    // The live preview of an entry the emitter refuses is a 400. It is sent only when the entry stands for
+    // longer than the preview's delay, which on a busy machine it does even if the test replaces it at once.
+    const refusedPreview = msg.text().includes("status of 400 ") && /^[^?#]*\/api\/v1\/conversion\/emit$/.test(msg.location().url);
+    if (msg.type() === "error" && !missingScript && !refusedPreview) {
       problems.push(`console: ${msg.text()}`);
     }
   });
