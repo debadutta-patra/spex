@@ -10,6 +10,11 @@ export const commands = {
 	/** The file or folder named on the command line (`spex test.ft2`, `spex .`). */
 	spexStartRequest: (options?: InvokeOptions) => __TAURI_INVOKE<StartRequest_Serialize>("spex_start_request", undefined, options),
 	/**
+	 * What to show for `path`, dropped on the window: the same as for that path on
+	 * the command line.
+	 */
+	spexDropped: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<StartRequest_Serialize>("spex_dropped", { path }, options),
+	/**
 	 * Opens an NMRPipe file or `%03d` template. Relative paths resolve
 	 * against `SPEX_DATA_ROOT`, or the current directory when it is unset.
 	 */
@@ -2683,10 +2688,16 @@ export type SpexFileUpdated = FileUpdated;
 /**  A job's progress (the `{"type":"job"}` messages of the server's `/ws`). */
 export type SpexJobEvent = JobUpdate;
 
-/**  What the command line asks the window to show. Paths are absolute. */
+/**
+ *  What the command line, or something dropped on the window, asks it to show.
+ *  Paths are absolute.
+ */
 export type StartRequest = StartRequest_Serialize | StartRequest_Deserialize;
 
-/**  What the command line asks the window to show. Paths are absolute. */
+/**
+ *  What the command line, or something dropped on the window, asks it to show.
+ *  Paths are absolute.
+ */
 export type StartRequest_Deserialize = {
 	/**  A spectrum or FID (`spex test.ft2`). */
 	file?: string | null,
@@ -2694,7 +2705,10 @@ export type StartRequest_Deserialize = {
 	conversionDir?: string | null,
 };
 
-/**  What the command line asks the window to show. Paths are absolute. */
+/**
+ *  What the command line, or something dropped on the window, asks it to show.
+ *  Paths are absolute.
+ */
 export type StartRequest_Serialize = {
 	/**  A spectrum or FID (`spex test.ft2`). */
 	file: string | null,

@@ -36,7 +36,7 @@ One plane of a series (`spex ft/test001.ft3`) opens the whole series. Of several
 spex .
 ```
 
-A JEOL `.jdf` file opens there too (`spex data.jdf`). Check the values, then **Save Script** or **Execute Script**.
+You can also drop the folder on the window. A JEOL `.jdf` file opens there too, dropped or named (`spex data.jdf`). Check the values, then **Save Script** or **Execute Script**.
 
 macOS and Windows do not put `spex` on the `PATH`: type the program's own path, on a Mac `/Applications/spex.app/Contents/MacOS/spex test.ft2`.
 

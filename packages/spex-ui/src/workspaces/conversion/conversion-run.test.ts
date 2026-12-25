@@ -69,9 +69,9 @@ describe("ConversionRun", () => {
     await ended;
     expect(m.provider.runJob).toHaveBeenCalledOnce();
     expect(run.log.text()).toBe("one\n! two\n[exit 0]\n");
-    expect(run.get()).toEqual({ status: { kind: "finished", outputPath: "d/test.fid" }, ended: 1 });
+    expect(run.get()).toEqual({ status: { kind: "finished", outputPath: "d/test.fid" }, ended: 1, requested: null });
     run.clear();
-    expect(run.get()).toEqual({ status: { kind: "idle" }, ended: 1 });
+    expect(run.get()).toEqual({ status: { kind: "idle" }, ended: 1, requested: null });
   });
 
   it("cancels a running job, and one that has yet to start", async () => {
@@ -97,5 +97,16 @@ describe("ConversionRun", () => {
   it("scans the initial directory once", () => {
     const run = new ConversionRun({ written: () => undefined });
     expect(["a", "a", "b", "b"].map((d) => run.takeInitialDir(d))).toEqual([true, false, true, false]);
+  });
+
+  it("hands on the folder asked for once, the last of several, and the same one again", () => {
+    const run = new ConversionRun({ written: () => undefined });
+    expect(run.takeRequestedDir()).toBeNull();
+    run.requestDir("a");
+    run.requestDir("b");
+    expect([run.takeRequestedDir(), run.takeRequestedDir()]).toEqual(["b", null]);
+    run.requestDir("b");
+    expect(run.get().requested).toBe("b");
+    expect(run.takeRequestedDir()).toBe("b");
   });
 });

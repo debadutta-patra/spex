@@ -395,6 +395,7 @@ relative to `~/spex-try`.
    - `spex 2d_real.ft2`, typed in the folder of the file, opens it, from the `.deb` and as `…AppImage 2d_real.ft2`; so does `spex ../golden/2d_real.ft2`. A name that does not exist gives an error in the status bar.
    - `spex .` in a folder of Bruker or Varian data, and `spex <folder>` from outside it, open the conversion page with the parameters read. Execute Script converts, and the result opens from there.
    - A file dropped on the window from the file manager opens, in the Spectrum view and while Table is shown; one plane of a series opens the series.
+   - A folder of Bruker or Varian data dropped on the window opens the conversion page with the parameters read, in the Spectrum view and while Table is shown. After an entry was changed, dropping another folder asks first.
    - Native OS file chooser dialogs open from `File ▸ Open…`, `Settings ▸ …`, Peaks `.tab` load/save, and Overlay/Strips path pickers.
    - The interface of 2026-12-24: change **Contours**, switch **Light** (canvas) and choose another scheme in **Colours…**; after a restart the canvas and the scheme are as you left them. `? Shortcuts` lists the keys, and `Ctrl+J` opens the dock.
    - Run one quick NUS IST job (§1b or §3) from the AppImage window to confirm the bundled `spex-nus` sidecar executes end to end.

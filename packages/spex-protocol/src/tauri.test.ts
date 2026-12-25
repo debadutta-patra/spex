@@ -264,17 +264,38 @@ describe("TauriDataProvider", () => {
 
   it("reports the paths of files dropped on the window", async () => {
     const ev = fakeEvents();
-    const p = new TauriDataProvider({ commands: fakeCommands().commands, events: ev.events });
+    const isFolder = (path: string) => path === "/data/hsqc";
+    const commands = fakeCommands({
+      spexDropped: (path: string) => {
+        if (path === "/data/odd") {
+          throw new Error("no answer");
+        }
+        return { file: isFolder(path) ? null : path, conversionDir: isFolder(path) ? path : null };
+      },
+    }).commands;
+    const p = new TauriDataProvider({ commands, events: ev.events });
     const onDrop = vi.fn();
     const stop = p.onFilesDropped(onDrop);
     await vi.waitFor(() => expect(ev.count("drop")).toBe(1));
     ev.emit("drop", { paths: [] });
     expect(onDrop).not.toHaveBeenCalled();
     ev.emit("drop", { paths: ["/data/a.ft2", "/data/b.ft2"] });
-    expect(onDrop).toHaveBeenCalledExactlyOnceWith(["/data/a.ft2", "/data/b.ft2"]);
-    stop();
+    // The first of several; a folder is data to convert; without an answer it is a file.
+    await vi.waitFor(() => expect(onDrop).toHaveBeenLastCalledWith({ file: "/data/a.ft2", conversionDir: null }));
+    ev.emit("drop", { paths: ["/data/hsqc"] });
+    await vi.waitFor(() => expect(onDrop).toHaveBeenLastCalledWith({ file: null, conversionDir: "/data/hsqc" }));
+    ev.emit("drop", { paths: ["/data/odd"] });
+    await vi.waitFor(() => expect(onDrop).toHaveBeenLastCalledWith({ file: "/data/odd", conversionDir: null }));
+    expect(onDrop).toHaveBeenCalledTimes(3);
+    // Of two at once the last counts, and none after the end.
     ev.emit("drop", { paths: ["/data/c.ft2"] });
-    expect(onDrop).toHaveBeenCalledOnce();
+    ev.emit("drop", { paths: ["/data/d.ft2"] });
+    await vi.waitFor(() => expect(onDrop).toHaveBeenLastCalledWith({ file: "/data/d.ft2", conversionDir: null }));
+    expect(onDrop).toHaveBeenCalledTimes(4);
+    ev.emit("drop", { paths: ["/data/e.ft2"] });
+    stop();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(onDrop).toHaveBeenCalledTimes(4);
     await vi.waitFor(() => expect(ev.count("drop")).toBe(0));
   });
 
