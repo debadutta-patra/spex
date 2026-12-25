@@ -341,11 +341,16 @@ mod tests {
         );
     }
 
-    /// Writes `from`'s bytes to `to`, dated now, as another program would.
-    /// `fs::copy` keeps the source's date on Windows, and two files of one
-    /// checkout can have the same: then the replacement looks unchanged.
+    /// Writes `from`'s bytes to `to`, as another program would, dated later
+    /// than every file written before. A copied file can have its source's
+    /// date (`fs::copy` on Windows), and two files written within one tick of
+    /// the system's file clock (up to 4 ms on Linux) have the same: then a
+    /// replacement of the same length looks unchanged.
     pub(crate) fn rewrite(from: &std::path::Path, to: &std::path::Path) {
         std::fs::write(to, std::fs::read(from).unwrap()).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+        let file = std::fs::File::options().write(true).open(to).unwrap();
+        file.set_modified(later).unwrap();
     }
 
     #[test]
