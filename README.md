@@ -22,6 +22,14 @@ spex has no paid signing certificate, so macOS and Windows warn before the first
 - **macOS:** open the `.dmg` (`aarch64` for Apple chips, `x64` for Intel) and drag spex to Applications. The first start is blocked. Open System Settings ▸ Privacy & Security, scroll down to the message about spex, click **Open Anyway** and enter your password. This is needed once per version.
 - **Windows:** start `spex_<version>_x64-setup.exe`. When SmartScreen says "Windows protected your PC", click **More info**, then **Run anyway**. It installs for your user only and needs no administrator.
 
+**Open a file:** use **File ▸ Open…**, drop the file on the window, or name it in a terminal:
+
+```bash
+spex test.ft2
+```
+
+One plane of a series (`spex ft/test001.ft3`) opens the whole series. Of several files, the first is opened. The AppImage takes a file the same way: `./spex_<version>_amd64.AppImage test.ft2`. macOS and Windows do not put `spex` on the `PATH`: type the program's own path, on a Mac `/Applications/spex.app/Contents/MacOS/spex test.ft2`.
+
 To run scripts and conversions, [tell spex where NMRPipe is](#connecting-nmrpipe-optional) once.
 
 **Uninstall:** `sudo apt remove spex` or `sudo dnf remove spex` on Linux (an AppImage is one file: delete it), move spex from Applications to the Trash on macOS, and Settings ▸ Apps on Windows. Your spectra, scripts and tables stay. So do spex's own settings, on Linux in `~/.config/io.spex.desktop` and `~/.local/share/io.spex.desktop`; delete these two folders to remove them too.

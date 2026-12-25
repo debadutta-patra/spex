@@ -1,8 +1,8 @@
 import { TauriDataProvider } from "@spex/protocol/tauri";
 import { createSpexStore, DevProfiler, persistSpexStore, SpexViewer } from "@spex/ui";
-import { Fragment, useLayoutEffect, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useState } from "react";
 
-import { DEFAULT_SPECTRUM } from "./boot";
+import { startSpectrum } from "./boot";
 
 const provider = new TauriDataProvider();
 
@@ -13,10 +13,15 @@ export function App() {
   const [store] = useState(() => createSpexStore());
   // Recent files, panel sizes and the theme are kept between sessions.
   useLayoutEffect(() => persistSpexStore(store, window.localStorage), [store]);
+  // The viewer waits for the answer, or it would open another file first.
+  const [start, setStart] = useState<{ file: string | undefined } | null>(null);
+  useEffect(() => {
+    void startSpectrum(provider).then((file) => setStart({ file }));
+  }, []);
   return (
     <main>
       <Root>
-        <SpexViewer provider={provider} store={store} file={DEFAULT_SPECTRUM} documentTitle debugHandle={import.meta.env.DEV} />
+        {start && <SpexViewer provider={provider} store={store} file={start.file} documentTitle debugHandle={import.meta.env.DEV} />}
       </Root>
     </main>
   );

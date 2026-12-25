@@ -158,9 +158,9 @@ function fakeEvents() {
       return () => listeners.get(name)!.delete(cb);
     },
   });
-  const events = { spexJobEvent: source("job"), spexFileUpdated: source("file") } as unknown as TauriEvents;
-  const emit = (name: "job" | "file", payload: unknown) => listeners.get(name)?.forEach((cb) => cb({ payload }));
-  const count = (name: "job" | "file") => listeners.get(name)?.size ?? 0;
+  const events = { spexJobEvent: source("job"), spexFileUpdated: source("file"), dragDrop: source("drop") } as unknown as TauriEvents;
+  const emit = (name: "job" | "file" | "drop", payload: unknown) => listeners.get(name)?.forEach((cb) => cb({ payload }));
+  const count = (name: "job" | "file" | "drop") => listeners.get(name)?.size ?? 0;
   return { events, emit, count };
 }
 
@@ -260,6 +260,27 @@ describe("TauriDataProvider", () => {
     stop();
     expect(await kept()).toBe(false);
     await vi.waitFor(() => expect(unlisten).toHaveBeenCalledOnce());
+  });
+
+  it("reports the paths of files dropped on the window", async () => {
+    const ev = fakeEvents();
+    const p = new TauriDataProvider({ commands: fakeCommands().commands, events: ev.events });
+    const onDrop = vi.fn();
+    const stop = p.onFilesDropped(onDrop);
+    await vi.waitFor(() => expect(ev.count("drop")).toBe(1));
+    ev.emit("drop", { paths: [] });
+    expect(onDrop).not.toHaveBeenCalled();
+    ev.emit("drop", { paths: ["/data/a.ft2", "/data/b.ft2"] });
+    expect(onDrop).toHaveBeenCalledExactlyOnceWith(["/data/a.ft2", "/data/b.ft2"]);
+    stop();
+    ev.emit("drop", { paths: ["/data/c.ft2"] });
+    expect(onDrop).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(ev.count("drop")).toBe(0));
+  });
+
+  it("passes on the file of the command line", async () => {
+    const p = new TauriDataProvider({ commands: fakeCommands({ spexStartFile: () => "/data/a.ft2" }).commands });
+    await expect(p.startFile()).resolves.toBe("/data/a.ft2");
   });
 
   it("maps files, conversion, jobs and the dialog onto commands", async () => {

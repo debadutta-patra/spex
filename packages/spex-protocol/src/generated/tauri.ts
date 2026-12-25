@@ -7,6 +7,8 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	spexHealth: (options?: InvokeOptions) => __TAURI_INVOKE<HealthResponse_Serialize>("spex_health", undefined, options),
+	/** The file named on the command line (`spex test.ft2`), or null. */
+	spexStartFile: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("spex_start_file", undefined, options),
 	/**
 	 * Opens an NMRPipe file or `%03d` template. Relative paths resolve
 	 * against `SPEX_DATA_ROOT`, or the current directory when it is unset.

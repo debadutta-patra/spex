@@ -306,6 +306,12 @@ export interface SpectrumDataProvider {
    * Returns an unsubscribe function.
    */
   onCloseRequested?(mayClose: () => Promise<boolean>): () => void;
+  /**
+   * Calls `onDrop` with the absolute paths of files dropped on the app window
+   * (desktop only: a web page does not learn where a file is). Returns an
+   * unsubscribe function.
+   */
+  onFilesDropped?(onDrop: (paths: string[]) => void): () => void;
   /** Closes the app window: File ▸ Quit (desktop only). Asks `onCloseRequested` first. */
   quit?(): Promise<void>;
 }

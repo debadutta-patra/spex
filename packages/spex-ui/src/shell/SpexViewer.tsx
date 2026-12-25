@@ -369,6 +369,17 @@ export function SpexViewer({
     [provider, store, ask, appName],
   );
 
+  // A file dropped on the desktop window opens as from File ▸ Open…, whatever is shown.
+  const openDropped = useRef<(paths: string[]) => void>(() => undefined);
+  useLayoutEffect(() => {
+    openDropped.current = ([first]) => {
+      if (first && has("nmrDraw")) {
+        showSpectrum(first);
+      }
+    };
+  });
+  useEffect(() => provider.onFilesDropped?.((paths) => openDropped.current(paths)), [provider]);
+
   const jumpFromStrip = (target: StripJumpTarget) => {
     if (target.z !== undefined) {
       store.getState().actions.selectPlane({ z: target.z });
