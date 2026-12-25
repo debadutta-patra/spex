@@ -7,14 +7,14 @@ A 64-bit replacement for NMRPipe's `nmrDraw`, for Linux, macOS and Windows. One 
 | System | Viewing, peaks, fits, export | Processing with NMRPipe | Packages | How far it is tested |
 | :--- | :--- | :--- | :--- | :--- |
 | Linux (x86-64) | yes | yes | AppImage, `.deb`, `.rpm` | everything |
-| macOS 13 or newer (ARM and Intel) | yes | yes | `.dmg`, ad-hoc signed | tests pass and the app starts on GitHub's Macs; **not yet used by hand, nor with NMRPipe on a Mac** |
-| Windows 10 and 11 (x86-64) | yes | no: NMRPipe has no Windows version | installer, unsigned | tests pass, and the installer and the app work on GitHub's Windows Server 2025; **not yet used by hand** |
+| macOS 13 or newer (ARM and Intel) | yes | yes | `.dmg`, ad-hoc signed | tests pass and the app starts on GitHub's Macs, ARM and Intel; used by hand with NMRPipe on an ARM Mac, **not yet on an Intel one** |
+| Windows 10 and 11 (x86-64) | yes | no: NMRPipe has no Windows version | installer, unsigned | tests pass, and the installer and the app work on GitHub's Windows Server 2025; used by hand on Windows 11 |
 
 On Windows spex opens, reads and writes spectra, tables and scripts, but does not run scripts or conversions: the menu commands for that are greyed out, and the buttons answer with the reason. What is left to do is in [CROSS_PLATFORM.md](docs/specs/CROSS_PLATFORM.md).
 
 ## Install a package
 
-There is no public release yet: build the packages yourself (`pnpm bundle:desktop`, see [apps/desktop/README.md](apps/desktop/README.md)) or [let GitHub build them](apps/desktop/README.md#let-github-build-them) for all systems. A release also has a `SHA256SUMS` file; `sha256sum -c SHA256SUMS --ignore-missing` (macOS: `shasum -a 256 -c SHA256SUMS --ignore-missing`) checks your download against it.
+Packages for all systems are on the [releases page](https://github.com/debadutta-patra/spex/releases). While there is none, or for a newer state, build them yourself (`pnpm bundle:desktop`, see [apps/desktop/README.md](apps/desktop/README.md)) or [let GitHub build them](apps/desktop/README.md#let-github-build-them). A release also has a `SHA256SUMS` file; `sha256sum -c SHA256SUMS --ignore-missing` (macOS: `shasum -a 256 -c SHA256SUMS --ignore-missing`) checks your download against it.
 
 spex has no paid signing certificate, so macOS and Windows warn before the first start. Go on only if you got the file from a place you trust.
 
@@ -150,6 +150,8 @@ This runs every gate: Rust format, lint and tests, the WASM build, TypeScript ty
 spex is licensed under either the [MIT licence](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.
 
 This covers spex's own code and documentation. It does not cover the test data under `fixtures/`, `crates/*/tests/data/` and `e2e/real-data/` that came from elsewhere: NMR data recorded in laboratories, cuts of the NMRPipe demo data, and files written by NMRPipe. Those remain with their owners, and no spex build includes them.
+
+The packages contain libraries of others under their own licences: MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0 and similar, and in the AppImage also system libraries under the LGPL. The notices come with each package: in `/usr/share/doc/spex/` on Linux (inside the AppImage too), in `spex.app/Contents/Resources/licenses/` on macOS, and in the `licenses` folder beside `spex.exe` on Windows.
 
 NMRPipe is separate software with its own terms. spex does not include it.
 

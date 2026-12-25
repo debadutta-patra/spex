@@ -1,8 +1,10 @@
 name: Dependency advisories
 
-# Known vulnerabilities in the Rust crates (RustSec) and npm packages. New
-# ones are published without any change here, so it also runs every week, and
-# only pull requests that change dependencies wait for it.
+# Known vulnerabilities in the Rust crates (RustSec) and npm packages, and
+# their licences: a library whose licence is not on the list of
+# scripts/third-party-notices.mjs fails here and not in a release. New
+# advisories are published without any change here, so it also runs every week,
+# and only pull requests that change dependencies wait for it.
 on:
   schedule:
     - cron: "17 5 * * 1"
@@ -11,6 +13,7 @@ on:
     paths:
       - .github/workflows/audit.yml
       - scripts/audit-npm.mjs
+      - scripts/third-party-notices.mjs
       - Cargo.lock
       - pnpm-lock.yaml
       - e2e/host/package-lock.json
@@ -18,6 +21,7 @@ on:
     paths:
       - .github/workflows/audit.yml
       - scripts/audit-npm.mjs
+      - scripts/third-party-notices.mjs
       - Cargo.lock
       - pnpm-lock.yaml
       - e2e/host/package-lock.json
@@ -58,3 +62,19 @@ jobs:
           node-version: 24
       - name: Scan the lock files
         run: node scripts/audit-npm.mjs
+
+  licences:
+    name: Licences
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: pnpm/action-setup@v4 # version comes from "packageManager" in package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Every library in a package has an allowed licence and its text
+        run: node scripts/third-party-notices.mjs --check

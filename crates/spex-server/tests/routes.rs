@@ -602,8 +602,10 @@ async fn conversion_calibrates_and_tells_file_sizes() {
         let (status, body) = size("bruker_2d", missing).await;
         assert_eq!((status, &body["bytes"]), (StatusCode::OK, &json!(null)));
     }
-    let (status, _) = size("bruker_2d", "../../../etc/passwd").await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    for outside in ["../../ser", OUTSIDE] {
+        let (status, _) = size("bruker_2d", outside).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{outside}");
+    }
 }
 
 #[tokio::test]

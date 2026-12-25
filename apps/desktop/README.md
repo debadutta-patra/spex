@@ -86,6 +86,10 @@ file over `tauri.conf.json`, and on Linux and macOS the script adds
   sidecar is not in `tauri.conf.json`: plain `cargo build` and `cargo test`
   must not need it.
 
+It also gives every package the licences of spex and of the libraries in it.
+`scripts/third-party-notices.mjs` of the repository collects them for each build
+and stops it when a library has a licence that is not on its list.
+
 On Linux `scripts/fix-appimage-glycin.mjs` then mends the AppImage: it
 sanitizes leaked Snap/Conda GTK environment variables in `AppRun` and, on
 hosts using `gdk-pixbuf 2.44+` (`libglycin-2`), bundles `glycin-image-rs`
@@ -114,9 +118,10 @@ signature too, on Windows it installs and uninstalls), so windows open.
 
 ### Release
 
-Set the version in `tauri.conf.json` and push the tag `v<version>`. The
-workflow builds and checks every package and puts them, with `SHA256SUMS`, in
-a **draft** release for you to look at and publish.
+Set the version in `tauri.conf.json`, write `docs/releases/v<version>.md`, and
+push the tag `v<version>`. The workflow builds and checks every package and puts
+them, with `SHA256SUMS`, in a **draft** release with that text, for you to look
+at and publish.
 
 ### Icons
 

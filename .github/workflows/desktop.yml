@@ -12,7 +12,8 @@ name: Desktop bundle
 # - Merges to main: the Linux packages, and the tests on an ARM Mac and Windows.
 # - By hand (Actions, "Run workflow") and on a version tag: every package too,
 #   also for Intel Macs, kept as artifacts of the run. A tag `v<version>` also
-#   puts them with their SHA-256 sums into a draft release.
+#   puts them with their SHA-256 sums into a draft release, whose text is
+#   docs/releases/v<version>.md.
 on:
   push:
     branches: [main]
@@ -43,6 +44,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: The tag must be the version in tauri.conf.json and have release notes
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
+          test -s "docs/releases/$GITHUB_REF_NAME.md"
       - name: Install Tauri Linux system dependencies
         # The list in ci.yml, and what bundling and the start-up check need.
         run: |
@@ -231,8 +237,6 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
-      - name: The tag must be the version in tauri.conf.json
-        run: test "$TAG" = "v$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
       - uses: actions/download-artifact@v4
         with:
           # Not packages/, which holds sources of the checkout.
@@ -245,4 +249,4 @@ jobs:
           cd release
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes --title "spex $TAG" -- *
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --notes-file "$GITHUB_WORKSPACE/docs/releases/$TAG.md" --title "spex $TAG" -- *

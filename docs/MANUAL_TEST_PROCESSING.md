@@ -392,6 +392,7 @@ relative to `~/spex-try`.
    - Terminal startup prints `spex-nus stand-in: /tmp/.mount_…/usr/bin/spex-nus` (from AppImage) or `/usr/bin/spex-nus` (from `.deb`).
    - Proc ▸ NMRPipe folder…: `/tmp` is refused with a reason and changes nothing. After `/softwares/nmrpipe` is saved, a script runs at once, and again after a restart from the menu.
    - Native OS file chooser dialogs open from `File ▸ Open…`, `Settings ▸ …`, Peaks `.tab` load/save, and Overlay/Strips path pickers.
+   - The interface of 2026-12-24: change **Contours**, switch **Light** (canvas) and choose another scheme in **Colours…**; after a restart the canvas and the scheme are as you left them. `? Shortcuts` lists the keys, and `Ctrl+J` opens the dock.
    - Run one quick NUS IST job (§1b or §3) from the AppImage window to confirm the bundled `spex-nus` sidecar executes end to end.
    - Spot-check `Spectrum` (peaks + calibration + vector export), `Overlay`, `Strips`, `Table`, `Series`, `Coupling`, and `Stack` over Tauri binary IPC. `Table`, `Series`, `Coupling` and `Stack` start empty in an installed app.
 
@@ -399,7 +400,7 @@ relative to `~/spex-try`.
 
 ## 13. macOS and Windows
 
-Install the package from a run of the "Desktop bundle" workflow ([`apps/desktop/README.md`](../apps/desktop/README.md)). Nobody has used spex by hand on these systems yet; [`CROSS_PLATFORM.md`](specs/CROSS_PLATFORM.md) §5 has the background.
+Install the package from a run of the "Desktop bundle" workflow ([`apps/desktop/README.md`](../apps/desktop/README.md)). The app was tested by hand with NMRPipe on an ARM Mac (2026-12-25) and as a viewer on Windows 11 (2026-12-25), on an Intel Mac not yet; [`CROSS_PLATFORM.md`](specs/CROSS_PLATFORM.md) §5 has the background.
 
 **Windows 11 (viewer only).** Take `~/spex-try` with its processed spectra along.
 
