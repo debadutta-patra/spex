@@ -5,7 +5,8 @@
 //! file-update events are tauri-specta events. Relative paths resolve
 //! against `SPEX_DATA_ROOT`, or the current directory when it is unset.
 
-use std::path::{Path, PathBuf};
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -59,11 +60,82 @@ pub fn data_root() -> PathBuf {
         .unwrap_or_else(|| {
             let exe = std::env::current_exe().ok();
             start_dir(
-                std::env::current_dir().ok(),
+                launch_dir(),
                 exe.as_deref().and_then(Path::parent),
                 std::env::home_dir(),
             )
         })
+}
+
+/// The folder spex was started in.
+fn launch_dir() -> Option<PathBuf> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty());
+    outside_appimage(
+        std::env::current_dir().ok(),
+        var("APPDIR").map(PathBuf::from).as_deref(),
+        var("OWD").map(PathBuf::from),
+    )
+}
+
+/// `cwd`, or `owd` when `cwd` is inside the AppImage: its launcher changes to
+/// a folder of the mounted image and leaves the user's folder in `OWD`. In a
+/// terminal that is itself an AppImage both variables are that one's, and
+/// `cwd` is right.
+fn outside_appimage(
+    cwd: Option<PathBuf>,
+    appdir: Option<&Path>,
+    owd: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match (&cwd, appdir, owd) {
+        (Some(dir), Some(appdir), Some(owd)) if dir.starts_with(appdir) => Some(owd),
+        _ => cwd,
+    }
+}
+
+/// What the command line asks the window to show. Paths are absolute.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StartRequest {
+    /// A spectrum or FID (`spex test.ft2`).
+    file: Option<String>,
+    /// Spectrometer data to convert (`spex .`): a folder, or a JEOL `.jdf` file.
+    conversion_dir: Option<String>,
+}
+
+/// Raw data opens on the conversion page: a folder is never a spectrum, and a
+/// `.jdf` file has to be converted first.
+fn start_request(path: Option<PathBuf>) -> StartRequest {
+    let Some(path) = path else {
+        return StartRequest::default();
+    };
+    let raw = path.is_dir()
+        || path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("jdf"));
+    if !raw {
+        return StartRequest {
+            file: Some(shown(&path)),
+            ..StartRequest::default()
+        };
+    }
+    // The page shows the folder and puts scripts there: no `.` or `..` in it.
+    let up = path.components().any(|c| c == Component::ParentDir);
+    let plain = up.then(|| path.canonicalize().ok()).flatten();
+    StartRequest {
+        conversion_dir: Some(shown(&plain.unwrap_or_else(|| path.components().collect()))),
+        ..StartRequest::default()
+    }
+}
+
+/// The file or folder of `spex [options] <path>`, as an absolute path: `cwd` is
+/// the folder the command was typed in, which `SPEX_DATA_ROOT` does not
+/// change. Only the first file counts, so `spex ft/test*.ft3` opens the series
+/// its first plane belongs to. Words with a `-` in front are not files.
+fn file_argument(args: impl IntoIterator<Item = OsString>, cwd: &Path) -> Option<PathBuf> {
+    args.into_iter()
+        .skip(1)
+        .find(|a| !a.is_empty() && !a.as_encoded_bytes().starts_with(b"-"))
+        .map(|a| cwd.join(a))
 }
 
 /// `cwd`, unless it is where a menu starts an app rather than a folder the
@@ -173,6 +245,16 @@ async fn blocking<T: Send + 'static>(
 #[tauri::command]
 fn spex_health() -> HealthResponse {
     HealthResponse::ok(env!("CARGO_PKG_VERSION"), Access::Full)
+}
+
+/// The file or folder named on the command line (`spex test.ft2`, `spex .`).
+#[tauri::command]
+async fn spex_start_request() -> Result<StartRequest, String> {
+    blocking(|| {
+        let cwd = launch_dir().unwrap_or_default();
+        Ok(start_request(file_argument(std::env::args_os(), &cwd)))
+    })
+    .await
 }
 
 /// Opens an NMRPipe file or `%03d` template. Relative paths resolve
@@ -631,6 +713,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![
             spex_health,
+            spex_start_request,
             spex_open_spectrum,
             spex_get_spectrum,
             spex_close_spectrum,
@@ -858,6 +941,69 @@ mod tests {
         );
         assert_eq!(start_dir(Some(root.into()), None, None), root);
         assert_eq!(start_dir(None, None, Some(home.clone())), home);
+    }
+
+    #[test]
+    fn a_file_on_the_command_line_is_found_from_where_it_was_typed() {
+        let cwd = golden().canonicalize().unwrap();
+        let file = |args: &[&str]| {
+            let args = ["spex"].iter().chain(args).map(OsString::from);
+            file_argument(args.collect::<Vec<_>>(), &cwd)
+        };
+        assert_eq!(file(&[]), None);
+        assert_eq!(file(&["", "-psn_0_1"]), None);
+        assert_eq!(file(&["2d_real.ft2"]), Some(cwd.join("2d_real.ft2")));
+        // As nmrDraw takes it, and a series the shell spelled out.
+        let plane = cwd.join("cube3d/test001.ft3");
+        assert_eq!(file(&["-in", "cube3d/test001.ft3"]), Some(plane.clone()));
+        assert_eq!(
+            file(&["cube3d/test001.ft3", "cube3d/test002.ft3"]),
+            Some(plane.clone())
+        );
+        let absolute = plane.to_str().unwrap();
+        assert_eq!(file(&[absolute]), Some(plane.clone()));
+
+        let service = SpexService::new(None);
+        let elsewhere = std::env::temp_dir();
+        let meta = open_spectrum(&service, &elsewhere, &shown(&plane)).unwrap();
+        assert!(meta.path.ends_with("cube3d/test%03d.ft3"), "{}", meta.path);
+    }
+
+    #[test]
+    fn a_folder_or_raw_file_on_the_command_line_is_converted() {
+        let bruker = golden().canonicalize().unwrap().join("bruker_2d");
+        let start =
+            |cwd: &Path, arg: &str| start_request(file_argument(["spex".into(), arg.into()], cwd));
+        let convert = |path: &Path| StartRequest {
+            file: None,
+            conversion_dir: Some(shown(path)),
+        };
+        for arg in [".", "./", "../bruker_2d"] {
+            assert_eq!(start(&bruker, arg), convert(&bruker), "{arg}");
+        }
+        assert_eq!(
+            start(bruker.parent().unwrap(), "bruker_2d/"),
+            convert(&bruker)
+        );
+        assert_eq!(start(&bruker, "a.JDF"), convert(&bruker.join("a.JDF")));
+
+        let spectrum = start(bruker.parent().unwrap(), "2d_real.ft2");
+        assert!(spectrum.file.unwrap().ends_with("/golden/2d_real.ft2"));
+        assert_eq!(spectrum.conversion_dir, None);
+        // A name that does not exist is taken for a spectrum, which says so.
+        assert!(start(&bruker, "missing").file.is_some());
+        assert_eq!(start_request(None), StartRequest::default());
+    }
+
+    #[test]
+    fn an_appimage_works_in_the_folder_it_was_started_in() {
+        let (data, image) = (PathBuf::from("/data"), Path::new("/tmp/.mount_spexAb"));
+        let started =
+            |cwd: &Path| outside_appimage(Some(cwd.into()), Some(image), Some(data.clone()));
+        assert_eq!(started(&image.join("usr")), Some(data.clone()));
+        // The variables of a terminal that runs from an AppImage.
+        assert_eq!(started(Path::new("/other")), Some("/other".into()));
+        assert_eq!(outside_appimage(Some(data.clone()), None, None), Some(data));
     }
 
     #[test]

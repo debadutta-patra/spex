@@ -7,6 +7,8 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	spexHealth: (options?: InvokeOptions) => __TAURI_INVOKE<HealthResponse_Serialize>("spex_health", undefined, options),
+	/** The file or folder named on the command line (`spex test.ft2`, `spex .`). */
+	spexStartRequest: (options?: InvokeOptions) => __TAURI_INVOKE<StartRequest_Serialize>("spex_start_request", undefined, options),
 	/**
 	 * Opens an NMRPipe file or `%03d` template. Relative paths resolve
 	 * against `SPEX_DATA_ROOT`, or the current directory when it is unset.
@@ -2680,6 +2682,25 @@ export type SpexFileUpdated = FileUpdated;
 
 /**  A job's progress (the `{"type":"job"}` messages of the server's `/ws`). */
 export type SpexJobEvent = JobUpdate;
+
+/**  What the command line asks the window to show. Paths are absolute. */
+export type StartRequest = StartRequest_Serialize | StartRequest_Deserialize;
+
+/**  What the command line asks the window to show. Paths are absolute. */
+export type StartRequest_Deserialize = {
+	/**  A spectrum or FID (`spex test.ft2`). */
+	file?: string | null,
+	/**  Spectrometer data to convert (`spex .`): a folder, or a JEOL `.jdf` file. */
+	conversionDir?: string | null,
+};
+
+/**  What the command line asks the window to show. Paths are absolute. */
+export type StartRequest_Serialize = {
+	/**  A spectrum or FID (`spex test.ft2`). */
+	file: string | null,
+	/**  Spectrometer data to convert (`spex .`): a folder, or a JEOL `.jdf` file. */
+	conversionDir: string | null,
+};
 
 /**  A request for one cropped real strip (`spex_core::reader::StripRequest`). */
 export type StripRequest = StripRequest_Serialize | StripRequest_Deserialize;

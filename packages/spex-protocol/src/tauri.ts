@@ -14,6 +14,7 @@ import type {
   SpexJobEvent as TauriJobUpdate,
   SpectrumMetadata_Serialize as TauriSpectrumMetadata,
   SpectrumProjectionRequest_Deserialize as TauriSpectrumProjectionRequest,
+  StartRequest,
   StripsFromTableRequest_Deserialize as TauriStripsFromTableRequest,
 } from "./generated/tauri";
 import {
@@ -72,6 +73,7 @@ import {
 export type TauriCommands = Pick<
   typeof generatedCommands,
   | "spexHealth"
+  | "spexStartRequest"
   | "spexOpenSpectrum"
   | "spexGetSpectrum"
   | "spexGetHeader"
@@ -115,15 +117,18 @@ export type TauriCommands = Pick<
   | "spexSetNmrpipeFolder"
 >;
 
+export type { StartRequest };
+
 /** A tauri-specta event: `listen` resolves to an unlisten function. */
 export interface TauriEventSource<T> {
   listen(cb: (event: { payload: T }) => void): Promise<() => void>;
 }
 
-/** The tauri-specta events this adapter uses. */
+/** The tauri-specta events this adapter uses, and Tauri's own for a file drop. */
 export interface TauriEvents {
   spexJobEvent: TauriEventSource<TauriJobUpdate>;
   spexFileUpdated: TauriEventSource<TauriFileUpdated>;
+  dragDrop: TauriEventSource<{ paths: string[] }>;
 }
 
 /** The native window calls this adapter uses (`@tauri-apps/api/window`). */
@@ -323,7 +328,9 @@ export class TauriDataProvider implements SpectrumDataProvider {
   }
 
   private events(): Promise<TauriEvents> {
-    this.eventsPromise ??= import("./generated/tauri").then((m) => m.events as unknown as TauriEvents);
+    this.eventsPromise ??= import("./generated/tauri").then(
+      (m) => ({ ...m.events, dragDrop: m.tauriEvents.dragDrop }) as unknown as TauriEvents,
+    );
     return this.eventsPromise;
   }
 
@@ -578,6 +585,27 @@ export class TauriDataProvider implements SpectrumDataProvider {
       stopped = true;
       void unlisten.then((fn) => fn?.());
     };
+  }
+
+  onFilesDropped(onDrop: (paths: string[]) => void): () => void {
+    let stopped = false;
+    const unlisten = this.events().then((e) =>
+      e.dragDrop.listen(({ payload }) => {
+        // Text or a layer of the Overlay dragged inside the window has no paths.
+        if (!stopped && payload.paths.length > 0) {
+          onDrop(payload.paths);
+        }
+      }),
+    );
+    return () => {
+      stopped = true;
+      void unlisten.then((fn) => fn());
+    };
+  }
+
+  /** The spectrum (`spex test.ft2`) or the raw data to convert (`spex .`) named on the command line. */
+  async startRequest(): Promise<StartRequest> {
+    return await (await this.commands()).spexStartRequest();
   }
 
   /** Needs the `core:window:allow-close` capability. */
