@@ -135,6 +135,7 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
       file: "/home/u/spex.toml",
     }),
     spexShowLog: () => null,
+    spexWriteLog: () => null,
     ...overrides,
   };
   const commands = Object.fromEntries(
@@ -366,6 +367,17 @@ describe("TauriDataProvider", () => {
       ["spexNmrpipeSettings", []],
       ["spexSetNmrpipeFolder", ["/opt/nmr"]],
       ["spexSetNmrpipeFolder", [""]],
+    ]);
+  });
+
+  it("writes to the log file", async () => {
+    const { commands, calls } = fakeCommands();
+    const p = new TauriDataProvider({ commands });
+    await p.writeLog("info", "graphics: x");
+    await p.writeLog("error", "broken", "at App");
+    expect(calls).toEqual([
+      ["spexWriteLog", ["info", "graphics: x", ""]],
+      ["spexWriteLog", ["error", "broken", "at App"]],
     ]);
   });
 

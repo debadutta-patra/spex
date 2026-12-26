@@ -118,6 +118,7 @@ export type TauriCommands = Pick<
   | "spexNmrpipeSettings"
   | "spexSetNmrpipeFolder"
   | "spexShowLog"
+  | "spexWriteLog"
 >;
 
 export type { StartRequest };
@@ -566,6 +567,10 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async setNmrPipeFolder(folder: string): Promise<NmrPipeSettings> {
     return await (await this.commands()).spexSetNmrpipeFolder(folder);
+  }
+
+  async writeLog(level: "info" | "error", message: string, detail = ""): Promise<void> {
+    await (await this.commands()).spexWriteLog(level, message, detail);
   }
 
   async showLogFile(): Promise<void> {

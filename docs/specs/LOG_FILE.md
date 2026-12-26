@@ -1,6 +1,6 @@
 # A log file for the desktop app
 
-Planned 2026-12-26. **Built:** steps 1, 2 and 4 of §4 (the file, panics, job results, `apps/desktop/src-tauri/src/logfile.rs`), File ▸ Show log file, and the job log beside the data (§2a). **Not built:** the rest of step 3, the errors of the interface.
+Planned 2026-12-26. **Built:** all of §4 (the file, panics, job results, the errors of the interface, File ▸ Show log file) and the job log beside the data (§2a). **Open:** L-3, the About window and the issue template.
 
 **Goal.** When something goes wrong on a user's computer, there is one file to look at or send, on every system, without starting spex from a terminal.
 
@@ -29,7 +29,7 @@ When the file cannot be written, spex runs without it. When it cannot be renamed
 - Start: spex version, system and version, processor, the web view's version, the NMRPipe folder or why no job can run, whether `spex-nus` was found. End: `spex ended` when the app closes normally, so a missing one shows a crash.
 - Each job: its script or folder, start, end state, exit code, duration, and jobs that were refused. When one fails, also the end of its error output (at most 40 lines and 4 kB), never the whole log.
 - All `tracing` messages of the crates, and Rust panics with their place.
-- With step 3: errors of the interface with their component stack, the graphics driver that WebGL2 reports, once, and a lost WebGL context.
+- Errors of the interface with their stack: of a workspace that failed to render with its components, and what nothing caught. Also what draws WebGL2 (once, a moment after the start) and a lost WebGL context. An installed app names functions by short made-up names; the file and position are right for that build.
 
 **What is not written:** the text of scripts, spectral data, environment variables, anything on every frame or every progress count (invariant 5).
 
@@ -52,21 +52,21 @@ Paths are written in full there: the file belongs to the data. A link or anythin
 ## 3. How to get to it
 
 - **File ▸ Show log file** opens the folder with the file selected (`tauri-plugin-opener`, command `spex_show_log`). **Done.** When no file manager opens, the status bar says where the file is.
-- The error screen of a workspace gets a **Show log file** button. Not built.
+- The error screen of a workspace has a **Show log file** button, and says to look through the file before sending it. **Done.**
 - Both show only where the provider has the call, as the NMRPipe folder window does. The web app has neither: its server prints to the terminal already.
 
 ## 4. How to build it
 
 1. **Backend. Done** (`apps/desktop/src-tauri/src/logfile.rs`): the writer, the subscriber, the panic hook. The writer is our own: `tracing-appender` splits by time, not size, and `tauri-plugin-log` is built on `log`, not `tracing`. `tracing` and `tracing-subscriber` are in the workspace already, so no new library comes in; the same holds for `windows-version`, which reads the version of Windows. The start-up messages are `tracing` calls and still go to stderr too: `check-bundle.mjs` waits for two of them.
 2. **Jobs. Done** (`spex-service/src/jobs.rs`): one `info` line at start and at the end, `warn` on failure. `spex-server` shows only its own lines by default, so its output is the same.
-3. **Interface errors:** an optional call on `SpectrumDataProvider`, `logProblem(message, detail)`, with the command `spex_log_problem` (at most 8 kB each and 50 in a run). `showLogFile()` and `spex_show_log` are there already. `ErrorScreen` gets `componentDidCatch`. The listeners for `error` and `unhandledrejection` go into `apps/desktop`, not into `spex-ui`, which does not own the page. There is no HTTP route: a client could fill the server's disk.
+3. **Interface errors. Done:** an optional call on `SpectrumDataProvider`, `writeLog(level, message, detail)`, with the command `spex_write_log` (at most 8 kB each and 50 in a run). `ErrorScreen` reports with `componentDidCatch`. The listeners for `error`, `unhandledrejection` and `webglcontextlost` are in `apps/desktop/src/problems.ts`, not in `spex-ui`, which does not own the page; each different error is written once. There is no HTTP route: a client could fill the server's disk.
 4. **Texts. Done:** where the file is, in the README; `MANUAL_TEST_PROCESSING.md` §12.
 
 **Done when**
 
 - Unit tests cover the size limits, two writers at once, a folder that cannot be written, and the panic hook. **Done.**
 - `check-bundle.mjs` finds the first and the last line of its run in the file. **Done on Linux;** on macOS and Windows with the next run of `desktop.yml`.
-- A Playwright test sees the menu item (**done**, `e2e/log-file.spec.ts`) and the error screen's button only with the provider calls present.
+- A Playwright test sees the menu item and the error screen's button only with the provider calls present. **Done** (`e2e/log-file.spec.ts`).
 - A failed script, started from the packaged app, leaves its last error lines in the file.
 
 ## 5. Decisions

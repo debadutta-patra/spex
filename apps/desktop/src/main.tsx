@@ -2,6 +2,10 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+import { logProblems } from "./problems";
+import { provider } from "./provider";
+
+logProblems(window, provider);
 
 const root = document.getElementById("root");
 if (!root) {

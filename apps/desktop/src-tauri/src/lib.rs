@@ -703,6 +703,12 @@ async fn spex_set_nmrpipe_folder(
     .await
 }
 
+/// Writes a message of the interface to the app's log file.
+#[tauri::command]
+fn spex_write_log(level: logfile::InterfaceLevel, message: String, detail: String) {
+    logfile::from_interface(level, &message, &detail);
+}
+
 /// Opens the folder of the app's log file, with the file selected.
 #[tauri::command]
 async fn spex_show_log(app: tauri::AppHandle) -> Result<(), String> {
@@ -783,6 +789,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_pick_path,
             spex_nmrpipe_settings,
             spex_set_nmrpipe_folder,
+            spex_write_log,
             spex_show_log,
         ])
         .events(collect_events![SpexJobEvent, SpexFileUpdated])

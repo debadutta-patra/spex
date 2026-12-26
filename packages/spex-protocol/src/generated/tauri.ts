@@ -131,6 +131,8 @@ export const commands = {
 	 * empty one takes the setting out.
 	 */
 	spexSetNmrpipeFolder: (folder: string, options?: InvokeOptions) => __TAURI_INVOKE<NmrPipeSettings_Serialize>("spex_set_nmrpipe_folder", { folder }, options),
+	/** Writes a message of the interface to the app's log file. */
+	spexWriteLog: (level: InterfaceLevel, message: string, detail: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("spex_write_log", { level, message, detail }, options),
 	/** Opens the folder of the app's log file, with the file selected. */
 	spexShowLog: (options?: InvokeOptions) => __TAURI_INVOKE<null>("spex_show_log", undefined, options),
 };
@@ -825,6 +827,9 @@ export type InspectOptions_Serialize = {
 	/**  Sample temperature, kelvin; the recorded one when left out. */
 	temperature: number | null,
 };
+
+/**  How much a message of the interface matters. */
+export type InterfaceLevel = "info" | "error";
 
 /**
  *  One step in a job's life. `started` comes first; exactly one of

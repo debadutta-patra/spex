@@ -59,7 +59,7 @@ To run scripts and conversions, [tell spex where NMRPipe is](#connecting-nmrpipe
 
 **Beside your data:** `spex-jobs.log` gets the full output of every conversion, script and fit, with when it ran and how it ended. It is in the folder of the script, or in the output folder when the script writes somewhere else. New jobs are added at the end; above 5 MB the file becomes `spex-jobs.old.log` and a new one starts. You can delete either at any time.
 
-**Of the desktop app itself:** `spex.log` says what went wrong in spex and how each job ended. **File ▸ Show log file** opens its folder:
+**Of the desktop app itself:** `spex.log` says what went wrong in spex, its window included, and how each job ended. **File ▸ Show log file** opens its folder:
 
 | System | Folder |
 | :--- | :--- |
