@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Checks what `pnpm bundle:desktop` built on this system: the packages are
 // there, and the app unpacked or installed from them starts, says what it
-// found, stays up and ends when asked. Each holds the licence notices.
+// found, stays up and ends when asked, and its log file says so. Each holds
+// the licence notices.
 //
 // - Linux: the AppImage is executable; the app from the .deb and from the .rpm
 //   starts and finds its `spex-nus` sidecar. Needs `dpkg-deb`, `bsdtar`
@@ -15,7 +16,7 @@
 // Usage: node apps/desktop/scripts/check-bundle.mjs [--target <triple>]
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -58,6 +59,28 @@ function hasNotices(dir) {
   }
 }
 
+/** The app's log file (`src-tauri/src/logfile.rs`) for an app started with `env`. */
+function logFile(env) {
+  const id = "io.spex.desktop";
+  const folder = {
+    linux: () => join(env.XDG_DATA_HOME, id, "logs"),
+    darwin: () => join(homedir(), "Library", "Logs", id),
+    win32: () => join(env.LOCALAPPDATA, id, "logs"),
+  }[process.platform]();
+  return join(folder, "spex.log");
+}
+
+/** The log says that the process `pid` started, and that it ended in order. */
+function logged(file, pid) {
+  const own = readFileSync(file, "utf8")
+    .split("\n")
+    .filter((line) => line.startsWith(`[${pid}] `));
+  if (!/ spex \S+ started on /.test(own[0] ?? "") || !own.at(-1).endsWith(" spex ended")) {
+    throw new Error(`${file} does not tell how the app started and ended:\n${own.join("\n")}`);
+  }
+  console.log(own[0]);
+}
+
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /** Starts `exe`, waits until it prints `line`, sees that it stays up, ends it. */
@@ -67,6 +90,7 @@ async function starts(exe, line, work) {
   delete env.SPEX_NUS_BIN;
   env.SPEX_DATA_ROOT = join(repo, "fixtures", "golden");
   if (process.platform === "linux") {
+    env.XDG_DATA_HOME = join(work, "data"); // Its log and web view files.
     // No session bus: GTK and the window library ask the desktop portal for its
     // settings before the window opens, and where the portal is installed but
     // cannot start (CI has no desktop) they wait 30 s for an answer.
@@ -103,6 +127,7 @@ async function starts(exe, line, work) {
     if ((await Promise.race([ended, wait(STOP_MS)])) === undefined) {
       throw new Error(`${exe} did not end when asked`);
     }
+    logged(logFile(env), app.pid);
     console.log(`${exe} starts, stays up and ends when asked`);
   } finally {
     if (app.exitCode === null && app.signalCode === null) {

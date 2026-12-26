@@ -1,0 +1,46 @@
+cff-version: 1.2.0
+message: If you use spex in your research, please cite it as below. If you processed or fitted data with NMRPipe through spex, please cite NMRPipe as well.
+title: spex
+abstract: >-
+  A 64-bit replacement for NMRPipe's nmrDraw: a viewer for one- to
+  four-dimensional NMR spectra, with processing through NMRPipe, peak
+  picking, overlays, strips, and fits of relaxation and coupling data.
+type: software
+authors:
+  - family-names: Patra
+    given-names: Debadutta
+version: 0.1.0
+date-released: 2026-12-25
+license:
+  - MIT
+  - Apache-2.0
+repository-code: https://github.com/debadutta-patra/spex
+keywords:
+  - NMR spectroscopy
+  - NMRPipe
+  - spectrum viewer
+  - spectral processing
+references:
+  - type: article
+    title: "NMRPipe: A multidimensional spectral processing system based on UNIX pipes"
+    authors:
+      - family-names: Delaglio
+        given-names: Frank
+      - family-names: Grzesiek
+        given-names: Stephan
+      - family-names: Vuister
+        given-names: Geerten W.
+      - family-names: Zhu
+        given-names: Guang
+      - family-names: Pfeifer
+        given-names: John
+      - family-names: Bax
+        given-names: Ad
+    journal: Journal of Biomolecular NMR
+    year: 1995
+    month: 11
+    volume: 6
+    issue: 3
+    start: 277
+    end: 293
+    doi: 10.1007/BF00197809

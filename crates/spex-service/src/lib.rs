@@ -15,6 +15,7 @@ pub mod conversion;
 pub mod events;
 pub mod extract;
 pub mod files;
+pub mod joblog;
 pub mod jobs;
 pub mod nus;
 pub mod paths;

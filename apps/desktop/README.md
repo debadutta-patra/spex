@@ -118,10 +118,10 @@ signature too, on Windows it installs and uninstalls), so windows open.
 
 ### Release
 
-Set the version in `tauri.conf.json`, write `docs/releases/v<version>.md`, and
-push the tag `v<version>`. The workflow builds and checks every package and puts
-them, with `SHA256SUMS`, in a **draft** release with that text, for you to look
-at and publish.
+Set the version in `tauri.conf.json`, the version and date in `CITATION.cff`,
+write `docs/releases/v<version>.md`, and push the tag `v<version>`. The workflow
+builds and checks every package and puts them, with `SHA256SUMS`, in a **draft**
+release with that text, for you to look at and publish.
 
 ### Icons
 

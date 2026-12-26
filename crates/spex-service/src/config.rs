@@ -154,6 +154,13 @@ impl NmrPipeSetup {
             from_environment: self.env.is_some(),
             file: self.file.as_deref().map(shown),
         };
+        if JOBS_UNSUPPORTED.is_none() {
+            match (&settings.nmrbase, &settings.problem) {
+                (_, Some(e)) => tracing::warn!("NMRPipe jobs are off: {e}"),
+                (Some(base), None) => tracing::info!("NMRPipe jobs use {base}"),
+                (None, None) => tracing::info!("NMRPipe jobs are off: no folder chosen"),
+            }
+        }
         jobs.use_toolchain(toolchain);
         settings
     }

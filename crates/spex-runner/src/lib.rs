@@ -35,7 +35,7 @@ pub use executor::{CancelHandle, LogLine};
 pub use proc_script::{FidInfo, ProcParams};
 pub use runner::{ComRunner, ScriptJob};
 pub use script_ast::{ComScript, ProcStep, TrialChain};
-pub use sys::{JOBS_UNSUPPORTED, shutdown_signal};
+pub use sys::{JOBS_UNSUPPORTED, local_time, shutdown_signal};
 
 use std::path::{Path, PathBuf};
 

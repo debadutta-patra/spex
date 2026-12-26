@@ -1558,6 +1558,9 @@ function Shell({
     if (provider.quit) {
       table.quit = () => void provider.quit?.();
     }
+    if (provider.showLogFile) {
+      table.showLogFile = () => void provider.showLogFile?.().catch((e) => flash(errorText(e)));
+    }
     if (hasNmrPipeFolder(provider)) {
       table.nmrPipeFolder = () => setFolderWindow(true);
     }

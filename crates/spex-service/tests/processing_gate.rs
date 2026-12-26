@@ -328,13 +328,16 @@ fn hsqc_auto_phase_job_reports_p0() {
     let p0 = h.get(109);
     assert!((p0 + 98.0).abs() < 1e-3, "header P0 {p0}");
 
-    // Nothing is left behind: no job directory, staging, or tmp_ps files.
+    // Nothing else is left behind: no job directory, staging, or tmp_ps files.
     let mut names: Vec<String> = std::fs::read_dir(&t.0)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     names.sort();
-    assert_eq!(names, ["nmrproc.com", "test.fid", "test.ft2"]);
+    assert_eq!(
+        names,
+        ["nmrproc.com", "spex-jobs.log", "test.fid", "test.ft2"]
+    );
 }
 
 /// Runs the script at `script` as a job of a fresh service; its events.
@@ -483,6 +486,7 @@ fn hnco_cut_xy_plane_job() {
             "fid",
             "nmrproc.com",
             "ser",
+            "spex-jobs.log",
             "test.ft2"
         ]
     );
@@ -552,7 +556,8 @@ fn hnco_cut_pseudo3d_job_copies_tau() {
             "fid",
             "ft",
             "nmrproc.com",
-            "ser"
+            "ser",
+            "spex-jobs.log"
         ]
     );
 }

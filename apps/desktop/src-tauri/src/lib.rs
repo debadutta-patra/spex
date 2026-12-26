@@ -36,6 +36,8 @@ use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_specta::{Builder, Event, collect_commands, collect_events};
 
+mod logfile;
+
 /// Where the generated command bindings live, relative to the repository root.
 pub const BINDINGS_EXPORT_PATH: &str = "packages/spex-protocol/src/generated/tauri.ts";
 
@@ -701,6 +703,23 @@ async fn spex_set_nmrpipe_folder(
     .await
 }
 
+/// Opens the folder of the app's log file, with the file selected.
+#[tauri::command]
+async fn spex_show_log(app: tauri::AppHandle) -> Result<(), String> {
+    blocking(move || {
+        let log = app.path().app_log_dir().map_err(err)?.join(logfile::FILE);
+        if !log.is_file() {
+            return Err(format!("There is no log file at {}", shown(&log)));
+        }
+        // The file manager may be missing or not know how to select a file.
+        tauri_plugin_opener::reveal_item_in_dir(&log).map_err(|e| {
+            tracing::warn!("the log file's folder did not open: {e}");
+            format!("No file manager opened. The log file is {}", shown(&log))
+        })
+    })
+    .await
+}
+
 /// The folder a dialog opens in: `start`, relative to `root`, or the nearest
 /// folder above it (an output folder may not exist yet). `root` when only the
 /// top of the file system is left, or `start` is empty.
@@ -764,6 +783,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_pick_path,
             spex_nmrpipe_settings,
             spex_set_nmrpipe_folder,
+            spex_show_log,
         ])
         .events(collect_events![SpexJobEvent, SpexFileUpdated])
         // Job timestamps and file sizes are u64; JS numbers hold them exactly
@@ -869,28 +889,34 @@ pub fn run() {
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app)?;
+            logfile::start(app.path().app_log_dir().ok().as_deref());
+            tracing::info!(
+                "spex {} started on {}, web view {}{}",
+                app.package_info().version,
+                logfile::system(),
+                tauri::webview_version().unwrap_or_else(|e| format!("unknown ({e})")),
+                std::env::var_os("APPIMAGE").map_or("", |_| ", AppImage"),
+            );
             // NUS reconstruction needs the bundled `spex-nus` sidecar (P1-34).
             // scripts/check-bundle.mjs waits for one of these lines.
             match (
                 spex_runner::JOBS_UNSUPPORTED,
                 spex_runner::env::find_nus_standin(),
             ) {
-                (Some(why), _) => eprintln!("spex runs as a viewer: {why}"),
-                (None, Some(p)) => eprintln!("spex-nus stand-in: {}", p.display()),
+                (Some(why), _) => tracing::info!("spex runs as a viewer: {why}"),
+                (None, Some(p)) => tracing::info!("spex-nus stand-in: {}", p.display()),
                 (None, None) => {
-                    eprintln!("spex-nus stand-in not found: NUS reconstruction is off");
+                    tracing::warn!("spex-nus stand-in not found: NUS reconstruction is off");
                 }
             }
             let service = Arc::new(SpexService::new(None));
             // NMRBASE: SPEX_NMRBASE, else spex.toml in the app config dir.
             let setup = NmrPipeSetup::new(app.path().app_config_dir().ok().as_deref());
-            if let Some(e) = setup.apply(service.jobs()).problem {
-                eprintln!("NMRPipe jobs are off: {e}");
-            }
+            setup.apply(service.jobs());
             app.manage(Arc::new(setup));
             let watcher = SpectrumWatcher::new(Arc::clone(&service))
                 .map(Arc::new)
-                .map_err(|e| eprintln!("file watcher disabled: {e}"))
+                .map_err(|e| tracing::warn!("file watcher disabled: {e}"))
                 .ok();
             let mut events = service.subscribe();
             let handle = app.handle().clone();
@@ -928,6 +954,8 @@ pub fn run() {
                 && let Some(service) = app.try_state::<Arc<SpexService>>()
             {
                 tauri::async_runtime::block_on(service.jobs().shutdown());
+                // A run without this line crashed or was killed.
+                tracing::info!("spex ended");
             }
         });
 }

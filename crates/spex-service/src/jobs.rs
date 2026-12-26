@@ -17,6 +17,7 @@ use spex_runner::{
 use tokio::sync::{Notify, broadcast};
 
 use crate::events::{FileUpdated, JobEvent, JobUpdate, LogStream, ServiceEvent};
+use crate::joblog::{self, ending};
 use crate::paths::shown;
 use crate::spectra::SpectrumService;
 use crate::{NmrPipeConfig, ServiceError};
@@ -179,6 +180,7 @@ impl JobService {
         spectra: Arc<SpectrumService>,
         events: broadcast::Sender<ServiceEvent>,
     ) -> Self {
+        let configured = nmrpipe.is_some();
         let toolchain = match nmrpipe {
             None => Err(format!(
                 "set {} or add [nmrpipe] nmrbase to {}",
@@ -187,8 +189,9 @@ impl JobService {
             )),
             Some(cfg) => Toolchain::discover(&cfg.nmrbase, &cfg.bintype).map_err(|e| e.to_string()),
         };
-        if let Err(e) = &toolchain {
-            tracing::info!("NMRPipe jobs disabled: {e}");
+        // Without a setting there is nothing wrong: the desktop app starts so.
+        if let (true, Err(e)) = (configured, &toolchain) {
+            tracing::warn!("NMRPipe jobs disabled: {e}");
         }
         Self {
             shared: Arc::new(Shared {
@@ -240,6 +243,11 @@ impl JobService {
     /// adapter can check them. Fails when NMRPipe is not configured, the
     /// script has no `-out`, or it runs a forbidden program. Blocking.
     pub fn prepare(&self, job: ResolvedJob) -> Result<PreparedJob, ServiceError> {
+        self.check(job)
+            .inspect_err(|e| tracing::warn!("a job was refused: {e}"))
+    }
+
+    fn check(&self, job: ResolvedJob) -> Result<PreparedJob, ServiceError> {
         self.toolchain()?;
         let (text, cwd, script_path) = match job {
             ResolvedJob::Script(path) => {
@@ -302,6 +310,7 @@ impl JobService {
         let script = ComScript::parse(&job.text);
         let script_job = runner
             .start_script(&script, &job.cwd)
+            .inspect_err(|e| tracing::warn!("a job in {} did not start: {e}", shown(&job.cwd)))
             .map_err(ServiceError::Runner)?;
 
         let info = {
@@ -334,6 +343,10 @@ impl JobService {
             info
         };
         let id = info.id.clone();
+        match &info.script_path {
+            Some(script) => tracing::info!("job {id} started: {script}"),
+            None => tracing::info!("job {id} started: a script of spex in {}", info.cwd),
+        }
         self.emit(&id, JobEvent::Started);
 
         let this = self.clone();
@@ -342,6 +355,7 @@ impl JobService {
                 let this = this.clone();
                 let id = id.clone();
                 tokio::spawn(async move {
+                    let mut output = joblog::Output::default();
                     loop {
                         match logs.recv().await {
                             Ok(line) => {
@@ -353,6 +367,7 @@ impl JobService {
                                     LogLine::Stdout(l) => (LogStream::Stdout, l),
                                     LogLine::Stderr(l) => (LogStream::Stderr, l),
                                 };
+                                output.push(&line);
                                 let auto_p0 = match stream {
                                     LogStream::Stdout => proc_script::autophase_result(&line),
                                     LogStream::Stderr => None,
@@ -377,14 +392,13 @@ impl JobService {
                                     );
                                 }
                             }
-                            Err(broadcast::error::RecvError::Lagged(n)) => this.emit(
-                                &id,
-                                JobEvent::Log {
-                                    stream: LogStream::Stderr,
-                                    line: format!("[spex: {n} log lines dropped]"),
-                                },
-                            ),
-                            Err(broadcast::error::RecvError::Closed) => break,
+                            Err(broadcast::error::RecvError::Lagged(n)) => {
+                                let line = format!("[spex: {n} log lines dropped]");
+                                output.push(&line);
+                                let stream = LogStream::Stderr;
+                                this.emit(&id, JobEvent::Log { stream, line });
+                            }
+                            Err(broadcast::error::RecvError::Closed) => break output,
                         }
                     }
                 })
@@ -393,13 +407,25 @@ impl JobService {
             // The runner holds the last log sender; dropping it ends the pump
             // once every line has been forwarded.
             drop(runner);
-            let _ = pump.await;
-            this.complete(&id, result);
+            let output = pump.await.unwrap_or_default();
+            this.complete(&id, result, |info| {
+                if let Err(e) = joblog::append(&job.cwd, &job.outputs, info, &output) {
+                    tracing::warn!("job {} has no {}: {e}", info.id, joblog::FILE);
+                }
+            });
         });
         Ok(info)
     }
 
-    fn complete(&self, id: &str, result: Result<Vec<spex_runner::FileUpdatedEvent>, RunnerError>) {
+    /// `write_log` runs before the job counts as ended, so that a client
+    /// which hears of the end finds the log, and [`shutdown`](Self::shutdown)
+    /// waits for it.
+    fn complete(
+        &self,
+        id: &str,
+        result: Result<Vec<spex_runner::FileUpdatedEvent>, RunnerError>,
+        write_log: impl FnOnce(&JobInfo),
+    ) {
         let (state, exit_code, message, event) = match result {
             Ok(updates) => {
                 for u in updates {
@@ -438,14 +464,25 @@ impl JobService {
                 )
             }
         };
+        let ended = self.get(id).ok().map(|info| JobInfo {
+            state,
+            exit_code,
+            message,
+            finished_ms: Some(now_ms()),
+            ..info
+        });
+        if let Some(info) = &ended {
+            if state == JobState::Failed || exit_code.is_some_and(|c| c != 0) {
+                tracing::warn!("job {id} {}", ending(info));
+            } else {
+                tracing::info!("job {id} {}", ending(info));
+            }
+            write_log(info);
+        }
         {
             let mut table = self.table();
-            if let Some(rec) = table.jobs.get_mut(id) {
-                rec.info.state = state;
-                rec.info.exit_code = exit_code;
-                rec.info.message = message;
-                rec.info.finished_ms = Some(now_ms());
-                rec.cancel = None;
+            if let (Some(rec), Some(info)) = (table.jobs.get_mut(id), ended) {
+                *rec = JobRecord { info, cancel: None };
             }
             let finished: Vec<String> = table
                 .order
@@ -705,6 +742,12 @@ mod tests {
                 _ => None,
             })
             .expect("fileUpdated before finished");
+        let log = std::fs::read_to_string(data.join(joblog::FILE)).unwrap();
+        assert!(
+            log.contains("\nconverting\nAuto-Phase xP0: -98.0\n")
+                && log.contains("--- finished after"),
+            "{log}"
+        );
         assert_eq!(updated.spectrum_ids, vec![meta.id.clone()]);
         assert_eq!(
             std::fs::read(data.join("out.ft2")).unwrap(),
@@ -833,11 +876,15 @@ mod tests {
             assert_eq!(service.jobs().get(id).unwrap().state, JobState::Cancelled);
         }
         until_terminal(&mut rx, &ids[0]).await;
-        let left: Vec<_> = std::fs::read_dir(&data)
+        let mut left: Vec<_> = std::fs::read_dir(&data)
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(left, ["ft"], "no staging, job or script files");
+        left.sort();
+        let kept = ["ft", joblog::FILE];
+        assert_eq!(left, kept, "no staging, job or script files");
+        let log = std::fs::read_to_string(data.join(joblog::FILE)).unwrap();
+        assert_eq!(log.matches("--- was cancelled after").count(), 2, "{log}");
         assert!(data.join("ft/notes.txt").exists());
 
         let late = prepare("/bin/sh -c 'true' sh -out z.ft2\n").unwrap();

@@ -149,7 +149,7 @@ All clients of one server share its files, its jobs and its event stream. Start 
 | `SPEX_ACCESS` | how far the user may go; see below. |
 | `SPEX_NMRBASE` | the NMRPipe folder, for `full` only. |
 
-Give it only the environment it needs, not your backend's own secrets. Stop it with `SIGTERM`, which also ends its jobs; `GET /api/v1/jobs` shows whether any are running.
+Give it only the environment it needs, not your backend's own secrets. Every job adds its output to `spex-jobs.log` in the folder it works in. Stop the server with `SIGTERM`, which also ends its jobs; `GET /api/v1/jobs` shows whether any are running.
 
 | `SPEX_ACCESS` | The user can | What separates users |
 | :--- | :--- | :--- |
