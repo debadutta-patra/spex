@@ -1,10 +1,8 @@
-import { TauriDataProvider } from "@spex/protocol/tauri";
 import { createSpexStore, DevProfiler, persistSpexStore, SpexViewer } from "@spex/ui";
 import { Fragment, useEffect, useLayoutEffect, useState } from "react";
 
 import { startView } from "./boot";
-
-const provider = new TauriDataProvider();
+import { provider } from "./provider";
 
 // Dev builds count React commits for the e2e hot-path checks.
 const Root = import.meta.env.DEV ? DevProfiler : Fragment;

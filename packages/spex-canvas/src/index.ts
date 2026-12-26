@@ -53,6 +53,7 @@ export {
   paneToDevice,
   WebGLUnavailableError,
 } from "./context-manager";
+export { describeGraphics } from "./graphics";
 export {
   type AnyVectorExportScene,
   type ContourLevelPolylines,

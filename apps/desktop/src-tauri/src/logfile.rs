@@ -1,11 +1,13 @@
 //! The desktop app's log file (`docs/specs/LOG_FILE.md`): what `tracing`
-//! reports, how jobs end, and panics. It stays on this computer.
+//! reports, how jobs end, panics, and the errors of the interface. It stays on
+//! this computer.
 //!
 //! Nothing here may stop the app: a file that cannot be written is left out.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tracing_subscriber::layer::SubscriberExt;
@@ -22,6 +24,12 @@ pub const LEVEL_ENV: &str = "SPEX_LOG";
 const KEEP_BYTES: u64 = 2_000_000;
 /// The most that one run writes.
 const RUN_BYTES: usize = 5_000_000;
+
+/// The most messages of the interface in one run: an error that comes back on
+/// every frame must not push the others out.
+const FROM_INTERFACE: usize = 50;
+/// The most of one such message, in bytes.
+const INTERFACE_BYTES: usize = 8000;
 
 const CRATES: [&str; 5] = [
     "spex_desktop_lib",
@@ -74,6 +82,51 @@ pub fn start(dir: Option<&Path>) {
     if let Some(e) = refused {
         tracing::warn!("{LEVEL_ENV} is not used: {e}");
     }
+}
+
+/// How much a message of the interface matters.
+#[derive(Debug, Clone, Copy, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+pub enum InterfaceLevel {
+    Info,
+    Error,
+}
+
+/// Writes a message of the interface, whose own console nobody sees in an
+/// installed app.
+pub fn from_interface(level: InterfaceLevel, message: &str, detail: &str) {
+    static WRITTEN: AtomicUsize = AtomicUsize::new(0);
+    let before = WRITTEN.fetch_add(1, Ordering::Relaxed);
+    if before >= FROM_INTERFACE {
+        return;
+    }
+    let text = interface_text(message, detail);
+    match level {
+        InterfaceLevel::Info => tracing::info!("interface: {text}"),
+        InterfaceLevel::Error => tracing::error!("interface: {text}"),
+    }
+    if before + 1 == FROM_INTERFACE {
+        tracing::warn!("interface: no more of its messages are written in this run");
+    }
+}
+
+/// The message, then `detail` (a stack), cut at [`INTERFACE_BYTES`]. Every
+/// line but the first is indented, so that none can pass for a message of
+/// its own.
+fn interface_text(message: &str, detail: &str) -> String {
+    let mut text = String::new();
+    for line in message.trim().lines().chain(detail.trim_end().lines()) {
+        if !text.is_empty() {
+            text.push_str("\n    ");
+        }
+        text.push_str(line.trim_end());
+        if text.len() > INTERFACE_BYTES {
+            text.truncate(text.floor_char_boundary(INTERFACE_BYTES));
+            text.push('…');
+            break;
+        }
+    }
+    text
 }
 
 /// `info` for spex, `warn` for the libraries, changed by `wanted`: a level
@@ -343,6 +396,20 @@ mod tests {
     }
 
     #[test]
+    fn a_message_of_the_interface_is_one_entry_of_limited_length() {
+        assert_eq!(
+            interface_text(" a is not a function\nnext\n", "App@app.js:1\n[1] fake\n\n"),
+            "a is not a function\n    next\n    App@app.js:1\n    [1] fake"
+        );
+        assert_eq!(interface_text("no stack", ""), "no stack");
+        for long in ["é".repeat(INTERFACE_BYTES), "é\n".repeat(INTERFACE_BYTES)] {
+            for text in [interface_text(&long, "x"), interface_text("x", &long)] {
+                assert!(text.len() <= INTERFACE_BYTES + 3 && text.ends_with('…'));
+            }
+        }
+    }
+
+    #[test]
     fn the_level_can_be_changed() {
         let shows = |wanted| filter(wanted).0.to_string();
         assert!(shows(None).contains("spex_runner=info"));
@@ -362,6 +429,9 @@ mod tests {
             start(Some(Path::new(&dir)));
             tracing::info!("a message");
             tracing::debug!("a detail");
+            for i in 0..FROM_INTERFACE + 10 {
+                from_interface(InterfaceLevel::Error, &format!("broken {i}."), "at App");
+            }
             let ended = std::thread::Builder::new()
                 .name("worker".into())
                 .spawn(|| panic!("out of luck"))
@@ -391,6 +461,12 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("a detail"));
+        assert!(
+            text.contains("ERROR spex_desktop_lib::logfile: interface: broken 0.\n    at App\n"),
+            "{text}"
+        );
+        assert_eq!(text.matches("interface: broken ").count(), FROM_INTERFACE);
+        assert_eq!(text.matches("no more of its messages").count(), 1);
         assert!(
             text.contains("panic in worker") && text.contains("out of luck"),
             "{text}"

@@ -6,7 +6,7 @@
 // It belongs to a page it does not own: what reaches outside its root element
 // (the page's title, the question on closing the page) is a prop.
 
-import type { ThemeName } from "@spex/canvas";
+import { describeGraphics, type ThemeName } from "@spex/canvas";
 import type { DroppedItem, JobInfo, SpectrumDataProvider } from "@spex/protocol";
 import {
   type CSSProperties,
@@ -281,6 +281,17 @@ export function SpexViewer({
     };
   }, [provider]);
 
+  // What draws the plots, for the log: it explains many a blank one. Later, as it delays the first plot.
+  useEffect(() => {
+    if (!provider.writeLog) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void provider.writeLog?.("info", `graphics: ${describeGraphics()}`).catch(() => undefined);
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [provider]);
+
   // The host's callbacks, as last rendered: a new function is not a change to report.
   const callbacks = useRef({ onFileChange, onWorkspaceChange, onUnsavedChange });
   useLayoutEffect(() => {
@@ -416,7 +427,17 @@ export function SpexViewer({
             </div>
           )}
           <div style={styles.workspace}>
-            <ErrorScreen key={view} nav={nav}>
+            <ErrorScreen
+              key={view}
+              nav={nav}
+              onError={(error, componentStack) => {
+                const where = [error.stack, componentStack.trim() && `in:\n${componentStack.replace(/^\n+/, "")}`].filter(Boolean).join("\n");
+                void provider
+                  .writeLog?.("error", `the ${WORKSPACES[view].label} workspace stopped working: ${error.message}`, where)
+                  .catch(() => undefined);
+              }}
+              onShowLog={provider.showLogFile && (() => provider.showLogFile!())}
+            >
               {view === "nmrDraw" ? (
                 <NmrDrawWorkspace
                   provider={provider}
