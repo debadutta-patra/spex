@@ -15,6 +15,8 @@ import { expect, type Page, test } from "@playwright/test";
 const DATA_DIR = "bruker_2d";
 const DATA_DIR_ON_DISK = path.join(__dirname, "../fixtures/golden", DATA_DIR);
 const FIXTURE_FILES = ["acqu2s", "acqus", "ser"];
+/** The output of every job run in a folder (`spex-service::joblog`). */
+const JOBS_LOG = "spex-jobs.log";
 
 /** The parts of spex-service's ConversionSpec this spec reads or edits. */
 interface Dim {
@@ -442,6 +444,7 @@ test.describe("with NMRPipe", () => {
   test.afterEach(async () => {
     await fs.rm(path.join(DATA_DIR_ON_DISK, SCRIPT), { force: true });
     await fs.rm(path.join(DATA_DIR_ON_DISK, OUTPUT), { force: true });
+    await fs.rm(path.join(DATA_DIR_ON_DISK, JOBS_LOG), { force: true });
   });
 
   test("a converted pseudo-3D series opens ready to be processed as one", async ({ page }) => {
@@ -499,10 +502,12 @@ test.describe("with NMRPipe", () => {
     expect(await status.getAttribute("data-run-state"), (await status.textContent()) ?? "").toBe("finished");
     await expect(status).toHaveText(`Converted: ${DATA_DIR}/${OUTPUT}`);
 
+    const log = await fs.readFile(path.join(DATA_DIR_ON_DISK, JOBS_LOG), "utf8");
+    expect(log).toMatch(new RegExp(`^=== .*${SCRIPT}\\n[^]*--- finished after `));
     // The written script is what the preview showed; nothing else was left behind.
     await page.getByLabel("Compare with disk").check();
     await expect(page.getByTestId("spex-conv-diff-summary")).toHaveText("Identical to disk");
-    expect((await fs.readdir(DATA_DIR_ON_DISK)).sort()).toEqual([...FIXTURE_FILES, OUTPUT, SCRIPT].sort());
+    expect((await fs.readdir(DATA_DIR_ON_DISK)).sort()).toEqual([...FIXTURE_FILES, OUTPUT, SCRIPT, JOBS_LOG].sort());
 
     // Open result: nmrDraw shows the converted (time-domain) plane.
     await page.getByRole("button", { name: "Open Result" }).click();

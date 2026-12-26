@@ -134,6 +134,7 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
       fromEnvironment: false,
       file: "/home/u/spex.toml",
     }),
+    spexShowLog: () => null,
     ...overrides,
   };
   const commands = Object.fromEntries(
@@ -366,6 +367,18 @@ describe("TauriDataProvider", () => {
       ["spexSetNmrpipeFolder", ["/opt/nmr"]],
       ["spexSetNmrpipeFolder", [""]],
     ]);
+  });
+
+  it("shows the log file, or says why not", async () => {
+    const { commands, calls } = fakeCommands();
+    await new TauriDataProvider({ commands }).showLogFile();
+    expect(calls).toEqual([["spexShowLog", []]]);
+    const failing = fakeCommands({
+      spexShowLog: () => {
+        throw "There is no log file";
+      },
+    });
+    await expect(new TauriDataProvider({ commands: failing.commands }).showLogFile()).rejects.toThrow("There is no log file");
   });
 
   it("maps processing defaults, emit and parse onto commands", async () => {

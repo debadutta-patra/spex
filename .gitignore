@@ -50,3 +50,7 @@ Thumbs.db
 
 # Tauri sidecars, built by apps/desktop/scripts/build-sidecar.mjs (P1-34)
 apps/desktop/src-tauri/binaries/
+
+# What spex writes beside the data of its jobs
+spex-jobs.log
+spex-jobs.old.log

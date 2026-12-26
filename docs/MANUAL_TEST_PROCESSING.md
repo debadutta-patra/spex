@@ -399,6 +399,8 @@ relative to `~/spex-try`.
    - Native OS file chooser dialogs open from `File ▸ Open…`, `Settings ▸ …`, Peaks `.tab` load/save, and Overlay/Strips path pickers.
    - The interface of 2026-12-24: change **Contours**, switch **Light** (canvas) and choose another scheme in **Colours…**; after a restart the canvas and the scheme are as you left them. `? Shortcuts` lists the keys, and `Ctrl+J` opens the dock.
    - Run one quick NUS IST job (§1b or §3) from the AppImage window to confirm the bundled `spex-nus` sidecar executes end to end.
+   - Run a script that works and one that fails. `spex-jobs.log` beside them has the full output of both, with the time of your clock.
+   - **File ▸ Show log file** opens `~/.local/share/io.spex.desktop/logs/`. After the window is closed, `spex.log` there says which script it was, its exit code and its last error lines, and ends with `spex ended`.
    - Spot-check `Spectrum` (peaks + calibration + vector export), `Overlay`, `Strips`, `Table`, `Series`, `Coupling`, and `Stack` over Tauri binary IPC. `Table`, `Series`, `Coupling` and `Stack` start empty in an installed app.
 
 ---

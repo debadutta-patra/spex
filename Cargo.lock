@@ -3606,6 +3606,9 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-specta",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "windows-version",
 ]
 
 [[package]]

@@ -306,6 +306,8 @@ export interface SpectrumDataProvider {
    * the setting out. Rejects, and changes nothing, when no job could run with it.
    */
   setNmrPipeFolder?(folder: string): Promise<NmrPipeSettings>;
+  /** Opens the folder of the app's log file, with the file selected (desktop only: a server's log is not the user's). */
+  showLogFile?(): Promise<void>;
   /** Sets the native window's title (desktop only; a web page sets `document.title`). */
   setWindowTitle?(title: string): Promise<void>;
   /**

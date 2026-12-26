@@ -55,6 +55,20 @@ To run scripts and conversions, [tell spex where NMRPipe is](#connecting-nmrpipe
 | Desktop only | Tauri v2 system libraries | Linux: WebKitGTK 4.1 and related libraries; macOS: the Xcode command line tools; Windows: the Visual Studio C++ build tools and WebView2. See <https://v2.tauri.app/start/prerequisites/> |
 | NMRPipe (optional) | 64-bit build | Needed only to run conversions, processing scripts and NMRPipe's fitting programs, not to view spectra |
 
+## Log files
+
+**Beside your data:** `spex-jobs.log` gets the full output of every conversion, script and fit, with when it ran and how it ended. It is in the folder of the script, or in the output folder when the script writes somewhere else. New jobs are added at the end; above 5 MB the file becomes `spex-jobs.old.log` and a new one starts. You can delete either at any time.
+
+**Of the desktop app itself:** `spex.log` says what went wrong in spex and how each job ended. **File ▸ Show log file** opens its folder:
+
+| System | Folder |
+| :--- | :--- |
+| Linux | `~/.local/share/io.spex.desktop/logs/` |
+| macOS | `~/Library/Logs/io.spex.desktop/` |
+| Windows | `%LOCALAPPDATA%\io.spex.desktop\logs\` |
+
+spex sends it nowhere. Before you send it to someone, look through it: your home folder is written as `~`, but other paths and error messages can still name samples or people. A `spex.log` above 2 MB becomes `spex.old.log` at the next start. Starting spex with `SPEX_LOG=debug` writes more.
+
 ## First-time setup
 
 ```bash

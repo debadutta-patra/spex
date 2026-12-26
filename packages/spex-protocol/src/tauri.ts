@@ -117,6 +117,7 @@ export type TauriCommands = Pick<
   | "spexPickPath"
   | "spexNmrpipeSettings"
   | "spexSetNmrpipeFolder"
+  | "spexShowLog"
 >;
 
 export type { StartRequest };
@@ -565,6 +566,10 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async setNmrPipeFolder(folder: string): Promise<NmrPipeSettings> {
     return await (await this.commands()).spexSetNmrpipeFolder(folder);
+  }
+
+  async showLogFile(): Promise<void> {
+    await (await this.commands()).spexShowLog();
   }
 
   /** Needs the `core:window:allow-set-title` capability. */

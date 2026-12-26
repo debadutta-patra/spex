@@ -131,6 +131,8 @@ export const commands = {
 	 * empty one takes the setting out.
 	 */
 	spexSetNmrpipeFolder: (folder: string, options?: InvokeOptions) => __TAURI_INVOKE<NmrPipeSettings_Serialize>("spex_set_nmrpipe_folder", { folder }, options),
+	/** Opens the folder of the app's log file, with the file selected. */
+	spexShowLog: (options?: InvokeOptions) => __TAURI_INVOKE<null>("spex_show_log", undefined, options),
 };
 
 /** Events */

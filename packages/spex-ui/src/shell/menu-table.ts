@@ -16,6 +16,7 @@ export type ShellCommand =
   | "executeScript"
   | "cancelJob"
   | "nmrPipeFolder"
+  | "showLogFile"
   | "planeXY"
   | "planeXZ"
   | "planeYZ"
@@ -33,7 +34,7 @@ export interface MenuItemSpec {
   label: string;
   /** Shown, always disabled, with this reason as the tooltip. */
   disabled?: string;
-  /** Hidden where the host cannot do it (Quit and NMRPipe folder on the web). */
+  /** Hidden where the host cannot do it (Quit, NMRPipe folder and Show log file on the web). */
   hostOnly?: boolean;
   /** Radio group (one checked) or a checkbox item. */
   check?: "radio" | "checkbox";
@@ -74,6 +75,7 @@ export const MENUS: readonly MenuSpec[] = [
       { command: "write", label: "Write…", separator: true },
       { command: "hardCopyPlot", label: "Print/Export…" },
       { command: "shellCommand", label: "Shell Command", disabled: SHELL_TOOLTIP, separator: true },
+      { command: "showLogFile", label: "Show log file", hostOnly: true, separator: true },
       { command: "quit", label: "Quit", hostOnly: true, separator: true },
     ],
   },

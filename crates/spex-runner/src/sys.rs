@@ -6,13 +6,13 @@
 //! written and generated there.
 
 #[cfg(not(unix))]
-pub use other::shutdown_signal;
-#[cfg(not(unix))]
 pub(crate) use other::*;
-#[cfg(unix)]
-pub use unix::shutdown_signal;
+#[cfg(not(unix))]
+pub use other::{local_time, shutdown_signal};
 #[cfg(unix)]
 pub(crate) use unix::*;
+#[cfg(unix)]
+pub use unix::{local_time, shutdown_signal};
 
 /// Why this operating system runs no jobs at all; `None` where it does.
 pub const JOBS_UNSUPPORTED: Option<&str> = if cfg!(unix) {
@@ -90,6 +90,34 @@ mod unix {
         .await;
     }
 
+    /// `ms` after 1970 as the clock here shows it, with its offset from UTC:
+    /// `2026-12-26 09:56:58 +0530`.
+    pub fn local_time(ms: u64) -> Option<String> {
+        let secs = libc::time_t::try_from(ms / 1000).ok()?;
+        // SAFETY: localtime_r(3) reads `secs` and writes `t`, which is a
+        // valid, zeroed `tm`; its result is null when it could not.
+        let t = unsafe {
+            let mut t: libc::tm = std::mem::zeroed();
+            if libc::localtime_r(&secs, &mut t).is_null() {
+                return None;
+            }
+            t
+        };
+        let minutes = t.tm_gmtoff / 60;
+        Some(format!(
+            "{}-{:02}-{:02} {:02}:{:02}:{:02} {}{:02}{:02}",
+            i64::from(t.tm_year) + 1900,
+            t.tm_mon + 1,
+            t.tm_mday,
+            t.tm_hour,
+            t.tm_min,
+            t.tm_sec,
+            if minutes < 0 { '-' } else { '+' },
+            minutes.abs() / 60,
+            minutes.abs() % 60,
+        ))
+    }
+
     fn is_ignored(sig: libc::c_int) -> bool {
         // SAFETY: with a null new action, sigaction(2) only writes the current
         // one into `current`, which is a valid, zeroed `sigaction`.
@@ -127,6 +155,11 @@ mod other {
         meta.is_file()
     }
 
+    /// Only jobs are dated, and none runs here.
+    pub fn local_time(_ms: u64) -> Option<String> {
+        None
+    }
+
     /// Resolves when this process is asked to end: Ctrl-C, its console
     /// closed, the user logging off, or the system shutting down.
     pub async fn shutdown_signal() {
@@ -147,5 +180,24 @@ mod other {
             }
         })
         .await;
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    /// In whatever zone the test runs: the time less its offset is UTC.
+    #[test]
+    fn a_time_is_shown_with_its_offset() {
+        let shown = super::local_time(1_798_000_000_000).unwrap();
+        let out = std::process::Command::new("date")
+            .args(if cfg!(target_os = "macos") {
+                ["-r", "1798000000"]
+            } else {
+                ["-d", "@1798000000"]
+            })
+            .arg("+%Y-%m-%d %H:%M:%S %z")
+            .output()
+            .unwrap();
+        assert_eq!(shown, String::from_utf8_lossy(&out.stdout).trim_end());
     }
 }
