@@ -17,6 +17,7 @@ export type ShellCommand =
   | "cancelJob"
   | "nmrPipeFolder"
   | "showLogFile"
+  | "about"
   | "planeXY"
   | "planeXZ"
   | "planeYZ"
@@ -76,6 +77,7 @@ export const MENUS: readonly MenuSpec[] = [
       { command: "hardCopyPlot", label: "Print/Export…" },
       { command: "shellCommand", label: "Shell Command", disabled: SHELL_TOOLTIP, separator: true },
       { command: "showLogFile", label: "Show log file", hostOnly: true, separator: true },
+      { command: "about", label: "About spex" },
       { command: "quit", label: "Quit", hostOnly: true, separator: true },
     ],
   },

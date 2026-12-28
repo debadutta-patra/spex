@@ -56,6 +56,7 @@ import {
   type Proc1dScript,
   type ScriptTemplates,
   type DroppedItem,
+  type SystemDetails,
   type QuantPlan,
   type QuantRequest,
   type ProjectionsRequest,
@@ -118,6 +119,7 @@ export type TauriCommands = Pick<
   | "spexNmrpipeSettings"
   | "spexSetNmrpipeFolder"
   | "spexShowLog"
+  | "spexSystemDetails"
   | "spexWriteLog"
 >;
 
@@ -567,6 +569,10 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async setNmrPipeFolder(folder: string): Promise<NmrPipeSettings> {
     return await (await this.commands()).spexSetNmrpipeFolder(folder);
+  }
+
+  async systemDetails(): Promise<SystemDetails> {
+    return await (await this.commands()).spexSystemDetails();
   }
 
   async writeLog(level: "info" | "error", message: string, detail = ""): Promise<void> {

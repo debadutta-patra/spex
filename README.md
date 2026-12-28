@@ -69,6 +69,10 @@ To run scripts and conversions, [tell spex where NMRPipe is](#connecting-nmrpipe
 
 spex sends it nowhere. Before you send it to someone, look through it: your home folder is written as `~`, but other paths and error messages can still name samples or people. A `spex.log` above 2 MB becomes `spex.old.log` at the next start. Starting spex with `SPEX_LOG=debug` writes more.
 
+## Reporting a problem
+
+[Open an issue](https://github.com/debadutta-patra/spex/issues/new/choose). **File ▸ About spex** has the version and system details it asks for, with a button to copy them. Issues are public: leave out names of samples and people.
+
 ## First-time setup
 
 ```bash

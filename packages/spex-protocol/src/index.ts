@@ -149,6 +149,18 @@ export interface NmrPipeSettings {
   file: string | null;
 }
 
+/** The computer an app runs on, for the About window. */
+export interface SystemDetails {
+  /** The system with its version, and the processor. */
+  system: string;
+  /** The version of the web view that shows the interface. */
+  webView: string;
+  /** spex runs from an AppImage. */
+  appImage: boolean;
+  /** Which NMRPipe programs run the jobs, or why none can. */
+  nmrPipe: string;
+}
+
 /** True for the last event of a job. */
 export function isTerminalJobEvent(event: JobEvent): boolean {
   return event.kind === "finished" || event.kind === "failed" || event.kind === "cancelled";
@@ -306,6 +318,8 @@ export interface SpectrumDataProvider {
    * the setting out. Rejects, and changes nothing, when no job could run with it.
    */
   setNmrPipeFolder?(folder: string): Promise<NmrPipeSettings>;
+  /** What to say about this computer in a report (desktop only: a server's is not the user's). */
+  systemDetails?(): Promise<SystemDetails>;
   /**
    * Adds a message to the app's log file, with a stack or the like as `detail` (desktop only: a client
    * could fill a server's disk). Long ones are cut, and one run writes only the first 50.

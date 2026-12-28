@@ -1,6 +1,6 @@
 # A log file for the desktop app
 
-Planned 2026-12-26. **Built:** all of §4 (the file, panics, job results, the errors of the interface, File ▸ Show log file) and the job log beside the data (§2a). **Open:** L-3, the About window and the issue template.
+Planned 2026-12-26. **Built:** all of §4 (the file, panics, job results, the errors of the interface, File ▸ Show log file) and the job log beside the data (§2a). On 2026-12-28 also L-3, the About window and the issue template (§6).
 
 **Goal.** When something goes wrong on a user's computer, there is one file to look at or send, on every system, without starting spex from a terminal.
 
@@ -75,4 +75,11 @@ Paths are written in full there: the file belongs to the data. A link or anythin
 | :--- | :--- | :--- |
 | L-1 | Write full paths, or shorten the home folder to `~`? | Built as proposed: `~`. The user name is then gone from most lines, and the file is as useful |
 | L-2 | Output of a failed job in the file? | Built as proposed: its last lines only |
-| L-3 | An About window (version, system, **Copy details**, **Show log file**) and an issue template that asks for the log? | Open. Proposed: yes, as a second pull request |
+| L-3 | An About window (version, system, **Copy details**, **Show log file**) and an issue template that asks for the log? | Yes (the user's decision, 2026-12-28): §6 |
+
+## 6. About window and issue template
+
+- **File ▸ About spex**, in the desktop and the web app (`AboutWindow.tsx`). It shows the text that **Copy details** copies (`about-text.ts`): the version, the server's when it is another one, and what draws WebGL2. The desktop app adds the system, the web view, whether it is an AppImage, and which NMRPipe programs it uses or why none (the provider's `systemDetails`, command `spex_system_details`); the web app adds the browser.
+- The text is made for a public page: it leaves out the NMRPipe folder, and an error message has the home folder as `~`.
+- **Show log file** is there where the provider has the call. The link to GitHub opens in the system's browser: `tauri-plugin-opener` takes over links with `target="_blank"`.
+- `.github/ISSUE_TEMPLATE/`: `problem.yml` asks for the copied details and the log, `idea.yml` for a suggestion. A blank issue stays possible.
