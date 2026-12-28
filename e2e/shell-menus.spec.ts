@@ -95,6 +95,8 @@ test("every enabled menu item fires its command", async ({ page }) => {
         await page.getByTestId("spex-write-dialog").getByRole("button", { name: "Cancel" }).click();
       } else if (command === "infoWindow") {
         await page.getByTestId("spex-info-window").getByRole("button", { name: "Done" }).click();
+      } else if (command === "about") {
+        await page.getByTestId("spex-about").getByRole("button", { name: "Done" }).click();
       } else if (command === "nmrPipeCommand") {
         await page.getByTestId("spex-nmrpipe-command").getByRole("button", { name: "Done" }).click();
       } else if (command === "macroEdit") {

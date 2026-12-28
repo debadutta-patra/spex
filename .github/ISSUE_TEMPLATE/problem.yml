@@ -1,0 +1,36 @@
+name: Report a problem
+description: Something in spex does not work, or shows a wrong result.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Leave out names of samples and people, and data you may not share.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what spex did instead. A screenshot helps.
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Version and system
+      description: In the Spectrum view, choose **File ▸ About spex** and press **Copy details**. If spex does not start, write its version and your system.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: The data
+      description: The kind of data (Bruker, Varian, JEOL or an NMRPipe file; 1D to 4D; uniform or NUS), if the problem has to do with it.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        For a conversion, a script or a fit, the last entry of `spex-jobs.log`, in the folder of the script or of its output. For anything else in the desktop app, the last lines of `spex.log`, which **File ▸ Show log file** opens.
+        Look through the text first: it can name your files.
+      render: text

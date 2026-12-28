@@ -703,6 +703,71 @@ async fn spex_set_nmrpipe_folder(
     .await
 }
 
+/// What the About window says about this computer. Users copy it into public
+/// reports, so it leaves out the NMRPipe folder and the name of the home folder.
+#[derive(Debug, Clone, PartialEq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemDetails {
+    /// The system with its version, and the processor.
+    system: String,
+    /// The version of the web view that shows the interface.
+    web_view: String,
+    /// spex runs from an AppImage.
+    app_image: bool,
+    /// Which NMRPipe programs run the jobs, or why none can.
+    nmr_pipe: String,
+}
+
+/// The web view's version, or why it is not known.
+fn web_view() -> String {
+    tauri::webview_version().unwrap_or_else(|e| format!("unknown ({e})"))
+}
+
+fn is_app_image() -> bool {
+    std::env::var_os("APPIMAGE").is_some()
+}
+
+/// NMRPipe in one line, without its folder. `unsupported` says why this
+/// system runs no job.
+fn nmrpipe_line(settings: &NmrPipeSettings, unsupported: Option<&str>, nus: bool) -> String {
+    let line = match (unsupported, &settings.problem, &settings.bintype) {
+        (Some(why), ..) => return format!("not used: {why}"),
+        (_, Some(problem), _) => format!("not usable: {problem}"),
+        (_, None, Some(bintype)) => format!("nmrbin.{bintype}"),
+        (_, None, None) => "no folder chosen".to_owned(),
+    };
+    // A mistake in the settings file is reported in several lines.
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = logfile::without_home(&line);
+    if nus {
+        line
+    } else {
+        format!("{line}; spex-nus is missing")
+    }
+}
+
+/// What to say about this computer in a report.
+#[tauri::command]
+async fn spex_system_details(
+    service: State<'_, Arc<SpexService>>,
+    setup: State<'_, Arc<NmrPipeSetup>>,
+) -> Result<SystemDetails, String> {
+    let (service, setup) = (Arc::clone(&service), Arc::clone(&setup));
+    blocking(move || {
+        Ok(SystemDetails {
+            system: logfile::system(),
+            web_view: web_view(),
+            app_image: is_app_image(),
+            nmr_pipe: nmrpipe_line(
+                &setup.apply(service.jobs()),
+                spex_runner::JOBS_UNSUPPORTED,
+                spex_runner::env::find_nus_standin().is_some(),
+            ),
+        })
+    })
+    .await
+}
+
 /// Writes a message of the interface to the app's log file.
 #[tauri::command]
 fn spex_write_log(level: logfile::InterfaceLevel, message: String, detail: String) {
@@ -789,6 +854,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_pick_path,
             spex_nmrpipe_settings,
             spex_set_nmrpipe_folder,
+            spex_system_details,
             spex_write_log,
             spex_show_log,
         ])
@@ -901,8 +967,8 @@ pub fn run() {
                 "spex {} started on {}, web view {}{}",
                 app.package_info().version,
                 logfile::system(),
-                tauri::webview_version().unwrap_or_else(|e| format!("unknown ({e})")),
-                std::env::var_os("APPIMAGE").map_or("", |_| ", AppImage"),
+                web_view(),
+                if is_app_image() { ", AppImage" } else { "" },
             );
             // NUS reconstruction needs the bundled `spex-nus` sidecar (P1-34).
             // scripts/check-bundle.mjs waits for one of these lines.
@@ -985,6 +1051,35 @@ mod tests {
         );
         assert_eq!(start_dir(Some(root.into()), None, None), root);
         assert_eq!(start_dir(None, None, Some(home.clone())), home);
+    }
+
+    #[test]
+    fn nmrpipe_is_described_in_one_line_without_the_home_folder() {
+        let settings = |bintype: Option<&str>, problem: Option<&str>| NmrPipeSettings {
+            nmrbase: bintype.map(|_| "/home/ann/nmrpipe".to_owned()),
+            bintype: bintype.map(str::to_owned),
+            problem: problem.map(str::to_owned),
+            from_environment: false,
+            file: None,
+        };
+        let found = settings(Some("mac_arm64"), None);
+        assert_eq!(nmrpipe_line(&found, None, true), "nmrbin.mac_arm64");
+        assert_eq!(
+            nmrpipe_line(&found, None, false),
+            "nmrbin.mac_arm64; spex-nus is missing"
+        );
+        assert_eq!(
+            nmrpipe_line(&found, Some("a viewer"), false),
+            "not used: a viewer"
+        );
+        let none = settings(None, None);
+        assert_eq!(nmrpipe_line(&none, None, true), "no folder chosen");
+        let home = std::env::home_dir().unwrap();
+        let problem = format!("no programs in\n  {}", shown(&home.join("nmr")));
+        assert_eq!(
+            nmrpipe_line(&settings(Some("x"), Some(&problem)), None, true),
+            "not usable: no programs in ~/nmr"
+        );
     }
 
     #[test]

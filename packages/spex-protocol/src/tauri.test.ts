@@ -370,6 +370,12 @@ describe("TauriDataProvider", () => {
     ]);
   });
 
+  it("describes the computer", async () => {
+    const details = { system: "Ubuntu 24.04, x86_64", webView: "2.48", appImage: false, nmrPipe: "no folder chosen" };
+    const { commands } = fakeCommands({ spexSystemDetails: () => details });
+    await expect(new TauriDataProvider({ commands }).systemDetails()).resolves.toEqual(details);
+  });
+
   it("writes to the log file", async () => {
     const { commands, calls } = fakeCommands();
     const p = new TauriDataProvider({ commands });

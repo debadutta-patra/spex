@@ -180,19 +180,14 @@ impl LogFile {
                 file: options.open(&path)?,
                 left: run,
             }),
-            homes: std::env::home_dir()
-                .map(|h| spellings(&h))
-                .unwrap_or_default(),
+            homes: homes(),
         })
     }
 }
 
 impl Write for &LogFile {
     fn write(&mut self, message: &[u8]) -> io::Result<usize> {
-        let mut text = String::from_utf8_lossy(message).into_owned();
-        for home in &self.homes {
-            text = shorten(&text, home);
-        }
+        let text = shorten_all(&String::from_utf8_lossy(message), &self.homes);
         let pid = std::process::id();
         let mut line = format!("[{pid}] {text}");
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -213,6 +208,23 @@ impl Write for &LogFile {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// `text` with the home folder as `~`: for what a user may send to others.
+pub fn without_home(text: &str) -> String {
+    shorten_all(text, &homes())
+}
+
+fn homes() -> Vec<String> {
+    std::env::home_dir()
+        .map(|h| spellings(&h))
+        .unwrap_or_default()
+}
+
+fn shorten_all(text: &str, homes: &[String]) -> String {
+    homes
+        .iter()
+        .fold(text.to_owned(), |text, home| shorten(&text, home))
 }
 
 /// The ways the home folder appears in messages: as it is, with its links
@@ -266,7 +278,7 @@ fn shorten(text: &str, home: &str) -> String {
     out
 }
 
-/// The system and its version, for the first line.
+/// The system and its version, for the first line and the About window.
 pub fn system() -> String {
     let name = os_name().unwrap_or_else(|| std::env::consts::OS.to_owned());
     format!("{name}, {}", std::env::consts::ARCH)

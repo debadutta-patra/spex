@@ -131,6 +131,8 @@ export const commands = {
 	 * empty one takes the setting out.
 	 */
 	spexSetNmrpipeFolder: (folder: string, options?: InvokeOptions) => __TAURI_INVOKE<NmrPipeSettings_Serialize>("spex_set_nmrpipe_folder", { folder }, options),
+	/** What to say about this computer in a report. */
+	spexSystemDetails: (options?: InvokeOptions) => __TAURI_INVOKE<SystemDetails>("spex_system_details", undefined, options),
 	/** Writes a message of the interface to the app's log file. */
 	spexWriteLog: (level: InterfaceLevel, message: string, detail: string, options?: InvokeOptions) => __TAURI_INVOKE<void>("spex_write_log", { level, message, detail }, options),
 	/** Opens the folder of the app's log file, with the file selected. */
@@ -2795,6 +2797,21 @@ export type StripsFromTableRequest_Serialize = {
 	aColumn: string | null,
 	/**  Optional subset of 0-based table row indices to extract (for virtual scrolling). */
 	rowIndices: number[] | null,
+};
+
+/**
+ *  What the About window says about this computer. Users copy it into public
+ *  reports, so it leaves out the NMRPipe folder and the name of the home folder.
+ */
+export type SystemDetails = {
+	/**  The system with its version, and the processor. */
+	system: string,
+	/**  The version of the web view that shows the interface. */
+	webView: string,
+	/**  spex runs from an AppImage. */
+	appImage: boolean,
+	/**  Which NMRPipe programs run the jobs, or why none can. */
+	nmrPipe: string,
 };
 
 /**  `var2pipe` options. */

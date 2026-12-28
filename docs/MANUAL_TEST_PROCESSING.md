@@ -401,6 +401,7 @@ relative to `~/spex-try`.
    - Run one quick NUS IST job (§1b or §3) from the AppImage window to confirm the bundled `spex-nus` sidecar executes end to end.
    - Run a script that works and one that fails. `spex-jobs.log` beside them has the full output of both, with the time of your clock.
    - **File ▸ Show log file** opens `~/.local/share/io.spex.desktop/logs/`. After the window is closed, `spex.log` there says which script it was, its exit code and its last error lines, and ends with `spex ended`.
+   - **File ▸ About spex** names the version, the system and the NMRPipe programs. **Copy details** puts that text on the clipboard, and **GitHub** opens the system's browser.
    - Spot-check `Spectrum` (peaks + calibration + vector export), `Overlay`, `Strips`, `Table`, `Series`, `Coupling`, and `Stack` over Tauri binary IPC. `Table`, `Series`, `Coupling` and `Stack` start empty in an installed app.
 
 ---

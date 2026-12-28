@@ -46,6 +46,7 @@ import { dirname, joinPath, splitPath } from "../../state/paths";
 import { SpexStoreProvider, useCanvasTheme, useOptionalSpexStoreApi, useSpexStore, useSpexStoreApi } from "../../state/react";
 import { hiddenAxes, planeIndices, planeLabel, samePlane } from "../../state/plane-axes";
 import { activeSpectrum, initialPlane, type PlaneSelection, type SpexStore } from "../../state/store";
+import { AboutWindow } from "./AboutWindow";
 import { buildTrialScript } from "./com-script";
 import { JobBadge, JobLogPanel, JobProgress } from "./job-log";
 import { MacroEditor } from "./MacroEditor";
@@ -294,6 +295,7 @@ function Shell({
   /** The Information window's text, or null when it is closed. */
   const [info, setInfo] = useState<string | null>(null);
   const [folderWindow, setFolderWindow] = useState(false);
+  const [aboutWindow, setAboutWindow] = useState(false);
   const [nmrPipeCmd, setNmrPipeCmd] = useState<{ busy: boolean; error: string | null } | null>(null);
   const [writeDialog, setWriteDialog] = useState<{ what: string; path: string; busy: boolean; error: string | null } | null>(
     null,
@@ -1548,6 +1550,7 @@ function Shell({
       },
       executeScript,
       cancelJob: () => jobs.cancel(),
+      about: () => setAboutWindow(true),
       planeXY: () => store.getState().actions.selectPlane(PLANE_AXES.xy),
       planeXZ: () => store.getState().actions.selectPlane(PLANE_AXES.xz),
       planeYZ: () => store.getState().actions.selectPlane(PLANE_AXES.yz),
@@ -1910,6 +1913,7 @@ function Shell({
               onClose={() => closeWindow(() => setFolderWindow(false))}
             />
           )}
+          {aboutWindow && <AboutWindow provider={provider} onClose={() => closeWindow(() => setAboutWindow(false))} />}
           {editorWindow && !layout.editor.docked && (
             <Frame label="Script" testId="spex-script-window" onClose={() => closeWindow(() => setEditorWindow(false))} style={styles.editorWindow} behind>
               <MacroEditor

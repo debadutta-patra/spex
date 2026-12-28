@@ -1,0 +1,11 @@
+name: Suggest something
+description: Something spex should do, or do differently.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like to do?
+      description: The task, and how you do it now (in nmrDraw, for example).
+    validations:
+      required: true
