@@ -24,6 +24,8 @@
 //!   comment instead, and `nmrWish`/`nmrDraw`/`nmrProgress.tcl` are
 //!   tripwires: if anything reaches them the job fails and its outputs are
 //!   discarded (invariant 1);
+//! - a converter (`bruk2pipe` ...) that fails while it feeds a pipe ends the
+//!   job: the program after it would never end;
 //! - `readROI`, the `nmrWish` script behind `ext_xz.com`, `ext_xa.com` and
 //!   `ext_xy.com` on input that is not a plane series, is the `spex-nus`
 //!   stand-in when that binary is found (it reads those scripts' complex
@@ -143,6 +145,47 @@ exit "$status"
 
 /// The name of [`CHECKED_SHIM`] in the job's `bin/`.
 const CHECKED: &str = "spex-checked";
+
+/// The programs that read a spectrometer's files.
+const CONVERTERS: &[&str] = &["bruk2pipe", "var2pipe", "delta2pipe", "bin2pipe"];
+
+/// Runs the converter it is named after. One that fails (its input is
+/// missing, empty or cut off) closes the pipe it writes to, and NMRPipe's
+/// programs then wait for the rest forever: `nmrPipe` and `pipe2xyz` read the
+/// end of the file again and again. So a converter that fails while it feeds
+/// a pipe ends the job, whose process group it is in. `delta2pipe` itself
+/// never ends on some files that are not JEOL's, so it gets none of them.
+///
+/// Nothing is ended when the output is a file, or when whatever read the pipe
+/// is gone: the byte written then fails.
+const CONVERTER_SHIM: &str = r#"#!/bin/sh
+# spex: runs an NMRPipe converter, and ends the job when it fails in a pipe.
+name=${0##*/}
+in= out= flag=
+for word in "$@"; do
+   case $flag in
+      -in) in=$word ;;
+      -out) out=$word ;;
+   esac
+   flag=$word
+done
+if [ "$name" = delta2pipe ] && [ -f "$in" ] && [ -r "$in" ] &&
+   ! head -c 8 -- "$in" | LC_ALL=C grep -q '^JEOL\.NMR'; then
+   echo "spex: $in is not a JEOL Delta file" >&2
+   status=1
+else
+   "$SPEX_NMRBIN/$name" "$@"
+   status=$?
+fi
+if [ "$status" -eq 0 ] || [ -n "$out" ] || ! [ -p /dev/stdout ]; then
+   exit "$status"
+fi
+trap '' PIPE
+{ printf ' '; } 2>/dev/null || exit "$status"
+echo "$name could not read ${in:-its input} (status $status; the log says why)" >> "$SPEX_FAIL_LOG"
+echo "spex: $name failed, so the script was stopped: the next program would wait for its data forever" >&2
+kill -s KILL 0
+"#;
 
 const SORT_PLANES: &str = "sortPlanes.com";
 
@@ -357,8 +400,8 @@ impl JobDir {
         self.root.join("work")
     }
 
-    /// Failures of the `spex-nus` stand-ins and of scripts run through
-    /// [`CHECKED_SHIM`] (`SPEX_FAIL_LOG`).
+    /// Failures of the `spex-nus` stand-ins, of scripts run through
+    /// [`CHECKED_SHIM`] and of converters in a pipe (`SPEX_FAIL_LOG`).
     fn fail_log(&self) -> PathBuf {
         self.root.join("standin-failures.log")
     }
@@ -415,7 +458,9 @@ impl JobDir {
             );
             for name in ALLOWED_TOOLS.iter().chain(SCRIPT_HELPERS) {
                 let p = tc.nmrbin().join(name);
-                if p.is_file() {
+                if p.is_file() && CONVERTERS.contains(name) {
+                    write_exe(name, CONVERTER_SHIM)?;
+                } else if p.is_file() {
                     links.push((name.to_string(), p));
                 }
             }
@@ -434,7 +479,7 @@ impl JobDir {
         }
     }
 
-    /// What the stand-ins and [`CHECKED_SHIM`] reported as failed, if anything.
+    /// What the stand-ins, [`CHECKED_SHIM`] and [`CONVERTER_SHIM`] reported as failed, if anything.
     fn failed(&self) -> Option<String> {
         let text = std::fs::read_to_string(self.fail_log()).ok()?;
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -582,6 +627,7 @@ impl ComRunner {
         spec.args[2] = CSH_DRIVER_SHIMS.into();
         spec.env.extend([
             ("SPEX_SHIMS".into(), dir.shims().into()),
+            ("SPEX_NMRBIN".into(), self.toolchain.nmrbin().into()),
             ("SPEX_TRIPWIRE_LOG".into(), dir.tripwire_log().into()),
             ("SPEX_FAIL_LOG".into(), dir.fail_log().into()),
             ("SPEX_JOB_WORK".into(), dir.work().into()),
