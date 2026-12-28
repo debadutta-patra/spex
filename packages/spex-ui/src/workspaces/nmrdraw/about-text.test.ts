@@ -2,12 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import { aboutText } from "./about-text";
 
-const web = { version: "1.0.0", serverVersion: "1.0.0", system: null, browser: "Firefox/140", graphics: "Mesa" };
+const web = { version: "1.0.0", commit: "", serverVersion: "1.0.0", system: null, browser: "Firefox/140", graphics: "Mesa" };
 const system = { system: "Ubuntu 24.04, x86_64", webView: "2.48", appImage: false, nmrPipe: "nmrbin.linux239_64" };
 
 describe("aboutText", () => {
   it("names the browser of the web app", () => {
     expect(aboutText(web)).toBe("spex 1.0.0, web app\nBrowser: Firefox/140\nGraphics: Mesa");
+  });
+
+  it("names the commit after the version, which the server's is compared without", () => {
+    expect(aboutText({ ...web, commit: "a406a3c with changes" })).toBe(
+      "spex 1.0.0 (a406a3c with changes), web app\nBrowser: Firefox/140\nGraphics: Mesa",
+    );
   });
 
   it("names the computer of the desktop app, and how it was installed", () => {

@@ -28,7 +28,7 @@ test("the web app shows its version, the browser and the graphics, and copies th
   await watchClipboard(page);
   const about = await openAbout(page);
   const details = (await about.getByTestId("spex-about-details").textContent())!;
-  expect(details).toMatch(/^spex \d+\.\d+\.\d+, web app\nBrowser: Mozilla.*\nGraphics: .*WebGL 2.*$/);
+  expect(details).toMatch(/^spex \d+\.\d+\.\d+ \([0-9a-f]{7}( with changes)?\), web app\nBrowser: Mozilla.*\nGraphics: .*WebGL 2.*$/);
   await expect(about.getByRole("button", { name: "Show log file" })).toHaveCount(0);
   await expect(about).not.toContainText("log file");
   await expect(about.getByRole("link", { name: "GitHub" })).toHaveAttribute("href", "https://github.com/debadutta-patra/spex/issues");
@@ -66,7 +66,7 @@ test("the desktop app describes the computer and shows the log file", async ({ p
   });
   const about = await openAbout(page);
   await expect(about.getByTestId("spex-about-details")).toHaveText(
-    /^spex [\d.]+, desktop app \(AppImage\)\s+System: Ubuntu 24\.04, x86_64\s+Web view: 2\.48\s+NMRPipe: nmrbin\.linux239_64\s+Graphics: /,
+    /^spex [\d.]+ \([^)]+\), desktop app \(AppImage\)\s+System: Ubuntu 24\.04, x86_64\s+Web view: 2\.48\s+NMRPipe: nmrbin\.linux239_64\s+Graphics: /,
   );
   await about.getByRole("button", { name: "Show log file" }).click();
   await expect(about.getByRole("status")).toHaveText("There is no log file at /tmp/spex.log");

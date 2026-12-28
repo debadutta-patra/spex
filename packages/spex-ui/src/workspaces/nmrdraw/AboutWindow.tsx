@@ -6,8 +6,8 @@ import type { SpectrumDataProvider } from "@spex/protocol";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { color, font, radius, space } from "../../shell/tokens";
-import { SPEX_VERSION } from "../../version";
-import { aboutText } from "./about-text";
+import { SPEX_COMMIT, SPEX_VERSION } from "../../version";
+import { aboutText, buildName } from "./about-text";
 import { Frame } from "./MenuWindows";
 import { errorText } from "./tools";
 
@@ -31,7 +31,7 @@ export function AboutWindow({ provider, onClose }: AboutWindowProps) {
     const system = provider.systemDetails?.().catch((e: unknown) => ({ problem: errorText(e) })) ?? null;
     void Promise.all([server, system]).then(([serverVersion, about]) => {
       if (current) {
-        setDetails(aboutText({ version: SPEX_VERSION, serverVersion, system: about, browser: navigator.userAgent, graphics: describeGraphics() }));
+        setDetails(aboutText({ version: SPEX_VERSION, commit: SPEX_COMMIT, serverVersion, system: about, browser: navigator.userAgent, graphics: describeGraphics() }));
       }
     });
     return () => {
@@ -57,7 +57,7 @@ export function AboutWindow({ provider, onClose }: AboutWindowProps) {
     <Frame label="About spex" testId="spex-about" onClose={onClose} style={styles.window}>
       <p style={styles.text}>spex shows and processes NMR spectra in NMRPipe’s format. It is free software (MIT or Apache-2.0).</p>
       <pre style={styles.details} data-testid="spex-about-details" aria-label="Version and system">
-        {details ?? `spex ${SPEX_VERSION}`}
+        {details ?? `spex ${buildName(SPEX_VERSION, SPEX_COMMIT)}`}
       </pre>
       <p style={styles.text}>
         Something wrong? Copy these details into a report on{" "}

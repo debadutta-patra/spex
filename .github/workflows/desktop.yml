@@ -34,6 +34,8 @@ on:
 env:
   CARGO_TERM_COLOR: always
   PACKAGES: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
+  # For File ▸ About spex: a pull request is built from a commit that no branch has.
+  SPEX_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
 
 # On macOS and Windows a failed step does not stop the later ones, so that one
 # run shows everything that is wrong; the job fails all the same.

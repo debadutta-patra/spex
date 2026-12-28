@@ -79,7 +79,8 @@ Paths are written in full there: the file belongs to the data. A link or anythin
 
 ## 6. About window and issue template
 
-- **File ▸ About spex**, in the desktop and the web app (`AboutWindow.tsx`). It shows the text that **Copy details** copies (`about-text.ts`): the version, the server's when it is another one, and what draws WebGL2. The desktop app adds the system, the web view, whether it is an AppImage, and which NMRPipe programs it uses or why none (the provider's `systemDetails`, command `spex_system_details`); the web app adds the browser.
+- **File ▸ About spex**, in the desktop and the web app (`AboutWindow.tsx`). It shows the text that **Copy details** copies (`about-text.ts`): the version with the commit it was built from (`0.1.0 (a406a3c)`, or `a406a3c with changes`), the server's version when it is another one, and what draws WebGL2. The desktop app adds the system, the web view, whether it is an AppImage, and which NMRPipe programs it uses or why none (the provider's `systemDetails`, command `spex_system_details`); the web app adds the browser.
 - The text is made for a public page: it leaves out the NMRPipe folder, and an error message has the home folder as `~`.
+- The commit tells a test build from a release, as both have the version of the last release. `scripts/build-commit.mjs` puts it into the interface when Vite builds it; without git it is left out, and `SPEX_COMMIT` sets it.
 - **Show log file** is there where the provider has the call. The link to GitHub opens in the system's browser: `tauri-plugin-opener` takes over links with `target="_blank"`.
 - `.github/ISSUE_TEMPLATE/`: `problem.yml` asks for the copied details and the log, `idea.yml` for a suggestion. A blank issue stays possible.

@@ -3,6 +3,8 @@ import type { SystemDetails } from "@spex/protocol";
 export interface AboutInfo {
   /** Of this interface. */
   version: string;
+  /** What it was built from; empty when that is not known. */
+  commit: string;
   /** Null when the server did not answer. */
   serverVersion: string | null;
   /** The desktop app's computer, or why it is not known; null in a web page. */
@@ -12,10 +14,15 @@ export interface AboutInfo {
   graphics: string;
 }
 
+/** `0.1.0 (a406a3c)`: builds between two releases have the same version. */
+export function buildName(version: string, commit: string): string {
+  return commit ? `${version} (${commit})` : version;
+}
+
 /** What Copy details puts on the clipboard, one fact in each line. */
-export function aboutText({ version, serverVersion, system, browser, graphics }: AboutInfo): string {
+export function aboutText({ version, commit, serverVersion, system, browser, graphics }: AboutInfo): string {
   const known = system && !("problem" in system) ? system : null;
-  const lines = [`spex ${version}, ${system ? "desktop app" : "web app"}${known?.appImage ? " (AppImage)" : ""}`];
+  const lines = [`spex ${buildName(version, commit)}, ${system ? "desktop app" : "web app"}${known?.appImage ? " (AppImage)" : ""}`];
   if (serverVersion !== version) {
     lines.push(`Server: ${serverVersion === null ? "no answer" : `spex ${serverVersion}`}`);
   }

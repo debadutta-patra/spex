@@ -37,7 +37,7 @@ spex/
 │   ├── golden/                         # Verified .fid, .ft2, %03d.ft3, .tab + P3 series_fit/ipap/imagestack fixtures
 │   └── nmrdraw-probes-2026-12-19/      # Text outputs of nmrDraw probes (P1-32), read as data
 ├── e2e/                                # Playwright suite (`pnpm test:e2e`); NMRPipe runs need SPEX_NMRPIPE=1; real-data/ holds the nmrDraw/NMRPipe reference numbers; host/ is a small application that embeds the built @spex/viewer, with its own backend
-├── scripts/                            # prune-target.mjs (§4.5), test-rust.mjs, audit-npm.mjs and third-party-notices.mjs (§4.4)
+├── scripts/                            # build-commit.mjs (the commit in File ▸ About spex), prune-target.mjs (§4.5), test-rust.mjs, audit-npm.mjs and third-party-notices.mjs (§4.4)
 ├── .github/ISSUE_TEMPLATE/             # The forms for reporting a problem and suggesting something
 ├── .github/workflows/                  # ci.yml (every PR), desktop.yml (packages for all systems; macOS and Windows tests), desktop-retry.yml (starts its jobs again that got no machine), audit.yml (advisories, weekly)
 ├── test-data/                          # Real spectrometer data, git-ignored (manual tests only)

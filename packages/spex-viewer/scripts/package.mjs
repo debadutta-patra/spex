@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { generateDtsBundle } from "dts-bundle-generator";
 import { build } from "vite";
 
+import { commitDefine } from "../../../scripts/build-commit.mjs";
 import { writeNotices } from "../../../scripts/third-party-notices.mjs";
 
 const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -68,6 +69,7 @@ await build({
   root: here,
   logLevel: "warn",
   plugins: [keepWasmUrl],
+  define: commitDefine(),
   esbuild: { jsx: "automatic" },
   build: {
     target: "es2022",
