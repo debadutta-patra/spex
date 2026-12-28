@@ -240,6 +240,51 @@ async fn failing_script_discards_staging_and_keeps_target() {
     assert_eq!(names.len(), 1, "staging and temp script removed");
 }
 
+/// `nmrPipe` and `pipe2xyz` never end when the converter before them stops
+/// early, and `delta2pipe` not on data of others.
+#[tokio::test]
+async fn conversions_of_unreadable_data_end() {
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let dir = TempDir::new("unreadable");
+    let ser = std::fs::read(golden("bruker_2d/ser")).unwrap();
+    std::fs::write(dir.0.join("ser"), &ser).unwrap();
+    std::fs::write(dir.0.join("half"), &ser[..ser.len() / 2]).unwrap();
+    std::fs::write(dir.0.join("empty"), b"").unwrap();
+    let axes = "-xN 512 -xT 256 -xMODE Complex -xSW 8000 -xOBS 600 -xCAR 4.7 -xLAB HN \\\n\
+                -yN 16 -yT 8 -yMODE Complex -ySW 2000 -yOBS 60 -yCAR 118 -yLAB N15 \\\n\
+                -ndim 2 -aq2D States";
+    let run = async |program: &str, input: &str, tail: &str| {
+        let text = format!("#!/bin/csh\n{program} -in ./{input} -noaswap {axes} {tail}\n");
+        let (runner, script) = (runner(), ComScript::parse(&text));
+        tokio::time::timeout(Duration::from_secs(20), runner.run_script(&script, &dir.0))
+            .await
+            .unwrap_or_else(|_| panic!("{program} on {input}: the job did not end"))
+    };
+    let scaled = "| nmrPipe -fn MULT -c 2.0 -out test.fid -ov";
+    let planes = "| pipe2xyz -x -out fid/test%03d.fid -ov";
+    for (program, input, tail) in [
+        ("bruk2pipe", "half", scaled),
+        ("bruk2pipe", "empty", planes),
+        ("bruk2pipe", "missing", scaled),
+        ("var2pipe", "empty", scaled),
+        ("bin2pipe", "empty", scaled),
+    ] {
+        let why = run(program, input, tail).await.unwrap_err().to_string();
+        let wanted = format!("{program} could not read ./{input} ");
+        assert!(why.contains(&wanted), "{why}");
+    }
+    let why = run("delta2pipe", "ser", "-out test.fid -ov").await;
+    let why = why.unwrap_err().to_string();
+    assert!(why.contains("not a JEOL Delta file"), "{why}");
+    let names = std::fs::read_dir(&dir.0).unwrap().count();
+    assert_eq!(names, 3, "nothing is left beside the data");
+    run("bruk2pipe", "ser", scaled).await.unwrap();
+    assert!(dir.0.join("test.fid").is_file());
+}
+
 #[tokio::test]
 async fn forbidden_scripts_are_refused() {
     let script = ComScript::parse("nmrDraw -in x.ft2\nnmrPipe -in x -out y\n");
