@@ -118,8 +118,12 @@ signature too, on Windows it installs and uninstalls), so windows open.
 
 ### Release
 
-Set the version in `tauri.conf.json`, the version and date in `CITATION.cff`,
-write `docs/releases/v<version>.md`, and push the tag `v<version>`. The workflow
+Set the version in `Cargo.toml`, `tauri.conf.json`, every `package.json`,
+`packages/spex-ui/src/version.ts` and `e2e/host/package-lock.json`
+(`@spex/viewer`), and with the date in `CITATION.cff`. Run `cargo check` and
+`pnpm codegen`, which carry it into `Cargo.lock` and the API document, and write
+`docs/releases/v<version>.md`. `version.test.ts` compares the main ones. Merge
+that, wait for `desktop.yml` on `main`, and push the tag `v<version>`. The workflow
 builds and checks every package and puts them, with `SHA256SUMS`, in a **draft**
 release with that text, for you to look at and publish.
 
@@ -134,7 +138,7 @@ The [README](../../README.md#install-a-package) says how to install each
 package and get past the macOS and Windows warnings. From this tree:
 
 ```bash
-sudo apt install ./target/release/bundle/deb/spex_0.1.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/spex_0.1.1_amd64.deb
 ```
 
 Remove it with `sudo apt remove spex`.
