@@ -366,6 +366,8 @@ impl DeltaFile {
             temperature: None,
             notes,
             choices: ValueChoices::default(),
+            interleave: None,
+            interleave_found: None,
         })
     }
 }

@@ -396,6 +396,8 @@ impl VarianDataset {
             temperature: None,
             notes,
             choices: self.choices(sfrq, &tn),
+            interleave: None,
+            interleave_found: None,
         })
     }
 }

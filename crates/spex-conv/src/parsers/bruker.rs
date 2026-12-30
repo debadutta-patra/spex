@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::interleave::{self, Recorded};
 use super::jcamp::JcampFile;
 use super::{read_text, round_up};
 use crate::ConvError;
@@ -60,6 +61,14 @@ impl FnMode {
     /// Recorded without quadrature: in a 3D, a series of 2D planes.
     pub fn is_series(self) -> bool {
         matches!(self, FnMode::Qf | FnMode::QfNoFrequency)
+    }
+
+    /// Two rows for each increment, as far as the parameters tell.
+    fn has_pairs(self) -> bool {
+        matches!(
+            self,
+            FnMode::Undefined | FnMode::States | FnMode::StatesTppi | FnMode::EchoAntiEcho
+        )
     }
 
     /// The `-yMODE` keyword `conv.tcl` writes for data with a pulse program:
@@ -146,6 +155,8 @@ pub struct BrukerDataset {
     /// The increments (`IN` of `acqus`: number, seconds) that the pulse
     /// program adds to or takes from a delay.
     pub increments: Vec<(usize, f64)>,
+    /// Several experiments in the rows of a 2D.
+    pub interleave: interleave::Detection,
 }
 
 /// One channel (`NUC2`, `SFO2`, `O2`, `BF2`) of `acqus`.
@@ -387,13 +398,18 @@ impl BrukerDataset {
 
         // Dimensions come from the acquNs files present. PARMODE is not
         // trusted: conv.tcl also ignores it when acqu2s is absent.
+        let mut inner_loop = None;
         for n in 2..=4usize {
             let name = format!("acqu{n}s");
             let path = dir.join(&name);
             if !path.is_file() {
                 break;
             }
-            dims.push(parse_dim(&JcampFile::parse(&read_text(&path)?), &name)?);
+            let acqu = JcampFile::parse(&read_text(&path)?);
+            if n == 2 {
+                inner_loop = acqu.i64("FnILOOP").and_then(|v| usize::try_from(v).ok());
+            }
+            dims.push(parse_dim(&acqu, &name)?);
         }
 
         let data_file = if dims.len() > 1 { "ser" } else { "fid" };
@@ -431,7 +447,8 @@ impl BrukerDataset {
             .filter_map(|(k, s)| Some((k, s.parse().ok()?)))
             .collect();
 
-        Ok(BrukerDataset {
+        let tau = find_tau_file(dir, &acqus);
+        let mut data = BrukerDataset {
             dir: dir.to_path_buf(),
             dims,
             bytorda: acqus.i64("BYTORDA").unwrap_or(0),
@@ -449,10 +466,45 @@ impl BrukerDataset {
             pulprog: acqus.scalar("PULPROG").map(str::to_string),
             aqseq: aqseq(&program)
                 .or_else(|| (acqus.i64("AQSEQ") == Some(1)).then(|| "312".into())),
-            tau: find_tau_file(dir, &acqus),
+            tau,
             channels: channels(&acqus),
             increments,
-        })
+            interleave: Default::default(),
+        };
+        if data.dims.len() == 2 && data.nuslist.is_none() && data.dims[1].fn_mode.has_pairs() {
+            data.interleave = data.find_interleaved(&acqus, inner_loop, &program);
+        }
+        Ok(data)
+    }
+
+    /// Looks for several experiments in the rows of this 2D.
+    fn find_interleaved(
+        &self,
+        acqus: &JcampFile,
+        inner_loop: Option<usize>,
+        program: &str,
+    ) -> interleave::Detection {
+        let text = |name: &str| read_text(&self.dir.join(name)).unwrap_or_default();
+        let count = |name: &str| acqus.i64(name).and_then(|v| usize::try_from(v).ok());
+        let row = (self.padded_td() * self.word_size()) as u64;
+        let recorded = Recorded {
+            td: self.dims[1].td,
+            requested: JcampFile::parse(&text("acqu2"))
+                .i64("TD")
+                .and_then(|v| usize::try_from(v).ok()),
+            inner_loop,
+            ser_rows: (self.data_bytes / row) as usize,
+            nbl: count("NBL").unwrap_or(1),
+            averages: count("TDav").unwrap_or(0),
+            counters: acqus
+                .array("L")
+                .unwrap_or_default()
+                .iter()
+                .map(|v| v.parse().unwrap_or(0))
+                .collect(),
+            list: self.tau.as_ref().and_then(|t| t.values.clone()),
+        };
+        interleave::detect(program, &text("audita.txt"), &recorded)
     }
 
     /// Whether `acqu3s`, not `acqu2s`, belongs on Y in a 3D, as in
@@ -721,7 +773,14 @@ impl BrukerDataset {
             Aq2D::Complex
         };
 
+        notes.extend(self.interleave.notes.iter().cloned());
+        let found = self.interleave.found.clone();
+        let interleave = found
+            .as_ref()
+            .filter(|f| f.certain)
+            .map(|f| f.proposal.clone());
         let output = match ndim {
+            2 if interleave.is_some() => "./fid/test%03d.fid",
             1 | 2 => "./test.fid",
             3 => "./fid/test%03d.fid",
             _ => "./fid/test%02d%03d.fid",
@@ -745,6 +804,8 @@ impl BrukerDataset {
             temperature: self.temperature(opts),
             notes,
             choices: self.choices(opts),
+            interleave,
+            interleave_found: found,
         })
     }
 

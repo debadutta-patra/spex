@@ -10,6 +10,9 @@
 //! spex a stand-in). spex's script does that step itself, with `sethdr`, and
 //! so runs without either.
 //!
+//! Interleaved experiments ([`Interleave`]) have a script that `conv.tcl`
+//! cannot write.
+//!
 //! `fid.com` is a C shell script, and the text in a spec comes from data
 //! files other people made, from a form or from the API. Every text value is
 //! therefore checked or quoted here, where all of them pass; the parsers
@@ -25,7 +28,10 @@ use std::fmt::Write as _;
 use spex_core::csh::csh_quote;
 
 use crate::ConvError;
-use crate::model::{ConversionSpec, DigitalFilter, DimSpec, VendorOptions};
+use crate::model::{
+    AxisMode, ConversionSpec, DigitalFilter, DimSpec, Interleave, InterleaveOrder,
+    InterleaveOutput, VendorOptions,
+};
 
 const AXES: [char; 4] = ['x', 'y', 'z', 'a'];
 
@@ -270,6 +276,40 @@ pub fn emit_fid_com(spec: &ConversionSpec) -> Result<String, ConvError> {
         );
     }
 
+    if let Some(i) = &spec.interleave {
+        emit_interleaved(&mut out, spec, i, &input)?;
+        return Ok(out);
+    }
+
+    let dims = &spec.dims;
+    emit_converter(&mut out, spec, dims, &input)?;
+    // The planes of a series recorded in the inner loop are Y rows: exchange
+    // Y and Z, so that each file is one plane.
+    let exchange = spec.series_axis() == Some(1);
+    if exchange {
+        out.push_str(EXCHANGE);
+    }
+    // As conv.tcl: 3D output goes through pipe2xyz once a pipeline stage
+    // follows the converter, 4D output always does.
+    if dims.len() == 4 || (dims.len() == 3 && (spec.scale.is_some() || exchange)) {
+        let _ = writeln!(out, "| pipe2xyz -x -out {} -ov\n", spec.output);
+    } else {
+        let _ = writeln!(out, "  -out {} -ov\n", spec.output);
+    }
+    if let Some(tau) = &spec.tau_list {
+        emit_plane_order(&mut out, &spec.output, tau);
+    }
+    Ok(out)
+}
+
+/// The converter with the table of its parameters, and the scaling. The last
+/// line goes on: a stage or the output must follow.
+fn emit_converter(
+    out: &mut String,
+    spec: &ConversionSpec,
+    dims: &[DimSpec],
+    input: &str,
+) -> Result<(), ConvError> {
     let _ = writeln!(out, "{} -verb -in {} \\", spec.vendor.program(), input);
 
     match &spec.options {
@@ -308,7 +348,6 @@ pub fn emit_fid_com(spec: &ConversionSpec) -> Result<String, ConvError> {
         }
     }
 
-    let dims = &spec.dims;
     for name in ["N", "T", "MODE", "SW", "OBS", "CAR", "LAB"] {
         let cells: Vec<String> = dims
             .iter()
@@ -326,7 +365,7 @@ pub fn emit_fid_com(spec: &ConversionSpec) -> Result<String, ConvError> {
                 cell(&format!("-{}{name}", AXES[i]), &value)
             })
             .collect();
-        row(&mut out, &cells);
+        row(out, &cells);
     }
 
     let mut last = vec![cell("-ndim", &dims.len().to_string())];
@@ -334,32 +373,287 @@ pub fn emit_fid_com(spec: &ConversionSpec) -> Result<String, ConvError> {
         last.push(cell("-aq2D", spec.aq2d.keyword()));
         last.extend((2..dims.len()).map(|_| " ".repeat(21)));
     }
-    row(&mut out, &last);
+    row(out, &last);
 
     if let Some(scale) = spec.scale {
         let _ = writeln!(out, "| nmrPipe -fn MULT -c {} \\", c_exp(scale));
     }
-    // The planes of a series recorded in the inner loop are Y rows: exchange
-    // Y and Z, so that each file is one plane.
-    let exchange = spec.series_axis() == Some(1);
-    if exchange {
-        out.push_str(
-            "| nmrPipe -fn TP  -exch -noord -nohdr \\\n\
-             | nmrPipe -fn ZTP -exch -noord \\\n\
-             | nmrPipe -fn TP  -exch -noord -nohdr \\\n",
+    Ok(())
+}
+
+/// Exchanges Y and Z.
+const EXCHANGE: &str = "| nmrPipe -fn TP  -exch -noord -nohdr \\\n\
+                        | nmrPipe -fn ZTP -exch -noord \\\n\
+                        | nmrPipe -fn TP  -exch -noord -nohdr \\\n";
+
+/// The most experiments, or planes, of interleaved data.
+const MAX_EXPERIMENTS: usize = 512;
+
+/// One plane of interleaved data.
+struct Plane {
+    /// One coefficient for each experiment.
+    coefficients: Vec<f64>,
+    tau: f64,
+    title: String,
+}
+
+/// The planes to write, after a check of every value that goes with them.
+fn interleaved_planes(spec: &ConversionSpec, i: &Interleave) -> Result<Vec<Plane>, ConvError> {
+    let refuse = |field: &str, value: &str, reason| Err(ConvError::refused(field, value, reason));
+    let count = i.names.len();
+    if !matches!(spec.options, VendorOptions::Bruker(_))
+        || spec.dims.len() != 2
+        || spec.nus.is_some()
+        || spec.tau_list.is_some()
+    {
+        return refuse(
+            "Interleaved",
+            &format!("{count} experiments"),
+            "only a 2D of Bruker data without NUS can be split",
         );
     }
-    // As conv.tcl: 3D output goes through pipe2xyz once a pipeline stage
-    // follows the converter, 4D output always does.
-    if dims.len() == 4 || (dims.len() == 3 && (spec.scale.is_some() || exchange)) {
-        let _ = writeln!(out, "| pipe2xyz -x -out {} -ov\n", spec.output);
+    let y = &spec.dims[1];
+    if !y.mode.is_complex() {
+        return refuse(
+            "Y axis mode",
+            y.mode.keyword(),
+            "interleaved data must have two rows for each t1 point (a complex mode)",
+        );
+    }
+    if !(2..=MAX_EXPERIMENTS).contains(&count) {
+        return refuse(
+            "Number of experiments",
+            &count.to_string(),
+            "it must be 2 to 512",
+        );
+    }
+    if i.rows == 0 || i.rows > MAX_POINTS || !i.rows.is_multiple_of(2 * count) {
+        return refuse(
+            "Interleaved rows",
+            &i.rows.to_string(),
+            "it must be a multiple of twice the number of experiments",
+        );
+    }
+    for name in &i.names {
+        if name.is_empty()
+            || name.len() > 24
+            || name.starts_with('-')
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-+.".contains(&c))
+        {
+            return refuse(
+                "Experiment name",
+                name,
+                "it must be one word of up to 24 letters, digits and _ - + .",
+            );
+        }
+    }
+    if let Some(tau) = &i.tau
+        && (tau.len() != count || tau.iter().any(|t| !t.is_finite()))
+    {
+        return refuse(
+            "Tau values",
+            &format!("{tau:?}"),
+            "there must be one number for each experiment",
+        );
+    }
+
+    let numbered = |rows: Vec<(Vec<f64>, String)>| -> Vec<Plane> {
+        rows.into_iter()
+            .enumerate()
+            .map(|(k, (coefficients, name))| Plane {
+                coefficients,
+                tau: (k + 1) as f64,
+                title: format!("{:03}-{name}", k + 1),
+            })
+            .collect()
+    };
+    Ok(match i.output {
+        InterleaveOutput::Separate => {
+            let mut planes = numbered(
+                i.names
+                    .iter()
+                    .enumerate()
+                    .map(|(k, name)| {
+                        let one = |j| if j == k { 1.0 } else { 0.0 };
+                        ((0..count).map(one).collect(), name.clone())
+                    })
+                    .collect(),
+            );
+            if let Some(tau) = &i.tau {
+                for (p, &t) in planes.iter_mut().zip(tau) {
+                    p.tau = t;
+                }
+                // In the order of tau, as a series recorded as a 3D; the
+                // titles have the numbers as recorded.
+                planes.sort_by(|a, b| a.tau.total_cmp(&b.tau));
+            }
+            planes
+        }
+        InterleaveOutput::SumDifference => {
+            if count != 2 {
+                return refuse(
+                    "Number of experiments",
+                    &count.to_string(),
+                    "sum and difference need exactly 2",
+                );
+            }
+            numbered(vec![
+                (vec![1.0, 1.0], "sum".into()),
+                (vec![1.0, -1.0], "difference".into()),
+            ])
+        }
+        InterleaveOutput::Custom => {
+            if !(2..=MAX_EXPERIMENTS).contains(&i.coefficients.len()) {
+                return refuse(
+                    "Number of planes",
+                    &i.coefficients.len().to_string(),
+                    "it must be 2 to 512",
+                );
+            }
+            for c in &i.coefficients {
+                if c.len() != count
+                    || c.iter().any(|v| !v.is_finite() || v.abs() > 1.0e6)
+                    || c.iter().all(|&v| v == 0.0)
+                {
+                    return refuse(
+                        "Coefficients",
+                        &format!("{c:?}"),
+                        "each plane needs one number (at most 1e6) for each experiment, not all 0",
+                    );
+                }
+            }
+            numbered(
+                (i.coefficients.iter().enumerate())
+                    .map(|(k, c)| (c.clone(), format!("combination{}", k + 1)))
+                    .collect(),
+            )
+        }
+    })
+}
+
+/// The name of plane `k` (from 1): `template` has one number field.
+fn plane_name(template: &str, k: usize) -> Option<String> {
+    let (before, field) = template.split_once('%')?;
+    let after = after_number_field(field).filter(|a| !a.contains('%'))?;
+    let width = field[..field.len() - after.len() - 1].parse().unwrap_or(0);
+    Some(format!("{before}{k:0width$}{after}"))
+}
+
+/// Splits interleaved experiments (`docs/specs/INTERLEAVED_2D.md`): one
+/// pipeline for each plane, with its name written out, since the runner has
+/// to know every output, and then the header of a series of 2D planes.
+fn emit_interleaved(
+    out: &mut String,
+    spec: &ConversionSpec,
+    i: &Interleave,
+    input: &str,
+) -> Result<(), ConvError> {
+    let planes = interleaved_planes(spec, i)?;
+    let mut names = Vec::with_capacity(planes.len());
+    for k in 1..=planes.len() {
+        let Some(name) = plane_name(&spec.output, k) else {
+            return Err(ConvError::refused(
+                "Output name",
+                &spec.output,
+                "a series of planes needs exactly one number field such as %03d",
+            ));
+        };
+        check_overwrite(&spec.input, &name)?;
+        names.push(name);
+    }
+
+    let count = i.names.len();
+    let echo = matches!(
+        spec.dims[1].mode,
+        AxisMode::EchoAntiEcho | AxisMode::RanceKay
+    );
+    let mut dims = spec.dims.clone();
+    dims[1].n = i.rows;
+    match i.order {
+        // Echo and antiecho of one experiment are not neighbours yet.
+        InterleaveOrder::Inner if echo => dims[1].mode = AxisMode::Complex,
+        InterleaveOrder::Inner | InterleaveOrder::Middle => {}
+        InterleaveOrder::Outer => {
+            dims[1].n = i.rows / count;
+            dims.push(DimSpec {
+                n: count,
+                t: count,
+                mode: AxisMode::Real,
+                sw_hz: count as f64,
+                obs_mhz: 1.0,
+                car_ppm: 0.0,
+                label: "ID".into(),
+            });
+        }
+    }
+    dims[1].t = dims[1].n / 2;
+
+    let order = match i.order {
+        InterleaveOrder::Inner => "every row the next experiment",
+        InterleaveOrder::Middle => "every two rows (one t1 point) the next experiment",
+        InterleaveOrder::Outer => "one experiment after the other",
+    };
+    let _ = writeln!(
+        out,
+        "# Interleaved: {count} experiments in {} rows, {order}.\n\
+         # Each plane is the sum of the experiments times its coefficients (-cList).\n",
+        i.rows
+    );
+    for (plane, name) in planes.iter().zip(&names) {
+        let list: Vec<String> = plane.coefficients.iter().map(f64::to_string).collect();
+        let list = list.join(" ");
+        emit_converter(out, spec, &dims, input)?;
+        match i.order {
+            InterleaveOrder::Inner => {
+                let _ = writeln!(out, "| nmrPipe -fn COADD -axis Y -cList {list} -time \\");
+                if echo {
+                    out.push_str("| nmrPipe -fn MAC -macro $NMRTXT/bruk_ranceY.M -noRd -noWr \\\n");
+                }
+            }
+            InterleaveOrder::Middle => {
+                let _ = writeln!(
+                    out,
+                    "| nmrPipe -fn TP \\\n\
+                     | nmrPipe -fn COADD -axis X -cList {list} -time \\\n\
+                     | nmrPipe -fn TP \\"
+                );
+            }
+            InterleaveOrder::Outer => {
+                let _ = writeln!(
+                    out,
+                    "{EXCHANGE}| nmrPipe -fn COADD -axis Y -cList {list} -time \\\n{EXCHANGE}\
+                     | pipe2xyz -x \\"
+                );
+            }
+        }
+        let _ = writeln!(out, "  -out {name} -ov\nif ($status) exit 1\n");
+    }
+
+    let total = planes.len();
+    let label = if i.tau.is_some() || total > 2 {
+        "Tau"
     } else {
-        let _ = writeln!(out, "  -out {} -ov\n", spec.output);
+        "ID"
+    };
+    // `pipe2xyz` leaves the mark of a stream, with which NMRPipe looks for
+    // the whole series in one file.
+    let stream = match i.order {
+        InterleaveOrder::Outer => " -pipeFlag 0",
+        _ => "",
+    };
+    out.push_str("# Make the planes a series: one spectrum for each experiment.\n\n");
+    for (plane, name) in planes.iter().zip(&names) {
+        let _ = writeln!(
+            out,
+            "sethdr `nmrPrintf {name} 1` -ndim 3{stream} -zN {total} -zT {total} -zMODE Real \
+             -zSW {total} -zOBS 1 -zCAR 0 -zLAB {label} -fileCount {total} -tau {:?} -title {}\n\
+             if ($status) exit 1",
+            plane.tau, plane.title
+        );
     }
-    if let Some(tau) = &spec.tau_list {
-        emit_plane_order(&mut out, &spec.output, tau);
-    }
-    Ok(out)
+    Ok(())
 }
 
 /// What `sortPlanes.com -in T -out T -tau $tauList -title` does to the
@@ -455,6 +749,8 @@ mod tests {
             temperature: None,
             notes: vec![],
             choices: Default::default(),
+            interleave: None,
+            interleave_found: None,
         };
         let script = emit_fid_com(&spec).unwrap();
         assert_eq!(script, emit_fid_com(&spec.clone()).unwrap());
