@@ -13,6 +13,7 @@ import {
   defaultContourLevels,
   STRIP_MARGINS,
   StripGridPane,
+  stripLayout,
 } from "@spex/canvas";
 import type { GdbTable, SpectrumDataProvider, SpectrumMetadata, StripFrame } from "@spex/protocol";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -28,7 +29,7 @@ import { baseName, dirname } from "../../state/paths";
 import { unless, useLimits } from "../../state/limits";
 import { comparedRamps, nameColour } from "../../state/canvas-theme";
 import { useCanvasTheme, useContourRamps } from "../../state/react";
-import { estimateNoiseLevels } from "../nmrdraw/mouse-modes";
+import { estimateNoiseLevels, wheelSteps } from "../nmrdraw/mouse-modes";
 import { madNoise } from "../nmrdraw/plane-controller";
 import {
   availableStripAxes,
@@ -96,7 +97,9 @@ const SAMPLE_CUBE = "cube3d/test%03d.ft3";
 const STRIP_WIDTH = { single: 92, both: 62, compared: 48 };
 /** The spectrum that is loaded, among those compared. */
 const MAIN = "main";
-const STRIP_GAP = 4;
+/** What a wheel step makes of a peak's first level, as in nmrDraw's strip window (scroll.tcl); with Shift a tenth of it. */
+const WHEEL_FACTOR = 1.3;
+const FINE_STEP = 0.1;
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -124,8 +127,6 @@ interface Compared {
   name: string;
   meta: SpectrumMetadata;
   shown: boolean;
-  /** Its levels as a multiple of the loaded one's; null until strips of both are there. */
-  levelScale: number | null;
 }
 
 export function StripWorkspace({
@@ -177,34 +178,42 @@ export function StripWorkspace({
   const gridRef = useRef<StripGridPane | null>(null);
   const inflightRef = useRef<Set<string>>(new Set());
 
-  // The contours of all strips. The first strips of a spectrum set the levels;
-  // from then on they are the user's, whatever strips scrolling brings in.
-  const [levels, setLevels] = useState<ContourLevels | null>(null);
+  // The contours of each spectrum: processing changes its scale and its noise.
+  // The first strips set the levels; from then on they are the user's,
+  // whatever strips scrolling brings in. The toolbar changes those of `active`,
+  // the wheel those of one peak (in the grid, `scaleLevel`).
+  const [levels, setLevels] = useState<Readonly<Record<string, ContourLevels>>>({});
+  const [chosen, setChosen] = useState(MAIN);
+  const active = compared.some((c) => c.shown && c.key === chosen) ? chosen : MAIN;
   const [signs, setSigns] = useState<ContourSigns>(BOTH_SIGNS);
   const contourRef = useRef({ levels, signs });
-  /** The noise of each strip of the spectrum that has been shown. */
-  const noiseRef = useRef<Map<string, number>>(new Map());
-  /** The highest point of the strips that have been shown: by spectrum, then by view and peak. */
+  /** The noise and the highest point of the strips that have been shown: by spectrum, then by view and peak. */
+  const noiseRef = useRef<Map<string, Map<string, number>>>(new Map());
   const heightsRef = useRef<Map<string, Map<string, number>>>(new Map());
   const applyContours = useCallback(() => {
     const { levels, signs } = contourRef.current;
-    if (levels) {
-      gridRef.current?.setDefaultLevels(drawnLevels(levels, signs));
+    for (const [key, own] of Object.entries(levels)) {
+      gridRef.current?.setLevels(key, drawnLevels(own, signs));
     }
   }, []);
   const [contours] = useState(() => new ContourSlot());
   useEffect(() => {
     contourRef.current = { levels, signs };
     contours.show(
-      { levels, signs },
-      { preview: (next) => gridRef.current?.setDefaultLevels(drawnLevels(next, signs)), setLevels, setSigns },
+      { levels: levels[active] ?? null, signs },
+      {
+        preview: (next) => gridRef.current?.setLevels(active, drawnLevels(next, signs)),
+        setLevels: (next) => setLevels((all) => ({ ...all, [active]: next })),
+        setSigns,
+      },
     );
     applyContours();
-  }, [levels, signs, contours, applyContours]);
+  }, [levels, active, signs, contours, applyContours]);
   const estimateNoise = () => {
-    const next = levels && estimateNoiseLevels(levels, median([...noiseRef.current.values()]));
+    const own = levels[active];
+    const next = own && estimateNoiseLevels(own, median([...(noiseRef.current.get(active)?.values() ?? [])]));
     if (next) {
-      setLevels(next);
+      setLevels((all) => ({ ...all, [active]: next }));
     }
   };
 
@@ -255,12 +264,11 @@ export function StripWorkspace({
         axes: spectrumAxes,
         ramps: null,
         color: nameColour(contourRamps),
-        levelScale: 1,
         shown: true,
       },
-      ...compared.map(({ key, name, meta, shown, levelScale }, i) => {
+      ...compared.map(({ key, name, meta, shown }, i) => {
         const ramps = comparedRamps(i, contourRamps, theme);
-        return { key, name, axes: meta.axes, ramps, color: nameColour(ramps), levelScale: levelScale ?? 1, shown };
+        return { key, name, axes: meta.axes, ramps, color: nameColour(ramps), shown };
       }),
     ],
     [compared, primaryMeta, spectrumAxes, contourRamps, theme],
@@ -389,30 +397,29 @@ export function StripWorkspace({
     }
     if (primaryMetaRef.current?.id === pMeta.id) {
       const own = strips.filter((s) => s.entry.spectrum === MAIN && s.frame.data.length > 0);
-      for (const { entry, frame } of own) {
-        noiseRef.current.set(entry.meta.key, frame.noiseMad || madNoise(frame.data));
+      const known = { ...contourRef.current.levels };
+      if (!known[MAIN] && own.length > 0) {
+        known[MAIN] = levelsOf(own.map((s) => s.frame));
       }
-      if (!contourRef.current.levels && own.length > 0) {
-        const first = levelsOf(own.map((s) => s.frame));
-        contourRef.current = { ...contourRef.current, levels: first };
-        applyContours();
-        setLevels(first);
-      }
+      const note = (all: Map<string, Map<string, number>>, { spectrum, view, row }: StripSlotEntry, value: number) => {
+        const its = all.get(spectrum) ?? new Map<string, number>();
+        all.set(spectrum, its.set(`${view.xAxis}:${row.rowIndex}`, value));
+      };
       for (const { entry, frame } of strips) {
-        const heights = heightsRef.current.get(entry.spectrum) ?? new Map<string, number>();
-        heightsRef.current.set(entry.spectrum, heights);
-        heights.set(`${entry.view.xAxis}:${entry.row.rowIndex}`, frame.data.reduce((m, v) => Math.max(m, Math.abs(v)), 0));
+        note(noiseRef.current, entry, frame.noiseMad || madNoise(frame.data));
+        note(heightsRef.current, entry, frame.data.reduce((m, v) => Math.max(m, Math.abs(v)), 0));
       }
       const main = heightsRef.current.get(MAIN);
-      const scales = new Map<string, number>();
-      for (const c of comparedRef.current) {
-        const scale = c.levelScale === null && main ? heightRatio(main, heightsRef.current.get(c.key) ?? new Map()) : null;
-        if (scale !== null) {
-          scales.set(c.key, scale);
+      for (const { key } of comparedRef.current) {
+        const ratio = !known[key] && known[MAIN] && main ? heightRatio(main, heightsRef.current.get(key) ?? new Map()) : null;
+        if (ratio !== null) {
+          known[key] = { ...known[MAIN]!, fhi: known[MAIN]!.fhi * ratio };
         }
       }
-      if (scales.size > 0) {
-        setCompared((all) => all.map((c) => (c.levelScale === null && scales.has(c.key) ? { ...c, levelScale: scales.get(c.key)! } : c)));
+      if (Object.keys(known).length > Object.keys(contourRef.current.levels).length) {
+        contourRef.current = { ...contourRef.current, levels: known };
+        applyContours();
+        setLevels(known);
       }
     }
     for (const { entry, frame } of strips) {
@@ -428,15 +435,15 @@ export function StripWorkspace({
   const { ask, dialog } = useConfirm();
   /** Opens spectra to compare with `main`: those that can be, and why the others cannot. */
   const openCompared = useCallback(
-    async (main: SpectrumMetadata, wanted: readonly { path: string; name: string; shown: boolean }[]) => {
+    async (main: SpectrumMetadata, wanted: readonly { path: string; name: string; shown: boolean; key?: string }[]) => {
       const opened = await Promise.allSettled(wanted.map((w) => provider.openSpectrum(w.path)));
       const spectra: Compared[] = [];
       const problems: string[] = [];
       opened.forEach((r, i) => {
-        const { path, name, shown } = wanted[i]!;
+        const { path, name, shown, key } = wanted[i]!;
         const why = r.status === "rejected" ? errorText(r.reason) : notComparable(main, r.value);
         if (why === null && r.status === "fulfilled") {
-          spectra.push({ key: `s${++comparedCount.current}`, path, name, meta: r.value, shown, levelScale: null });
+          spectra.push({ key: key ?? `s${++comparedCount.current}`, path, name, meta: r.value, shown });
         } else {
           problems.push(`${path} is not compared: ${why}`);
         }
@@ -491,9 +498,9 @@ export function StripWorkspace({
           setNote(there ? `${count} from ${root.path}, found with the spectrum` : `${count} picked in the projection, written to ${root.path}`);
         }
         if (meta.id !== primaryMetaRef.current?.id) {
-          contourRef.current = { ...contourRef.current, levels: null };
-          noiseRef.current.clear();
-          setLevels(null);
+          contourRef.current = { ...contourRef.current, levels: {} };
+          gridRef.current?.clearLevels();
+          setLevels({});
           if (primaryMetaRef.current) {
             setWidths({});
           }
@@ -506,10 +513,12 @@ export function StripWorkspace({
           return [];
         });
         const { spectra, problems } = await openCompared(meta, [
-          ...found.map((v) => ({ ...v, shown: before.find((c) => c.path === v.path)?.shown ?? true })),
+          ...found.map((v) => ({ shown: true, ...before.find((c) => c.path === v.path), ...v })),
           ...before.filter((c) => !found.some((v) => v.path === c.path)),
         ]);
         heightsRef.current.clear();
+        noiseRef.current.clear();
+        gridRef.current?.resetLevelScales();
         setCompared(spectra);
         if (missing ?? problems.length > 0) {
           setError(missing ?? problems.join("; "));
@@ -585,7 +594,7 @@ export function StripWorkspace({
     }
     const manager = new ContextManager(glCanvas);
     manager.setTheme(CANVAS_THEMES[themeRef.current]);
-    const grid = new StripGridPane(manager, { id: "strips-main", stripWidthPx: STRIP_WIDTH.single, gapPx: STRIP_GAP });
+    const grid = new StripGridPane(manager, { id: "strips-main", stripWidthPx: STRIP_WIDTH.single });
     grid.setContourRamps(contourRampsRef.current);
     manager.addPane(grid);
     managerRef.current = manager;
@@ -629,11 +638,15 @@ export function StripWorkspace({
       const rect = stage.getBoundingClientRect();
       const px = e.clientX - rect.left - grid.rect.x;
       const py = e.clientY - rect.top - grid.rect.y;
-      if (py < 0 || py > grid.rect.height) {
-        return;
-      }
       const idx = grid.hitStripIndex(px);
       const entry = idx >= 0 ? slotsRef.current[idx] : undefined;
+      if (py < 0 || py > grid.rect.height) {
+        // Its name above and the axis below choose the spectrum, as the axis names do in nmrDraw.
+        if (entry) {
+          setChosen(entry.spectrum);
+        }
+        return;
+      }
       const meta = entry ? metaOf(entry.spectrum) : null;
       if (entry && meta && onJumpRef.current) {
         const jump: StripJumpTarget = { path: meta.path };
@@ -651,14 +664,28 @@ export function StripWorkspace({
         onJumpRef.current(jump);
       }
     };
+    // As in nmrDraw's strip window: the wheel is the first contour level of the
+    // peak under the pointer, in that spectrum alone, also over its axis.
+    let carry = 0;
     const onWheel = (e: WheelEvent) => {
-      if (e.shiftKey) {
-        return;
-      }
       e.preventDefault();
       const rect = stage.getBoundingClientRect();
-      const py = e.clientY - rect.top - grid.rect.y;
-      grid.zoomYAt(py, Math.exp(e.deltaY * 0.0015));
+      const px = e.clientX - rect.left - grid.rect.x;
+      if (e.ctrlKey || e.metaKey) {
+        grid.zoomYAt(e.clientY - rect.top - grid.rect.y, Math.exp(e.deltaY * 0.0015));
+      } else if (!e.shiftKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        scrollRef.current?.scrollBy({ left: e.deltaX });
+        return;
+      } else {
+        const index = grid.hitStripIndex(px);
+        // With Shift, browsers turn the wheel sideways.
+        const moved = wheelSteps(carry, e.deltaY || e.deltaX, e.deltaMode);
+        carry = moved.carry;
+        if (index < 0 || !moved.steps) {
+          return;
+        }
+        grid.scaleLevel(index, WHEEL_FACTOR ** (moved.steps * (e.shiftKey ? FINE_STEP : 1)));
+      }
       manager.render();
       drawHudNow();
     };
@@ -730,14 +757,15 @@ export function StripWorkspace({
       return;
     }
     grid.setStripWidth(stripWidth);
+    grid.setActiveSpectrum(active);
     grid.setSlots(slots.map((s) => s.meta));
     grid.setScrollLeft(scrollLeft);
     drawHudNow();
     void fillVisibleWindow();
-  }, [slots, stripWidth, scrollLeft, drawHudNow, fillVisibleWindow]);
+  }, [slots, stripWidth, active, scrollLeft, drawHudNow, fillVisibleWindow]);
 
   const tableColumns = table?.vars ?? ["INDEX", "X_PPM", "Y_PPM", "ASS"];
-  const totalWidth = Math.max(1, slots.length * (stripWidth + STRIP_GAP));
+  const totalWidth = useMemo(() => Math.max(1, stripLayout(slots.map((s) => s.meta), stripWidth).width), [slots, stripWidth]);
   /** `XZ + YZ (HN, 15N)`: what each view shows across, once the spectrum's names are known. */
   const axesText = (a: StripAxes) => {
     const perms = stripPermutations(a);
@@ -801,7 +829,7 @@ export function StripWorkspace({
                 title={
                   v.key === MAIN
                     ? "The spectrum that is loaded"
-                    : `Show the strips of ${compared.find((c) => c.key === v.key)?.path} beside it. Its levels follow its own height`
+                    : `Show the strips of ${compared.find((c) => c.key === v.key)?.path} beside it. It has levels of its own`
                 }
               >
                 <input
@@ -937,11 +965,33 @@ export function StripWorkspace({
             );
           })}
         </ToolbarGroup>
-        <ContourToolbar source={contours} onEstimateNoise={estimateNoise} why={levels ? null : "Load strips first"} />
+        {comparing && (
+          <ToolbarGroup label="Spectrum of the levels">
+            <label style={styles.field}>
+              Levels of
+              <select
+                aria-label="Levels of"
+                title="The spectrum whose contour levels these fields change. A click on its name above the strips, or on its axis below them, chooses it too"
+                value={active}
+                onChange={(e) => setChosen(e.target.value)}
+              >
+                {versions
+                  .filter((v) => v.shown)
+                  .map((v) => (
+                    <option key={v.key} value={v.key}>
+                      {v.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+          </ToolbarGroup>
+        )}
+        {/* A new one for each spectrum, so that what the wheel over First has not kept yet goes to the right one. */}
+        <ContourToolbar key={active} source={contours} onEstimateNoise={estimateNoise} why={levels[active] ? null : "Load strips first"} />
         <ToolbarGroup label="View">
           <button
             type="button"
-            title="Show the whole Y axis"
+            title="Show the whole Y axis. Ctrl+wheel over the strips zooms it"
             onClick={() => {
               gridRef.current?.resetYView();
               managerRef.current?.render();
@@ -949,6 +999,17 @@ export function StripWorkspace({
             }}
           >
             Full
+          </button>
+          <button
+            type="button"
+            title="All peaks at their spectrum's levels again. The wheel over a peak's strips changes the first level of that peak in that spectrum, finer with Shift"
+            onClick={() => {
+              gridRef.current?.resetLevelScales();
+              managerRef.current?.render();
+              drawHudNow();
+            }}
+          >
+            Same levels
           </button>
           <CanvasToggle />
         </ToolbarGroup>

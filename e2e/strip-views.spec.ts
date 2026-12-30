@@ -166,10 +166,14 @@ async function comparedPixels(page: Page, x0: number, x1: number): Promise<numbe
   );
 }
 
-test("the other processed versions of the experiment stand beside each peak's strips", async ({ page }) => {
-  const name = `_e2e_strip_versions_${Date.now()}`;
+/** Where the first two peaks' strips lie, both views of each: 48 pixels a strip, and the gaps of STRIP_GAPS. */
+const FT_1 = [73, 172] as const;
+const SMILE_1 = [183, 282] as const;
+const SMILE_2 = [422, 521] as const;
+
+/** An experiment with a second version in `smile/`, whose planes have another scale: a hundredth, below every level of the first. */
+function twoVersions(name: string): string {
   const dir = experiment(name, "ft/");
-  // SMILE's planes have another scale: a hundredth here, below every level of the first spectrum.
   mkdirSync(path.join(dir, "smile"));
   for (const f of readdirSync(path.join(dir, "ft"))) {
     const bytes = readFileSync(path.join(dir, "ft", f));
@@ -178,6 +182,76 @@ test("the other processed versions of the experiment stand beside each peak's st
     }
     writeFileSync(path.join(dir, "smile", f), bytes);
   }
+  return dir;
+}
+
+test("the wheel changes the first level of one peak in one spectrum, and each spectrum has levels of its own", async ({ page }) => {
+  const name = `_e2e_strip_wheel_${Date.now()}`;
+  const dir = twoVersions(name);
+  try {
+    const texts = await recordText(page);
+    await page.goto("/?workspace=strips");
+    await page.getByLabel("Strip spectrum path").fill(`${name}/ft/test%03d.ft3`);
+    await load(page);
+    await expect.poll(() => comparedPixels(page, ...SMILE_1)).toBeGreaterThan(20);
+    const box = (await canvas(page).boundingBox())!;
+    const wheel = async (x: number, y: number, deltaY: number, steps: number) => {
+      await page.mouse.move(box.x + x, box.y + y);
+      for (let i = 0; i < steps; i++) {
+        await page.mouse.wheel(0, deltaY);
+      }
+    };
+    /** The strips without the text and lines over them. */
+    const shot = async ([x0, x1]: readonly [number, number]) => {
+      const clip = { x: box.x + x0, y: box.y + 34, width: x1 - x0, height: box.height - 68 };
+      await page.getByTestId("spex-strip-hud").evaluate((el) => (el.style.visibility = "hidden"));
+      const png = await page.screenshot({ clip });
+      await page.getByTestId("spex-strip-hud").evaluate((el) => (el.style.visibility = ""));
+      return png;
+    };
+    const first = page.getByLabel("First contour", { exact: true });
+    const ft = await first.inputValue();
+    const before = { ft: await shot(FT_1), smile: await shot(SMILE_1), next: await shot(SMILE_2) };
+
+    // Up is higher, by nmrDraw's 1.3 a step: three over smile's strip, two more over its axis below.
+    await wheel(SMILE_1[0] + 20, 200, -120, 3);
+    await expect.poll(texts).toContain("smile ×2.2");
+    await wheel(SMILE_1[0] + 20, box.height - 15, -120, 2);
+    await expect.poll(texts).toContain("smile ×3.7");
+    expect((await shot(SMILE_1)).equals(before.smile)).toBe(false);
+    expect((await shot(FT_1)).equals(before.ft)).toBe(true);
+    expect((await shot(SMILE_2)).equals(before.next)).toBe(true);
+    // Between two peaks it does nothing, and with Ctrl it zooms.
+    await wheel(SMILE_1[1] + 15, 200, -120, 2);
+    expect((await texts()).filter((t) => t.includes("×"))).toEqual(["smile ×3.7"]);
+    await page.keyboard.down("Control");
+    await wheel(FT_1[0] + 20, 200, -240, 2);
+    await page.keyboard.up("Control");
+    await expect.poll(async () => (await shot(FT_1)).equals(before.ft)).toBe(false);
+    await page.getByRole("button", { name: "Full", exact: true }).click();
+    await page.getByRole("button", { name: "Same levels" }).click();
+    expect((await texts()).filter((t) => t.includes("×"))).toEqual([]);
+    await expect.poll(async () => (await shot(SMILE_1)).equals(before.smile)).toBe(true);
+
+    // The toolbar is for one spectrum, chosen in its list or by a click on the axis or the name.
+    const of = page.getByLabel("Levels of", { exact: true });
+    await page.getByTestId("spex-strip-hud").click({ position: { x: SMILE_1[0] + 20, y: box.height - 15 } });
+    await expect(of.locator("option:checked")).toHaveText("smile");
+    expect(Number(await first.inputValue()) / Number(ft)).toBeCloseTo(0.01, 3);
+    await page.getByRole("button", { name: "(+)", exact: true }).click();
+    await page.getByRole("button", { name: "(+)", exact: true }).click();
+    await expect.poll(async () => (await shot(SMILE_1)).equals(before.smile)).toBe(false);
+    expect((await shot(FT_1)).equals(before.ft)).toBe(true);
+    await of.selectOption({ label: "ft" });
+    await expect(first).toHaveValue(ft);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the other processed versions of the experiment stand beside each peak's strips", async ({ page }) => {
+  const name = `_e2e_strip_versions_${Date.now()}`;
+  const dir = twoVersions(name);
   try {
     const texts = await recordText(page);
     await page.goto("/?workspace=strips");
@@ -191,9 +265,8 @@ test("the other processed versions of the experiment stand beside each peak's st
     await expect.poll(texts).toEqual(expect.arrayContaining(["#1", "ft", "smile"]));
 
     // The third and fourth strips are the first peak's of smile/, in green and at levels of their own.
-    const [left, pitch] = [58, 52];
-    await expect.poll(() => comparedPixels(page, left + 2 * pitch, left + 4 * pitch)).toBeGreaterThan(20);
-    expect(await comparedPixels(page, left, left + 2 * pitch)).toBe(0);
+    await expect.poll(() => comparedPixels(page, ...SMILE_1)).toBeGreaterThan(20);
+    expect(await comparedPixels(page, ...FT_1)).toBe(0);
 
     // Left out, and still so when the strips are loaded again.
     await smile.uncheck();
@@ -216,7 +289,7 @@ test("the other processed versions of the experiment stand beside each peak's st
     await expect(canvas(page)).toHaveAttribute("data-strips", String((both / 2) * 3));
 
     // A click opens the version that was clicked.
-    await page.getByTestId("spex-strip-hud").click({ position: { x: left + 2 * pitch + 20, y: 200 } });
+    await page.getByTestId("spex-strip-hud").click({ position: { x: SMILE_1[0] + 20, y: 200 } });
     await expect(page.getByTestId("spex-title")).toContainText(`${name}/smile/test`);
   } finally {
     rmSync(dir, { recursive: true, force: true });

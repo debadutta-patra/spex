@@ -35,7 +35,7 @@ const axis = (label: string, obsMhz: number, size = 64, swHz = 6000): AxisMetada
   ({ label, obsMhz, size, swHz, origHz: 100 * obsMhz, complex: false, domain: "freq" }) as AxisMetadata;
 const cube = (...axes: AxisMetadata[]) => ({ dims: 3, axes });
 const NOESY = cube(axis("HN", 600.2), axis("15N", 60.8), axis("1H", 600.2));
-const spectrum = (key: string, axes: StripSpectrum["axes"] = NOESY.axes): StripSpectrum => ({ key, name: key, axes, ramps: null, color: "red", levelScale: 1 });
+const spectrum = (key: string, axes: StripSpectrum["axes"] = NOESY.axes): StripSpectrum => ({ key, name: key, axes, ramps: null, color: "red" });
 
 describe("strips/model", () => {
   it("sorts by any column and filters by ASS text and numeric ranges", () => {
@@ -103,15 +103,15 @@ describe("strips/model", () => {
     ];
     // The same experiment with twice the points along Z, and another scale.
     const fine = [NOESY.axes[0]!, NOESY.axes[1]!, { ...NOESY.axes[2]!, size: 2 * NOESY.axes[2]!.size }];
-    const slots = buildStripSlots(rows, { views, spectra: [spectrum("ft"), { ...spectrum("smile", fine), levelScale: 0.5 }] });
+    const slots = buildStripSlots(rows, { views, spectra: [spectrum("ft"), spectrum("smile", fine)] });
     expect(slots.map((s) => `${s.spectrum}:${s.view.xAxis}:${s.meta.label}`)).toEqual(
       ["G12", "A24"].flatMap((p) => [`ft:0:${p}`, `ft:1:${p}`, `smile:0:${p}`, `smile:1:${p}`]),
     );
-    expect(slots.slice(0, 4).map((s) => [s.meta.spectrum?.name, s.meta.levelScale, s.meta.yAxis?.size])).toEqual([
-      ["ft", 1, fine[2]!.size / 2],
-      ["ft", 1, fine[2]!.size / 2],
-      ["smile", 0.5, fine[2]!.size],
-      ["smile", 0.5, fine[2]!.size],
+    expect(slots.slice(0, 4).map((s) => [s.meta.spectrum.name, s.meta.yAxis?.size])).toEqual([
+      ["ft", fine[2]!.size / 2],
+      ["ft", fine[2]!.size / 2],
+      ["smile", fine[2]!.size],
+      ["smile", fine[2]!.size],
     ]);
     expect(new Set(slots.map((s) => s.meta.key)).size).toBe(8);
     expect(new Set(slots.map((s) => s.meta.group)).size).toBe(2);

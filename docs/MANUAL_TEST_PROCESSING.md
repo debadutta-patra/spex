@@ -247,7 +247,8 @@ relative to `~/spex-try`.
    - **Axes:** `XZ` (`HN` strips × full `13C` vertical axis at each peak's `15N` plane), **HN width (ppm):** `0.4`
    - Click **Load Strips**. Empty **Root .tab** and load again: `hn.proj.tab` is back. **Pick Peaks** asks before it replaces that file.
 3. Verify virtualized strip grid & navigation:
-   - Scroll horizontally across all strips: scrolling stays smooth at 60 FPS with bounded GPU memory, and a zoom of the vertical axis (wheel) stays.
+   - Scroll horizontally across all strips: scrolling stays smooth at 60 FPS with bounded GPU memory, and a zoom of the vertical axis (Ctrl+wheel) stays.
+   - The wheel over a strip raises or lowers the first contour of that peak in that spectrum only; its factor shows at the name. **Same levels** undoes it.
    - Move the mouse vertically over any strip: a horizontal `13C` ppm match line spans across all visible strips so matching carbonyl chemical shifts line up visually.
    - Test **Sort** (`X_PPM`, `Y_PPM`, `ASS`, `INDEX`) and the filters (`ASS` substring or `X_PPM` range).
 4. **Processed versions side by side:** process the same experiment again with linear prediction or a NUS method (`lp/`, `smile/`, `ist/`) and click **Load Strips**. Each peak shows the strips of every version, named above in its colour; the check boxes at **Compare** leave one out.

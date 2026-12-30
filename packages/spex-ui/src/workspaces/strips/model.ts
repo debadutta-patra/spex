@@ -284,8 +284,6 @@ export interface StripSpectrum {
   ramps: Pick<ContourStyle, "positiveRamp" | "negativeRamp"> | null;
   /** The colour of its name. */
   color: string;
-  /** Its contour levels, as a multiple of the first spectrum's. */
-  levelScale: number;
 }
 
 export interface StripSlotEntry {
@@ -311,7 +309,7 @@ export function buildStripSlots(
   const compared = opts.spectra.length > 1;
   const grouped = compared || opts.views.length > 1;
   for (const row of rows) {
-    for (const { key, name, axes, ramps, color, levelScale } of opts.spectra) {
+    for (const { key, name, axes, ramps, color } of opts.spectra) {
       for (const view of opts.views) {
         const axis = axes[view.xAxis];
         const point = rowPoint(row, view.xAxis, axes, opts.columns);
@@ -331,11 +329,10 @@ export function buildStripSlots(
             key: `${key}:${opts.generation ?? 0}:${view.xAxis}${view.yAxis}:${view.widthPpm.toFixed(3)}:${row.rowIndex}`,
             label: row.ass || `#${row.id}`,
             subLabel: hidden.join(" "),
-            levelScale,
+            group: String(row.rowIndex),
+            spectrum: compared ? { key, name, color } : { key },
             ...(yAxis ? { yAxis } : {}),
             ...(ramps ? { ramps } : {}),
-            ...(compared ? { spectrum: { key, name, color } } : {}),
-            ...(grouped ? { group: String(row.rowIndex) } : {}),
             ...(center ? { center } : {}),
           },
         });

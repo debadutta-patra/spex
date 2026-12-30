@@ -19,15 +19,17 @@ export interface StripSlotMeta {
   label: string;
   /** Secondary label (e.g. `Z ppm` or spectrum tag). */
   subLabel: string;
-  /** The spectrum the strip is of, when several are compared: its name stands once over its strips, in its colour. */
-  spectrum?: { key: string; name: string; color: string };
-  /** Contour colours of its own, and the factor between the pane's contour levels and its. */
+  /**
+   * The spectrum the strip is of: `key` names its contour levels (`setLevels`). When several
+   * are compared they have names, which stand once over their strips, in their colours.
+   */
+  spectrum: { key: string; name?: string; color?: string };
+  /** Contour colours of its own. */
   ramps?: StripRamps;
-  levelScale?: number;
   /** The strip's own vertical axis, where it is not the pane's: more points, or another range. */
   yAxis?: AxisCalibration;
-  /** Strips side by side with the same group belong to one peak: one label over them, fainter lines between them. */
-  group?: string;
+  /** The peak. Its strips stand side by side in one frame, under one label. */
+  group: string;
   /** The strip's X axis: printed under it, with the position it is centred on, where a line is drawn. */
   center?: StripCenter;
 }
@@ -61,24 +63,45 @@ export interface StripWindowRange {
   keepEnd: number;
 }
 
-/** Pure virtual-scroll window calculation guaranteeing `keepEnd - keepStart + 1 <= visibleCount + 4`. */
-export function computeStripWindow(
-  totalStrips: number,
-  viewportWidth: number,
-  scrollLeft: number,
-  stripPitchPx: number,
-): StripWindowRange {
-  if (totalStrips <= 0 || viewportWidth <= 0 || stripPitchPx <= 0) {
+/** The room between two views of a peak, between two spectra, and between peaks: of one strip each, or of several. */
+export const STRIP_GAPS = { view: 3, spectrum: 11, single: 14, peak: 30 };
+/** From a peak's strips to its frame. */
+const FRAME_PAD = 4;
+
+const factorKey = (slot: StripSlotMeta) => `${slot.spectrum.key}:${slot.group}`;
+
+/** The left edge of each strip, and the width of them all. */
+export function stripLayout(slots: readonly Pick<StripSlotMeta, "group" | "spectrum">[], stripWidth: number): { offsets: number[]; width: number } {
+  const several = slots.some((s, i) => i > 0 && slots[i - 1]!.group === s.group);
+  const between = several ? STRIP_GAPS.peak : STRIP_GAPS.single;
+  const offsets: number[] = [];
+  let x = between / 2;
+  slots.forEach((s, i) => {
+    const before = slots[i - 1];
+    if (before) {
+      x += stripWidth + (before.group !== s.group ? between : before.spectrum.key !== s.spectrum.key ? STRIP_GAPS.spectrum : STRIP_GAPS.view);
+    }
+    offsets.push(x);
+  });
+  return { offsets, width: slots.length > 0 ? x + stripWidth + between / 2 : 0 };
+}
+
+/** Pure virtual-scroll window over strips at `offsets`, guaranteeing `keepEnd - keepStart + 1 <= visibleCount + 4`. */
+export function computeStripWindow(offsets: readonly number[], stripWidth: number, viewportWidth: number, scrollLeft: number): StripWindowRange {
+  const total = offsets.length;
+  if (total === 0 || viewportWidth <= 0 || stripWidth <= 0) {
     return { firstVisible: 0, lastVisible: -1, visibleCount: 0, keepStart: 0, keepEnd: -1 };
   }
-  const firstVisible = Math.max(0, Math.min(totalStrips - 1, Math.floor(scrollLeft / stripPitchPx)));
-  const lastVisible = Math.max(
-    firstVisible,
-    Math.min(totalStrips - 1, Math.ceil((scrollLeft + viewportWidth) / stripPitchPx) - 1),
-  );
+  /** How many strips start before `x`. */
+  const before = (x: number) => {
+    const at = offsets.findIndex((left) => left >= x);
+    return at < 0 ? total : at;
+  };
+  const firstVisible = Math.min(total - 1, before(scrollLeft - stripWidth + 1e-6));
+  const lastVisible = Math.max(firstVisible, before(scrollLeft + viewportWidth) - 1);
   const visibleCount = lastVisible - firstVisible + 1;
   const keepStart = Math.max(0, firstVisible - 2);
-  const keepEnd = Math.min(totalStrips - 1, lastVisible + 2);
+  const keepEnd = Math.min(total - 1, lastVisible + 2);
   return { firstVisible, lastVisible, visibleCount, keepStart, keepEnd };
 }
 
@@ -99,37 +122,43 @@ export class StripGridPane implements Pane {
   private yView: [number, number] = [-0.5, 0.5];
   private scrollLeft = 0;
   private stripWidthPx = 92;
-  private gapPx = 4;
+  private offsets: number[] = [];
+  private contentWidth = 0;
   private matchLineY: number | null = null;
   /** The theme's until set. */
   private ramps: StripRamps | null = null;
-  private defaultLevels: ContourLevels = { fhi: 5, mult: 1.4, plev: 14, nlev: 14 };
+  /** The contour levels of each spectrum. */
+  private readonly levels = new Map<string, ContourLevels>();
+  /** What the wheel has made of the first level, for each peak and spectrum. */
+  private readonly factors = new Map<string, number>();
+  /** The spectrum whose levels the toolbar changes. */
+  private active: string | null = null;
 
   constructor(
     private readonly manager: ContextManager,
-    options: { id?: string; rect?: PaneRect; stripWidthPx?: number; gapPx?: number } = {},
+    options: { id?: string; rect?: PaneRect; stripWidthPx?: number } = {},
   ) {
     this.id = options.id ?? "strip-grid";
     this.rect = options.rect ? { ...options.rect } : { x: 0, y: 0, width: 1, height: 1 };
     this.stripWidthPx = options.stripWidthPx ?? 92;
-    this.gapPx = options.gapPx ?? 4;
     this.shader = new Contour2DShader(manager);
   }
 
-  get pitchPx(): number {
-    return this.stripWidthPx + this.gapPx;
+  private layOut(): void {
+    ({ offsets: this.offsets, width: this.contentWidth } = stripLayout(this.slots, this.stripWidthPx));
+    this.evictOutsideWindow();
+    this.manager.requestRender();
   }
 
   setStripWidth(px: number): void {
     if (px !== this.stripWidthPx) {
       this.stripWidthPx = px;
-      this.evictOutsideWindow();
-      this.manager.requestRender();
+      this.layOut();
     }
   }
 
   get totalContentWidth(): number {
-    return this.slots.length * this.pitchPx;
+    return this.contentWidth;
   }
 
   get residentTextureCount(): number {
@@ -160,9 +189,45 @@ export class StripGridPane implements Pane {
     this.manager.requestRender();
   }
 
-  setDefaultLevels(levels: ContourLevels): void {
-    this.defaultLevels = { ...levels };
+  /** The levels of a spectrum's strips. Until they are set, its strips are empty. */
+  setLevels(spectrum: string, levels: ContourLevels): void {
+    this.levels.set(spectrum, { ...levels });
     this.manager.requestRender();
+  }
+
+  clearLevels(): void {
+    this.levels.clear();
+    this.factors.clear();
+    this.manager.requestRender();
+  }
+
+  setActiveSpectrum(key: string | null): void {
+    this.active = key;
+  }
+
+  /** Multiplies the first level of one peak in one spectrum: all the views of it. */
+  scaleLevel(index: number, factor: number): void {
+    const slot = this.slots[index];
+    if (slot) {
+      const key = factorKey(slot);
+      const next = this.factorOf(slot) * factor;
+      if (Math.abs(next - 1) < 1e-6) {
+        this.factors.delete(key);
+      } else {
+        this.factors.set(key, next);
+      }
+      this.manager.requestRender();
+    }
+  }
+
+  /** All peaks at their spectrum's levels again. */
+  resetLevelScales(): void {
+    this.factors.clear();
+    this.manager.requestRender();
+  }
+
+  private factorOf(slot: StripSlotMeta): number {
+    return this.factors.get(factorKey(slot)) ?? 1;
   }
 
   setSlots(slots: StripSlotMeta[]): void {
@@ -174,8 +239,7 @@ export class StripGridPane implements Pane {
         this.textures.delete(key);
       }
     }
-    this.evictOutsideWindow();
-    this.manager.requestRender();
+    this.layOut();
   }
 
   setScrollLeft(px: number): StripWindowRange {
@@ -234,7 +298,7 @@ export class StripGridPane implements Pane {
   }
 
   visibleWindow(): StripWindowRange {
-    return computeStripWindow(this.slots.length, this.rect.width, this.scrollLeft, this.pitchPx);
+    return computeStripWindow(this.offsets, this.stripWidthPx, this.rect.width, this.scrollLeft);
   }
 
   hasTexture(key: string): boolean {
@@ -249,13 +313,22 @@ export class StripGridPane implements Pane {
     this.manager.requestRender();
   }
 
-  /** Returns the strip slot index at CSS coordinate `plotX` inside the strip area, or `-1`. */
+  /** The strip at CSS coordinate `plotX` of the strip area, in a peak's frame the nearest one; `-1` between peaks. */
   hitStripIndex(plotX: number): number {
     if (plotX < 0 || plotX > this.rect.width || this.slots.length === 0) {
       return -1;
     }
-    const idx = Math.floor((this.scrollLeft + plotX) / this.pitchPx);
-    return idx >= 0 && idx < this.slots.length ? idx : -1;
+    const x = this.scrollLeft + plotX;
+    const next = this.offsets.findIndex((left) => left > x);
+    const i = (next < 0 ? this.slots.length : next) - 1;
+    /** How far outside of the strip. */
+    const away = (k: number) => {
+      const left = this.offsets[k];
+      return left === undefined ? Infinity : Math.max(left - x, x - left - this.stripWidthPx, 0);
+    };
+    const nearest = away(i) <= away(i + 1) ? i : i + 1;
+    const inside = this.slots[i]?.group === this.slots[i + 1]?.group || away(nearest) <= FRAME_PAD;
+    return inside ? nearest : -1;
   }
 
   /** Evicts any textures outside `[keepStart, keepEnd]` (bounded by `visible + 4`). */
@@ -316,11 +389,12 @@ export class StripGridPane implements Pane {
         continue;
       }
       const tex = this.textures.get(slot.key);
-      if (!tex) {
+      const levels = this.levels.get(slot.spectrum.key);
+      if (!tex || !levels) {
         continue;
       }
       const { theme } = this.manager;
-      const sx = this.rect.x + i * this.pitchPx - this.scrollLeft;
+      const sx = this.rect.x + this.offsets[i]! - this.scrollLeft;
       const sw = this.stripWidthPx;
       // Clip to outer pane bounds
       const clipX0 = Math.max(this.rect.x, sx);
@@ -339,7 +413,7 @@ export class StripGridPane implements Pane {
       gl.scissor(scissorDev.x, scissorDev.y, Math.max(1, scissorDev.width), Math.max(1, scissorDev.height));
 
       const { positiveRamp, negativeRamp } = slot.ramps ?? this.ramps ?? theme;
-      this.shader.setLevels({ ...this.defaultLevels, fhi: this.defaultLevels.fhi * (slot.levelScale ?? 1) });
+      this.shader.setLevels({ ...levels, fhi: levels.fhi * this.factorOf(slot) });
       this.shader.setStyle({ positiveRamp, negativeRamp, opacity: 1 });
       const [y0, y1] = this.viewOf(slot);
       this.viewBuf[0] = -0.5;
@@ -362,10 +436,13 @@ export class StripGridPane implements Pane {
     const { x: plotX, y: plotY, width: plotW, height: plotH } = this.rect;
     const bottom = plotY + plotH;
 
-    // Frame
+    // The line of the Y axis
     ctx.strokeStyle = theme.frame;
     ctx.lineWidth = 1;
-    ctx.strokeRect(plotX - 0.5, plotY - 0.5, plotW + 1, plotH + 1);
+    ctx.beginPath();
+    ctx.moveTo(plotX - 0.5, plotY);
+    ctx.lineTo(plotX - 0.5, bottom);
+    ctx.stroke();
 
     // Shared Y ticks
     if (this.yCal) {
@@ -399,19 +476,32 @@ export class StripGridPane implements Pane {
       if (!slot) {
         continue;
       }
-      const sx = plotX + i * this.pitchPx - this.scrollLeft;
+      const sx = plotX + this.offsets[i]! - this.scrollLeft;
       const cx = sx + this.stripWidthPx / 2;
-      const before = this.slots[i - 1];
-      const joined = slot.group !== undefined && before?.group === slot.group;
-      const sameSpectrum = joined && before?.spectrum?.key === slot.spectrum?.key;
+      const { group, spectrum } = slot;
+      /** From the first to the last of the strips that `same` holds for, on the screen. */
+      const extent = (same: (s: StripSlotMeta) => boolean): [number, number] => {
+        const [first, last] = this.run(i, same);
+        return [plotX + this.offsets[first]! - this.scrollLeft, plotX + this.offsets[last]! - this.scrollLeft + this.stripWidthPx];
+      };
+      const startsPeak = i === win.firstVisible || this.slots[i - 1]?.group !== group;
+      const startsSpectrum = startsPeak || this.slots[i - 1]?.spectrum.key !== spectrum.key;
+      const peak = extent((s) => s.group === group);
 
-      // Divider
+      // One frame for each peak, and a line between its spectra.
+      ctx.strokeStyle = theme.frame;
+      if (startsPeak) {
+        const x0 = Math.round(peak[0] - FRAME_PAD) + 0.5;
+        ctx.strokeRect(x0, plotY - 0.5, Math.round(peak[1] + FRAME_PAD) + 0.5 - x0, plotH + 1);
+      } else if (startsSpectrum) {
+        const x = Math.round(sx - STRIP_GAPS.spectrum / 2) + 0.5;
+        ctx.globalAlpha = 0.6;
+        ctx.beginPath();
+        ctx.moveTo(x, plotY);
+        ctx.lineTo(x, bottom);
+        ctx.stroke();
+      }
       ctx.strokeStyle = theme.muted;
-      ctx.globalAlpha = sameSpectrum ? 0.2 : joined ? 0.35 : 0.7;
-      ctx.beginPath();
-      ctx.moveTo(Math.round(sx) + 0.5, plotY);
-      ctx.lineTo(Math.round(sx) + 0.5, bottom);
-      ctx.stroke();
 
       // The position the strip is centred on: a line through it, and its ppm and axis below.
       const width = this.textures.get(slot.key)?.width;
@@ -436,23 +526,24 @@ export class StripGridPane implements Pane {
         ctx.fillText(slot.center.axis, cx, bottom + 19, this.stripWidthPx - 2);
       }
 
-      // Header text: a group's label once, over the middle of its strips.
+      // Header text: a peak's label and a spectrum's name once, over the middle of their strips.
       ctx.textBaseline = "top";
-      /** `text` once, over the middle of the strips from `first` to `last`. */
-      const over = ([first, last]: [number, number], text: string, y: number) => {
-        const span = (last - first + 1) * this.pitchPx - this.gapPx;
-        ctx.fillText(text, plotX + first * this.pitchPx - this.scrollLeft + span / 2, y, span - 4);
-      };
-      const { group, spectrum } = slot;
-      if (!joined || i === win.firstVisible) {
+      const over = ([x0, x1]: [number, number], text: string, y: number) => ctx.fillText(text, (x0 + x1) / 2, y, x1 - x0);
+      const factor = this.factorOf(slot);
+      /** What the wheel made of this peak's first level. */
+      const scaled = (text: string) => (factor === 1 ? text : `${text} ×${Number(factor.toPrecision(2))}`);
+      if (startsPeak) {
         ctx.font = "600 11px sans-serif";
         ctx.fillStyle = theme.strong;
-        over(group === undefined ? [i, i] : this.run(i, (s) => s.group === group), slot.label, 4);
+        over(peak, spectrum.name ? slot.label : scaled(slot.label), 4);
       }
-      if (spectrum && (!sameSpectrum || i === win.firstVisible)) {
-        ctx.font = "11px sans-serif";
-        ctx.fillStyle = spectrum.color;
-        over(this.run(i, (s) => s.group === group && s.spectrum?.key === spectrum.key), spectrum.name, 18);
+      if (spectrum.name && startsSpectrum) {
+        const active = spectrum.key === this.active;
+        const across = extent((s) => s.group === group && s.spectrum.key === spectrum.key);
+        ctx.font = active ? "600 11px sans-serif" : "11px sans-serif";
+        ctx.fillStyle = spectrum.color ?? theme.text;
+        over(across, scaled(spectrum.name), 17);
+        ctx.fillRect(across[0], plotY - (active ? 4 : 3), across[1] - across[0], active ? 3 : 1);
       }
       if (slot.subLabel) {
         ctx.font = "10px monospace";
