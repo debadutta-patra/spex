@@ -96,7 +96,7 @@ test("without a table the projection's peaks are picked, written, and found the 
   }
 });
 
-test("the Strips button opens the script's 3D while a projection is shown, and a click goes to the plane", async ({ page }) => {
+test("the Strips button opens the script's 3D while a projection is shown, and a click on them stays there", async ({ page }) => {
   const name = `_e2e_strip_button_${Date.now()}`;
   const dir = experiment(name, "");
   const cube = `${name}/test%03d.ft3`;
@@ -119,15 +119,12 @@ test("the Strips button opens the script's 3D while a projection is shown, and a
     await expect(canvas(page)).toHaveAttribute("data-state", "ready");
     expect(existsSync(path.join(dir, "hn.proj.tab"))).toBe(true);
 
-    // This cube's Z is its 15N, so its strips run along Y. A click goes to the peak's plane.
-    const axes = page.getByLabel("Strip axes", { exact: true });
-    await expect(axes).toHaveValue("XY+ZY");
-    const lines = readFileSync(path.join(dir, "hn.proj.tab"), "utf8").split("\n");
-    const vars = lines.find((l) => l.startsWith("VARS"))!.trim().split(/\s+/).slice(1);
-    const nitrogen = Number(lines.find((l) => /^\s*1\s/.test(l))!.trim().split(/\s+/)[vars.indexOf("Y_AXIS")]);
-    const hud = page.getByTestId("spex-strip-hud");
-    await hud.click({ position: { x: 90, y: 200 } });
-    await expect(plane).toHaveAttribute("data-plane", `${Math.round(nitrogen) - 1},0`);
+    // This cube's Z is its 15N, so its strips run along Y. A click on them stays here.
+    await expect(page.getByLabel("Strip axes", { exact: true })).toHaveValue("XY+ZY");
+    await page.getByTestId("spex-strip-hud").click({ position: { x: 90, y: 200 } });
+    await expect(canvas(page)).toBeVisible();
+    await expect(plane).toHaveCount(0);
+    await page.locator('[data-workspace="nmrDraw"]').click();
 
     // The Strips tab, with a projection shown again: still the 3D.
     await panel.getByRole("button", { name: "Read script" }).click();
@@ -136,11 +133,6 @@ test("the Strips button opens the script's 3D while a projection is shown, and a
     await page.locator('[data-workspace="strips"]').click();
     await expect(spectrum).toHaveValue(cube);
     await expect(canvas(page)).toHaveAttribute("data-state", "ready");
-
-    // Where Z runs up the strips and the table does not have it, the place clicked is the plane: the top is the last one.
-    await axes.selectOption("XZ+YZ");
-    await hud.click({ position: { x: 90, y: 36 } });
-    await expect(plane).toHaveAttribute("data-plane", "7,0");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -287,10 +279,6 @@ test("the other processed versions of the experiment stand beside each peak's st
     await expect(page.getByRole("checkbox", { name: "cube3d" })).toBeChecked();
     await expect(page.getByRole("alert")).toHaveCount(0);
     await expect(canvas(page)).toHaveAttribute("data-strips", String((both / 2) * 3));
-
-    // A click opens the version that was clicked.
-    await page.getByTestId("spex-strip-hud").click({ position: { x: SMILE_1[0] + 20, y: 200 } });
-    await expect(page.getByTestId("spex-title")).toContainText(`${name}/smile/test`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

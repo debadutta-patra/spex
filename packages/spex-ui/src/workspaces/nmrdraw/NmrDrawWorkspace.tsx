@@ -92,8 +92,6 @@ export interface NmrDrawWorkspaceProps {
   provider: SpectrumDataProvider;
   /** Opened on mount when given, and again when it or `openings` changes. */
   initialPath?: string;
-  /** The Z point (0-based) `initialPath` opens at, when another spectrum was shown. */
-  initialZ?: number;
   openings?: number;
   /** `initialPath` is shown again, not opened anew: while it is still the active spectrum, its zoom stays. */
   keepView?: boolean;
@@ -234,7 +232,6 @@ const peaksUnsaved = (s: PeakSession) => (s.dirty ? `unsaved peak table ${s.path
 function Shell({
   provider,
   initialPath,
-  initialZ,
   openings,
   keepView = false,
   hiddenCommands,
@@ -715,7 +712,7 @@ function Shell({
 
   /** Opens and draws `target`. Resolves to the new status, or null when superseded. */
   const load = useCallback(
-    async (target: string, { keepView = false, z }: { keepView?: boolean; z?: number | undefined } = {}): Promise<Status | null> => {
+    async (target: string, { keepView = false }: { keepView?: boolean } = {}): Promise<Status | null> => {
       const request = ++requestRef.current;
       const canvas = glRef.current;
       try {
@@ -728,7 +725,7 @@ function Shell({
         const state = store.getState();
         const sameSpectrum = state.activeId === meta.id;
         // A new spectrum starts at the plane nmrDraw opens it at (the store resets it on open).
-        const sel = clampSelection(meta, sameSpectrum ? state.plane : { ...initialPlane(meta), ...(z !== undefined ? { z } : {}) });
+        const sel = clampSelection(meta, sameSpectrum ? state.plane : initialPlane(meta));
         // 2D Settings ▸ Freeze Zoom / Freeze Levels: never, for the same data (sometimes), always.
         const { freezeZoom, freezeLevels } = state.display.settings2D;
         // A workspace just mounted has shown nothing yet: the settled view is in the store.
@@ -748,9 +745,6 @@ function Shell({
           previousRef.current = before;
         }
         store.getState().actions.openSpectrum(meta);
-        if (!sameSpectrum && z !== undefined) {
-          store.getState().actions.selectPlane({ z: sel.z });
-        }
         if (freezeLevels === "always" && priorLevels) {
           store.getState().actions.setContourLevels(priorLevels);
         } else if (freezeLevels === "never" && sameSpectrum) {
@@ -813,9 +807,9 @@ function Shell({
 
   useEffect(() => {
     if (initialPath) {
-      void load(initialPath, { keepView, z: initialZ }).then(apply);
+      void load(initialPath, { keepView }).then(apply);
     }
-  }, [initialPath, initialZ, openings, keepView, load, apply]);
+  }, [initialPath, openings, keepView, load, apply]);
 
   const open = useCallback(
     (target: string) => {

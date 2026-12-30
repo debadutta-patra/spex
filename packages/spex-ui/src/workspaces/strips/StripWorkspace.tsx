@@ -3,7 +3,7 @@
 // Renders a horizontally virtualized WebGL2 strip grid inside one ContextManager
 // keeping resident textures bounded to `visible + 4`, with sorting, filtering,
 // both views of each peak side by side (HN and 15N), the experiment's other
-// processed versions beside them (FT, LP, SMILE, ...), imperative match line, and click-to-jump back to NmrDrawWorkspace.
+// processed versions beside them (FT, LP, SMILE, ...), and an imperative match line.
 // Without a table it finds or makes nmrDraw's `hn.proj.tab` (root-table.ts).
 
 import {
@@ -44,7 +44,6 @@ import {
   parseStripArgs,
   permutationAxes,
   rootColumns,
-  rowPoint,
   spectrumName,
   type StripAxes,
   stripPermutations,
@@ -55,13 +54,6 @@ import {
 } from "./model";
 import { findRootTable, makeRootTable, ROOT_TABLE, type RootTable, rootTablePath } from "./root-table";
 
-export interface StripJumpTarget {
-  path: string;
-  z?: number;
-  xPpm?: number;
-  yPpm?: number;
-}
-
 export interface StripWorkspaceProps {
   provider: SpectrumDataProvider;
   initialSpectrumPath?: string | undefined;
@@ -69,7 +61,6 @@ export interface StripWorkspaceProps {
   initialStripArgs?: string | undefined;
   /** Loads the strips of `initialSpectrumPath` at once, as the Strips button does. */
   loadAtStart?: boolean;
-  onJumpToPeak?: (target: StripJumpTarget) => void;
   debugHandle?: boolean;
 }
 
@@ -135,7 +126,6 @@ export function StripWorkspace({
   initialTabPath,
   initialStripArgs,
   loadAtStart = false,
-  onJumpToPeak,
   debugHandle = false,
 }: StripWorkspaceProps) {
   const parsedArgs = useMemo(() => parseStripArgs(initialStripArgs ?? ""), [initialStripArgs]);
@@ -293,14 +283,12 @@ export function StripWorkspace({
   const comparedRef = useRef(compared);
   const loadedRef = useRef(loaded);
   const columnsRef = useRef(columns);
-  const onJumpRef = useRef(onJumpToPeak);
   useEffect(() => {
     primaryMetaRef.current = primaryMeta;
     comparedRef.current = compared;
     loadedRef.current = loaded;
     columnsRef.current = columns;
-    onJumpRef.current = onJumpToPeak;
-  }, [primaryMeta, compared, loaded, columns, onJumpToPeak]);
+  }, [primaryMeta, compared, loaded, columns]);
 
   const metaOf = useCallback(
     (key: string) => (key === MAIN ? primaryMetaRef.current : (comparedRef.current.find((c) => c.key === key)?.meta ?? null)),
@@ -623,7 +611,7 @@ export function StripWorkspace({
     ro.observe(stage);
     resize();
 
-    // Hot-path horizontal match line & click-to-jump (zero React commits on pointermove).
+    // Hot-path horizontal match line (zero React commits on pointermove).
     const onMove = (e: PointerEvent) => {
       const rect = stage.getBoundingClientRect();
       const py = e.clientY - rect.top - grid.rect.y;
@@ -634,34 +622,13 @@ export function StripWorkspace({
       grid.setMatchLineY(null);
       drawHudNow();
     };
+    // Its name above and the axis below choose the spectrum, as the axis names do in nmrDraw. The strips themselves take no click.
     const onClick = (e: MouseEvent) => {
       const rect = stage.getBoundingClientRect();
-      const px = e.clientX - rect.left - grid.rect.x;
       const py = e.clientY - rect.top - grid.rect.y;
-      const idx = grid.hitStripIndex(px);
-      const entry = idx >= 0 ? slotsRef.current[idx] : undefined;
-      if (py < 0 || py > grid.rect.height) {
-        // Its name above and the axis below choose the spectrum, as the axis names do in nmrDraw.
-        if (entry) {
-          setChosen(entry.spectrum);
-        }
-        return;
-      }
-      const meta = entry ? metaOf(entry.spectrum) : null;
-      if (entry && meta && onJumpRef.current) {
-        const jump: StripJumpTarget = { path: meta.path };
-        // The peak's plane; a table without it leaves the place clicked, where Z runs up the strip.
-        const z = entry.row.zAxis !== null ? entry.row.zAxis - 1 : entry.view.yAxis === 2 ? grid.plotYToPoint(py) : rowPoint(entry.row, 2, meta.axes, columnsRef.current);
-        if (z !== null) {
-          jump.z = Math.max(0, Math.round(z));
-        }
-        if (entry.row.xPpm !== null) {
-          jump.xPpm = entry.row.xPpm;
-        }
-        if (entry.row.yPpm !== null) {
-          jump.yPpm = entry.row.yPpm;
-        }
-        onJumpRef.current(jump);
+      const entry = slotsRef.current[grid.hitStripIndex(e.clientX - rect.left - grid.rect.x)];
+      if (entry && (py < 0 || py > grid.rect.height)) {
+        setChosen(entry.spectrum);
       }
     };
     // As in nmrDraw's strip window: the wheel is the first contour level of the

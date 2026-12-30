@@ -256,7 +256,7 @@ relative to `~/spex-try`.
    - At **Compare**, enter `hncaco/ft/test%03d.ft3` and click **Add**.
    - Confirm each amide anchor now shows interleaved `[HNCO (i−1), HNcaCO (i, i−1)]` strip columns side by side for sequential backbone comparison.
    - *(Optional)* If you also process `drb2d1/HNCACB` and `drb2d1/HNcoCACB`, repeat it with `HNCACB` + `HNcoCACB` (`Cα`/`Cβ` strips).
-6. **Jump to 3D plane:** click a strip and confirm spex switches back to `Spectrum` at that peak's `Z` plane, or at the height clicked when the table has no Z.
+6. **Clicks:** a click on a strip stays in `Strips`; one on a spectrum's name or axis chooses it at **Levels of**.
 
 ---
 

@@ -579,16 +579,6 @@ export class StripGridPane implements Pane {
     ctx.restore();
   }
 
-  /** The point of the vertical axis at `plotY`, a pixel of the plot area; null without strips. */
-  plotYToPoint(plotY: number): number | null {
-    if (!this.yCal) {
-      return null;
-    }
-    const frac = 1 - plotY / Math.max(1, this.rect.height);
-    const point = Math.round(this.yView[0] + frac * (this.yView[1] - this.yView[0]));
-    return Math.max(0, Math.min(this.yPoints - 1, point));
-  }
-
   /** Converts a Y ppm coordinate into the current view's plotY CSS pixel. */
   yPpmToPlotY(ppm: number): number | null {
     if (!this.yCal) {

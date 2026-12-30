@@ -35,7 +35,7 @@ import { NmrDrawWorkspace } from "../workspaces/nmrdraw/NmrDrawWorkspace";
 import { OverlayWorkspace } from "../workspaces/overlay/OverlayWorkspace";
 import { PlotTabWorkspace } from "../workspaces/plottab/PlotTabWorkspace";
 import { SeriesFitWorkspace } from "../workspaces/seriesfit/SeriesFitWorkspace";
-import { type StripJumpTarget, StripWorkspace } from "../workspaces/strips/StripWorkspace";
+import { StripWorkspace } from "../workspaces/strips/StripWorkspace";
 import { useConfirm } from "./ConfirmDialog";
 import { ErrorScreen } from "./ErrorScreen";
 import type { MenuCommand } from "./menu-table";
@@ -217,7 +217,7 @@ export function SpexViewer({
    * What the spectrum workspace opens; `n` tells a second request for the same file from a repeated render.
    * With `keepView` it is only shown again: its zoom stays while it is the active spectrum, also in a store the host kept.
    */
-  const [opening, setOpening] = useState<{ path: string | undefined; n: number; keepView: boolean; z?: number | undefined }>({
+  const [opening, setOpening] = useState<{ path: string | undefined; n: number; keepView: boolean }>({
     path: file,
     n: 0,
     keepView: true,
@@ -232,12 +232,11 @@ export function SpexViewer({
   const hidden = useMemo(() => new Set(hiddenKey.split("\n") as MenuCommand[]), [hiddenKey]);
 
   /** The spectrum workspace opens `target`, or shows again what was last shown, as it mounts or at once. */
-  const showSpectrum = (target?: string, z?: number) => {
+  const showSpectrum = (target?: string) => {
     setOpening((o) => ({
       path: target ?? activeSpectrum(store.getState())?.path ?? o.path,
       n: o.n + 1,
       keepView: target === undefined,
-      z,
     }));
     setChosen("nmrDraw");
   };
@@ -405,14 +404,6 @@ export function SpexViewer({
   });
   useEffect(() => provider.onFilesDropped?.((dropped) => openDropped.current(dropped)), [provider]);
 
-  const jumpFromStrip = (target: StripJumpTarget) => {
-    // Another spectrum opens at its own plane: `z` goes with it.
-    if (target.z !== undefined && activeSpectrum(store.getState())?.path === target.path) {
-      store.getState().actions.selectPlane({ z: target.z });
-    }
-    showSpectrum(target.path, target.z);
-  };
-
   // The strips of the 3D last opened, also while one of its projections is shown; those the
   // Strips button asked for until another 3D is.
   const cube = lastCube(store.getState());
@@ -458,7 +449,6 @@ export function SpexViewer({
                   provider={provider}
                   store={store}
                   {...(opening.path ? { initialPath: opening.path } : {})}
-                  {...(opening.z !== undefined ? { initialZ: opening.z } : {})}
                   openings={opening.n}
                   keepView={opening.keepView}
                   debugHandle={debugHandle}
@@ -529,7 +519,6 @@ export function SpexViewer({
                     initialSpectrumPath={strips?.spectrumPath ?? cube ?? path ?? own}
                     loadAtStart={!!strips}
                     initialStripArgs={stripOpts.stripArgs}
-                    {...(has("nmrDraw") ? { onJumpToPeak: jumpFromStrip } : {})}
                     debugHandle={debugHandle}
                   />
                 </Framed>

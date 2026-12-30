@@ -135,7 +135,7 @@ Consequences:
      - Choose the spectrum and root table, axis permutation and strip width.
      - Sort by any table column, filter by a text match on `ASS` or by numeric ranges.
      - **`-pair` backbone-walk layout:** two spectra, for example HNCA and HN(CO)CA, interleaved strip by strip. A horizontal match line follows the cursor across all strips.
-     - Click a strip to centre the main `NmrDrawWorkspace` view on that peak (Z-plane and XY).
+     - ~~Click a strip to centre the main `NmrDrawWorkspace` view on that peak (Z-plane and XY).~~ Removed, see below.
      - Read the option list and walk behaviour from `scroll.tcl` and `stripPlot.tcl` source, and document the options supported in the ticket PR.
 * **Gate:**
   - Rust: strip contents from `stripsFromTable` equal `read_plane` crops at the same coordinates, bit-exact, on `cube3d`. The benchmark is run and its numbers are recorded in the PR.
@@ -153,7 +153,7 @@ nmrDraw's strip window is `scroll.tcl -tab hn.proj.tab -pair`, on a table that `
 - **The table.** With "Root .tab" empty, spex takes the `hn.proj.tab` beside the script (above `ft/` and the NUS folders), beside the cube or in the folder above. When there is none, it picks the peaks and writes that file. "Pick Peaks" picks them again, and asks before it replaces a file. The picker works on a projection computed in memory (`PickPeaksRequest.projection`), so an old or foreign `ftproj/` cannot mislead it. Its threshold is the larger of a tenth of the highest point (nmrDraw's `-hi Full`) and eight times the noise.
 - **Compared with nmrDraw** on four recorded cubes: of its 62, 65 and 59 peaks (two 15N and one 13C NOESY) spex picks 60, 64 and 58, and no others. On a cube with strong noise at the water, 87 of 161, with 52 others.
 - **Strip Options** read `-pair`, `-view1`, `-view2`, `-xw` and `-yw`; spex's own `-dx` and `-wx` stay the full width of the first view. Other options are ignored.
-- **The Strips button** opens the script's 3D or 4D output, not the file on the plot, which is often a projection, and loads the strips at once. The Strips tab starts with the 3D opened last. A click on a strip goes to the peak's plane, or, where the table has no Z, to the plane at the height clicked.
+- **The Strips button** opens the script's 3D or 4D output, not the file on the plot, which is often a projection, and loads the strips at once. The Strips tab starts with the 3D opened last. A click on a strip does nothing (the user's decision, 2026-12-30; it used to open the peak's plane in the Spectrum view).
 
 Tests: `e2e/strip-views.spec.ts`, `strips/model.test.ts`, `strip-grid.test.ts`, `picks_on_a_projection_of_a_cube` in `spex-service/src/peaks.rs`.
 
