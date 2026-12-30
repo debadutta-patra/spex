@@ -135,11 +135,27 @@ Consequences:
      - Choose the spectrum and root table, axis permutation and strip width.
      - Sort by any table column, filter by a text match on `ASS` or by numeric ranges.
      - **`-pair` backbone-walk layout:** two spectra, for example HNCA and HN(CO)CA, interleaved strip by strip. A horizontal match line follows the cursor across all strips.
-     - Click a strip to centre the main `NmrDrawWorkspace` view on that peak (Z-plane and XY).
+     - ~~Click a strip to centre the main `NmrDrawWorkspace` view on that peak (Z-plane and XY).~~ Removed, see below.
      - Read the option list and walk behaviour from `scroll.tcl` and `stripPlot.tcl` source, and document the options supported in the ticket PR.
 * **Gate:**
   - Rust: strip contents from `stripsFromTable` equal `read_plane` crops at the same coordinates, bit-exact, on `cube3d`. The benchmark is run and its numbers are recorded in the PR.
   - Playwright: a 40-strip table, generated synthetically from the `cube3d` peaks plus jitter, renders a grid. Scrolling to the end keeps the resident-texture count bounded (exposed as `data-resident-textures`). Pair mode interleaves correctly.
+
+#### Strips as `nmrDrawStrips.tcl` draws them (2026-12-30)
+
+nmrDraw's strip window is `scroll.tcl -tab hn.proj.tab -pair`, on a table that `peakHN.tcl` picks in the cube's projection. The Strips workspace opens the same way.
+
+- **Two views side by side.** In `scroll.tcl`, `-pair` means both views of each peak, not two spectra. A 3D opens with `XZ + YZ` (HN and 15N), one label over both strips. Under each strip stand the ppm it is centred on and the name of its axis, and a line runs through that position. Each view has its own width: 0.24 ppm for protons and 1.6 for others (`-xw` and `-yw` are to each side), but at least nine points. The interleaving with a second spectrum (deliverable 4) is the row "Compare", below.
+- **Processed versions compared.** As `scrollMaster.com`, spex shows for each peak the strips of every cube in the folders beside the loaded one (`test%03d.ft3`, `spec%03d.ft3` or `%04d`): `ft`, `lp`, `smile`, `ist` and so on (`GET /spectra/{id}/versions`, `spex-service::versions`). The folder above must look like one experiment: a script's output folder is loaded, or `fid.com`, `fid`, `acqus` or `procpar` is there. The names stand over the strips in each spectrum's colour. A check box leaves a version out, and "Add" takes any other spectrum with the same nuclei on the same axes. All strips show the same ppm range, whatever their number of points. Each spectrum has its own contour levels, as in `scrollMaster.com`. They start as the first spectrum's times the median ratio of the heights of the strips both have. The toolbar and Noise change those of one spectrum, chosen at "Levels of" or by a click on its name or axis.
+- **Wheel.** As in `scroll.tcl` (`NMRDRAW_BEHAVIOR.md` §6e), a step multiplies or divides the first level by 1.3 for one peak in one spectrum, both views, also over the axis below. Here it is the peak and spectrum under the pointer, without selecting them first. The factor stands at the name, Shift makes a tenth of a step, "Same levels" undoes them all. Ctrl+wheel zooms the vertical axis, as in the Spectrum view.
+- **Layout.** Each peak has a frame of its own with a wide gap to the next, a line between its spectra, and a small gap between two views (`STRIP_GAPS`).
+- **Which axis runs up the strip.** A strip's root is the detected proton and the nucleus bound to it: 15N, else 13C, told by the axes' frequencies (`defaultStripAxes`). When that nucleus is on Z, the strips run along Y: `XY + ZY`, from the XZ projection. `hn.proj.tab` calls the root's axes X and Y in any case, so its `Y_PPM` is then the cube's Z (`rootColumns`).
+- **The table.** With "Root .tab" empty, spex takes the `hn.proj.tab` beside the script (above `ft/` and the NUS folders), beside the cube or in the folder above. When there is none, it picks the peaks and writes that file. "Pick Peaks" picks them again, and asks before it replaces a file. The picker works on a projection computed in memory (`PickPeaksRequest.projection`), so an old or foreign `ftproj/` cannot mislead it. Its threshold is the larger of a tenth of the highest point (nmrDraw's `-hi Full`) and eight times the noise.
+- **Compared with nmrDraw** on four recorded cubes: of its 62, 65 and 59 peaks (two 15N and one 13C NOESY) spex picks 60, 64 and 58, and no others. On a cube with strong noise at the water, 87 of 161, with 52 others.
+- **Strip Options** read `-pair`, `-view1`, `-view2`, `-xw` and `-yw`; spex's own `-dx` and `-wx` stay the full width of the first view. Other options are ignored.
+- **The Strips button** opens the script's 3D or 4D output, not the file on the plot, which is often a projection, and loads the strips at once. The Strips tab starts with the 3D opened last. A click on a strip does nothing (the user's decision, 2026-12-30; it used to open the peak's plane in the Spectrum view).
+
+Tests: `e2e/strip-views.spec.ts`, `strips/model.test.ts`, `strip-grid.test.ts`, `picks_on_a_projection_of_a_cube` in `spex-service/src/peaks.rs`.
 
 ### `P2-04`: Projections and Publication Vector Export (`proj3D.tcl`, `plot1D2D.tcl`, `plot3d.tcl` replacement)
 

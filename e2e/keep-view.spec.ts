@@ -177,7 +177,7 @@ test("Freeze Zoom keeps its meaning when the workspace comes back", async ({ pag
   expectView(await view(page), zoomed);
 });
 
-test("a click on a strip opens its spectrum, with its peak in sight", async ({ page }) => {
+test("a click on a strip stays there, and the spectrum keeps its plane and zoom", async ({ page }) => {
   const table = `_e2e_keep_view_${Date.now()}.tab`;
   const file = path.join(process.cwd(), "fixtures/golden", table);
   writeFileSync(
@@ -190,32 +190,24 @@ test("a click on a strip opens its spectrum, with its peak in sight", async ({ p
       "",
     ].join("\n"),
   );
-  const clickStrip = async () => {
+  try {
+    await open(page, "cube3d/test%03d.ft3");
+    const zoomed = await zoom(page);
+    const plane = (await canvas(page).getAttribute("data-plane"))!;
+    // The strip's peak lies in another plane.
+    expect(plane).not.toBe("5,0");
+    await leave(page, "strips");
     await page.waitForFunction(() => !!(window as unknown as W).spexStrips);
     await page.evaluate((tab) => (window as unknown as Required<W>).spexStrips.load("cube3d/test%03d.ft3", tab), table);
-    await expect(page.getByTestId("spex-strip-canvas")).toHaveAttribute("data-strips", "1");
+    const strips = page.getByTestId("spex-strip-canvas");
+    await expect(strips).toHaveAttribute("data-strips", "2");
     await page.getByTestId("spex-strip-hud").click({ position: { x: 100, y: 200 } });
-    await ready(page);
-  };
-  try {
-    // The spectrum that is already active: its plane is the strip's, and no zoom hides the peak.
-    const full = await open(page, "cube3d/test%03d.ft3");
-    await zoom(page);
-    await leave(page, "strips");
-    await clickStrip();
-    await expect(canvas(page)).toHaveAttribute("data-plane", "5,0");
-    expectView(await view(page), full);
-    expect((await store(page)).view).toBeNull();
+    await expect(strips).toBeVisible();
+    await expect(canvas(page)).toHaveCount(0);
 
-    // Another spectrum with Freeze Zoom on Always: the zoom of the one before, though the workspace is new.
-    await openFromMenu(page, "2d_real.ft2");
-    await setFreezeZoom(page, "always");
-    const zoomed = await zoom(page);
-    await leave(page, "strips");
-    await clickStrip();
-    const shown = await view(page);
-    expect(shown.x1 - shown.x0).toBeCloseTo(Math.min(zoomed.x1 - zoomed.x0, full.x1 - full.x0), 6);
-    expect(shown.y1 - shown.y0).toBeCloseTo(Math.min(zoomed.y1 - zoomed.y0, full.y1 - full.y0), 6);
+    await comeBack(page);
+    await expect(canvas(page)).toHaveAttribute("data-plane", plane);
+    expectView(await view(page), zoomed);
   } finally {
     unlinkSync(file);
   }

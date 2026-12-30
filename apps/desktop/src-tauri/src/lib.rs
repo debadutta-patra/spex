@@ -29,8 +29,8 @@ use spex_service::{
     JobUpdate, MacroHeaderRequest, NmrPipeSettings, NmrPipeSetup, PickPeaksRequest, PlaneData,
     PlaneRequest, Proc1dRequest, Proc1dScript, ProjectionsRequest, ProjectionsWritten, QuantPlan,
     QuantRequest, ResampleNusRequest, ResampledNus, ResolvedJob, ScriptTemplates, ServiceError,
-    ServiceEvent, Slice1DRequest, SpectrumMetadata, SpectrumProjectionRequest, SpexService,
-    StripRequest, StripsFromTableRequest, templates, watch::SpectrumWatcher,
+    ServiceEvent, Slice1DRequest, SpectrumMetadata, SpectrumProjectionRequest, SpectrumVersion,
+    SpexService, StripRequest, StripsFromTableRequest, templates, watch::SpectrumWatcher,
 };
 use tauri::{Manager, State};
 use tauri_plugin_dialog::DialogExt;
@@ -295,6 +295,26 @@ async fn spex_get_spectrum(service: Svc<'_>, id: String) -> Result<SpectrumMetad
 async fn spex_get_header(service: Svc<'_>, id: String) -> Result<HeaderText, String> {
     let service = Arc::clone(&service);
     blocking(move || service.spectra().header_text(&id).map_err(err)).await
+}
+
+/// The other processed versions of a cube's experiment, which strips compare.
+#[tauri::command]
+async fn spex_spectrum_versions(
+    service: Svc<'_>,
+    id: String,
+) -> Result<Vec<SpectrumVersion>, String> {
+    let service = Arc::clone(&service);
+    blocking(move || {
+        let found = service.spectrum_versions(&id).map_err(err)?;
+        Ok(found
+            .into_iter()
+            .map(|(name, path)| SpectrumVersion {
+                name,
+                path: spex_service::paths::shown(&path),
+            })
+            .collect())
+    })
+    .await
 }
 
 /// Closes an open spectrum.
@@ -817,6 +837,7 @@ pub fn specta_builder() -> Builder<tauri::Wry> {
             spex_get_spectrum,
             spex_close_spectrum,
             spex_get_header,
+            spex_spectrum_versions,
             spex_get_plane,
             spex_get_slice1d,
             spex_get_strips,

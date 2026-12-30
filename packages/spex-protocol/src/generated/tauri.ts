@@ -25,6 +25,8 @@ export const commands = {
 	spexCloseSpectrum: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("spex_close_spectrum", { id }, options),
 	/** The header as NMRPipe's `showhdr` prints it (Parameters, `q`). */
 	spexGetHeader: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<HeaderText>("spex_get_header", { id }, options),
+	/** The other processed versions of a cube's experiment, which strips compare. */
+	spexSpectrumVersions: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<SpectrumVersion[]>("spex_spectrum_versions", { id }, options),
 	/**
 	 * Returns a plane of an open spectrum as a binary frame: the 16-byte
 	 * header from `SYSTEM_ARCHITECTURE.md` §3.1, then little-endian `f32`
@@ -1368,6 +1370,12 @@ export type PickPeaksRequest_Deserialize = {
 	excludePoints?: ([number, number, number, number])[],
 	/**  Whether to compute box-sum volumes (default `true`). */
 	computeVolume?: boolean | null,
+	/**
+	 *  Picks a 3D/4D spectrum's skyline projection onto this axis pair (`XY`, `XZ`, ...) instead of
+	 *  the spectrum. In the table, X and Y are the pair's axes. `hi` is then at least a tenth of
+	 *  the highest point by default, as nmrDraw does it for its strips.
+	 */
+	projection?: string | null,
 };
 
 /**  Request body of `POST /spectra/{id}/peaks/pick`. */
@@ -1390,6 +1398,12 @@ export type PickPeaksRequest_Serialize = {
 	excludePoints: ([number, number, number, number])[],
 	/**  Whether to compute box-sum volumes (default `true`). */
 	computeVolume: boolean | null,
+	/**
+	 *  Picks a 3D/4D spectrum's skyline projection onto this axis pair (`XY`, `XZ`, ...) instead of
+	 *  the spectrum. In the table, X and Y are the pair's axes. `hi` is then at least a tenth of
+	 *  the highest point by default, as nmrDraw does it for its strips.
+	 */
+	projection: string | null,
 };
 
 /**  Which part of complex data a plane returns. */
@@ -2776,6 +2790,14 @@ export type SpectrumProjectionRequest_Serialize = {
 	plane: PlaneRequest_Serialize | null,
 	/**  For `kind = "2d"` with `mode = "sum"`: scale by number of summed points (default `false`). */
 	scale: boolean | null,
+};
+
+/**  Another processed version of a spectrum. */
+export type SpectrumVersion = {
+	/**  Its folder's name. */
+	name: string,
+	/**  The `%03d` template to open. */
+	path: string,
 };
 
 /**

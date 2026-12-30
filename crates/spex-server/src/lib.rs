@@ -138,6 +138,7 @@ fn api() -> (Router<AppState>, utoipa::openapi::OpenApi) {
                 .routes(routes!(spectra::open_spectrum))
                 .routes(routes!(spectra::get_spectrum, spectra::close_spectrum))
                 .routes(routes!(spectra::get_header))
+                .routes(routes!(spectra::get_versions))
                 .routes(routes!(spectra::get_plane))
                 .routes(routes!(spectra::get_slice1d))
                 .routes(routes!(spectra::post_strips))

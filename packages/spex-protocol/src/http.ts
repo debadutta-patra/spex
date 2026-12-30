@@ -50,6 +50,7 @@ import {
   type Slice1DRequest,
   type SpectrumDataProvider,
   type SpectrumMetadata,
+  type SpectrumVersion,
   type SpectrumProjectionRequest,
   type StripRequest,
   type StripsFromTableRequest,
@@ -62,6 +63,7 @@ const P = {
   plane: "/api/v1/spectra/{id}/plane",
   slice: "/api/v1/spectra/{id}/slice1d",
   header: "/api/v1/spectra/{id}/header",
+  versions: "/api/v1/spectra/{id}/versions",
   strips: "/api/v1/spectra/{id}/strips",
   stripsFromTable: "/api/v1/spectra/{id}/strips/from-table",
   projection: "/api/v1/spectra/{id}/projection",
@@ -462,6 +464,11 @@ export class HttpDataProvider implements SpectrumDataProvider {
   async headerText(id: string): Promise<string> {
     const response = await this.onSpectrum(id, P.header, JSON_TYPE);
     return ((await response.json()) as { text: string }).text;
+  }
+
+  async spectrumVersions(id: string): Promise<SpectrumVersion[]> {
+    const response = await this.onSpectrum(id, P.versions, JSON_TYPE);
+    return (await response.json()) as SpectrumVersion[];
   }
 
   async closeSpectrum(id: string): Promise<void> {

@@ -212,6 +212,13 @@ Fixtures are in `fixtures/nmrdraw-probes-2026-12-19/` (README there). spex write
 - **`bruker` checks nothing.** With `7500.abc` as a spectral width its script stops after the MODE row, and can be saved and run.
 - **`bruk2pipe` checks little.** Exit status 0 and a wrong header: a spectral width of `0` or `7500.abc`, an observe frequency of 0, `H2O` as center, a filter value that is no number. More valid points than half the total: X is padded with zeros. Sizes beyond the end of the file: `Error Reading Input` and status 1; at the head of a pipeline (3D data, or with an intensity scale) the pipeline then waits for ever. A missing input or a size that is no number: the same.
 
+## 6e. The strip window (observed 2026-12-30, `nmrDrawStrips.tcl`, `scroll.tcl` 2025.346)
+
+- **What it opens.** `scrollMaster.com` takes every cube `test%03d.ft3`, `spec%03d.ft3` or `%04d` in the folders beside the script, picks `hn.proj.tab` in the first one's projection, and shows for each peak the HN and 15N strip of every spectrum, each with a first level of 10%.
+- **The wheel is the first contour level**, ×1.3 up and ÷1.3 down, of the *selected* peak in the *selected* spectrum: both views of it, nothing else. It counts anywhere over the selected peak, also over the axis below the strips, and does nothing over another peak or the scroll bar. The height is kept for each peak and spectrum. There is no vertical zoom.
+- **Selecting.** A click on the axis names under a strip (`HN`, `15N`) selects its peak and spectrum: the names turn green, the bar below white.
+- **Layout.** Strips of 40 pixels with 3 between views, 9 between spectra and about 45 between peaks. Each peak has a base line of its own; there are no lines at the sides.
+
 ## 7. Related NMRPipe files (from files, not nmrDraw features)
 
 - `$NMRTXT/aph.M`, `aph1D.M`, `autoP0.M`, `aph1DRMS.M`, `aphP1_1D.M`, … are nmrPipe `MAC` macros for per-slice auto-phase (P0 grid search maximising sum or minimum). They are used by `ezProc1D.tcl`, `autoProc.tcl` and other Tcl tools, **not by nmrDraw**.

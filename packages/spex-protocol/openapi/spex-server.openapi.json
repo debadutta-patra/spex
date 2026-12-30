@@ -2482,6 +2482,51 @@
         }
       }
     },
+    "/api/v1/spectra/{id}/versions": {
+      "get": {
+        "tags": [
+          "spectra"
+        ],
+        "summary": "The other processed versions of a cube's experiment (`ft`, `lp`, `smile`, ...), which strips compare.",
+        "operationId": "get_versions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Spectrum id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The versions found beside it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SpectrumVersion"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ws": {
       "get": {
         "tags": [
@@ -4657,6 +4702,13 @@
               "null"
             ],
             "description": "Whether to compute box-sum volumes (default `true`)."
+          },
+          "projection": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Picks a 3D/4D spectrum's skyline projection onto this axis pair (`XY`, `XZ`, ...) instead of\nthe spectrum. In the table, X and Y are the pair's axes. `hi` is then at least a tenth of\nthe highest point by default, as nmrDraw does it for its strips."
           }
         }
       },
@@ -6478,6 +6530,24 @@
               "null"
             ],
             "description": "For `kind = \"2d\"` with `mode = \"sum\"`: scale by number of summed points (default `false`)."
+          }
+        }
+      },
+      "SpectrumVersion": {
+        "type": "object",
+        "description": "Another processed version of a spectrum.",
+        "required": [
+          "name",
+          "path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its folder's name."
+          },
+          "path": {
+            "type": "string",
+            "description": "The `%03d` template to open."
           }
         }
       },

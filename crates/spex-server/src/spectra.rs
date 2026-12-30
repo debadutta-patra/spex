@@ -14,7 +14,7 @@ use spex_service::{
     CalibrateSpectrumRequest, CalibrateSpectrumResponse, CenterPeakRequest, CenteredPeak,
     GdbTableDoc, HeaderText, OpenSpectrumRequest, PickPeaksRequest, PlaneComponent, PlaneData,
     PlaneRegion, PlaneRequest, Slice1DRequest, SpectrumMetadata, SpectrumProjectionRequest,
-    StripRequest, StripsFromTableRequest,
+    SpectrumVersion, StripRequest, StripsFromTableRequest,
 };
 use utoipa::IntoParams;
 
@@ -80,6 +80,37 @@ pub async fn get_spectrum(
     let service = state.service.clone();
     let meta = blocking(move || service.spectra().metadata(&id)).await?;
     Ok(Json(for_display(&state, meta)))
+}
+
+/// The other processed versions of a cube's experiment (`ft`, `lp`, `smile`, ...), which strips compare.
+#[utoipa::path(
+    get,
+    path = "/spectra/{id}/versions",
+    tag = "spectra",
+    params(("id" = String, Path, description = "Spectrum id")),
+    responses(
+        (status = 200, description = "The versions found beside it", body = [SpectrumVersion]),
+        (status = 404, description = "Unknown id", body = ErrorResponse),
+    )
+)]
+pub async fn get_versions(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<SpectrumVersion>>, ApiError> {
+    let service = state.service.clone();
+    let sandbox = state.sandbox.clone();
+    let found = blocking(move || service.spectrum_versions(&id)).await?;
+    // The folder above may lie outside the roots, or a link lead out of them.
+    let inside = found.into_iter().filter_map(|(name, path)| {
+        let dir = std::fs::canonicalize(path.parent()?).ok()?;
+        let path = sandbox
+            .roots()
+            .iter()
+            .any(|r| dir.starts_with(r))
+            .then(|| sandbox.display_path(&path))?;
+        Some(SpectrumVersion { name, path })
+    });
+    Ok(Json(inside.collect()))
 }
 
 /// The header as NMRPipe's `showhdr` prints it (nmrDraw's Parameters, `q`).

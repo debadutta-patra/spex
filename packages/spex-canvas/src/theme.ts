@@ -31,8 +31,6 @@ export interface CanvasTheme {
   panelBorder: string;
   /** The line across strips at the cursor. */
   matchLine: string;
-  /** The second strip of a pair. */
-  paired: string;
   selectedLabel: string;
   peaks: { positiveColor: Rgba; negativeColor: Rgba; selectedColor: Rgba; hoveredColor: Rgba };
   /** The Dot Plot: nmrDraw's blue and grey, in shades that can be read on the background. */
@@ -40,9 +38,6 @@ export interface CanvasTheme {
   /** nmrDraw's contour colours, in shades for this background. */
   positiveRamp: HsvRamp;
   negativeRamp: HsvRamp;
-  /** The second strip of a pair: green and orange. */
-  pairedPositiveRamp: HsvRamp;
-  pairedNegativeRamp: HsvRamp;
   /** The projections along a spectrum's edges. */
   projection: Rgba;
   /** The 1D trial's result. */
@@ -67,7 +62,6 @@ export const CANVAS_THEMES: Readonly<Record<ThemeName, CanvasTheme>> = {
     panel: "rgba(17, 21, 28, 0.88)",
     panelBorder: "#30363d",
     matchLine: "#fbbf24",
-    paired: "#4ade80",
     selectedLabel: "#52f285",
     peaks: {
       positiveColor: [0.95, 0.84, 0.28, 0.95],
@@ -78,8 +72,6 @@ export const CANVAS_THEMES: Readonly<Record<ThemeName, CanvasTheme>> = {
     dots: { positive: [0.29, 0.47, 1, 1], negative: [0.5, 0.52, 0.56, 1] },
     positiveRamp: NMRDRAW_POSITIVE_RAMP,
     negativeRamp: NMRDRAW_NEGATIVE_RAMP,
-    pairedPositiveRamp: nmrDrawRamp([33, 85, 95], [40, 85, 95]),
-    pairedNegativeRamp: nmrDrawRamp([8, 90, 95], [12, 90, 95]),
     projection: [0.38, 0.72, 0.98, 0.9],
     trial: [1, 0.45, 0.75, 0.95],
   },
@@ -100,7 +92,6 @@ export const CANVAS_THEMES: Readonly<Record<ThemeName, CanvasTheme>> = {
     panel: "rgba(255, 255, 255, 0.9)",
     panelBorder: "#d0d7de",
     matchLine: "#9a6700",
-    paired: "#1a7f37",
     selectedLabel: "#116329",
     peaks: {
       positiveColor: [0.55, 0.33, 0, 0.95],
@@ -112,8 +103,6 @@ export const CANVAS_THEMES: Readonly<Record<ThemeName, CanvasTheme>> = {
     // nmrDraw's hues, darker: its cyan and yellow disappear on white.
     positiveRamp: nmrDrawRamp([50, 100, 58], [67, 100, 82]),
     negativeRamp: nmrDrawRamp([0, 100, 72], [9, 100, 80]),
-    pairedPositiveRamp: nmrDrawRamp([33, 100, 48], [40, 100, 50]),
-    pairedNegativeRamp: nmrDrawRamp([6, 100, 75], [10, 100, 65]),
     projection: [0.02, 0.41, 0.73, 0.95],
     trial: [0.75, 0.09, 0.36, 0.95],
   },

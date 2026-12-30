@@ -239,23 +239,24 @@ relative to `~/spex-try`.
 
 ---
 
-## 6. 3D/4D strip plots and `-pair` backbone walk (`P2-03`)
+## 6. 3D/4D strip plots, two views and compared spectra (`P2-03`)
 
-1. Open 3D `hnco/ft/test%03d.ft3` in `Spectrum` and click **Strips** in the left Processing Panel (or click **`Strips`** in the menu-bar workspace switcher).
-2. Set:
-   - **3D/4D Spectrum:** `hnco/ft/test%03d.ft3`
-   - **Peak Table (`.tab`):** `hsqc/peaks.tab` (saved in §4)
-   - **Axes:** `XZ` (shows `HN` narrow horizontal strip × full `13C` vertical axis at each peak's `15N` plane), **Width (ppm):** `0.4`
-   - Click **Load Strips**.
+1. Open 3D `hnco/ft/test%03d.ft3` in `Spectrum` and click **Strips** in the left Processing Panel. The strips load at once, also when a projection was on the plot: for each peak of the HN/¹⁵N projection the `HN` and the `15N` strip side by side, with their ppm below. The line under the toolbar says that the peaks were written to `hnco/hn.proj.tab`, or found there.
+2. Now with a table of your own. Set:
+   - **Root .tab:** `hsqc/peaks.tab` (saved in §4)
+   - **Axes:** `XZ` (`HN` strips × full `13C` vertical axis at each peak's `15N` plane), **HN width (ppm):** `0.4`
+   - Click **Load Strips**. Empty **Root .tab** and load again: `hn.proj.tab` is back. **Pick Peaks** asks before it replaces that file.
 3. Verify virtualized strip grid & navigation:
-   - Scroll horizontally across all strips: scrolling stays smooth at 60 FPS with bounded GPU memory.
+   - Scroll horizontally across all strips: scrolling stays smooth at 60 FPS with bounded GPU memory, and a zoom of the vertical axis (Ctrl+wheel) stays.
+   - The wheel over a strip raises or lowers the first contour of that peak in that spectrum only; its factor shows at the name. **Same levels** undoes it.
    - Move the mouse vertically over any strip: a horizontal `13C` ppm match line spans across all visible strips so matching carbonyl chemical shifts line up visually.
-   - Test **Sort by** (`X_PPM`, `Y_PPM`, `ASS`, `INDEX`) and **Filter** (`ASS` substring or `X_PPM` range).
-4. **Backbone `-pair` interleaving:**
-   - Tick **Pair (`-pair`)** and set the pair spectrum to `hncaco/ft/test%03d.ft3`, then click **Load Strips**.
+   - Test **Sort** (`X_PPM`, `Y_PPM`, `ASS`, `INDEX`) and the filters (`ASS` substring or `X_PPM` range).
+4. **Processed versions side by side:** process the same experiment again with linear prediction or a NUS method (`lp/`, `smile/`, `ist/`) and click **Load Strips**. Each peak shows the strips of every version, named above in its colour; the check boxes at **Compare** leave one out.
+5. **Backbone walk with a second spectrum:**
+   - At **Compare**, enter `hncaco/ft/test%03d.ft3` and click **Add**.
    - Confirm each amide anchor now shows interleaved `[HNCO (i−1), HNcaCO (i, i−1)]` strip columns side by side for sequential backbone comparison.
-   - *(Optional)* If you also process `drb2d1/HNCACB` and `drb2d1/HNcoCACB`, repeat `-pair` with `HNCACB` + `HNcoCACB` (`Cα`/`Cβ` strips).
-5. **Jump to 3D plane:** double-click a strip (or click its header jump button) and confirm spex switches back to `Spectrum` (`NmrDrawWorkspace`) at that peak's `Z` plane.
+   - *(Optional)* If you also process `drb2d1/HNCACB` and `drb2d1/HNcoCACB`, repeat it with `HNCACB` + `HNcoCACB` (`Cα`/`Cβ` strips).
+6. **Clicks:** a click on a strip stays in `Strips`; one on a spectrum's name or axis chooses it at **Levels of**.
 
 ---
 

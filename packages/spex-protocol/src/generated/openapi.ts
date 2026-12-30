@@ -687,6 +687,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/spectra/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The other processed versions of a cube's experiment (`ft`, `lp`, `smile`, ...), which strips compare. */
+        get: operations["get_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ws": {
         parameters: {
             query?: never;
@@ -1529,6 +1546,12 @@ export interface components {
             excludePoints?: number[][];
             /** @description Whether to compute box-sum volumes (default `true`). */
             computeVolume?: boolean | null;
+            /**
+             * @description Picks a 3D/4D spectrum's skyline projection onto this axis pair (`XY`, `XZ`, ...) instead of
+             *     the spectrum. In the table, X and Y are the pair's axes. `hi` is then at least a tenth of
+             *     the highest point by default, as nmrDraw does it for its strips.
+             */
+            projection?: string | null;
         };
         /**
          * @description Which part of complex data a plane returns.
@@ -2216,6 +2239,13 @@ export interface components {
             plane?: components["schemas"]["PlaneRequest"] | null;
             /** @description For `kind = "2d"` with `mode = "sum"`: scale by number of summed points (default `false`). */
             scale?: boolean | null;
+        };
+        /** @description Another processed version of a spectrum. */
+        SpectrumVersion: {
+            /** @description Its folder's name. */
+            name: string;
+            /** @description The `%03d` template to open. */
+            path: string;
         };
         /** @description A request for one cropped real strip (`spex_core::reader::StripRequest`). */
         StripRequest: {
@@ -4105,6 +4135,38 @@ export interface operations {
                 };
             };
             /** @description Unknown spectrum id or missing table */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_versions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Spectrum id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The versions found beside it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpectrumVersion"][];
+                };
+            };
+            /** @description Unknown id */
             404: {
                 headers: {
                     [name: string]: unknown;

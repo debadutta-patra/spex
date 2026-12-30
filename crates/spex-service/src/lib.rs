@@ -26,6 +26,7 @@ pub mod quant;
 pub mod spectra;
 pub mod strips;
 pub mod templates;
+pub mod versions;
 pub mod watch;
 
 use std::collections::HashMap;
@@ -70,6 +71,7 @@ pub use strips::StripsFromTableRequest;
 pub use templates::{
     MacroHeaderRequest, ScriptHelp, ScriptTemplate, ScriptTemplateMenu, ScriptTemplates,
 };
+pub use versions::SpectrumVersion;
 
 /// Capacity of the event broadcast channel. A client that falls further
 /// behind misses events and should refetch.
