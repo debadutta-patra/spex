@@ -1,8 +1,9 @@
 // Pure strip-browser model: .tab sorting, filtering, axis permutations, the
-// two views of each peak side by side, and interleaving with a second spectrum
+// two views of each peak side by side, and the spectra that are compared
 // (`scroll.tcl` / `stripPlot.tcl`, P2-03).
 
-import { pointToPpm, ppmToPoint, type StripCenter, type StripSlotMeta } from "@spex/canvas";
+import { type ContourStyle, pointToPpm, ppmToPoint, type StripCenter, type StripSlotMeta } from "@spex/canvas";
+import { baseName, dirname } from "../../state/paths";
 import type { AxisMetadata, GdbCell, GdbTable, SpectrumMetadata } from "@spex/protocol";
 
 /** Horizontal axis, then the one that runs up the strip. */
@@ -244,58 +245,100 @@ export interface StripView {
   widthPpm: number;
 }
 
+/** What tells the cube at `path` from its other versions: its folder, or its own name when that says more. */
+export function spectrumName(path: string): string {
+  const file = baseName(path).replace(/\.[^.]+$/, "").replace(/%0\dd/g, "");
+  return /^(test|spec)?$/.test(file) ? baseName(dirname(path)) || file : file;
+}
+
+/** Why strips of `other` cannot stand beside those of `first`; null when they can. */
+export function notComparable(first: Pick<SpectrumMetadata, "dims" | "axes">, other: Pick<SpectrumMetadata, "dims" | "axes">): string | null {
+  if (other.dims !== first.dims) {
+    return `it is ${other.dims}D`;
+  }
+  const differs = first.axes.findIndex((a, k) => Math.abs(other.axes[k]!.obsMhz - a.obsMhz) > 0.02 * Math.abs(a.obsMhz));
+  return differs < 0 ? null : `its ${"XYZA"[differs]} axis is of another nucleus`;
+}
+
+/**
+ * How much higher `other` is than `first`: the median over the strips that
+ * both have, by strip. Processing scales a spectrum (SMILE, linear
+ * prediction), so equal levels would show too much of one and nothing of the
+ * other. Null without a strip in common.
+ */
+export function heightRatio(first: ReadonlyMap<string, number>, other: ReadonlyMap<string, number>): number | null {
+  const ratios = [...other].flatMap(([strip, h]) => {
+    const own = first.get(strip) ?? 0;
+    return own > 0 && h > 0 ? [h / own] : [];
+  });
+  return ratios.sort((a, b) => a - b)[Math.floor(ratios.length / 2)] ?? null;
+}
+
+/** A spectrum whose strips are drawn. */
+export interface StripSpectrum {
+  /** Tells it from the others, also from the same file added twice. */
+  key: string;
+  name: string;
+  axes: readonly Axis[];
+  /** Its contour colours; null for the ones chosen in 2D Colors. */
+  ramps: Pick<ContourStyle, "positiveRamp" | "negativeRamp"> | null;
+  /** The colour of its name. */
+  color: string;
+  /** Its contour levels, as a multiple of the first spectrum's. */
+  levelScale: number;
+}
+
 export interface StripSlotEntry {
   meta: StripSlotMeta;
   row: StripTableRow;
-  source: "primary" | "pair";
+  /** Which of the spectra. */
+  spectrum: string;
   view: StripView;
 }
 
-/** The strips in order: for each peak its views, each with the second spectrum's strip beside it. */
+/** The strips in order, as scroll.tcl's: for each peak the spectra, for each spectrum its views. */
 export function buildStripSlots(
   rows: readonly StripTableRow[],
   opts: {
     views: readonly StripView[];
-    axes: readonly Axis[];
+    spectra: readonly StripSpectrum[];
     columns?: RootColumns;
-    /** The second spectrum's axes and the names over the strips; null without one. */
-    pair: { axes: readonly Axis[]; primaryTag: string; pairTag: string } | null;
     /** Tells the strips of one loaded table from those of the next. */
     generation?: number;
   },
 ): StripSlotEntry[] {
   const out: StripSlotEntry[] = [];
-  const both = opts.views.length > 1;
+  const compared = opts.spectra.length > 1;
+  const grouped = compared || opts.views.length > 1;
   for (const row of rows) {
-    const label = row.ass || `#${row.id}`;
-    for (const view of opts.views) {
-      const slot = (source: "primary" | "pair", axes: readonly Axis[], tag: string) => {
+    for (const { key, name, axes, ramps, color, levelScale } of opts.spectra) {
+      for (const view of opts.views) {
         const axis = axes[view.xAxis];
         const point = rowPoint(row, view.xAxis, axes, opts.columns);
-        // Where the strip lies on the axes that are not drawn. With both views each one prints the other's.
+        // Where a strip alone lies on the axes that are not drawn. Side by side, one view prints the other's.
         const hidden = axes.flatMap((a, k) => {
-          const at = k === view.xAxis || k === view.yAxis || both ? null : rowPoint(row, k, axes, opts.columns);
+          const at = k === view.xAxis || k === view.yAxis || grouped ? null : rowPoint(row, k, axes, opts.columns);
           return at === null ? [] : [`${axisName(axes, k)} ${positionText(at, a, axes)}`];
         });
         const center: StripCenter | null =
           axis && point !== null ? { text: positionText(point, axis, axes), axis: axisName(axes, view.xAxis), point, size: axis.size } : null;
+        const yAxis = axes[view.yAxis];
         out.push({
           row,
-          source,
+          spectrum: key,
           view,
           meta: {
-            key: `${source}:${opts.generation ?? 0}:${view.xAxis}${view.yAxis}:${view.widthPpm.toFixed(3)}:${row.rowIndex}`,
-            label,
-            subLabel: [tag, ...hidden].filter(Boolean).join(" "),
-            pairSlot: source === "pair" ? 1 : 0,
-            ...(both ? { group: String(row.rowIndex) } : {}),
+            key: `${key}:${opts.generation ?? 0}:${view.xAxis}${view.yAxis}:${view.widthPpm.toFixed(3)}:${row.rowIndex}`,
+            label: row.ass || `#${row.id}`,
+            subLabel: hidden.join(" "),
+            levelScale,
+            ...(yAxis ? { yAxis } : {}),
+            ...(ramps ? { ramps } : {}),
+            ...(compared ? { spectrum: { key, name, color } } : {}),
+            ...(grouped ? { group: String(row.rowIndex) } : {}),
             ...(center ? { center } : {}),
           },
         });
-      };
-      slot("primary", opts.axes, opts.pair?.primaryTag ?? "");
-      if (opts.pair) {
-        slot("pair", opts.pair.axes, opts.pair.pairTag);
       }
     }
   }

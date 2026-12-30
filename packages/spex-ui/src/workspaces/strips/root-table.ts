@@ -12,7 +12,7 @@ import { rootPair, type StripAxes } from "./model";
 export const ROOT_TABLE = "hn.proj.tab";
 
 /** Folders that basicFT's and the NUS scripts put a cube's planes in, beside the script. */
-const CUBE_FOLDER = /^(ft|(ist|rist|smile|hmsist|nesta|maxent)(_nonuszf)?(_us)?)$/i;
+const CUBE_FOLDER = /^((ft|lp|ist|rist|smile|hmsist|nesta|maxent)(_nonuszf)?(_us)?)$/i;
 
 export interface RootTable {
   path: string;

@@ -35,6 +35,8 @@ export type StripRequest = Schemas["StripRequest"];
 export type StripsFromTableRequest = Schemas["StripsFromTableRequest"];
 /** Automated 1D–4D peak picker request (`P2-01`). */
 export type PickPeaksRequest = Schemas["PickPeaksRequest"];
+/** Another processed version of a cube, beside it (`ft`, `smile`, ...). */
+export type SpectrumVersion = Schemas["SpectrumVersion"];
 export type PeakExclusionBox = Schemas["PeakExclusionBox"];
 /** Interactive peak centering request/result (`P2-01`). */
 export type CenterPeakRequest = Schemas["CenterPeakRequest"];
@@ -197,6 +199,8 @@ export interface SpectrumDataProvider {
   /** The header as NMRPipe's `showhdr` prints it (nmrDraw's Parameters, `q`). */
   headerText(id: string): Promise<string>;
   closeSpectrum(id: string): Promise<void>;
+  /** The other processed versions of the cube's experiment, which strips compare. */
+  spectrumVersions(id: string): Promise<SpectrumVersion[]>;
   /** A plane; without `req`, the real XY plane at the first Z/A point. */
   fetchPlane(id: string, req?: PlaneRequest): Promise<PlaneFrame>;
   fetchSlice1D(id: string, req: Slice1DRequest): Promise<Slice1DFrame>;

@@ -239,7 +239,7 @@ relative to `~/spex-try`.
 
 ---
 
-## 6. 3D/4D strip plots, two views and a second spectrum (`P2-03`)
+## 6. 3D/4D strip plots, two views and compared spectra (`P2-03`)
 
 1. Open 3D `hnco/ft/test%03d.ft3` in `Spectrum` and click **Strips** in the left Processing Panel. The strips load at once, also when a projection was on the plot: for each peak of the HN/¹⁵N projection the `HN` and the `15N` strip side by side, with their ppm below. The line under the toolbar says that the peaks were written to `hnco/hn.proj.tab`, or found there.
 2. Now with a table of your own. Set:
@@ -250,11 +250,12 @@ relative to `~/spex-try`.
    - Scroll horizontally across all strips: scrolling stays smooth at 60 FPS with bounded GPU memory, and a zoom of the vertical axis (wheel) stays.
    - Move the mouse vertically over any strip: a horizontal `13C` ppm match line spans across all visible strips so matching carbonyl chemical shifts line up visually.
    - Test **Sort** (`X_PPM`, `Y_PPM`, `ASS`, `INDEX`) and the filters (`ASS` substring or `X_PPM` range).
-4. **Backbone walk with a second spectrum:**
-   - Tick **2nd spectrum** and set the partner to `hncaco/ft/test%03d.ft3`, then click **Load Strips**.
+4. **Processed versions side by side:** process the same experiment again with linear prediction or a NUS method (`lp/`, `smile/`, `ist/`) and click **Load Strips**. Each peak shows the strips of every version, named above in its colour; the check boxes at **Compare** leave one out.
+5. **Backbone walk with a second spectrum:**
+   - At **Compare**, enter `hncaco/ft/test%03d.ft3` and click **Add**.
    - Confirm each amide anchor now shows interleaved `[HNCO (i−1), HNcaCO (i, i−1)]` strip columns side by side for sequential backbone comparison.
    - *(Optional)* If you also process `drb2d1/HNCACB` and `drb2d1/HNcoCACB`, repeat it with `HNCACB` + `HNcoCACB` (`Cα`/`Cβ` strips).
-5. **Jump to 3D plane:** click a strip and confirm spex switches back to `Spectrum` at that peak's `Z` plane, or at the height clicked when the table has no Z.
+6. **Jump to 3D plane:** click a strip and confirm spex switches back to `Spectrum` at that peak's `Z` plane, or at the height clicked when the table has no Z.
 
 ---
 

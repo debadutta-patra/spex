@@ -38,6 +38,7 @@ pub const ROUTES: &[(&str, &str, Access)] = &[
     ("GET",    "/api/v1/spectra/{id}",                  Access::View),
     ("DELETE", "/api/v1/spectra/{id}",                  Access::View),
     ("GET",    "/api/v1/spectra/{id}/header",           Access::View),
+    ("GET",    "/api/v1/spectra/{id}/versions",         Access::View),
     ("GET",    "/api/v1/spectra/{id}/plane",            Access::View),
     ("GET",    "/api/v1/spectra/{id}/slice1d",          Access::View),
     ("POST",   "/api/v1/spectra/{id}/strips",           Access::View),

@@ -2,8 +2,8 @@
 //
 // Renders a horizontally virtualized WebGL2 strip grid inside one ContextManager
 // keeping resident textures bounded to `visible + 4`, with sorting, filtering,
-// both views of each peak side by side (HN and 15N), interleaving with a second
-// spectrum, imperative match line, and click-to-jump back to NmrDrawWorkspace.
+// both views of each peak side by side (HN and 15N), the experiment's other
+// processed versions beside them (FT, LP, SMILE, ...), imperative match line, and click-to-jump back to NmrDrawWorkspace.
 // Without a table it finds or makes nmrDraw's `hn.proj.tab` (root-table.ts).
 
 import {
@@ -26,6 +26,7 @@ import { color, font, PALETTE, radius, space } from "../../shell/tokens";
 import { BOTH_SIGNS, type ContourSigns, ContourSlot, drawnLevels } from "../../state/contour";
 import { baseName, dirname } from "../../state/paths";
 import { unless, useLimits } from "../../state/limits";
+import { comparedRamps, nameColour } from "../../state/canvas-theme";
 import { useCanvasTheme, useContourRamps } from "../../state/react";
 import { estimateNoiseLevels } from "../nmrdraw/mouse-modes";
 import { madNoise } from "../nmrdraw/plane-controller";
@@ -37,13 +38,17 @@ import {
   defaultStripWidth,
   extractStripRows,
   filterAndSortStrips,
+  heightRatio,
+  notComparable,
   parseStripArgs,
   permutationAxes,
   rootColumns,
   rowPoint,
+  spectrumName,
   type StripAxes,
   stripPermutations,
   type StripSlotEntry,
+  type StripSpectrum,
   type StripView,
   verticalAxis,
 } from "./model";
@@ -69,7 +74,7 @@ export interface StripWorkspaceProps {
 
 export interface StripsDebugHandle {
   load(spectrumPath: string, tabPath: string): Promise<void>;
-  setPair(enabled: boolean, pairPath?: string): Promise<void>;
+  compare(path: string): Promise<void>;
   scrollTo(px: number): Promise<void>;
   scrollToEnd(): Promise<void>;
   residentTextures(): number;
@@ -87,8 +92,10 @@ declare global {
 /** One of this repository's fixtures, for development and tests. */
 const SAMPLE_CUBE = "cube3d/test%03d.ft3";
 
-/** Both views of a peak take little more room than one strip did. */
-const STRIP_WIDTH = { single: 92, both: 62 };
+/** Both views of a peak take little more room than one strip did, and several spectra less for each. */
+const STRIP_WIDTH = { single: 92, both: 62, compared: 48 };
+/** The spectrum that is loaded, among those compared. */
+const MAIN = "main";
 const STRIP_GAP = 4;
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -110,8 +117,15 @@ interface LoadedTable {
   generation: number;
 }
 
-function shortTag(path: string): string {
-  return baseName(path).replace(/\.[^.]+$/, "").slice(0, 8);
+/** A spectrum beside the one that is loaded. */
+interface Compared {
+  key: string;
+  path: string;
+  name: string;
+  meta: SpectrumMetadata;
+  shown: boolean;
+  /** Its levels as a multiple of the loaded one's; null until strips of both are there. */
+  levelScale: number | null;
 }
 
 export function StripWorkspace({
@@ -127,8 +141,10 @@ export function StripWorkspace({
   const startPath = initialSpectrumPath ?? (debugHandle ? SAMPLE_CUBE : "");
   const [spectrumPath, setSpectrumPath] = useState(startPath);
   const [tabPath, setTabPath] = useState(initialTabPath ?? "");
-  const [pairMode, setPairMode] = useState(false);
-  const [pairPath, setPairPath] = useState(startPath);
+  /** The other spectra of each peak: the versions found, and those the user added. */
+  const [compared, setCompared] = useState<Compared[]>([]);
+  const comparedCount = useRef(0);
+  const [addPath, setAddPath] = useState("");
   /** The user's choice of axes; null for the ones that suit the spectrum. */
   const [chosenAxes, setChosenAxes] = useState<StripAxes | null>(null);
   /** The widths typed, by axis. The others follow the spectrum. */
@@ -142,7 +158,6 @@ export function StripWorkspace({
   const [rangeMax, setRangeMax] = useState("");
 
   const [primaryMeta, setPrimaryMeta] = useState<SpectrumMetadata | null>(null);
-  const [pairMeta, setPairMeta] = useState<SpectrumMetadata | null>(null);
   const [loaded, setLoaded] = useState<LoadedTable | null>(null);
   const table = loaded?.table ?? null;
   /** Where a table that spex chose came from. */
@@ -169,6 +184,8 @@ export function StripWorkspace({
   const contourRef = useRef({ levels, signs });
   /** The noise of each strip of the spectrum that has been shown. */
   const noiseRef = useRef<Map<string, number>>(new Map());
+  /** The highest point of the strips that have been shown: by spectrum, then by view and peak. */
+  const heightsRef = useRef<Map<string, Map<string, number>>>(new Map());
   const applyContours = useCallback(() => {
     const { levels, signs } = contourRef.current;
     if (levels) {
@@ -227,19 +244,36 @@ export function StripWorkspace({
     [axes, spectrumAxes, widths, parsedArgs],
   );
   const columns = useMemo(() => rootColumns(table, dims, axes), [table, dims, axes]);
+  const theme = useCanvasTheme();
+  // The colours of 2D Colors, as in the Spectrum view; each spectrum compared has its own.
+  const contourRamps = useContourRamps();
+  const versions: (StripSpectrum & { shown: boolean })[] = useMemo(
+    () => [
+      {
+        key: MAIN,
+        name: spectrumName(primaryMeta?.path ?? ""),
+        axes: spectrumAxes,
+        ramps: null,
+        color: nameColour(contourRamps),
+        levelScale: 1,
+        shown: true,
+      },
+      ...compared.map(({ key, name, meta, shown, levelScale }, i) => {
+        const ramps = comparedRamps(i, contourRamps, theme);
+        return { key, name, axes: meta.axes, ramps, color: nameColour(ramps), levelScale: levelScale ?? 1, shown };
+      }),
+    ],
+    [compared, primaryMeta, spectrumAxes, contourRamps, theme],
+  );
   const slots: StripSlotEntry[] = useMemo(
     () =>
       buildStripSlots(filteredRows, {
         views,
-        axes: spectrumAxes,
+        spectra: versions.filter((v) => v.shown),
         columns,
-        pair:
-          pairMode && pairMeta
-            ? { axes: pairMeta.axes, primaryTag: shortTag(primaryMeta?.path ?? spectrumPath), pairTag: shortTag(pairMeta.path) }
-            : null,
         generation: loaded?.generation ?? 0,
       }),
-    [filteredRows, views, spectrumAxes, columns, pairMode, pairMeta, primaryMeta?.path, spectrumPath, loaded?.generation],
+    [filteredRows, views, versions, columns, loaded?.generation],
   );
 
   const slotsRef = useRef<StripSlotEntry[]>(slots);
@@ -248,17 +282,22 @@ export function StripWorkspace({
   }, [slots]);
 
   const primaryMetaRef = useRef<SpectrumMetadata | null>(primaryMeta);
-  const pairMetaRef = useRef<SpectrumMetadata | null>(pairMeta);
+  const comparedRef = useRef(compared);
   const loadedRef = useRef(loaded);
   const columnsRef = useRef(columns);
   const onJumpRef = useRef(onJumpToPeak);
   useEffect(() => {
     primaryMetaRef.current = primaryMeta;
-    pairMetaRef.current = pairMeta;
+    comparedRef.current = compared;
     loadedRef.current = loaded;
     columnsRef.current = columns;
     onJumpRef.current = onJumpToPeak;
-  }, [primaryMeta, pairMeta, loaded, columns, onJumpToPeak]);
+  }, [primaryMeta, compared, loaded, columns, onJumpToPeak]);
+
+  const metaOf = useCallback(
+    (key: string) => (key === MAIN ? primaryMetaRef.current : (comparedRef.current.find((c) => c.key === key)?.meta ?? null)),
+    [],
+  );
 
   const drawHudNow = useCallback(() => {
     const hudCanvas = hudRef.current;
@@ -311,13 +350,13 @@ export function StripWorkspace({
       if (!entry || grid.hasTexture(entry.meta.key) || inflightRef.current.has(entry.meta.key)) {
         continue;
       }
-      const group = `${entry.source}:${entry.view.xAxis}`;
+      const group = `${entry.spectrum}:${entry.view.xAxis}`;
       missing.set(group, [...(missing.get(group) ?? []), entry]);
     }
 
     const tab = loadedRef.current;
     const fetchGroup = async (entries: StripSlotEntry[]) => {
-      const meta = entries[0]!.source === "primary" ? pMeta : pairMetaRef.current;
+      const meta = metaOf(entries[0]!.spectrum);
       if (!meta || !tab) {
         return [];
       }
@@ -349,7 +388,7 @@ export function StripWorkspace({
       setError(errorText(failed.reason));
     }
     if (primaryMetaRef.current?.id === pMeta.id) {
-      const own = strips.filter((s) => s.entry.source === "primary" && s.frame.data.length > 0);
+      const own = strips.filter((s) => s.entry.spectrum === MAIN && s.frame.data.length > 0);
       for (const { entry, frame } of own) {
         noiseRef.current.set(entry.meta.key, frame.noiseMad || madNoise(frame.data));
       }
@@ -359,6 +398,22 @@ export function StripWorkspace({
         applyContours();
         setLevels(first);
       }
+      for (const { entry, frame } of strips) {
+        const heights = heightsRef.current.get(entry.spectrum) ?? new Map<string, number>();
+        heightsRef.current.set(entry.spectrum, heights);
+        heights.set(`${entry.view.xAxis}:${entry.row.rowIndex}`, frame.data.reduce((m, v) => Math.max(m, Math.abs(v)), 0));
+      }
+      const main = heightsRef.current.get(MAIN);
+      const scales = new Map<string, number>();
+      for (const c of comparedRef.current) {
+        const scale = c.levelScale === null && main ? heightRatio(main, heightsRef.current.get(c.key) ?? new Map()) : null;
+        if (scale !== null) {
+          scales.set(c.key, scale);
+        }
+      }
+      if (scales.size > 0) {
+        setCompared((all) => all.map((c) => (c.levelScale === null && scales.has(c.key) ? { ...c, levelScale: scales.get(c.key)! } : c)));
+      }
     }
     for (const { entry, frame } of strips) {
       grid.setStripData(entry.meta.key, frame);
@@ -367,13 +422,50 @@ export function StripWorkspace({
     manager.render();
     drawHudNow();
     syncResidentAttr();
-  }, [provider, drawHudNow, syncResidentAttr, applyContours]);
+  }, [provider, metaOf, drawHudNow, syncResidentAttr, applyContours]);
 
   const limits = useLimits();
   const { ask, dialog } = useConfirm();
+  /** Opens spectra to compare with `main`: those that can be, and why the others cannot. */
+  const openCompared = useCallback(
+    async (main: SpectrumMetadata, wanted: readonly { path: string; name: string; shown: boolean }[]) => {
+      const opened = await Promise.allSettled(wanted.map((w) => provider.openSpectrum(w.path)));
+      const spectra: Compared[] = [];
+      const problems: string[] = [];
+      opened.forEach((r, i) => {
+        const { path, name, shown } = wanted[i]!;
+        const why = r.status === "rejected" ? errorText(r.reason) : notComparable(main, r.value);
+        if (why === null && r.status === "fulfilled") {
+          spectra.push({ key: `s${++comparedCount.current}`, path, name, meta: r.value, shown, levelScale: null });
+        } else {
+          problems.push(`${path} is not compared: ${why}`);
+        }
+      });
+      return { spectra, problems };
+    },
+    [provider],
+  );
+  const addSpectrum = async (path: string) => {
+    const main = primaryMetaRef.current;
+    if (!main || !path) {
+      return;
+    }
+    setError(null);
+    const { spectra, problems } = await openCompared(main, [{ path, name: spectrumName(path), shown: true }]);
+    if (primaryMetaRef.current?.id !== main.id) {
+      return;
+    }
+    setCompared((all) => [...all, ...spectra]);
+    if (problems.length > 0) {
+      setError(problems.join("; "));
+    } else {
+      setAddPath("");
+    }
+  };
+
   /** Loads the strips. Without a table's name spex takes the spectrum's `hn.proj.tab`, or makes it; `remake` makes it in any case. */
   const loadData = useCallback(
-    async (specPath: string, tPath: string, { enablePair = pairMode, pPath = pairPath, remake = false } = {}) => {
+    async (specPath: string, tPath: string, { remake = false } = {}) => {
       setBusy(true);
       setError(null);
       setNote(null);
@@ -406,23 +498,33 @@ export function StripWorkspace({
             setWidths({});
           }
         }
+        // The versions there are now, and what the user added or left out for this spectrum.
+        const before = meta.id === primaryMetaRef.current?.id ? comparedRef.current : [];
+        let missing: string | null = null;
+        const found = await provider.spectrumVersions(meta.id).catch((e: unknown) => {
+          missing = `The other versions of this spectrum could not be listed: ${errorText(e)}`;
+          return [];
+        });
+        const { spectra, problems } = await openCompared(meta, [
+          ...found.map((v) => ({ ...v, shown: before.find((c) => c.path === v.path)?.shown ?? true })),
+          ...before.filter((c) => !found.some((v) => v.path === c.path)),
+        ]);
+        heightsRef.current.clear();
+        setCompared(spectra);
+        if (missing ?? problems.length > 0) {
+          setError(missing ?? problems.join("; "));
+        }
         setPrimaryMeta(meta);
         setLoaded({ table: root.table, path: root.path, generation: ++generationRef.current });
         setSpectrumPath(specPath);
         setTabPath(root.path);
-        if (enablePair && pPath.trim()) {
-          const pm = await provider.openSpectrum(pPath.trim());
-          setPairMeta(pm);
-        } else {
-          setPairMeta(null);
-        }
       } catch (e) {
         setError(errorText(e));
       } finally {
         setBusy(false);
       }
     },
-    [provider, pairMode, pairPath, limits.edit, chosenAxes],
+    [provider, openCompared, limits.edit, chosenAxes],
   );
 
   const remakeTable = async () => {
@@ -454,7 +556,6 @@ export function StripWorkspace({
     }
   }, [loadAtStart, startPath, tabPath, loadData]);
 
-  const theme = useCanvasTheme();
   const themeRef = useRef(theme);
   useEffect(() => {
     themeRef.current = theme;
@@ -462,8 +563,6 @@ export function StripWorkspace({
     drawHudNow();
   }, [theme, drawHudNow]);
 
-  // The colours of 2D Colors, as in the Spectrum view.
-  const contourRamps = useContourRamps();
   const contourRampsRef = useRef(contourRamps);
   useEffect(() => {
     contourRampsRef.current = contourRamps;
@@ -471,10 +570,10 @@ export function StripWorkspace({
   }, [contourRamps]);
 
   // For the debug handle: the grid is not built again when these change.
-  const latestRef = useRef({ loadData, pairPath });
+  const latestRef = useRef({ loadData, addSpectrum });
   useEffect(() => {
-    latestRef.current = { loadData, pairPath };
-  }, [loadData, pairPath]);
+    latestRef.current = { loadData, addSpectrum };
+  });
 
   // Mount WebGL2 ContextManager + StripGridPane once.
   useEffect(() => {
@@ -535,7 +634,7 @@ export function StripWorkspace({
       }
       const idx = grid.hitStripIndex(px);
       const entry = idx >= 0 ? slotsRef.current[idx] : undefined;
-      const meta = entry?.source === "pair" ? pairMetaRef.current : primaryMetaRef.current;
+      const meta = entry ? metaOf(entry.spectrum) : null;
       if (entry && meta && onJumpRef.current) {
         const jump: StripJumpTarget = { path: meta.path };
         // The peak's plane; a table without it leaves the place clicked, where Z runs up the strip.
@@ -572,19 +671,7 @@ export function StripWorkspace({
     if (debugHandle) {
       window.spexStrips = {
         load: (sp, tp) => latestRef.current.loadData(sp, tp),
-        setPair: async (enabled, pp) => {
-          setPairMode(enabled);
-          const nextPath = pp ?? latestRef.current.pairPath;
-          if (pp) {
-            setPairPath(pp);
-          }
-          if (enabled && primaryMetaRef.current) {
-            const pm = await provider.openSpectrum(nextPath);
-            setPairMeta(pm);
-          } else {
-            setPairMeta(null);
-          }
-        },
+        compare: (path) => latestRef.current.addSpectrum(path),
         scrollTo: async (px) => {
           if (scrollRef.current) {
             scrollRef.current.scrollLeft = px;
@@ -605,7 +692,7 @@ export function StripWorkspace({
         residentTextures: () => grid.residentTextureCount,
         visibleCount: () => grid.visibleWindow().visibleCount,
         stripCount: () => grid.stripCount,
-        slotLabels: () => slotsRef.current.map((s) => `${s.source}:${s.meta.label}`),
+        slotLabels: () => slotsRef.current.map((s) => `${s.spectrum}:${s.meta.label}`),
       };
     }
 
@@ -623,7 +710,7 @@ export function StripWorkspace({
         delete window.spexStrips;
       }
     };
-  }, [drawHudNow, fillVisibleWindow, debugHandle, provider, applyContours]);
+  }, [drawHudNow, fillVisibleWindow, debugHandle, metaOf, applyContours]);
 
   // A new vertical axis is shown whole; scrolling along the strips leaves its zoom.
   const vertical = verticalAxis(axes);
@@ -634,7 +721,8 @@ export function StripWorkspace({
     }
   }, [primaryMeta, vertical]);
 
-  const stripWidth = views.length > 1 ? STRIP_WIDTH.both : STRIP_WIDTH.single;
+  const comparing = compared.some((c) => c.shown);
+  const stripWidth = comparing ? STRIP_WIDTH.compared : views.length > 1 ? STRIP_WIDTH.both : STRIP_WIDTH.single;
   // Synchronize slots and scroll offset into StripGridPane.
   useEffect(() => {
     const grid = gridRef.current;
@@ -701,38 +789,64 @@ export function StripWorkspace({
           >
             Pick Peaks
           </button>
-          <label style={styles.check} title="Beside each strip, the same strip of a second spectrum">
+        </div>
+
+        <div style={styles.row} role="group" aria-label="Compared spectra">
+          <span style={styles.field}>Compare</span>
+          {primaryMeta &&
+            versions.map((v) => (
+              <label
+                key={v.key}
+                style={{ ...styles.version, background: PALETTE[theme].bg, color: v.color }}
+                title={
+                  v.key === MAIN
+                    ? "The spectrum that is loaded"
+                    : `Show the strips of ${compared.find((c) => c.key === v.key)?.path} beside it. Its levels follow its own height`
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={v.shown}
+                  disabled={v.key === MAIN}
+                  onChange={(e) => {
+                    const shown = e.target.checked;
+                    setCompared((all) => all.map((c) => (c.key === v.key ? { ...c, shown } : c)));
+                  }}
+                />
+                {v.name}
+              </label>
+            ))}
+          <label style={styles.field}>
             <input
-              type="checkbox"
-              aria-label="Pair mode"
-              checked={pairMode}
-              onChange={(e) => {
-                const on = e.target.checked;
-                setPairMode(on);
-                if (on && primaryMeta) {
-                  void provider
-                    .openSpectrum(pairPath.trim())
-                    .then(setPairMeta)
-                    .catch((err) => setError(err instanceof Error ? err.message : String(err)));
-                } else {
-                  setPairMeta(null);
+              aria-label="Spectrum to compare"
+              placeholder="another spectrum"
+              title="Another 3D or 4D spectrum with the same axes, to show beside the strips"
+              style={styles.pathInput}
+              value={addPath}
+              onChange={(e) => setAddPath(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  void addSpectrum(addPath.trim());
                 }
               }}
             />
-            <span>2nd spectrum</span>
+            <FileChooserButton
+              provider={provider}
+              label="Choose spectrum to compare"
+              dir={dirname(addPath || spectrumPath)}
+              current={baseName(addPath)}
+              onChoose={setAddPath}
+            />
           </label>
-          {pairMode && (
-            <label style={styles.field}>
-              <span>Partner</span>
-              <input
-                aria-label="Pair spectrum path"
-                style={styles.pathInput}
-                value={pairPath}
-                onChange={(e) => setPairPath(e.target.value)}
-              />
-              <FileChooserButton provider={provider} label="Choose pair spectrum" dir={dirname(pairPath)} current={baseName(pairPath)} onChoose={setPairPath} />
-            </label>
-          )}
+          <button
+            type="button"
+            style={styles.btn}
+            title={primaryMeta ? "Show its strips beside the others" : "Load strips first"}
+            disabled={!primaryMeta || !addPath.trim()}
+            onClick={() => void addSpectrum(addPath.trim())}
+          >
+            Add
+          </button>
         </div>
 
         <div style={styles.row}>
@@ -866,7 +980,7 @@ const styles = {
   toolbar: { padding: `${space.sm}px ${space.md}px`, background: color.surface, borderBottom: `1px solid ${color.border}`, display: "flex", flexDirection: "column", gap: space.xs },
   row: { display: "flex", alignItems: "center", gap: space.sm, flexWrap: "wrap" },
   field: { display: "flex", alignItems: "center", gap: 4, fontSize: font.size.sm },
-  check: { display: "flex", alignItems: "center", gap: 4, cursor: "pointer", fontSize: font.size.sm },
+  version: { display: "flex", alignItems: "center", gap: 4, padding: "0 6px", border: `1px solid ${color.border}`, borderRadius: radius.sm, cursor: "pointer", fontSize: font.size.sm },
   pathInput: { width: 160, padding: "2px 6px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, fontFamily: font.mono, fontSize: font.size.sm },
   filterInput: { width: 88, padding: "2px 6px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, fontFamily: font.mono, fontSize: font.size.sm },
   numInput: { width: 52, padding: "2px 4px", background: color.bg, color: color.text, border: `1px solid ${color.border}`, borderRadius: radius.sm, fontFamily: font.mono, fontSize: font.size.sm },

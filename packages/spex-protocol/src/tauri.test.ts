@@ -117,6 +117,7 @@ function fakeCommands(overrides: Partial<Record<keyof TauriCommands, (...a: neve
     spexWriteProcParm: () => ({ text: "t", notes: ["n"] }),
     spexWriteProjections: () => ({ files: [{ pair: "XZ", path: "ftproj/projXZ.dat" }] }),
     spexGetHeader: () => ({ text: "FILE: a" }),
+    spexSpectrumVersions: () => [{ name: "smile", path: "57/smile/test%03d.ft3" }],
     spexExtract: () => ({ path: "ext.dat", dims: 2, width: 64, height: 8, complex: false }),
     spexQuant: () => ({ text: "t", cwd: "fit", outputs: ["fit/nlin.tab"] }),
     spexProc1d: () => ({ text: "t", cwd: ".", macroPath: "/m", input: "proc1D.dat", output: "proc1D.ft1" }),
@@ -418,6 +419,7 @@ describe("TauriDataProvider", () => {
       files: [{ pair: "XZ", path: "ftproj/projXZ.dat" }],
     });
     await expect(p.headerText("s1")).resolves.toBe("FILE: a");
+    await expect(p.spectrumVersions("s1")).resolves.toEqual([{ name: "smile", path: "57/smile/test%03d.ft3" }]);
     await expect(p.extract({ input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] })).resolves.toMatchObject({
       height: 8,
     });
@@ -442,6 +444,7 @@ describe("TauriDataProvider", () => {
       ],
       ["spexWriteProjections", [{ input: "ft/test%03d.ft3", outDir: "ftproj", mode: "sum" }]],
       ["spexGetHeader", ["s1"]],
+      ["spexSpectrumVersions", ["s1"]],
       ["spexExtract", [{ input: "a.ft3", output: "ext.dat", axes: [0, 2], coords: [0, 5] }]],
       ["spexProc1d", [{ input: "test.fid", axis: 0, coords: [0, 16], p0: [-98] }]],
       ["spexScriptTemplates", []],

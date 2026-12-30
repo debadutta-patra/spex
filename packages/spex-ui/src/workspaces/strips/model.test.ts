@@ -8,10 +8,14 @@ import {
   defaultStripWidth,
   extractStripRows,
   filterAndSortStrips,
+  heightRatio,
+  notComparable,
   parseStripArgs,
   rootColumns,
   rootPair,
   rowPoint,
+  spectrumName,
+  type StripSpectrum,
 } from "./model";
 import { rootTablePath } from "./root-table";
 
@@ -31,6 +35,7 @@ const axis = (label: string, obsMhz: number, size = 64, swHz = 6000): AxisMetada
   ({ label, obsMhz, size, swHz, origHz: 100 * obsMhz, complex: false, domain: "freq" }) as AxisMetadata;
 const cube = (...axes: AxisMetadata[]) => ({ dims: 3, axes });
 const NOESY = cube(axis("HN", 600.2), axis("15N", 60.8), axis("1H", 600.2));
+const spectrum = (key: string, axes: StripSpectrum["axes"] = NOESY.axes): StripSpectrum => ({ key, name: key, axes, ramps: null, color: "red", levelScale: 1 });
 
 describe("strips/model", () => {
   it("sorts by any column and filters by ASS text and numeric ranges", () => {
@@ -74,7 +79,7 @@ describe("strips/model", () => {
       { xAxis: 0, yAxis: 2, widthPpm: 0.24 },
       { xAxis: 1, yAxis: 2, widthPpm: 4 },
     ];
-    const slots = buildStripSlots(rows, { views, axes: NOESY.axes, pair: null });
+    const slots = buildStripSlots(rows, { views, spectra: [spectrum("main")] });
     expect(slots.map((s) => [s.meta.label, s.meta.center?.text, s.meta.center?.axis, s.meta.subLabel])).toEqual([
       ["G12", "10.450", "HN", ""],
       ["G12", "126.7", "15N", ""],
@@ -85,20 +90,51 @@ describe("strips/model", () => {
     expect(slots[1]!.meta.group).not.toBe(slots[2]!.meta.group);
     expect(new Set(slots.map((s) => s.meta.key)).size).toBe(4);
     // One view alone names where it lies on the other axes; another table's strips have other keys.
-    const one = buildStripSlots(rows, { views: views.slice(0, 1), axes: NOESY.axes, pair: null, generation: 2 });
+    const one = buildStripSlots(rows, { views: views.slice(0, 1), spectra: [spectrum("main")], generation: 2 });
     expect(one[0]!.meta.subLabel).toBe("15N 126.7");
     expect(one[0]!.meta.key).not.toBe(slots[0]!.meta.key);
   });
 
-  it("interleaves the strips of a second spectrum", () => {
+  it("shows every spectrum's strips of a peak before the next peak", () => {
     const rows = extractStripRows(TABLE).slice(0, 2);
-    const slots = buildStripSlots(rows, {
-      views: [{ xAxis: 0, yAxis: 2, widthPpm: 0.5 }],
-      axes: NOESY.axes,
-      pair: { axes: NOESY.axes, primaryTag: "HNCA", pairTag: "HN(CO)CA" },
-    });
-    expect(slots.map((s) => `${s.source}:${s.meta.label}`)).toEqual(["primary:G12", "pair:G12", "primary:A24", "pair:A24"]);
-    expect(slots[1]!.meta.subLabel).toMatch(/^HN\(CO\)CA /);
+    const views = [
+      { xAxis: 0, yAxis: 2, widthPpm: 0.24 },
+      { xAxis: 1, yAxis: 2, widthPpm: 4 },
+    ];
+    // The same experiment with twice the points along Z, and another scale.
+    const fine = [NOESY.axes[0]!, NOESY.axes[1]!, { ...NOESY.axes[2]!, size: 2 * NOESY.axes[2]!.size }];
+    const slots = buildStripSlots(rows, { views, spectra: [spectrum("ft"), { ...spectrum("smile", fine), levelScale: 0.5 }] });
+    expect(slots.map((s) => `${s.spectrum}:${s.view.xAxis}:${s.meta.label}`)).toEqual(
+      ["G12", "A24"].flatMap((p) => [`ft:0:${p}`, `ft:1:${p}`, `smile:0:${p}`, `smile:1:${p}`]),
+    );
+    expect(slots.slice(0, 4).map((s) => [s.meta.spectrum?.name, s.meta.levelScale, s.meta.yAxis?.size])).toEqual([
+      ["ft", 1, fine[2]!.size / 2],
+      ["ft", 1, fine[2]!.size / 2],
+      ["smile", 0.5, fine[2]!.size],
+      ["smile", 0.5, fine[2]!.size],
+    ]);
+    expect(new Set(slots.map((s) => s.meta.key)).size).toBe(8);
+    expect(new Set(slots.map((s) => s.meta.group)).size).toBe(2);
+  });
+
+  it("names a version by its folder, or by its own name", () => {
+    expect(spectrumName("57/smile/test%03d.ft3")).toBe("smile");
+    expect(spectrumName("57/ist_nonuszf/spec%04d.ft3")).toBe("ist_nonuszf");
+    expect(spectrumName("103/cnoesy/cnoesy%03d.ft3")).toBe("cnoesy");
+    expect(spectrumName("test%03d.ft3")).toBe("test");
+  });
+
+  it("compares only spectra with the same axes", () => {
+    expect(notComparable(NOESY, NOESY)).toBeNull();
+    expect(notComparable(NOESY, { dims: 2, axes: NOESY.axes.slice(0, 2) })).toBe("it is 2D");
+    expect(notComparable(NOESY, { dims: 3, axes: [NOESY.axes[0]!, NOESY.axes[2]!, NOESY.axes[1]!] })).toBe("its Y axis is of another nucleus");
+  });
+
+  it("scales the levels of a version by the strips that both have", () => {
+    const ft = new Map([["0:1", 10], ["0:2", 20], ["0:3", 40], ["0:4", 0]]);
+    // One strip with an artefact does not decide.
+    expect(heightRatio(ft, new Map([["0:1", 1], ["0:2", 2], ["0:3", 400], ["0:4", 7], ["0:9", 7]]))).toBeCloseTo(0.1);
+    expect(heightRatio(ft, new Map([["0:9", 7]]))).toBeNull();
   });
 
   it("reads scroll.tcl's options", () => {

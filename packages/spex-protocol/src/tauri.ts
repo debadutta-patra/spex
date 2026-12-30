@@ -66,6 +66,7 @@ import {
   type Slice1DRequest,
   type SpectrumDataProvider,
   type SpectrumMetadata,
+  type SpectrumVersion,
   type SpectrumProjectionRequest,
   type StripRequest,
   type StripsFromTableRequest,
@@ -80,6 +81,7 @@ export type TauriCommands = Pick<
   | "spexOpenSpectrum"
   | "spexGetSpectrum"
   | "spexGetHeader"
+  | "spexSpectrumVersions"
   | "spexCloseSpectrum"
   | "spexGetPlane"
   | "spexGetSlice1d"
@@ -354,6 +356,10 @@ export class TauriDataProvider implements SpectrumDataProvider {
 
   async headerText(id: string): Promise<string> {
     return (await (await this.commands()).spexGetHeader(id)).text;
+  }
+
+  async spectrumVersions(id: string): Promise<SpectrumVersion[]> {
+    return await (await this.commands()).spexSpectrumVersions(id);
   }
 
   async closeSpectrum(id: string): Promise<void> {

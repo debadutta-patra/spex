@@ -10,6 +10,8 @@ import { type ContourLevels } from "./levels";
 import { Contour2DShader, type ContourStyle } from "./plane-shaders";
 import type { PlaneSource, PlaneTexture } from "./texture-pool";
 
+type StripRamps = Pick<ContourStyle, "positiveRamp" | "negativeRamp">;
+
 export interface StripSlotMeta {
   /** Unique texture key for this strip slot. */
   key: string;
@@ -17,13 +19,17 @@ export interface StripSlotMeta {
   label: string;
   /** Secondary label (e.g. `Z ppm` or spectrum tag). */
   subLabel: string;
-  /** Group index for `-pair` mode styling (0 = primary, 1 = partner). */
-  pairSlot?: 0 | 1;
+  /** The spectrum the strip is of, when several are compared: its name stands once over its strips, in its colour. */
+  spectrum?: { key: string; name: string; color: string };
+  /** Contour colours of its own, and the factor between the pane's contour levels and its. */
+  ramps?: StripRamps;
+  levelScale?: number;
+  /** The strip's own vertical axis, where it is not the pane's: more points, or another range. */
+  yAxis?: AxisCalibration;
   /** Strips side by side with the same group belong to one peak: one label over them, fainter lines between them. */
   group?: string;
   /** The strip's X axis: printed under it, with the position it is centred on, where a line is drawn. */
   center?: StripCenter;
-  levels?: ContourLevels;
 }
 
 export interface StripCenter {
@@ -95,8 +101,8 @@ export class StripGridPane implements Pane {
   private stripWidthPx = 92;
   private gapPx = 4;
   private matchLineY: number | null = null;
-  /** The theme's until set; the second strip of a pair keeps its green and orange. */
-  private ramps: Pick<ContourStyle, "positiveRamp" | "negativeRamp"> | null = null;
+  /** The theme's until set. */
+  private ramps: StripRamps | null = null;
   private defaultLevels: ContourLevels = { fhi: 5, mult: 1.4, plev: 14, nlev: 14 };
 
   constructor(
@@ -134,7 +140,7 @@ export class StripGridPane implements Pane {
     return this.slots.length;
   }
 
-  setContourRamps({ positiveRamp, negativeRamp }: Pick<ContourStyle, "positiveRamp" | "negativeRamp">): void {
+  setContourRamps({ positiveRamp, negativeRamp }: StripRamps): void {
     this.ramps = { positiveRamp, negativeRamp };
     this.manager.requestRender();
   }
@@ -273,6 +279,29 @@ export class StripGridPane implements Pane {
     return win;
   }
 
+  /** The vertical range shown, in the points of the strip's own axis: the same ppm in all strips. */
+  private viewOf(slot: StripSlotMeta): [number, number] {
+    const { yCal, yView } = this;
+    const own = slot.yAxis;
+    if (!own || !yCal || !yCal.obsMhz || !yCal.swHz || !own.obsMhz || !own.swHz) {
+      return yView;
+    }
+    return [ppmToPoint(pointToPpm(yView[0], yCal), own), ppmToPoint(pointToPpm(yView[1], yCal), own)];
+  }
+
+  /** The first and last of the strips next to `i` that `same` holds for. */
+  private run(i: number, same: (other: StripSlotMeta) => boolean): [first: number, last: number] {
+    let first = i;
+    let last = i;
+    while (first > 0 && same(this.slots[first - 1]!)) {
+      first--;
+    }
+    while (last < this.slots.length - 1 && same(this.slots[last + 1]!)) {
+      last++;
+    }
+    return [first, last];
+  }
+
   render(ctx: PaneRenderContext): void {
     const win = this.visibleWindow();
     if (win.lastVisible < win.firstVisible) {
@@ -309,16 +338,14 @@ export class StripGridPane implements Pane {
       gl.viewport(dev.x, dev.y, Math.max(1, dev.width), Math.max(1, dev.height));
       gl.scissor(scissorDev.x, scissorDev.y, Math.max(1, scissorDev.width), Math.max(1, scissorDev.height));
 
-      this.shader.setLevels(slot.levels ?? this.defaultLevels);
-      this.shader.setStyle({
-        positiveRamp: slot.pairSlot === 1 ? theme.pairedPositiveRamp : (this.ramps ?? theme).positiveRamp,
-        negativeRamp: slot.pairSlot === 1 ? theme.pairedNegativeRamp : (this.ramps ?? theme).negativeRamp,
-        opacity: 1,
-      });
+      const { positiveRamp, negativeRamp } = slot.ramps ?? this.ramps ?? theme;
+      this.shader.setLevels({ ...this.defaultLevels, fhi: this.defaultLevels.fhi * (slot.levelScale ?? 1) });
+      this.shader.setStyle({ positiveRamp, negativeRamp, opacity: 1 });
+      const [y0, y1] = this.viewOf(slot);
       this.viewBuf[0] = -0.5;
-      this.viewBuf[1] = this.yView[0];
+      this.viewBuf[1] = y0;
       this.viewBuf[2] = tex.width - 0.5;
-      this.viewBuf[3] = this.yView[1];
+      this.viewBuf[3] = y1;
       this.shader.draw(
         { ...ctx, rect: subRect, device: dev },
         tex,
@@ -374,11 +401,13 @@ export class StripGridPane implements Pane {
       }
       const sx = plotX + i * this.pitchPx - this.scrollLeft;
       const cx = sx + this.stripWidthPx / 2;
-      const joined = slot.group !== undefined && this.slots[i - 1]?.group === slot.group;
+      const before = this.slots[i - 1];
+      const joined = slot.group !== undefined && before?.group === slot.group;
+      const sameSpectrum = joined && before?.spectrum?.key === slot.spectrum?.key;
 
       // Divider
       ctx.strokeStyle = theme.muted;
-      ctx.globalAlpha = joined || slot.pairSlot === 1 ? 0.25 : 0.55;
+      ctx.globalAlpha = sameSpectrum ? 0.2 : joined ? 0.35 : 0.7;
       ctx.beginPath();
       ctx.moveTo(Math.round(sx) + 0.5, plotY);
       ctx.lineTo(Math.round(sx) + 0.5, bottom);
@@ -409,25 +438,27 @@ export class StripGridPane implements Pane {
 
       // Header text: a group's label once, over the middle of its strips.
       ctx.textBaseline = "top";
-      if (slot.group === undefined || !joined || i === win.firstVisible) {
-        let first = i;
-        let last = i;
-        if (slot.group !== undefined) {
-          while (this.slots[first - 1]?.group === slot.group) {
-            first--;
-          }
-          while (this.slots[last + 1]?.group === slot.group) {
-            last++;
-          }
-        }
+      /** `text` once, over the middle of the strips from `first` to `last`. */
+      const over = ([first, last]: [number, number], text: string, y: number) => {
         const span = (last - first + 1) * this.pitchPx - this.gapPx;
+        ctx.fillText(text, plotX + first * this.pitchPx - this.scrollLeft + span / 2, y, span - 4);
+      };
+      const { group, spectrum } = slot;
+      if (!joined || i === win.firstVisible) {
         ctx.font = "600 11px sans-serif";
-        ctx.fillStyle = slot.group === undefined && slot.pairSlot === 1 ? theme.paired : theme.strong;
-        ctx.fillText(slot.label, plotX + first * this.pitchPx - this.scrollLeft + span / 2, 4, span - 4);
+        ctx.fillStyle = theme.strong;
+        over(group === undefined ? [i, i] : this.run(i, (s) => s.group === group), slot.label, 4);
       }
-      ctx.font = "10px monospace";
-      ctx.fillStyle = slot.pairSlot === 1 ? theme.paired : theme.muted;
-      ctx.fillText(slot.subLabel, cx, 18, this.stripWidthPx - 4);
+      if (spectrum && (!sameSpectrum || i === win.firstVisible)) {
+        ctx.font = "11px sans-serif";
+        ctx.fillStyle = spectrum.color;
+        over(this.run(i, (s) => s.group === group && s.spectrum?.key === spectrum.key), spectrum.name, 18);
+      }
+      if (slot.subLabel) {
+        ctx.font = "10px monospace";
+        ctx.fillStyle = theme.muted;
+        ctx.fillText(slot.subLabel, cx, 18, this.stripWidthPx - 4);
+      }
     }
 
     // Imperative horizontal match line across all visible strips

@@ -9,7 +9,7 @@ import { expect, test } from "@playwright/test";
 type W = Window & {
   spexStrips?: {
     load(spectrumPath: string, tabPath: string): Promise<void>;
-    setPair(enabled: boolean, pairPath?: string): Promise<void>;
+    compare(path: string): Promise<void>;
     scrollTo(px: number): Promise<void>;
     scrollToEnd(): Promise<void>;
     residentTextures(): number;
@@ -73,13 +73,13 @@ test("renders 40 virtualized strips with bounded resident textures and -pair int
     expect(stats.resident).toBeLessThanOrEqual(stats.visible + 4);
     expect(Number(await canvas.getAttribute("data-resident-textures"))).toBe(stats.resident);
 
-    // Enable -pair mode and confirm primary/pair interleaving (80 strips total).
+    // Another spectrum beside it: its strips follow each peak's (80 strips total).
     await page.evaluate(async () => {
-      await (window as unknown as W).spexStrips!.setPair(true, "cube3d/test%03d.ft3");
+      await (window as unknown as W).spexStrips!.compare("cube3d/test%03d.ft3");
     });
     await expect(canvas).toHaveAttribute("data-strips", "80");
     const firstFour = await page.evaluate(() => (window as unknown as W).spexStrips!.slotLabels().slice(0, 4));
-    expect(firstFour).toEqual(["primary:R1", "pair:R1", "primary:R2", "pair:R2"]);
+    expect(firstFour).toEqual(["main:R1", "s1:R1", "main:R2", "s1:R2"]);
   } finally {
     try {
       unlinkSync(tabFile);

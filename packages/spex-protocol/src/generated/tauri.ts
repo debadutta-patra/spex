@@ -25,6 +25,8 @@ export const commands = {
 	spexCloseSpectrum: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("spex_close_spectrum", { id }, options),
 	/** The header as NMRPipe's `showhdr` prints it (Parameters, `q`). */
 	spexGetHeader: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<HeaderText>("spex_get_header", { id }, options),
+	/** The other processed versions of a cube's experiment, which strips compare. */
+	spexSpectrumVersions: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<SpectrumVersion[]>("spex_spectrum_versions", { id }, options),
 	/**
 	 * Returns a plane of an open spectrum as a binary frame: the 16-byte
 	 * header from `SYSTEM_ARCHITECTURE.md` §3.1, then little-endian `f32`
@@ -2698,6 +2700,14 @@ export type SpectrumProjectionRequest_Serialize = {
 	plane: PlaneRequest_Serialize | null,
 	/**  For `kind = "2d"` with `mode = "sum"`: scale by number of summed points (default `false`). */
 	scale: boolean | null,
+};
+
+/**  Another processed version of a spectrum. */
+export type SpectrumVersion = {
+	/**  Its folder's name. */
+	name: string,
+	/**  The `%03d` template to open. */
+	path: string,
 };
 
 /**

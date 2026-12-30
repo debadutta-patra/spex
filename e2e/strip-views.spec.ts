@@ -145,3 +145,80 @@ test("the Strips button opens the script's 3D while a projection is shown, and a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/** How many pixels of the strips from `x0` to `x1` (CSS pixels) are green or pink: the first compared spectrum's colours. */
+async function comparedPixels(page: Page, x0: number, x1: number): Promise<number> {
+  const png = (await canvas(page).screenshot()).toString("base64");
+  return page.evaluate(
+    async ({ data, x0, x1 }) => {
+      const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+      const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+      ctx.drawImage(image, 0, 0);
+      const { data: rgba } = ctx.getImageData(x0, 0, x1 - x0, image.height);
+      let n = 0;
+      for (let i = 0; i < rgba.length; i += 4) {
+        const [r, g, b] = [rgba[i]!, rgba[i + 1]!, rgba[i + 2]!];
+        n += g > b + 25 && g > r + 40 ? 1 : 0;
+      }
+      return n;
+    },
+    { data: png, x0, x1 },
+  );
+}
+
+test("the other processed versions of the experiment stand beside each peak's strips", async ({ page }) => {
+  const name = `_e2e_strip_versions_${Date.now()}`;
+  const dir = experiment(name, "ft/");
+  // SMILE's planes have another scale: a hundredth here, below every level of the first spectrum.
+  mkdirSync(path.join(dir, "smile"));
+  for (const f of readdirSync(path.join(dir, "ft"))) {
+    const bytes = readFileSync(path.join(dir, "ft", f));
+    for (let at = 2048; at < bytes.length; at += 4) {
+      bytes.writeFloatLE(bytes.readFloatLE(at) / 100, at);
+    }
+    writeFileSync(path.join(dir, "smile", f), bytes);
+  }
+  try {
+    const texts = await recordText(page);
+    await page.goto("/?workspace=strips");
+    await page.getByLabel("Strip spectrum path").fill(`${name}/ft/test%03d.ft3`);
+    await load(page);
+    const smile = page.getByRole("checkbox", { name: "smile" });
+    await expect(smile).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "ft", exact: true })).toBeDisabled();
+    const both = Number(await canvas(page).getAttribute("data-strips"));
+    expect(both % 4).toBe(0);
+    await expect.poll(texts).toEqual(expect.arrayContaining(["#1", "ft", "smile"]));
+
+    // The third and fourth strips are the first peak's of smile/, in green and at levels of their own.
+    const [left, pitch] = [58, 52];
+    await expect.poll(() => comparedPixels(page, left + 2 * pitch, left + 4 * pitch)).toBeGreaterThan(20);
+    expect(await comparedPixels(page, left, left + 2 * pitch)).toBe(0);
+
+    // Left out, and still so when the strips are loaded again.
+    await smile.uncheck();
+    await expect(canvas(page)).toHaveAttribute("data-strips", String(both / 2));
+    await load(page);
+    await expect(page.getByRole("button", { name: "Load Strips", exact: true })).toBeEnabled();
+    await expect(smile).not.toBeChecked();
+    await smile.check();
+    await expect(canvas(page)).toHaveAttribute("data-strips", String(both));
+
+    // Any other spectrum with the same axes can be added; another kind is refused with the reason.
+    const other = page.getByLabel("Spectrum to compare", { exact: true });
+    await other.fill("2d_real.ft2");
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(page.getByRole("alert")).toHaveText("2d_real.ft2 is not compared: it is 2D");
+    await other.fill("cube3d/test%03d.ft3");
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(page.getByRole("checkbox", { name: "cube3d" })).toBeChecked();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(canvas(page)).toHaveAttribute("data-strips", String((both / 2) * 3));
+
+    // A click opens the version that was clicked.
+    await page.getByTestId("spex-strip-hud").click({ position: { x: left + 2 * pitch + 20, y: 200 } });
+    await expect(page.getByTestId("spex-title")).toContainText(`${name}/smile/test`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

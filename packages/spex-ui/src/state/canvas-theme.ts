@@ -2,7 +2,7 @@
 // with it. The canvas is as light or dark as the interface until the user sets
 // it apart (Draw ▸ Light canvas). Every set has shades for each; colours of the user's own stay as they are.
 
-import { CANVAS_THEMES, fadedRamp, type HsvRamp, nmrDrawRamp, type ThemeName } from "@spex/canvas";
+import { CANVAS_THEMES, fadedRamp, type HsvRamp, nmrDrawRamp, rampColor, type ThemeName } from "@spex/canvas";
 
 /** The theme the Spectrum, Overlay and Strips plots are drawn with. */
 export function canvasThemeOf(s: { theme: ThemeName; canvas: ThemeName | null }): ThemeName {
@@ -154,4 +154,18 @@ function readRamp(raw: unknown): HsvRamp | null {
   const optional = (["saturationEnd", "valueEnd", "opacityStart"] as const).filter((key) => from[key] !== undefined);
   const keys = ["hueStart", "hueEnd", "saturation", "value", ...optional] as const;
   return keys.every(share) ? (Object.fromEntries(keys.map((key) => [key, from[key]])) as unknown as HsvRamp) : null;
+}
+
+/** The schemes for spectra compared with one in the user's colours, in turn. */
+const COMPARED = ["jade-plum", "violet-tangerine", "slate-ruby", "cyan-orchid", "sapphire-rust"] as const satisfies readonly ContourPresetId[];
+
+/** Colours for the `index`th spectrum compared with one drawn in `ramps`: never the same as those. */
+export function comparedRamps(index: number, ramps: ContourRamps, theme: ThemeName): ContourRamps {
+  const free = COMPARED.filter((id) => id !== presetOf(ramps, theme));
+  return presetRamps(free[index % free.length]!, theme);
+}
+
+/** The colour of a spectrum's name: that of its highest positive level. */
+export function nameColour({ positiveRamp }: ContourRamps): string {
+  return `rgb(${rampColor(positiveRamp, 1).map((v) => Math.round(v * 255)).join(" ")})`;
 }
