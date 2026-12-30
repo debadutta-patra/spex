@@ -47,14 +47,16 @@ describe("numbers as they are typed", () => {
 describe("the list the backend is held to as well", () => {
   const list = JSON.parse(
     readFileSync(new URL("../../../../../crates/spex-conv/tests/data/entries.json", import.meta.url), "utf8"),
-  ) as { at: string; value: unknown; ok: boolean }[];
+  ) as { at: string; value: unknown; with?: Record<string, unknown>; ok: boolean }[];
 
-  it.each(list.map((e) => [`${e.at} = ${JSON.stringify(e.value)}`, e] as const))("%s", (_, { at, value, ok }) => {
+  it.each(list.map((e) => [`${e.at} = ${JSON.stringify([e.value, e.with])}`, e] as const))("%s", (_, { at, value, with: others, ok }) => {
     const spec = structuredClone(bruker2dSpec()) as unknown as Record<string, unknown>;
-    const keys = at.split("/").slice(1);
-    const last = keys.pop()!;
-    const parent = keys.reduce((o, k) => o[k] as Record<string, unknown>, spec);
-    parent[last] = value;
+    for (const [pointer, v] of [[at, value] as const, ...Object.entries(others ?? {})]) {
+      const keys = pointer.split("/").slice(1);
+      const last = keys.pop()!;
+      const parent = keys.reduce((o, k) => o[k] as Record<string, unknown>, spec);
+      parent[last] = v;
+    }
     expect(canRun(checkConversion(spec as unknown as ConversionSpec))).toBe(ok);
   });
 });

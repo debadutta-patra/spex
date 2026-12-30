@@ -27,8 +27,9 @@ import { ConversionForm } from "./ConversionForm";
 import { ConversionRun } from "./conversion-run";
 import { Form, type FormContext } from "./entries";
 import { diffLines, hasChanges } from "./line-diff";
+import { rememberedChoice } from "./interleave";
 import { conversionRunPaths, dataFolder, readScriptOnDisk } from "./run";
-import { type Calibration, inspectedInOrder } from "./slice";
+import { type Calibration, inspectedInOrder, interleaveIsOpen, startingSpec } from "./slice";
 import { changedFields, CONVERTER, seriesAxis, swapDims } from "./spec-edit";
 import { CONVERSION_CSS, DIFF_STYLE, styles } from "./styles";
 
@@ -81,7 +82,7 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
   const rootRef = useRef<HTMLElement>(null);
   const store = useSpexStoreApi();
   const state = useSpexStore((s) => s.conversion);
-  const { dir, inspected, spec, drafts, order, calibration, openAfter, scriptName, recentDirs } = state;
+  const { dir, inspected, spec, drafts, order, calibration, openAfter, scriptName, recentDirs, interleaveChoices } = state;
   const actions = useSpexStore((s) => s.actions.conversion);
   const setLayout = useSpexStore((s) => s.actions.setLayout);
   const { ask, dialog } = useConfirm();
@@ -220,8 +221,11 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
   }, [provider, folder, input, sizeKey]);
   const inputBytes = size?.key === sizeKey ? size.bytes : undefined;
 
-  /** As read, with the axes as they are now, and what differs from it. */
-  const read = useMemo(() => inspectedInOrder({ inspected, order }), [inspected, order]);
+  /** As the form started, with the axes as they are now, and what differs from it. */
+  const read = useMemo(
+    () => inspectedInOrder({ inspected: inspected && startingSpec(inspected, interleaveChoices), order }),
+    [inspected, interleaveChoices, order],
+  );
   const changed = useMemo(() => {
     const paths = new Set(changedFields(read, spec));
     if (inspected && inspected.dims.length !== spec?.dims.length) {
@@ -230,18 +234,19 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
     return paths;
   }, [read, inspected, spec]);
 
+  const unansweredInterleave = interleaveIsOpen(state);
   const messages = useMemo(() => {
     if (!spec) {
       return [];
     }
-    const own = checkConversion(spec, { drafts, scriptName, inputBytes, changed });
+    const own = checkConversion(spec, { drafts, scriptName, inputBytes, changed, unansweredInterleave });
     return recalibration?.kind === "error"
       ? [
           { level: "error", entry: "temperature", text: `The centers were not calculated: ${recalibration.message}` } satisfies ConversionMessage,
           ...own,
         ]
       : own;
-  }, [spec, drafts, scriptName, inputBytes, changed, recalibration]);
+  }, [spec, drafts, scriptName, inputBytes, changed, unansweredInterleave, recalibration]);
 
   // Live preview: the backend's emitter is the only fid.com renderer.
   const previewSeq = useRef(0);
@@ -354,7 +359,7 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
     setNote(null);
     const bytes = await provider.conversionFileSize(folder, spec.input).catch(() => undefined);
     setSize({ key: sizeKey, bytes });
-    const wrong = checkConversion(spec, { drafts, scriptName, inputBytes: bytes }).find((m) => m.level === "error");
+    const wrong = checkConversion(spec, { drafts, scriptName, inputBytes: bytes, unansweredInterleave }).find((m) => m.level === "error");
     if (wrong) {
       setNote({ text: `Not run: ${wrong.text}`, error: true });
       return false;
@@ -508,6 +513,7 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
         {spec && (
           <span style={styles.vendor} data-testid="spex-conv-vendor" title="Input format, converter and dimensions">
             {spec.vendor} → {CONVERTER[spec.vendor]}, {seriesAxis(spec) ? "pseudo-3D" : `${spec.dims.length}D`}
+            {spec.interleave && `, ${spec.interleave.names.length} interleaved experiments`}
           </span>
         )}
         {scan.kind === "scanning" && <span>Reading…</span>}
@@ -545,6 +551,10 @@ function Shell({ provider, initialDir, onOpenResult }: ConversionWorkspaceProps)
                 onCalibrate={calibrate}
                 openAfter={openAfter}
                 onOpenAfter={actions.setOpenAfter}
+                open={unansweredInterleave}
+                remembered={rememberedChoice(spec, state.interleaveChoices) !== undefined}
+                onSplit={actions.setInterleaved}
+                onRemember={actions.rememberInterleave}
               />
             </Form.Provider>
 

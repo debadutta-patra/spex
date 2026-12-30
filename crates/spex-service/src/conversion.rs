@@ -167,6 +167,72 @@ pub struct ConversionSpec {
     /// Not in the script, and need not be sent back.
     #[serde(default)]
     pub choices: ConversionChoices,
+    /// Bruker 2D data that hold several experiments: how to split them into
+    /// the planes of a series. `null`: one 2D. `dims` stay those of the
+    /// plain 2D; the script takes the rows from here.
+    #[serde(default)]
+    pub interleave: Option<ConversionInterleave>,
+    /// What the pulse program says about it. Not in the script, and need not
+    /// be sent back.
+    #[serde(default)]
+    pub interleave_found: Option<ConversionInterleaveFound>,
+}
+
+/// Several experiments in the rows of one 2D, to be split with `COADD`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionInterleave {
+    /// One plain word for each experiment, in the order recorded.
+    pub names: Vec<String>,
+    pub order: ConversionInterleaveOrder,
+    /// Rows of the data file to use, of all experiments together.
+    pub rows: u32,
+    pub output: ConversionInterleaveOutput,
+    /// For `custom`: for each plane, one coefficient for each experiment.
+    pub coefficients: Vec<Vec<f64>>,
+    /// The tau value of each experiment; `null` numbers them.
+    pub tau: Option<Vec<f64>>,
+}
+
+/// The order of the rows, for experiments A and B: `inner` is A1 B1 A2 B2,
+/// `middle` is A1 A2 B1 B2, `outer` is all of A and then all of B.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum ConversionInterleaveOrder {
+    Inner,
+    Middle,
+    Outer,
+}
+
+/// The planes to make: one for each experiment, the sum and the difference
+/// of two, or sums with the given coefficients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub enum ConversionInterleaveOutput {
+    Separate,
+    SumDifference,
+    Custom,
+}
+
+/// Interleaved experiments that the loops of the pulse program show.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionInterleaveFound {
+    pub proposal: ConversionInterleave,
+    /// `false`: ask before anything is split.
+    pub certain: bool,
+    /// Why, in a sentence or two.
+    pub evidence: String,
+    /// The loops as text, the same for every program with the same loops.
+    pub key: String,
 }
 
 /// The widths, frequencies and centers that NMRPipe's `bruker` and `varian`
@@ -362,6 +428,43 @@ mirror_enum!(
     [Complex, States, Real, Tppi, Magnitude]
 );
 
+mirror_enum!(
+    conv::InterleaveOrder,
+    ConversionInterleaveOrder,
+    [Inner, Middle, Outer]
+);
+mirror_enum!(
+    conv::InterleaveOutput,
+    ConversionInterleaveOutput,
+    [Separate, SumDifference, Custom]
+);
+
+impl From<conv::Interleave> for ConversionInterleave {
+    fn from(i: conv::Interleave) -> Self {
+        Self {
+            names: i.names,
+            order: i.order.into(),
+            rows: i.rows as u32,
+            output: i.output.into(),
+            coefficients: i.coefficients,
+            tau: i.tau,
+        }
+    }
+}
+
+impl From<ConversionInterleave> for conv::Interleave {
+    fn from(i: ConversionInterleave) -> Self {
+        Self {
+            names: i.names,
+            order: i.order.into(),
+            rows: i.rows as usize,
+            output: i.output.into(),
+            coefficients: i.coefficients,
+            tau: i.tau,
+        }
+    }
+}
+
 impl From<conv::ConversionSpec> for ConversionSpec {
     fn from(s: conv::ConversionSpec) -> Self {
         Self {
@@ -406,6 +509,13 @@ impl From<conv::ConversionSpec> for ConversionSpec {
             temperature: s.temperature,
             notes: s.notes,
             choices: s.choices.into(),
+            interleave: s.interleave.map(Into::into),
+            interleave_found: s.interleave_found.map(|f| ConversionInterleaveFound {
+                proposal: f.proposal.into(),
+                certain: f.certain,
+                evidence: f.evidence,
+                key: f.key,
+            }),
         }
     }
 }
@@ -453,8 +563,10 @@ impl From<ConversionSpec> for conv::ConversionSpec {
             tau_list: s.tau_list,
             temperature: s.temperature,
             notes: s.notes,
+            interleave: s.interleave.map(Into::into),
             // Only for the interface.
             choices: Default::default(),
+            interleave_found: None,
         }
     }
 }
@@ -641,6 +753,8 @@ mod tests {
             temperature: None,
             notes: vec![],
             choices: Default::default(),
+            interleave: None,
+            interleave_found: None,
         };
         let m = write_nus_mask(&dir, &spec).unwrap();
         assert_eq!(m.file, "./mask/test%03d.fid");
@@ -718,15 +832,27 @@ mod tests {
             /// JSON pointer into the spec.
             at: String,
             value: serde_json::Value,
+            /// Other values that go with it, by pointer.
+            #[serde(default)]
+            with: serde_json::Map<String, serde_json::Value>,
             ok: bool,
         }
         let list = include_str!("../../spex-conv/tests/data/entries.json");
         let entries: Vec<Entry> = serde_json::from_str(list).unwrap();
         assert!(entries.iter().any(|e| e.ok) && entries.iter().any(|e| !e.ok));
         let spec = serde_json::to_value(inspect(&golden("bruker_2d")).unwrap()).unwrap();
-        for Entry { at, value, ok } in entries {
+        for Entry {
+            at,
+            value,
+            with,
+            ok,
+        } in entries
+        {
             let mut edited = spec.clone();
             *edited.pointer_mut(&at).unwrap_or_else(|| panic!("{at}")) = value.clone();
+            for (at, value) in with {
+                *edited.pointer_mut(&at).unwrap_or_else(|| panic!("{at}")) = value;
+            }
             // What does not even fit the type is refused with the request.
             let taken = serde_json::from_value(edited).is_ok_and(|s| emit(&s).is_ok());
             assert_eq!(taken, ok, "{at} = {value}");

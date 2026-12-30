@@ -485,6 +485,74 @@ export type ConversionDim = {
 	label: string,
 };
 
+/**  Several experiments in the rows of one 2D, to be split with `COADD`. */
+export type ConversionInterleave = ConversionInterleave_Serialize | ConversionInterleave_Deserialize;
+
+/**  Interleaved experiments that the loops of the pulse program show. */
+export type ConversionInterleaveFound = ConversionInterleaveFound_Serialize | ConversionInterleaveFound_Deserialize;
+
+/**  Interleaved experiments that the loops of the pulse program show. */
+export type ConversionInterleaveFound_Deserialize = {
+	proposal: ConversionInterleave_Deserialize,
+	/**  `false`: ask before anything is split. */
+	certain: boolean,
+	/**  Why, in a sentence or two. */
+	evidence: string,
+	/**  The loops as text, the same for every program with the same loops. */
+	key: string,
+};
+
+/**  Interleaved experiments that the loops of the pulse program show. */
+export type ConversionInterleaveFound_Serialize = {
+	proposal: ConversionInterleave_Serialize,
+	/**  `false`: ask before anything is split. */
+	certain: boolean,
+	/**  Why, in a sentence or two. */
+	evidence: string,
+	/**  The loops as text, the same for every program with the same loops. */
+	key: string,
+};
+
+/**
+ *  The order of the rows, for experiments A and B: `inner` is A1 B1 A2 B2,
+ *  `middle` is A1 A2 B1 B2, `outer` is all of A and then all of B.
+ */
+export type ConversionInterleaveOrder = "inner" | "middle" | "outer";
+
+/**
+ *  The planes to make: one for each experiment, the sum and the difference
+ *  of two, or sums with the given coefficients.
+ */
+export type ConversionInterleaveOutput = "separate" | "sumDifference" | "custom";
+
+/**  Several experiments in the rows of one 2D, to be split with `COADD`. */
+export type ConversionInterleave_Deserialize = {
+	/**  One plain word for each experiment, in the order recorded. */
+	names: string[],
+	order: ConversionInterleaveOrder,
+	/**  Rows of the data file to use, of all experiments together. */
+	rows: number,
+	output: ConversionInterleaveOutput,
+	/**  For `custom`: for each plane, one coefficient for each experiment. */
+	coefficients: ((number | null)[])[],
+	/**  The tau value of each experiment; `null` numbers them. */
+	tau?: (number | null)[] | null,
+};
+
+/**  Several experiments in the rows of one 2D, to be split with `COADD`. */
+export type ConversionInterleave_Serialize = {
+	/**  One plain word for each experiment, in the order recorded. */
+	names: string[],
+	order: ConversionInterleaveOrder,
+	/**  Rows of the data file to use, of all experiments together. */
+	rows: number,
+	output: ConversionInterleaveOutput,
+	/**  For `custom`: for each plane, one coefficient for each experiment. */
+	coefficients: ((number | null)[])[],
+	/**  The tau value of each experiment; `null` numbers them. */
+	tau: (number | null)[] | null,
+};
+
 /**
  *  An observe frequency with its nucleus and center, which go with it when
  *  it is chosen.
@@ -572,6 +640,17 @@ export type ConversionSpec_Deserialize = {
 	 *  Not in the script, and need not be sent back.
 	 */
 	choices?: ConversionChoices_Deserialize,
+	/**
+	 *  Bruker 2D data that hold several experiments: how to split them into
+	 *  the planes of a series. `null`: one 2D. `dims` stay those of the
+	 *  plain 2D; the script takes the rows from here.
+	 */
+	interleave?: ConversionInterleave_Deserialize | null,
+	/**
+	 *  What the pulse program says about it. Not in the script, and need not
+	 *  be sent back.
+	 */
+	interleaveFound?: ConversionInterleaveFound_Deserialize | null,
 };
 
 /**  Everything needed to render a deterministic `fid.com`. */
@@ -609,6 +688,17 @@ export type ConversionSpec_Serialize = {
 	 *  Not in the script, and need not be sent back.
 	 */
 	choices: ConversionChoices_Serialize,
+	/**
+	 *  Bruker 2D data that hold several experiments: how to split them into
+	 *  the planes of a series. `null`: one 2D. `dims` stay those of the
+	 *  plain 2D; the script takes the rows from here.
+	 */
+	interleave: ConversionInterleave_Serialize | null,
+	/**
+	 *  What the pulse program says about it. Not in the script, and need not
+	 *  be sent back.
+	 */
+	interleaveFound: ConversionInterleaveFound_Serialize | null,
 };
 
 /**  Spectrometer vendor; selects `bruk2pipe`, `var2pipe` or `delta2pipe`. */

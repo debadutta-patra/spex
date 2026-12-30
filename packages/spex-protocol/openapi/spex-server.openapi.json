@@ -3015,6 +3015,105 @@
           }
         }
       },
+      "ConversionInterleave": {
+        "type": "object",
+        "description": "Several experiments in the rows of one 2D, to be split with `COADD`.",
+        "required": [
+          "names",
+          "order",
+          "rows",
+          "output",
+          "coefficients"
+        ],
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One plain word for each experiment, in the order recorded."
+          },
+          "order": {
+            "$ref": "#/components/schemas/ConversionInterleaveOrder"
+          },
+          "rows": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rows of the data file to use, of all experiments together.",
+            "minimum": 0
+          },
+          "output": {
+            "$ref": "#/components/schemas/ConversionInterleaveOutput"
+          },
+          "coefficients": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "description": "For `custom`: for each plane, one coefficient for each experiment."
+          },
+          "tau": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "description": "The tau value of each experiment; `null` numbers them."
+          }
+        }
+      },
+      "ConversionInterleaveFound": {
+        "type": "object",
+        "description": "Interleaved experiments that the loops of the pulse program show.",
+        "required": [
+          "proposal",
+          "certain",
+          "evidence",
+          "key"
+        ],
+        "properties": {
+          "proposal": {
+            "$ref": "#/components/schemas/ConversionInterleave"
+          },
+          "certain": {
+            "type": "boolean",
+            "description": "`false`: ask before anything is split."
+          },
+          "evidence": {
+            "type": "string",
+            "description": "Why, in a sentence or two."
+          },
+          "key": {
+            "type": "string",
+            "description": "The loops as text, the same for every program with the same loops."
+          }
+        }
+      },
+      "ConversionInterleaveOrder": {
+        "type": "string",
+        "description": "The order of the rows, for experiments A and B: `inner` is A1 B1 A2 B2,\n`middle` is A1 A2 B1 B2, `outer` is all of A and then all of B.",
+        "enum": [
+          "inner",
+          "middle",
+          "outer"
+        ]
+      },
+      "ConversionInterleaveOutput": {
+        "type": "string",
+        "description": "The planes to make: one for each experiment, the sum and the difference\nof two, or sums with the given coefficients.",
+        "enum": [
+          "separate",
+          "sumDifference",
+          "custom"
+        ]
+      },
       "ConversionObserveChoice": {
         "type": "object",
         "description": "An observe frequency with its nucleus and center, which go with it when\nit is chosen.",
@@ -3196,6 +3295,28 @@
           "choices": {
             "$ref": "#/components/schemas/ConversionChoices",
             "description": "The values to choose from where the parameter files leave a choice.\nNot in the script, and need not be sent back."
+          },
+          "interleave": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConversionInterleave",
+                "description": "Bruker 2D data that hold several experiments: how to split them into\nthe planes of a series. `null`: one 2D. `dims` stay those of the\nplain 2D; the script takes the rows from here."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "interleaveFound": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConversionInterleaveFound",
+                "description": "What the pulse program says about it. Not in the script, and need not\nbe sent back."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
