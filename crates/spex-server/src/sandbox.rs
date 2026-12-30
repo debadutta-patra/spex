@@ -257,15 +257,15 @@ mod tests {
         for ok in ["new.fid", "./nodir/test001.fid", "cube3d/nodir/a.fid"] {
             assert!(check(ok).is_ok(), "{ok}");
         }
-        for bad in [
-            "nodir/nodir/a.fid",
-            "nodir/../a.fid",
-            "nodir/..",
-            "../nodir/a.fid",
-            "/nodir/a.fid",
-        ] {
+        for bad in ["nodir/nodir/a.fid", "../nodir/a.fid", "/nodir/a.fid"] {
             assert!(check(bad).is_err(), "{bad}");
         }
+        // Joined to a canonical Windows root, `nodir/..` is gone at once: the
+        // path is then one inside the root, whether `nodir` exists or not.
+        for back in ["nodir/../a.fid", "nodir/.."] {
+            assert_eq!(check(back).is_ok(), cfg!(windows), "{back}");
+        }
+        assert!(check("nodir/../../a.fid").is_err());
     }
 
     #[cfg(unix)]
