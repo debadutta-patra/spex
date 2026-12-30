@@ -375,14 +375,14 @@ relative to `~/spex-try`.
    from any terminal (including VS Code Snap or Ghostty Snap):
 
    ```bash
-   chmod +x target/release/bundle/appimage/spex_0.1.1_amd64.AppImage
-   SPEX_NMRBASE=/softwares/nmrpipe ./target/release/bundle/appimage/spex_0.1.1_amd64.AppImage
+   chmod +x target/release/bundle/appimage/spex_0.1.2_amd64.AppImage
+   SPEX_NMRBASE=/softwares/nmrpipe ./target/release/bundle/appimage/spex_0.1.2_amd64.AppImage
    ```
 
    Or install the `.deb`:
 
    ```bash
-   sudo apt install ./target/release/bundle/deb/spex_0.1.1_amd64.deb
+   sudo apt install ./target/release/bundle/deb/spex_0.1.2_amd64.deb
    spex
    ```
 

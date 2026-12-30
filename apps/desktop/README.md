@@ -138,7 +138,7 @@ The [README](../../README.md#install-a-package) says how to install each
 package and get past the macOS and Windows warnings. From this tree:
 
 ```bash
-sudo apt install ./target/release/bundle/deb/spex_0.1.1_amd64.deb
+sudo apt install ./target/release/bundle/deb/spex_0.1.2_amd64.deb
 ```
 
 Remove it with `sudo apt remove spex`.
