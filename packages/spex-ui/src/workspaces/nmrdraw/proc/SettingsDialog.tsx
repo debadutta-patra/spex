@@ -115,7 +115,7 @@ export function SettingsDialog({
         <input aria-label="NUS Schedule" style={styles.input} placeholder="None" value={sample} onChange={(e) => setSample(e.target.value)} />
         {choose("NUS Schedule", sample, setSample)}
       </Field>
-      <Field label="Strips" title="Strip Options: arguments passed to the 3D/4D Strip-Plot Browser (P2-03)">
+      <Field label="Strips" title="Strip Options for the Strips button, as scroll.tcl's: -pair (both views), -view1 or -view2, -xw and -yw (ppm to each side)">
         <input aria-label="Strip Options" style={styles.input} value={stripArgs} onChange={(e) => onStripArgs(e.target.value)} />
       </Field>
       <Field label="FT Script" title="The script Update Script writes, in the same directory (nmrDraw's default is nmr_ft.com; spex's is nmrproc.com)">

@@ -165,6 +165,8 @@ export {
 } from "./roi-layer";
 export {
   computeStripWindow,
+  type StripCenter,
+  stripCenterFraction,
   STRIP_MARGINS,
   StripGridPane,
   type StripSlotMeta,

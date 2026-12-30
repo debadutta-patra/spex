@@ -4536,6 +4536,13 @@
               "null"
             ],
             "description": "Whether to compute box-sum volumes (default `true`)."
+          },
+          "projection": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Picks a 3D/4D spectrum's skyline projection onto this axis pair (`XY`, `XZ`, ...) instead of\nthe spectrum. In the table, X and Y are the pair's axes. `hi` is then at least a tenth of\nthe highest point by default, as nmrDraw does it for its strips."
           }
         }
       },

@@ -1278,6 +1278,12 @@ export type PickPeaksRequest_Deserialize = {
 	excludePoints?: ([number, number, number, number])[],
 	/**  Whether to compute box-sum volumes (default `true`). */
 	computeVolume?: boolean | null,
+	/**
+	 *  Picks a 3D/4D spectrum's skyline projection onto this axis pair (`XY`, `XZ`, ...) instead of
+	 *  the spectrum. In the table, X and Y are the pair's axes. `hi` is then at least a tenth of
+	 *  the highest point by default, as nmrDraw does it for its strips.
+	 */
+	projection?: string | null,
 };
 
 /**  Request body of `POST /spectra/{id}/peaks/pick`. */
@@ -1300,6 +1306,12 @@ export type PickPeaksRequest_Serialize = {
 	excludePoints: ([number, number, number, number])[],
 	/**  Whether to compute box-sum volumes (default `true`). */
 	computeVolume: boolean | null,
+	/**
+	 *  Picks a 3D/4D spectrum's skyline projection onto this axis pair (`XY`, `XZ`, ...) instead of
+	 *  the spectrum. In the table, X and Y are the pair's axes. `hi` is then at least a tenth of
+	 *  the highest point by default, as nmrDraw does it for its strips.
+	 */
+	projection: string | null,
 };
 
 /**  Which part of complex data a plane returns. */

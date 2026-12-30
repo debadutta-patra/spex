@@ -260,7 +260,7 @@ test("Strips: the levels are the user's and stay while strips scroll in", async 
     await expect(first(page)).toBeDisabled();
     await page.evaluate((t) => (window as unknown as W).spexStrips!.load("cube3d/test%03d.ft3", t), tab);
     const canvas = page.getByTestId("spex-strip-canvas");
-    await expect(canvas).toHaveAttribute("data-strips", "40");
+    await expect(canvas).toHaveAttribute("data-strips", "80");
     await expect(first(page)).toBeEnabled();
     const start = await firstValue(page);
     expect(start).toBeGreaterThan(0);

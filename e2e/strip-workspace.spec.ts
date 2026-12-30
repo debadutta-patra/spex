@@ -54,8 +54,11 @@ test("renders 40 virtualized strips with bounded resident textures and -pair int
       { tab: tabName },
     );
 
+    // HN and 15N strips side by side; then the HN strips alone.
     const canvas = page.getByTestId("spex-strip-canvas");
     await expect(canvas).toHaveAttribute("data-state", "ready");
+    await expect(canvas).toHaveAttribute("data-strips", "80");
+    await page.getByLabel("Strip axes", { exact: true }).selectOption("XZ");
     await expect(canvas).toHaveAttribute("data-strips", "40");
 
     // Scroll to the end and verify resident texture count stays bounded by visible + 4.

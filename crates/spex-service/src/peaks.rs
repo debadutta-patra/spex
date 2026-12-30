@@ -5,15 +5,22 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
+use spex_core::dsp::noise_mad;
 use spex_core::fdata::FDATA_BYTES;
 use spex_core::peaks::{
     PickOptions, PpmExclusion, calibrate_header, center_peak as core_center_peak, peaks_to_gdb,
     pick as core_pick,
 };
-use spex_core::{FdataHeader, PhysicalAxis};
+use spex_core::reader::{MemorySpectrum, PlaneSource};
+use spex_core::{FdataHeader, PhysicalAxis, ProjectionOptions, ProjectionPair, project_pair};
 
 use crate::files::GdbTableDoc;
 use crate::{ServiceError, SpectrumMetadata, SpexService};
+
+/// The default threshold on a projection: every point is the largest of a whole line, so its noise
+/// lies higher than that of a plane and has fewer negative values.
+const PROJECTION_NOISE_MULT: f32 = 8.0;
+const PROJECTION_MAX_FRACTION: f32 = 0.1;
 
 static CAL_NONCE: AtomicU64 = AtomicU64::new(0);
 
@@ -65,6 +72,11 @@ pub struct PickPeaksRequest {
     /// Whether to compute box-sum volumes (default `true`).
     #[serde(default)]
     pub compute_volume: Option<bool>,
+    /// Picks a 3D/4D spectrum's skyline projection onto this axis pair (`XY`, `XZ`, ...) instead of
+    /// the spectrum. In the table, X and Y are the pair's axes. `hi` is then at least a tenth of
+    /// the highest point by default, as nmrDraw does it for its strips.
+    #[serde(default)]
+    pub projection: Option<String>,
 }
 
 /// Request body of `POST /spectra/{id}/peaks/center`.
@@ -145,7 +157,7 @@ impl SpexService {
         id: &str,
         req: &PickPeaksRequest,
     ) -> Result<GdbTableDoc, ServiceError> {
-        let opts = PickOptions {
+        let mut opts = PickOptions {
             hi: req.hi.map(|v| v as f32),
             lo: req.lo.map(|v| v as f32),
             pick_negative: req.pick_negative.unwrap_or(true),
@@ -179,6 +191,22 @@ impl SpexService {
             compute_volume: req.compute_volume.unwrap_or(true),
         };
         self.spectra().with_spectrum(id, |_path, spec| {
+            if let Some(name) = &req.projection {
+                let pair: ProjectionPair = name.parse().map_err(|_| {
+                    ServiceError::BadRequest(format!("invalid projection pair {name:?}"))
+                })?;
+                let proj = project_pair(spec, pair, &ProjectionOptions::default())?;
+                if opts.hi.is_none() {
+                    let max = proj.data.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+                    let noise = noise_mad(&proj.data);
+                    opts.hi =
+                        Some((PROJECTION_NOISE_MULT * noise).max(PROJECTION_MAX_FRACTION * max));
+                }
+                let flat = MemorySpectrum::from_bytes(proj.to_bytes())?;
+                let peaks = core_pick(&flat, &opts)?;
+                let table = peaks_to_gdb(&peaks, flat.plane_header(), flat.layout())?;
+                return Ok(GdbTableDoc::from(&table));
+            }
             let peaks = core_pick(spec, &opts)?;
             let table = peaks_to_gdb(&peaks, spec.header(), spec.layout())?;
             Ok(GdbTableDoc::from(&table))
@@ -428,5 +456,57 @@ mod tests {
         assert!((p8.axis(PhysicalAxis::Z).unwrap().orig_hz - expected_z).abs() < 1e-3);
 
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn picks_on_a_projection_of_a_cube() {
+        let svc = SpexService::new(None);
+        let cube = golden().join("cube3d/test%03d.ft3");
+        let meta = svc.spectra().open(&cube).unwrap();
+        for (pair, axes) in [("XY", [0, 1]), ("XZ", [0, 2])] {
+            let req = PickPeaksRequest {
+                projection: Some(pair.into()),
+                ..Default::default()
+            };
+            let tab = svc.pick_peaks(&meta.id, &req).unwrap();
+            assert!(!tab.rows.is_empty(), "{pair}");
+            assert!(!tab.vars.iter().any(|v| v == "Z_PPM"));
+            // The highest peak is where the projection has its highest point.
+            let proj = svc
+                .spectra()
+                .with_spectrum(&meta.id, |_, spec| {
+                    Ok(project_pair(
+                        spec,
+                        pair.parse().unwrap(),
+                        &ProjectionOptions::default(),
+                    )?)
+                })
+                .unwrap();
+            assert_eq!(proj.width, meta.axes[axes[0]].size as usize);
+            assert_eq!(proj.height, meta.axes[axes[1]].size as usize);
+            let top = (0..proj.data.len())
+                .max_by(|&a, &b| proj.data[a].abs().total_cmp(&proj.data[b].abs()))
+                .unwrap();
+            let want = [(top % proj.width + 1) as f64, (top / proj.width + 1) as f64];
+            let col = |name: &str| tab.vars.iter().position(|v| v == name).unwrap();
+            let num = |row: &[crate::files::GdbCell], name: &str| match &row[col(name)] {
+                crate::files::GdbCell::Float(v) => *v,
+                other => panic!("{name}: {other:?}"),
+            };
+            assert!(
+                tab.rows
+                    .iter()
+                    .any(|r| (num(r, "X_AXIS") - want[0]).abs() < 1.0
+                        && (num(r, "Y_AXIS") - want[1]).abs() < 1.0),
+                "{pair}: no peak at {want:?}"
+            );
+        }
+        for bad in ["XQ", "XA"] {
+            let req = PickPeaksRequest {
+                projection: Some(bad.into()),
+                ..Default::default()
+            };
+            assert!(svc.pick_peaks(&meta.id, &req).is_err(), "{bad}");
+        }
     }
 }

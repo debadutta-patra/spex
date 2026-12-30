@@ -19,7 +19,31 @@ export interface StripSlotMeta {
   subLabel: string;
   /** Group index for `-pair` mode styling (0 = primary, 1 = partner). */
   pairSlot?: 0 | 1;
+  /** Strips side by side with the same group belong to one peak: one label over them, fainter lines between them. */
+  group?: string;
+  /** The strip's X axis: printed under it, with the position it is centred on, where a line is drawn. */
+  center?: StripCenter;
   levels?: ContourLevels;
+}
+
+export interface StripCenter {
+  /** What is printed under the strip: the position, and the axis (`8.863`, `HN`). */
+  text: string;
+  axis: string;
+  /** The position as a 0-based point of the axis, and the axis' size. */
+  point: number;
+  size: number;
+}
+
+/**
+ * Where `center` lies in a strip of `width` points, 0 at its left edge and 1 at its right one.
+ * The strip starts where the backend cuts it (`constant_window` in spex-service's `strips.rs`),
+ * so at the ends of the axis, and between two points, it is not the middle. Null outside of it.
+ */
+export function stripCenterFraction(center: Pick<StripCenter, "point" | "size">, width: number): number | null {
+  const start = Math.max(0, Math.min(center.size - width, Math.round(center.point - width / 2)));
+  const at = (center.point - start + 0.5) / width;
+  return at >= 0 && at <= 1 ? at : null;
 }
 
 export interface StripWindowRange {
@@ -52,7 +76,7 @@ export function computeStripWindow(
   return { firstVisible, lastVisible, visibleCount, keepStart, keepEnd };
 }
 
-export const STRIP_MARGINS = { left: 58, right: 8, top: 34, bottom: 16 };
+export const STRIP_MARGINS = { left: 58, right: 8, top: 34, bottom: 34 };
 
 export class StripGridPane implements Pane {
   readonly id: string;
@@ -88,6 +112,14 @@ export class StripGridPane implements Pane {
 
   get pitchPx(): number {
     return this.stripWidthPx + this.gapPx;
+  }
+
+  setStripWidth(px: number): void {
+    if (px !== this.stripWidthPx) {
+      this.stripWidthPx = px;
+      this.evictOutsideWindow();
+      this.manager.requestRender();
+    }
   }
 
   get totalContentWidth(): number {
@@ -342,24 +374,59 @@ export class StripGridPane implements Pane {
       }
       const sx = plotX + i * this.pitchPx - this.scrollLeft;
       const cx = sx + this.stripWidthPx / 2;
+      const joined = slot.group !== undefined && this.slots[i - 1]?.group === slot.group;
 
       // Divider
       ctx.strokeStyle = theme.muted;
-      ctx.globalAlpha = slot.pairSlot === 1 ? 0.25 : 0.55;
+      ctx.globalAlpha = joined || slot.pairSlot === 1 ? 0.25 : 0.55;
       ctx.beginPath();
       ctx.moveTo(Math.round(sx) + 0.5, plotY);
       ctx.lineTo(Math.round(sx) + 0.5, bottom);
       ctx.stroke();
-      ctx.globalAlpha = 1;
 
-      // Header text
+      // The position the strip is centred on: a line through it, and its ppm and axis below.
+      const width = this.textures.get(slot.key)?.width;
+      const at = slot.center && width ? stripCenterFraction(slot.center, width) : null;
+      if (at !== null) {
+        const x = Math.round(sx + at * this.stripWidthPx) + 0.5;
+        ctx.globalAlpha = 0.45;
+        ctx.beginPath();
+        ctx.moveTo(x, plotY);
+        ctx.lineTo(x, bottom);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
       ctx.textAlign = "center";
-      ctx.font = "600 11px sans-serif";
-      ctx.fillStyle = slot.pairSlot === 1 ? theme.paired : theme.strong;
+      if (slot.center) {
+        ctx.font = "11px monospace";
+        ctx.fillStyle = theme.text;
+        ctx.textBaseline = "top";
+        ctx.fillText(slot.center.text, cx, bottom + 5, this.stripWidthPx - 2);
+        ctx.font = "10px sans-serif";
+        ctx.fillStyle = theme.muted;
+        ctx.fillText(slot.center.axis, cx, bottom + 19, this.stripWidthPx - 2);
+      }
+
+      // Header text: a group's label once, over the middle of its strips.
       ctx.textBaseline = "top";
-      ctx.fillText(slot.label, cx, 4, this.stripWidthPx - 4);
+      if (slot.group === undefined || !joined || i === win.firstVisible) {
+        let first = i;
+        let last = i;
+        if (slot.group !== undefined) {
+          while (this.slots[first - 1]?.group === slot.group) {
+            first--;
+          }
+          while (this.slots[last + 1]?.group === slot.group) {
+            last++;
+          }
+        }
+        const span = (last - first + 1) * this.pitchPx - this.gapPx;
+        ctx.font = "600 11px sans-serif";
+        ctx.fillStyle = slot.group === undefined && slot.pairSlot === 1 ? theme.paired : theme.strong;
+        ctx.fillText(slot.label, plotX + first * this.pitchPx - this.scrollLeft + span / 2, 4, span - 4);
+      }
       ctx.font = "10px monospace";
-      ctx.fillStyle = theme.muted;
+      ctx.fillStyle = slot.pairSlot === 1 ? theme.paired : theme.muted;
       ctx.fillText(slot.subLabel, cx, 18, this.stripWidthPx - 4);
     }
 
@@ -388,6 +455,16 @@ export class StripGridPane implements Pane {
       }
     }
     ctx.restore();
+  }
+
+  /** The point of the vertical axis at `plotY`, a pixel of the plot area; null without strips. */
+  plotYToPoint(plotY: number): number | null {
+    if (!this.yCal) {
+      return null;
+    }
+    const frac = 1 - plotY / Math.max(1, this.rect.height);
+    const point = Math.round(this.yView[0] + frac * (this.yView[1] - this.yView[0]));
+    return Math.max(0, Math.min(this.yPoints - 1, point));
   }
 
   /** Converts a Y ppm coordinate into the current view's plotY CSS pixel. */

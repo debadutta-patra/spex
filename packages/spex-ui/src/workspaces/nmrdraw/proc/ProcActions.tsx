@@ -12,8 +12,6 @@ import { projectionFiles, samePath, scriptFiles } from "../proc-form";
 import { styles } from "./styles";
 import type { ProcForm } from "./use-proc-form";
 
-const STRIPS_TOOLTIP = "Open the 3D/4D Strip-Plot Browser (P2-03)";
-
 export interface ProcActionsProps extends Pick<ProcPanelProps, "onOpen" | "onEditScript" | "onCompare" | "onOpenStrips"> {
   form: ProcForm;
 }
@@ -56,14 +54,20 @@ export function ProcActions({ form, onOpen, onEditScript, onCompare, onOpenStrip
     open: path ? () => onOpen(path) : null,
   });
   const ftProjections = (projections ?? []).map((f) => show(f.pair, f.path, `the ${f.pair} projection`));
-  const strips = onOpenStrips && (projections || nusMode) && (
+  /** The scripts' 3D and 4D outputs with their projections: strips are cut from the one shown, else from the first. */
+  const cubes = [
+    { path: nusPaths?.output, projections: nusProjections },
+    { path: files?.ft, projections },
+  ].flatMap((c) => (c.path && c.projections ? [{ path: c.path, own: [c.path, ...c.projections.map((f) => f.path)] }] : []));
+  const stripsOf = (cubes.find((c) => meta && c.own.some((p) => samePath(meta.path, p))) ?? cubes[0])?.path;
+  const strips = onOpenStrips && stripsOf && (
     <button
       type="button"
       className="spex-button"
-      title={STRIPS_TOOLTIP}
+      title={`Strips: the strips of ${stripsOf}, for the peaks of its projection`}
       onClick={() =>
         onOpenStrips({
-          ...(meta?.path ? { spectrumPath: meta.path } : {}),
+          spectrumPath: stripsOf,
           stripArgs,
         })
       }

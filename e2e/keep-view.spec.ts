@@ -193,7 +193,7 @@ test("a click on a strip opens its spectrum, with its peak in sight", async ({ p
   const clickStrip = async () => {
     await page.waitForFunction(() => !!(window as unknown as W).spexStrips);
     await page.evaluate((tab) => (window as unknown as Required<W>).spexStrips.load("cube3d/test%03d.ft3", tab), table);
-    await expect(page.getByTestId("spex-strip-canvas")).toHaveAttribute("data-strips", "1");
+    await expect(page.getByTestId("spex-strip-canvas")).toHaveAttribute("data-strips", "2");
     await page.getByTestId("spex-strip-hud").click({ position: { x: 100, y: 200 } });
     await ready(page);
   };

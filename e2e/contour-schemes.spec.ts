@@ -107,7 +107,7 @@ test("Strips are drawn in the chosen colours", async ({ page }) => {
     await page.goto("/?workspace=strips");
     await page.waitForFunction(() => !!(window as unknown as Partial<W>).spexStrips);
     await page.evaluate((t) => (window as unknown as W).spexStrips.load("cube3d/test%03d.ft3", t), tab);
-    await expect(page.getByTestId("spex-strip-canvas")).toHaveAttribute("data-strips", "10");
+    await expect(page.getByTestId("spex-strip-canvas")).toHaveAttribute("data-strips", "20");
     await expect.poll(() => least(page, "spex-strip-canvas", ["#43B4D6"])).toBeGreaterThan(50);
   } finally {
     unlinkSync(file);

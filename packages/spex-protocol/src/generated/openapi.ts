@@ -1489,6 +1489,12 @@ export interface components {
             excludePoints?: number[][];
             /** @description Whether to compute box-sum volumes (default `true`). */
             computeVolume?: boolean | null;
+            /**
+             * @description Picks a 3D/4D spectrum's skyline projection onto this axis pair (`XY`, `XZ`, ...) instead of
+             *     the spectrum. In the table, X and Y are the pair's axes. `hi` is then at least a tenth of
+             *     the highest point by default, as nmrDraw does it for its strips.
+             */
+            projection?: string | null;
         };
         /**
          * @description Which part of complex data a plane returns.
