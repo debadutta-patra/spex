@@ -524,10 +524,12 @@ impl SpectrumService {
 
     /// Reloads every open spectrum at or under `path` (a file, or a
     /// directory such as a swapped `%03d` output directory) whose files
-    /// changed, keeping its id.
+    /// changed, keeping its id. A file may also be one plane of an open
+    /// series: a script can write the planes one by one.
     pub fn refresh_path(&self, path: &Path) -> Vec<Refreshed> {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        self.refresh_where(|p| p.starts_with(&path))
+        let series = Spectrum::series_template(&path);
+        self.refresh_where(|p| p.starts_with(&path) || series.as_deref() == Some(p))
     }
 
     /// Reloads every open spectrum whose files changed.
@@ -809,6 +811,33 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/golden")
             .join(name)
+    }
+
+    /// A script that writes the planes one by one names each file.
+    #[test]
+    fn a_new_plane_reloads_the_open_series() {
+        let dir = std::env::temp_dir().join(format!("spex-svc-plane-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for e in std::fs::read_dir(golden("cube3d")).unwrap() {
+            let e = e.unwrap();
+            std::fs::copy(e.path(), dir.join(e.file_name())).unwrap();
+        }
+        let service = SpectrumService::new();
+        let id = service.open(&dir.join("test%03d.ft3")).unwrap().id;
+        let plane = dir.join("test003.ft3");
+        assert!(service.refresh_path(&plane).is_empty(), "unchanged");
+        crate::tests::rewrite(&golden("cube3d/test003.ft3"), &plane);
+        let other = dir.join("other001.ft3");
+        std::fs::copy(golden("cube3d/test001.ft3"), &other).unwrap();
+        assert!(service.refresh_path(&other).is_empty(), "another series");
+        let ids: Vec<String> = service
+            .refresh_path(&plane)
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, [id]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
