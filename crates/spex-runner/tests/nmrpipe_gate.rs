@@ -472,3 +472,57 @@ async fn bin2pipe_templates_convert_raw_data() {
         .expect("the FTNMR template");
     assert!(points(&dir.0.join("test.fid")) == data, "FTNMR points");
 }
+
+/// `sethdr` changes a file in place: it must be the one this run wrote, not
+/// the one an earlier run left under the name.
+#[tokio::test]
+async fn sethdr_changes_the_new_file_only() {
+    if !enabled() {
+        eprintln!("skipped: set SPEX_NMRPIPE=1");
+        return;
+    }
+    let dir = TempDir::new("sethdr");
+    std::fs::copy(golden("bruker_2d/ser"), dir.0.join("ser")).unwrap();
+    let convert = "bruk2pipe -in ./ser -noaswap -xN 256 -xT 128 -xMODE Complex -xSW 8000 \\\n\
+                   -xOBS 600 -xCAR 4.7 -xLAB HN -yN 32 -yT 16 -yMODE Complex -ySW 2000 \\\n\
+                   -yOBS 60 -yCAR 118 -yLAB N15 -ndim 2 -aq2D Complex";
+    let tau = |path: &Path| {
+        let tool = nmrbase().join("nmrbin.linux239_64/getParm");
+        let out = std::process::Command::new(tool)
+            .arg("-in")
+            .arg(path)
+            .args(["-parm", "FDTAU"])
+            .output()
+            .unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        text.trim().parse::<f32>().unwrap()
+    };
+    let run = async |text: String| runner().run_script(&ComScript::parse(&text), &dir.0).await;
+    let (one, two) = (dir.0.join("fid/test001.fid"), dir.0.join("fid/test002.fid"));
+    // Without an older file, then over one.
+    for value in [7, 8] {
+        let text = format!(
+            "#!/bin/csh\n{convert} \\\n-out ./fid/test001.fid -ov\n\
+             sethdr ./fid/test001.fid -tau {value}\n"
+        );
+        run(text).await.unwrap();
+        assert_eq!(tau(&one), value as f32);
+    }
+    // A plane of a series.
+    run(format!(
+        "#!/bin/csh\n{convert} \\\n| pipe2xyz -x -out ./fid/test%03d.fid -ov\n\
+         sethdr fid/test001.fid -tau 9\n"
+    ))
+    .await
+    .unwrap();
+    assert_eq!(tau(&one), 9.0);
+    // Not one of the script's outputs: what the script says.
+    std::fs::copy(&one, &two).unwrap();
+    run(format!(
+        "#!/bin/csh\n{convert} \\\n-out ./fid/test001.fid -ov\n\
+         sethdr ./fid/test002.fid -tau 4\n"
+    ))
+    .await
+    .unwrap();
+    assert_eq!((tau(&one), tau(&two)), (0.0, 4.0));
+}
