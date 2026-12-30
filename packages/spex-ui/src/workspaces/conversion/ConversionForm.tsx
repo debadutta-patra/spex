@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { AXIS_ENTRIES } from "./check";
 import { type Choice, ListEntry, NumberEntry, Radios, SelectEntry, TextEntry, useForm } from "./entries";
+import { InterleaveSection, type InterleaveSectionProps } from "./InterleaveSection";
 import type { Calibration } from "./slice";
 import {
   AQ2D_MODES,
@@ -30,7 +31,7 @@ import {
 import { styles } from "./styles";
 import { valueChoices } from "./value-choices";
 
-export interface ConversionFormProps {
+export interface ConversionFormProps extends InterleaveSectionProps {
   scriptName: string;
   onScriptName(name: string): void;
   onDimCount(count: number): void;
@@ -49,6 +50,7 @@ export function ConversionForm(props: ConversionFormProps) {
         <Protocol {...props} />
       </div>
       <Choices {...props} />
+      <InterleaveSection open={props.open} remembered={props.remembered} onSplit={props.onSplit} onRemember={props.onRemember} />
       <AxisTable />
     </div>
   );
@@ -455,6 +457,19 @@ function AxisEntry({
           set(patch);
         }}
         onValue={(v) => set({ [key]: v })}
+      />
+    );
+  }
+  if (spec.interleave && index === 1) {
+    // Each experiment has its share of the rows, which the section above sets.
+    const rows = Math.floor(spec.interleave.rows / spec.interleave.names.length);
+    return (
+      <NumberEntry
+        {...shared}
+        title="Of each experiment: from the rows to split under Interleaved"
+        value={key === "t" ? Math.floor(rows / 2) : rows}
+        disabled
+        onValue={() => undefined}
       />
     );
   }

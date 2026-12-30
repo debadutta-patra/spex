@@ -1,6 +1,6 @@
 # Interleaved experiments recorded as 2D Bruker data
 
-Planned 2026-12-30. **Not built: waits for approval.** §2 and §3 are measured, §4 to §7 are the design, §8 lists the decisions to make.
+**Built 2026-12-30**, with the proposals of §8 as written. §2 and §3 were measured before the design; §4 to §6 describe what was built, §7 how it was tested.
 
 **Goal.** Some pulse programs record two or more experiments (NOE and NONOE, in-phase and anti-phase, a list of delays) in one 2D: only `acqu2s` exists. spex, like NMRPipe's `bruker`, takes them for one 2D and combines FIDs of different experiments, without a warning. The conversion page shall find such data and split them with NMRPipe's `COADD`. Data recorded as a 3D (`acqu3s`) already work and do not change.
 
@@ -62,7 +62,7 @@ Tested with `ComRunner` itself, on a script with `-out ./fid/test001.fid` and th
 | ``sethdr ./fid/test001.fid`` | the job fails | **the old file is changed**, the new one is not, and the job reports success |
 | ``sethdr `nmrPrintf ./fid/test001.fid 1` `` | right | right |
 
-The runner points `nmrPrintf` at the staged file, which the pseudo-3D scripts already rely on, and plain NMRPipe prints the name as it is. The emitter therefore writes the second form. The folder `fid/` is made when it is missing.
+The runner points `nmrPrintf` at the staged file, which the pseudo-3D scripts already rely on, and plain NMRPipe prints the name as it is. The emitter therefore writes the second form. NMRPipe makes the folder `fid/` when it is missing. `spex-server` refused such a job, as the folder of a plain `-out` name had to exist; `PathSandbox::check_output` now lets one missing folder inside a data root pass.
 
 ## 3. What recorded data look like
 
@@ -87,7 +87,7 @@ Looked at: about 980 data sets with `acqu2s` and without `acqu3s`, from TopSpin 
 
 ## 4. Detection (`crates/spex-conv/src/parsers/interleave.rs`)
 
-Runs for Bruker data with `acqu2s`, without `acqu3s` and `nuslist`, where `FnMODE` of `acqu2s` is a quadrature mode.
+Runs for Bruker data with `acqu2s`, without `acqu3s` and `nuslist`, where `FnMODE` of `acqu2s` has two rows for each t1 point (States, States-TPPI, Echo-AntiEcho) or is 0, undefined, as in older data.
 
 1. **Already split:** `audita.txt` names the process `split`: nothing is found, and a note says why.
 2. **Text:** comments, preprocessor lines and quoted lines are removed, except the `loopN` statements and definitions of loop counters. A commented-out `mc` line is thus gone.
@@ -115,13 +115,14 @@ It returns K, the order, the tau values, a sentence (`x2 loop changes l0, inside
 
 ## 5. Script (`emitter.rs`)
 
-`ConversionSpec` gets `interleave: Option<Interleave>`: K, order, names, total rows, output, tau values. `None` gives today's script, byte for byte; `dims` stay those of the plain 2D.
+`ConversionSpec` has `interleave: Option<Interleave>`: names (their number is K), order, total rows, output, coefficients, tau values. What was found stays beside it in `interleave_found`; the reader fills in `interleave` itself only when the result is certain. `None` gives today's script, byte for byte; `dims` stay those of the plain 2D.
 
 - One pipeline for each plane: converter, `MULT` as today, the stages of §2.1, `-out ./fid/test001.fid -ov`, then the `sethdr` of §2.2 (with `-pipeFlag 0` for the outer order). `if ($status) exit 1` follows each command.
 - Plain names, no `foreach`: `output` stays a template (`./fid/test%03d.fid`) and the emitter fills in the numbers.
 - Output: *separate*, *sum and difference* (K = 2 only), or *custom*, one list of coefficients for each plane.
+- With tau values the planes are written in their order, as a series fit expects; the title keeps the number and name of the experiment as recorded (`002-Exp2`).
 - It runs in plain NMRPipe: only `bruk2pipe`, `nmrPipe`, `pipe2xyz`, `sethdr` and `nmrPrintf`.
-- Refused, here and in `check.ts`, with shared cases in `entries.json`: K outside 2 to 512; rows not a multiple of `K × Q`; names that are not one plain word (as axis labels); coefficients that are not finite, all zero, or not K of them; an output without a number field; a 3D or NUS spec.
+- Refused, here and in `check.ts`, with shared cases in `entries.json`: K outside 2 to 512; rows not a multiple of `K × Q`; names that are not one plain word (as axis labels); coefficients that are not finite, above 1e6, all zero, or not K of them; fewer than 2 custom planes; an output without exactly one number field, or whose first planes would replace a file of the data; a Y mode without pairs; a 3D or NUS spec.
 
 ## 6. Conversion page
 
@@ -134,18 +135,24 @@ A section "Interleaved" for 2D Bruker data, filled in by the detection and open 
 - for an unclear result, a question that must be answered (split, or keep as one 2D) before Save Script and Execute Script work;
 - off, for today's script.
 
-"Remember this choice" keeps the setting under the text of the loops, white space evened out, in `PersistedState.interleave` (at most 50, the oldest go). It is never applied to data that `split` made.
+The Y column of the table shows the size of one experiment and cannot be edited while the section is on: the rows to split set it.
 
-After the conversion the result opens by its template, and the processing panel starts in pseudo-3D mode, which has one set of phases for all planes. To check while building: how the open series follows several `FileUpdatedEvent`s, and that planes of an earlier, longer series in `fid/` are not shown as part of the new one.
+"Remember this choice" keeps the setting under the text of the loops, white space evened out, in `PersistedState.interleave` (at most 50, the oldest go). It is never applied to data that `split` made. Rows and tau values are not kept: they belong to the data. A remembered choice follows later changes, and Reset goes back to it.
+
+After the conversion the result opens by its template, and the processing panel starts in pseudo-3D mode, which has one set of phases for all planes. The planes are written one by one, so `SpectrumService::refresh_path` takes a changed file for a plane of an open series, too. Planes of an earlier, longer series stay in `fid/` but are not shown or processed: the header gives the number of planes.
 
 ## 7. Tests
 
 - **Detection** (fixtures with only the needed lines): the hetNOE loops; loops without `mc`; a commented-out `mc`; TopSpin 4 clauses; TopSpin 3 `ph1loop`/`t1loop`; counts from `l<k>` and `nbl`; the three orders; IPAP by counter and by phase; a counter that is the quadrature; a `split` copy; `FnILOOP`; a stopped experiment; a plain HSQC; a size that does not fit.
 - **Emitter:** all reference scripts byte-identical; each order × output; refused values.
 - **With NMRPipe:** the synthetic data of §2 through the job service: positions and ratios in every plane, no mirror images; today's route must show them.
-- **Real hetNOE:** both planes and some NOE/NONOE ratios. A first split by hand (520 rows) gave 0.45 to 0.82 for the 14 strongest peaks. Plane 2 agrees with plane 1 (correlation 0.57), not with its mirror image (0.07).
+- **Interface:** `e2e/interleaved.spec.ts`: what is found, every setting, off, an unclear result, the remembered choice; with NMRPipe the conversion, the panel and the peaks.
+- **Real hetNOE** (500 rows, TopSpin 2.1), converted and processed in spex with the phases of an independent script that splits the same data by hand: the 60 strongest peaks are in both results, and the NOE/NONOE ratios differ by 0.010 on average and 0.10 at most (the two scripts use other windows and regions). The detection ran over 1089 recorded 2D folders: 32 certain, 2 unclear, 52 `split` copies left alone.
+- **Not tested on real data:** the middle and outer orders, sums and custom coefficients with peaks, and tau lists; the synthetic data cover them.
 
 ## 8. Decisions
+
+All approved by the user on 2026-12-30.
 
 | | Question | Proposal |
 | :--- | :--- | :--- |

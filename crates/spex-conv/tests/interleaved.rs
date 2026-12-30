@@ -239,7 +239,6 @@ fn nmrpipe_enabled() -> bool {
 /// Runs a script outside spex, as from a terminal.
 fn csh(dir: &Path, script: &str) {
     let base = std::env::var("NMRBASE").unwrap_or_else(|_| "/softwares/nmrpipe".into());
-    std::fs::create_dir_all(dir.join("fid")).unwrap();
     std::fs::write(dir.join("run.com"), script).unwrap();
     let status = Command::new("/bin/csh")
         .args([
@@ -339,7 +338,7 @@ fn spectrum(dir: &Path, input: &str) -> impl Fn(f64, f64) -> f64 + use<> {
         ),
     );
     let (h, data) = read_pipe(&dir.join("test.ft2"));
-    let nx = h.x_size() as usize;
+    let nx = h.x_size();
     let ny = data.len() / nx;
     move |hz: f64, n: f64| {
         let at = |offset: f64, sw: f64, size: usize| {

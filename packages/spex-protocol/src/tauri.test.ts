@@ -597,4 +597,12 @@ describe("generated types", () => {
     expectTypeOf(toConversionSpec).returns.toEqualTypeOf<ConversionSpec>();
     expectTypeOf<ConversionSpec>().toExtend<Parameters<typeof commands.spexEmitFidCom>[0]>();
   });
+
+  it("refuses a number of an interleaved experiment that is not one", () => {
+    const interleave = { names: ["A", "B"], order: "inner", rows: 8, output: "custom", coefficients: [[1, 0.5]], tau: null };
+    const spec = { dims: [], tauList: null, choices: null, interleave, interleaveFound: null } as unknown as Parameters<typeof toConversionSpec>[0];
+    expect(toConversionSpec(spec).interleave).toEqual(interleave);
+    const bad = { ...spec, interleave: { ...spec.interleave!, coefficients: [[1, null]] } };
+    expect(() => toConversionSpec(bad)).toThrow(/plane 1/);
+  });
 });

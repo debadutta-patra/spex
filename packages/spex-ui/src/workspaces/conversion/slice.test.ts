@@ -21,7 +21,15 @@ describe("conversion reducers", () => {
   it("a scan replaces both specs and records the directory", () => {
     const s = initialConversionState({ recentDirs: ["b", "a"] });
     const spec = bruker2dSpec();
-    expect(conversionInspected(s, " a ", spec)).toEqual({ dir: "a", inspected: spec, spec, drafts: {}, order: [0, 1], recentDirs: ["a", "b"] });
+    expect(conversionInspected(s, " a ", spec)).toEqual({
+      dir: "a",
+      inspected: spec,
+      spec,
+      drafts: {},
+      order: [0, 1],
+      interleaveAnswered: false,
+      recentDirs: ["a", "b"],
+    });
   });
 
   it("caps recent directories", () => {
