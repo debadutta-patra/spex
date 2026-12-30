@@ -54,7 +54,7 @@ pub async fn start_job(
     let service = state.service.clone();
     let prepared = blocking(move || service.jobs().prepare(resolved)).await?;
     for out in &prepared.outputs {
-        state.sandbox.check_new(out)?;
+        state.sandbox.check_output(out)?;
     }
     let info = state.service.jobs().start(prepared)?;
     Ok(Json(for_display(&state, info)))

@@ -199,6 +199,58 @@ pub struct ConversionSpec {
     /// What NMRPipe's `bruker` and `varian` offer for the ambiguous entries.
     /// Not in the script.
     pub choices: ValueChoices,
+    /// The data hold several experiments, to be split into the planes of a
+    /// series. `None`: one 2D, as `conv.tcl` takes it. `dims` stay those of
+    /// the plain 2D.
+    pub interleave: Option<Interleave>,
+    /// What the pulse program says about it. Not in the script.
+    pub interleave_found: Option<crate::parsers::interleave::Found>,
+}
+
+/// Several experiments in the rows of one 2D
+/// (`docs/specs/INTERLEAVED_2D.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Interleave {
+    /// One plain word for each experiment, in the order recorded.
+    pub names: Vec<String>,
+    pub order: InterleaveOrder,
+    /// Rows of the data file to use, of all experiments together.
+    pub rows: usize,
+    pub output: InterleaveOutput,
+    /// For [`InterleaveOutput::Custom`]: for each plane, one coefficient for
+    /// each experiment.
+    pub coefficients: Vec<Vec<f64>>,
+    /// The tau value of each experiment; `None` numbers them.
+    pub tau: Option<Vec<f64>>,
+}
+
+/// The order of the rows, for experiments A and B with quadrature steps 1
+/// and 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InterleaveOrder {
+    /// `A1 B1 A2 B2`, then the next t1.
+    Inner,
+    /// `A1 A2 B1 B2`, then the next t1.
+    Middle,
+    /// All of A, then all of B.
+    Outer,
+}
+
+/// The planes to make of the experiments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InterleaveOutput {
+    /// One plane for each experiment.
+    Separate,
+    /// Of two experiments: A + B and A - B.
+    SumDifference,
+    Custom,
+}
+
+impl Interleave {
+    /// `Exp1`, `Exp2` ...
+    pub fn default_names(count: usize) -> Vec<String> {
+        (1..=count).map(|i| format!("Exp{i}")).collect()
+    }
 }
 
 /// The values the parameter files hold for the entries that they do not

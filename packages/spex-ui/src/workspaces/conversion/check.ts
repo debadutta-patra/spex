@@ -13,6 +13,7 @@
 
 import type { ConversionSpec } from "@spex/protocol";
 
+import { MAX_EXPERIMENTS, planeCount } from "./interleave";
 import {
   AXIS_NAMES,
   type ConversionDim,
@@ -56,6 +57,12 @@ const NAMES: Record<string, string> = {
   scale: "Intensity Scale",
   temperature: "Temperature",
   tauList: "Tau Values",
+  interleave: "Interleaved",
+  "interleave.count": "Number of Experiments",
+  "interleave.rows": "Rows to Split",
+  "interleave.output": "Interleaved Output",
+  "interleave.coefficients": "Coefficients",
+  "interleave.tau": "Tau of Each Experiment",
 };
 
 /** What the page calls the entry at `path`: "Y Spectral Width". */
@@ -63,6 +70,10 @@ export function entryName(path: string): string {
   const axis = /^dims\.(\d)\.(\w+)$/.exec(path);
   if (axis) {
     return `${AXIS_NAMES[Number(axis[1])]} ${AXIS_ENTRIES.find((e) => e.key === axis[2])?.name ?? axis[2]}`;
+  }
+  const experiment = /^interleave\.names\.(\d+)$/.exec(path);
+  if (experiment) {
+    return `Name of Experiment ${Number(experiment[1]) + 1}`;
   }
   const filter = /^options\.digitalFilter\.(\w+)$/.exec(path);
   return (filter && FILTER_NAMES[filter[1]!]) || NAMES[path] || path;
@@ -86,7 +97,7 @@ export function parseWhole(text: string): number | null {
 
 /** Entries that take whole numbers only. */
 export function isWholeEntry(path: string): boolean {
-  return /^dims\.\d\.[nt]$/.test(path);
+  return /^(dims\.\d\.[nt]|interleave\.(count|rows))$/.test(path);
 }
 
 function notANumber(path: string, text: string): string {
@@ -98,7 +109,10 @@ function notANumber(path: string, text: string): string {
   if (/^[-+]?\d*,\d+$/.test(t)) {
     return `${shown} is not a number: write the decimal point as "."`;
   }
-  if (path === "tauList") {
+  if (path === "interleave.coefficients") {
+    return `${shown} is not a table of numbers: one line for each plane, one number for each experiment.`;
+  }
+  if (path === "tauList" || path === "interleave.tau") {
     return `${shown} is not a list of numbers (units s, m and u are allowed: 20m).`;
   }
   if (isWholeEntry(path)) {
@@ -152,13 +166,18 @@ export interface CheckContext {
   inputBytes?: number | null | undefined;
   /** Paths of the entries that were changed: sizes that do not fit are put down to those. */
   changed?: ReadonlySet<string>;
+  /** The pulse program does not settle whether the data are interleaved, and nobody has yet. */
+  unansweredInterleave?: boolean;
 }
 
 /** A size as people write it: 28,835,840. */
 const count = (n: number): string => n.toLocaleString("en-US");
 
 /** Everything to say about the form before it runs, errors first. */
-export function checkConversion(spec: ConversionSpec, { drafts = {}, scriptName, inputBytes, changed = new Set() }: CheckContext = {}): ConversionMessage[] {
+export function checkConversion(
+  spec: ConversionSpec,
+  { drafts = {}, scriptName, inputBytes, changed = new Set(), unansweredInterleave = false }: CheckContext = {},
+): ConversionMessage[] {
   const out: ConversionMessage[] = [];
   const say = (level: ConversionMessageLevel, entry: string, text: string) =>
     out.push({ level, entry, text: `${entryName(entry)}${/^(is|must|has) /.test(text) ? " " : ": "}${text}` });
@@ -172,7 +191,11 @@ export function checkConversion(spec: ConversionSpec, { drafts = {}, scriptName,
   spec.dims.forEach((d, i) => checkAxis(d, i, typed, say));
   checkLabels(spec, say);
   checkNuclei(spec, typed, say);
-  const sizesRight = !out.some((m) => m.level === "error" && /^dims\.\d\.n$/.test(m.entry ?? ""));
+  if (unansweredInterleave) {
+    say("error", "interleave", "the data may hold more than one experiment. Choose whether to split them.");
+  }
+  checkInterleave(spec, typed, say);
+  const sizesRight = !out.some((m) => m.level === "error" && /^(dims\.\d\.n|interleave\.rows)$/.test(m.entry ?? ""));
   if (sizesRight) {
     checkDataSize(spec, inputBytes, changed, say);
   }
@@ -287,6 +310,60 @@ function checkNuclei(spec: ConversionSpec, typed: (path: string) => boolean, say
   });
 }
 
+/** As spex-conv's `interleaved_planes`. */
+function checkInterleave(spec: ConversionSpec, typed: (path: string) => boolean, say: Say): void {
+  const i = spec.interleave;
+  if (!i) {
+    return;
+  }
+  const count = i.names.length;
+  if (spec.vendor !== "bruker" || spec.dims.length !== 2 || spec.nus || spec.tauList) {
+    say("error", "interleave", "only a 2D of Bruker data without NUS can be split.");
+    return;
+  }
+  if (!isComplexMode(spec.dims[1]!.mode)) {
+    say("error", "dims.1.mode", "interleaved data must have two rows for each t1 point: choose Complex, States or Echo-AntiEcho.");
+  }
+  if (typed("interleave.count") && (count < 2 || count > MAX_EXPERIMENTS)) {
+    say("error", "interleave.count", `must be 2 to ${MAX_EXPERIMENTS}.`);
+    return;
+  }
+  if (typed("interleave.rows") && !(Number.isInteger(i.rows) && i.rows > 0 && i.rows <= MAX_POINTS && i.rows % (2 * count) === 0)) {
+    say("error", "interleave.rows", `must be a multiple of ${2 * count}: two rows for each t1 point of ${count} experiments.`);
+  }
+  i.names.forEach((name, k) => {
+    if (!/^(?!-)[A-Za-z0-9_\-+.]{1,24}$/.test(name)) {
+      say("error", `interleave.names.${k}`, "must be one word of up to 24 letters, digits and _ - + .");
+    } else if (i.names.indexOf(name) < k) {
+      say("warning", `interleave.names.${k}`, `${name} is the name of another experiment, too.`);
+    }
+  });
+  if (i.tau && typed("interleave.tau") && (i.tau.length !== count || !i.tau.every(Number.isFinite))) {
+    say("error", "interleave.tau", `the list has ${i.tau.length} values for ${count} experiments. Empty it to number them.`);
+  }
+  if (i.output === "sumDifference" && count !== 2) {
+    say("error", "interleave.output", "sum and difference need exactly 2 experiments.");
+  }
+  if (i.output === "custom" && typed("interleave.coefficients")) {
+    const wrong = i.coefficients.findIndex(
+      (row) => row.length !== count || !row.every((v) => Number.isFinite(v) && Math.abs(v) <= 1e6) || row.every((v) => v === 0),
+    );
+    if (i.coefficients.length < 2 || i.coefficients.length > MAX_EXPERIMENTS) {
+      say("error", "interleave.coefficients", `there must be 2 to ${MAX_EXPERIMENTS} planes, one on each line.`);
+    } else if (wrong >= 0) {
+      say("error", "interleave.coefficients", `plane ${wrong + 1} needs ${count} numbers (at most 1e6), not all 0.`);
+    }
+  }
+}
+
+/** The names of the first planes: a field such as %d could make one of them `acqu2s`. */
+function firstPlanes(spec: ConversionSpec): string[] {
+  const planes = Math.min(9, planeCount(spec.interleave!));
+  return Array.from({ length: planes }, (_, k) =>
+    spec.output.replace(/%0?(\d*)d/, (_field, width: string) => String(k + 1).padStart(Number(width), "0")),
+  );
+}
+
 /** Bytes for each point of the data file, when it has nothing else in it (Bruker). */
 function pointBytes(spec: ConversionSpec): number | null {
   return spec.options.vendor === "bruker" ? (spec.options.float64 ? 8 : 4) : null;
@@ -314,8 +391,9 @@ function checkDataSize(
   if (word === null || bytes == null || spec.dims.length === 0) {
     return;
   }
-  const sizes = spec.dims.map((d) => d.n);
-  const path = (i: number) => `dims.${i}.n`;
+  const rows = spec.dims.length === 2 ? spec.interleave?.rows : undefined;
+  const sizes = rows === undefined ? spec.dims.map((d) => d.n) : [spec.dims[0]!.n, rows];
+  const path = (i: number) => (i === 1 && rows !== undefined ? "interleave.rows" : `dims.${i}.n`);
   /** The axis to put it down to: one that was changed, or else the slowest, which an experiment that was stopped leaves short. */
   const at = sizes.reduce((found, _, i) => (changed.has(path(i)) ? i : found), -1);
   const axis = at >= 0 ? at : sizes.length - 1;
@@ -359,11 +437,13 @@ function checkNames(spec: ConversionSpec, scriptName: string | undefined, inputB
         ? "must not start with - (write ./ before it)."
         : "must be one path of letters, digits and / . _ - + , : = @, with number fields such as %03d.",
     );
-  } else if (overwrites(spec.input, spec.output)) {
+  } else if (spec.interleave && fields !== 1) {
+    say("error", "output", "must have one number field such as %03d: each experiment becomes a file of its own.");
+  } else if ((spec.interleave ? firstPlanes(spec) : [spec.output]).some((o) => overwrites(spec.input, o))) {
     say("error", "output", `${spec.output} would replace the recorded data.`);
   } else if (spec.dims.length >= 3 && fields === 0) {
     say("warning", "output", "3D and 4D data are usually written as planes, such as ./fid/test%03d.fid.");
-  } else if (spec.dims.length < 3 && fields > 0) {
+  } else if (spec.dims.length < 3 && fields > 0 && !spec.interleave) {
     say("warning", "output", "a number field such as %03d is for the planes of 3D and 4D data.");
   }
 

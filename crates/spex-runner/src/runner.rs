@@ -523,6 +523,26 @@ pub struct ScriptJob {
     events: broadcast::Sender<FileUpdatedEvent>,
 }
 
+/// Whether `name` is one of the files of a series: `fid/test001.fid` of
+/// `fid/test%03d.fid`.
+fn is_plane_of(name: &str, template: &str) -> bool {
+    let Some((before, field)) = template.split_once('%') else {
+        return false;
+    };
+    let Some((width, after)) = field.split_once('d') else {
+        return false;
+    };
+    let number = name
+        .strip_prefix(before)
+        .and_then(|n| n.strip_suffix(after));
+    width.bytes().all(|b| b.is_ascii_digit())
+        && number.is_some_and(|n| {
+            !n.is_empty()
+                && n.len() >= width.parse().unwrap_or(1)
+                && n.bytes().all(|b| b.is_ascii_digit())
+        })
+}
+
 impl ComRunner {
     pub fn new(toolchain: Toolchain) -> Self {
         ComRunner {
@@ -830,6 +850,18 @@ impl ComRunner {
                 .any(|w| w == t.trim_start_matches("./"))
                 .then(|| stage(t))?
         });
+        // A header changed in place is that of the new file, not of the one
+        // that the last run left.
+        patched.redirect_call_args("sethdr", 0, |t| {
+            let name = t.trim_start_matches("./");
+            if written.iter().any(|w| w == name) {
+                return stage(t);
+            }
+            let template = written.iter().find(|w| is_plane_of(name, w))?;
+            let file = Path::new(name).file_name()?;
+            let staged = PathBuf::from(stage(template)?);
+            Some(staged.with_file_name(file).to_string_lossy().into_owned())
+        });
         patched.redirect_outputs(&mut stage);
         let staged: Vec<StagedTarget> = keyed.into_iter().map(|(_, s)| s).collect();
         if let Some(e) = failure {
@@ -1105,5 +1137,26 @@ mod autophase_only_tests {
         ] {
             assert!(!is_autophase_only(&ComScript::parse(other)), "{other}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_plane_of;
+
+    #[test]
+    fn planes_of_a_series() {
+        let t = "fid/test%03d.fid";
+        assert!(is_plane_of("fid/test001.fid", t));
+        assert!(is_plane_of("fid/test1200.fid", t));
+        for other in [
+            "fid/test1.fid",
+            "fid/test.fid",
+            "fid/testabc.fid",
+            "test001.fid",
+        ] {
+            assert!(!is_plane_of(other, t), "{other}");
+        }
+        assert!(!is_plane_of("test.fid", "test.fid"));
     }
 }

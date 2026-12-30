@@ -1,5 +1,6 @@
 pub mod bruker;
 pub mod delta;
+pub mod interleave;
 pub mod jcamp;
 pub mod varian;
 

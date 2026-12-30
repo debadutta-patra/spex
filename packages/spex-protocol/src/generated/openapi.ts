@@ -934,6 +934,44 @@ export interface components {
             carPpm: number;
             label: string;
         };
+        /** @description Several experiments in the rows of one 2D, to be split with `COADD`. */
+        ConversionInterleave: {
+            /** @description One plain word for each experiment, in the order recorded. */
+            names: string[];
+            order: components["schemas"]["ConversionInterleaveOrder"];
+            /**
+             * Format: int32
+             * @description Rows of the data file to use, of all experiments together.
+             */
+            rows: number;
+            output: components["schemas"]["ConversionInterleaveOutput"];
+            /** @description For `custom`: for each plane, one coefficient for each experiment. */
+            coefficients: number[][];
+            /** @description The tau value of each experiment; `null` numbers them. */
+            tau?: number[] | null;
+        };
+        /** @description Interleaved experiments that the loops of the pulse program show. */
+        ConversionInterleaveFound: {
+            proposal: components["schemas"]["ConversionInterleave"];
+            /** @description `false`: ask before anything is split. */
+            certain: boolean;
+            /** @description Why, in a sentence or two. */
+            evidence: string;
+            /** @description The loops as text, the same for every program with the same loops. */
+            key: string;
+        };
+        /**
+         * @description The order of the rows, for experiments A and B: `inner` is A1 B1 A2 B2,
+         *     `middle` is A1 A2 B1 B2, `outer` is all of A and then all of B.
+         * @enum {string}
+         */
+        ConversionInterleaveOrder: "inner" | "middle" | "outer";
+        /**
+         * @description The planes to make: one for each experiment, the sum and the difference
+         *     of two, or sums with the given coefficients.
+         * @enum {string}
+         */
+        ConversionInterleaveOutput: "separate" | "sumDifference" | "custom";
         /**
          * @description An observe frequency with its nucleus and center, which go with it when
          *     it is chosen.
@@ -992,6 +1030,8 @@ export interface components {
              *     Not in the script, and need not be sent back.
              */
             choices?: components["schemas"]["ConversionChoices"];
+            interleave?: components["schemas"]["ConversionInterleave"] | null;
+            interleaveFound?: components["schemas"]["ConversionInterleaveFound"] | null;
         };
         /**
          * @description Spectrometer vendor; selects `bruk2pipe`, `var2pipe` or `delta2pipe`.

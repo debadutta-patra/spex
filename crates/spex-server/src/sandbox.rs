@@ -115,6 +115,23 @@ impl PathSandbox {
         Ok(parent.join(name))
     }
 
+    /// [`Self::check_new`] for an output of a job: its folder may be missing,
+    /// as NMRPipe makes it (`-out ./fid/test001.fid`), but that folder's
+    /// parent must exist inside a root.
+    pub fn check_output(&self, candidate: &Path) -> Result<(), SandboxError> {
+        let named = matches!(
+            candidate.components().next_back(),
+            Some(std::path::Component::Normal(_))
+        );
+        match candidate.parent() {
+            // A link to nowhere is there, but does not exist: it may point anywhere.
+            Some(folder) if named && !folder.exists() && !folder.is_symlink() => {
+                self.check_new(folder).map(drop)
+            }
+            _ => self.check_new(candidate).map(drop),
+        }
+    }
+
     /// Paths refused before anything is looked up, which on Windows is
     /// already too much: `\\host\share` logs in to that machine, unless a
     /// root is on it. `a.ft2:b` would be a stream hidden in `a.ft2`.
@@ -230,6 +247,38 @@ mod tests {
                 assert_eq!(p, sandbox.roots()[0].join(device));
             }
         }
+    }
+
+    #[test]
+    fn a_job_may_make_the_folder_of_its_output() {
+        let sandbox = PathSandbox::new([golden()]).unwrap();
+        let root = &sandbox.roots()[0];
+        let check = |p: &str| sandbox.check_output(&root.join(p));
+        for ok in ["new.fid", "./nodir/test001.fid", "cube3d/nodir/a.fid"] {
+            assert!(check(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "nodir/nodir/a.fid",
+            "nodir/../a.fid",
+            "nodir/..",
+            "../nodir/a.fid",
+            "/nodir/a.fid",
+        ] {
+            assert!(check(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_missing_folder_is_not_made_by_a_job() {
+        let dir = std::env::temp_dir().join(format!("spex-sandbox-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink("/nowhere/at/all", dir.join("fid")).unwrap();
+        let sandbox = PathSandbox::new([dir.clone()]).unwrap();
+        let out = sandbox.roots()[0].join("fid/test001.fid");
+        assert!(sandbox.check_output(&out).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

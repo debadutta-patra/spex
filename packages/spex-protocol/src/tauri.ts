@@ -246,6 +246,16 @@ export function toJobUpdate(update: TauriJobUpdate): JobUpdate {
   return { ...update, event };
 }
 
+type TauriInterleave = NonNullable<TauriConversionSpec["interleave"]>;
+
+function toInterleave(i: TauriInterleave): NonNullable<ConversionSpec["interleave"]> {
+  return {
+    ...i,
+    coefficients: i.coefficients.map((row, p) => row.map((c) => finite(c, `Coefficient of plane ${p + 1}`))),
+    tau: i.tau?.map((tau, k) => finite(tau, `Tau of experiment ${k + 1}`)) ?? null,
+  };
+}
+
 /** Narrows specta's nullable floats in a conversion spec (see {@link toSpectrumMetadata}). */
 export function toConversionSpec(spec: TauriConversionSpec): ConversionSpec {
   return {
@@ -262,6 +272,8 @@ export function toConversionSpec(spec: TauriConversionSpec): ConversionSpec {
       obsMhz: spec.choices.obsMhz.map((c) => ({ ...c, value: finite(c.value, c.source) })),
       carPpm: spec.choices.carPpm.map((c) => ({ ...c, value: finite(c.value, c.source) })),
     },
+    interleave: spec.interleave && toInterleave(spec.interleave),
+    interleaveFound: spec.interleaveFound && { ...spec.interleaveFound, proposal: toInterleave(spec.interleaveFound.proposal) },
   };
 }
 

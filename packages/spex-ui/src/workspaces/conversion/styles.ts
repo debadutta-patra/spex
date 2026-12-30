@@ -30,6 +30,16 @@ export const styles = {
   protocolColumn: { flex: "1 1 15rem" },
   choices: { display: "grid", gridTemplateColumns: "max-content minmax(0, 1fr)", gap: `${space.sm + 2}px ${space.lg}px`, alignItems: "center" },
   radios: { display: "flex", flexWrap: "wrap", gap: `${space.xs}px ${space.xl}px`, alignItems: "center" },
+  interleave: {
+    display: "flex",
+    flexDirection: "column",
+    gap: space.md,
+    paddingTop: space.lg,
+    borderTop: `1px solid ${color.border}`,
+  },
+  question: { padding: `${space.md}px ${space.lg}px`, border: `1px solid ${color.warning}`, borderRadius: radius.md },
+  entries: { display: "flex", flexWrap: "wrap", gap: space.md },
+  rows: { display: "flex", flexWrap: "wrap", gap: space.sm, alignItems: "center", fontFamily: font.mono, fontSize: font.size.md },
   tableWrap: { overflowX: "auto" },
   legend: { margin: `${space.md}px 0 0`, color: color.textMuted, fontSize: font.size.md },
   derived: { padding: "0 5px", borderRadius: radius.sm, background: color.warningBg, color: color.onWarning },
@@ -82,6 +92,8 @@ export const CONVERSION_CSS = `
 .spex-conv.spex-conv .spex-entry[data-mark="derived"] > :first-child { background: ${color.warningBg}; color: ${color.onWarning}; }
 .spex-conv.spex-conv .spex-entry[data-mark="warning"] > :first-child { border-color: ${color.warning}; }
 .spex-conv.spex-conv .spex-entry[data-mark="error"] > :first-child { border-color: ${color.danger}; background: ${color.dangerBg}; color: ${color.onDanger}; }
+.spex-conv.spex-conv .spex-row { padding: 0 5px; border: 1px solid ${color.border}; border-radius: ${radius.sm}px; white-space: nowrap; }
+.spex-conv.spex-conv .spex-row[data-first="true"] { border-color: ${color.accent}; }
 .spex-conv.spex-conv table { border-collapse: collapse; }
 .spex-conv.spex-conv thead th { padding: 0 0 4px; font-weight: 600; text-align: left; }
 .spex-conv.spex-conv tbody th { padding: 2px 16px 2px 0; font-weight: 400; text-align: left; white-space: nowrap; }

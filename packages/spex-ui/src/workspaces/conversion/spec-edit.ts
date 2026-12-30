@@ -3,6 +3,8 @@
 
 import type { ConversionSpec } from "@spex/protocol";
 
+import { withInterleave } from "./interleave";
+
 export type ConversionDim = ConversionSpec["dims"][number];
 export type ConversionAxisMode = ConversionDim["mode"];
 export type ConversionAq2D = ConversionSpec["aq2d"];
@@ -93,8 +95,10 @@ export function emptyDim(index: number): ConversionDim {
  * `spec` with `count` (1 to 4) dimensions: the last ones go, or `added` come,
  * or axes of one point. An output name that was the proposed one stays that.
  */
-export function withDimCount(spec: ConversionSpec, count: number, added: readonly ConversionDim[] = []): ConversionSpec {
-  const old = spec.dims.length;
+export function withDimCount(from: ConversionSpec, count: number, added: readonly ConversionDim[] = []): ConversionSpec {
+  const old = from.dims.length;
+  // Only a 2D can hold interleaved experiments.
+  const spec = from.interleave && count !== old ? withInterleave(from, null) : from;
   const dims = Array.from({ length: count }, (_, i) => spec.dims[i] ?? added[i - old] ?? emptyDim(i));
   return {
     ...spec,
